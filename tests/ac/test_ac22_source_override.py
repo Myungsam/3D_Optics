@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib
 import json
 import math
+import re
 import tomllib
 from pathlib import Path
 
@@ -22,9 +23,22 @@ with (DATA / "ac_constants.toml").open("rb") as _f:
     C = tomllib.load(_f)["ac22"]
 
 LA1131 = DATA / "zmx" / "LA1131.zmx"
-V2_S_MM = 5.34  # D19: s = 0 at the SURF 1 vertex; SURF 1 DISZ in LA1131.zmx (plano-convex, back face flat)
-R1_MM = 1.0 / 3.883495145631069700e-02  # SURF 1 CURV in LA1131.zmx
-THICKNESS_MM = 5.34
+
+
+def _zmx_surf1_values() -> tuple[float, float]:
+    """(CURV, DISZ) of SURF 1, regex-read from the fixture so the oracle cannot desync from it."""
+    text = LA1131.read_text(encoding="utf-8")
+    block = re.search(r"^SURF 1\s*$(.*?)^SURF 2\s*$", text, re.M | re.S)
+    assert block, "SURF 1 block not found in LA1131.zmx"
+    curv = re.search(r"^\s*CURV\s+(\S+)", block.group(1), re.M)
+    disz = re.search(r"^\s*DISZ\s+(\S+)", block.group(1), re.M)
+    assert curv and disz
+    return float(curv.group(1)), float(disz.group(1))
+
+
+_CURV1, THICKNESS_MM = _zmx_surf1_values()  # D19: s = 0 at the SURF 1 vertex; plano-convex, back face flat
+R1_MM = 1.0 / _CURV1
+V2_S_MM = THICKNESS_MM  # second vertex sits one centre thickness behind the SURF 1 vertex
 # Wavelengths that name the 0.6328 reference line in AC-22 (F17); the table gives only the H' value.
 WL_HENE_UM = 0.6328
 pytestmark = [pytest.mark.ac("AC-22"), pytest.mark.wip]
@@ -216,6 +230,7 @@ def test_override_leaves_lens_system_equal_to_original():
     session.set_source(_laser(C["override_lambda_um"]))
     session.set_object_distance(C["override_object_before_v1_mm"])
     assert session.system == system_before
+    assert hash(session.system) == hash(system_before)  # plan l.808: equal and equal hash
 
 
 def test_override_leaves_zmx_defaults_unchanged():
@@ -277,7 +292,7 @@ def test_set_object_distance_replaces_led_distance_last_write_wins():
 @pytest.mark.gui
 def test_source_panel_shows_zmx_defaults_after_attach():
     # GUI part of AC-22 (W6): panel widgets are filled from SourceDefaults.
-    # Widget API is not in the contract, so inspect every spin box; a value may be shown in um or nm.
+    # Spin boxes are located by the objectNames fixed in source_panel.py.
     from PySide6.QtWidgets import QApplication, QDoubleSpinBox
 
     app = QApplication.instance() or QApplication([])
@@ -285,7 +300,9 @@ def test_source_panel_shows_zmx_defaults_after_attach():
     session = _open_session()
     panel = _resolve("gui.source_panel")(parent=None)
     panel.set_session(session)
-    values = [w.value() for w in panel.findChildren(QDoubleSpinBox)]
+    wl_box = panel.findChild(QDoubleSpinBox, "laser_wl_nm")
+    d_box = panel.findChild(QDoubleSpinBox, "laser_diameter_mm")
+    assert wl_box is not None and d_box is not None
     wl = C["default_lambda_um"]
-    assert any(math.isclose(v, wl, abs_tol=1e-6) or math.isclose(v, wl * 1000.0, abs_tol=1e-3) for v in values)
-    assert any(math.isclose(v, C["default_beam_diameter_mm"], abs_tol=1e-6) for v in values)
+    assert math.isclose(wl_box.value(), wl * 1000.0, abs_tol=1e-3)  # objectName says nm
+    assert math.isclose(d_box.value(), C["default_beam_diameter_mm"], abs_tol=1e-6)

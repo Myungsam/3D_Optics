@@ -13,6 +13,7 @@ import time
 import tomllib
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from optray.contracts.engine_api import ENTRYPOINTS, S_PANELS
@@ -64,11 +65,13 @@ class _Rig:
         self.session.set_grid(GridSpec(n=GRID_N, auto_promote=False))
         self.session.open_lens(LENS)
         self.section_calls: list[float] = []
+        self.section_results: list = []
         real_section_at = self.session.section_at
 
         def spy(s_mm, *args, **kwargs):
             res = real_section_at(s_mm, *args, **kwargs)
             self.section_calls.append(float(res.s_mm))
+            self.section_results.append(res)
             return res
 
         self.session.section_at = spy
@@ -144,9 +147,26 @@ def _drag_cursor_to(rig: _Rig, s_target: float) -> tuple[float, float]:
     return t_start, time.perf_counter()
 
 
+def _rendered(rig: _Rig, s_ref: float) -> bool:
+    """The section view's wave and ideal ImageItems hold the arrays fetched for ``s_ref``.
+
+    SectionView coalesces fetches on the event loop, so "fetched" is not "painted"; the ImageItems
+    holding the fetched data is the painted state.
+    """
+    import pyqtgraph as pg
+
+    fetched = [r for r in rig.section_results if abs(float(r.s_mm) - s_ref) <= TOL_S]
+    if not fetched:
+        return False
+    res = fetched[-1]
+    (layout,) = rig.panels["section_view"].findChildren(pg.GraphicsLayoutWidget)
+    images = [i.image for i in layout.scene().items() if isinstance(i, pg.ImageItem) and i.image is not None]
+    return any(np.array_equal(im, res.wave) for im in images) and any(np.array_equal(im, res.ideal) for im in images)
+
+
 def _settled(rig: _Rig, s_ref: float) -> bool:
     panels_ok = all(abs(p.current_s - s_ref) <= TOL_S for p in rig.panels.values())
-    return panels_ok and any(abs(s - s_ref) <= TOL_S for s in rig.section_calls)
+    return panels_ok and any(abs(s - s_ref) <= TOL_S for s in rig.section_calls) and _rendered(rig, s_ref)
 
 
 def _pixel_s(rig: _Rig) -> float:
@@ -161,9 +181,11 @@ def dragged(rig):
     lo, hi = rig.session.s_range()
     assert lo < S_TARGET < hi, f"s={S_TARGET} outside s_range {(lo, hi)}"
     rig.section_calls.clear()
+    rig.section_results.clear()
     rig.panels["side_view"].set_current_s(lo)
     _pump(rig.qapp, 0.05)
     rig.section_calls.clear()
+    rig.section_results.clear()
     t_start, t_end = _drag_cursor_to(rig, S_TARGET)
     s_side = rig.panels["side_view"].current_s
     ok = _wait_until(rig.qapp, lambda: _settled(rig, s_side), 10.0)
@@ -217,6 +239,7 @@ def test_session_is_asked_for_the_dragged_s_section(rig, dragged):
 
 @pytest.mark.ac("AC-23")
 @pytest.mark.wip
+@pytest.mark.perf
 def test_update_after_final_drag_event_within_budget(rig, dragged):
     assert dragged["settled"], "widgets did not settle on the dragged s"
     assert dragged["update_s"] <= MAX_UPDATE_S  # [ac23].max_update_s
@@ -234,10 +257,29 @@ def test_cache_grid_is_512_during_measurement(rig, dragged):
 
 @pytest.mark.ac("AC-23")
 @pytest.mark.wip
+def test_side_view_signal_path_puts_all_three_widgets_at_exactly_the_target_s(rig, dragged):
+    # the drag test above is limited to one pixel; this is the exact-value path through the main
+    # window: the side view moves its cursor and emits current_s_changed, the window forwards it
+    lo, _ = rig.session.s_range()
+    side = rig.panels["side_view"]
+    side.set_current_s(lo)
+    _pump(rig.qapp, 0.05)
+    rig.section_calls.clear()
+    rig.section_results.clear()
+    side.set_current_s(S_TARGET)
+    side.current_s_changed.emit(S_TARGET)
+    assert _wait_until(rig.qapp, lambda: _settled(rig, S_TARGET), 10.0), "widgets did not settle on S_TARGET"
+    for name, panel in rig.panels.items():
+        assert panel.current_s == pytest.approx(S_TARGET, abs=TOL_S), name  # [ac23].tol_abs_s_mm
+
+
+@pytest.mark.ac("AC-23")
+@pytest.mark.wip
 def test_second_drag_back_moves_all_three_widgets_together(rig, dragged):
     lo, _ = rig.session.s_range()
     target = 0.5 * (lo + S_TARGET)
     rig.section_calls.clear()
+    rig.section_results.clear()
     _drag_cursor_to(rig, target)
     s_side = rig.panels["side_view"].current_s
     assert _wait_until(rig.qapp, lambda: _settled(rig, s_side), 10.0)
