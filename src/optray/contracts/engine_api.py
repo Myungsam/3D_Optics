@@ -162,6 +162,8 @@ class SideViewData:
     - ``s_range`` equals ``SessionProtocol.s_range()``: [ray start s, last-surface s].
     - Clipping: ``ray_fail_reason == RayFailure.VIGNETTED`` plus ``ray_fail_surface`` (F-gui-9).
     - Segments are straight in both the global and the (s, h) representation.
+    - ``generation``: generation is strictly increasing for the lifetime of a session object,
+      including across open_lens; it never resets.
     """
 
     outlines: tuple[SurfaceOutline, ...]

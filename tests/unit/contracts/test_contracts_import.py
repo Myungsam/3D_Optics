@@ -276,7 +276,10 @@ def test_representation_and_wave_literals():
     assert set(typing.get_args(wt.Representation)) == {"plane", "sphere_exact", "sphere_quad", "pupil_dc"}
     assert set(typing.get_args(wt.SurfaceModel)) == {"ray", "hybrid", "thin"}
     assert set(typing.get_args(wt.PopCase)) == {"in_in", "in_out", "out_in", "out_out"}
-    assert len(typing.get_args(wt.DiagnosticKey)) == 9
+    keys = typing.get_args(wt.DiagnosticKey)
+    assert len(keys) == 14 and len(set(keys)) == 14
+    asm_keys = {"band_limit_fx_per_mm", "band_limit_fy_per_mm", "nyquist_fx_per_mm", "nyquist_fy_per_mm", "pad"}
+    assert asm_keys <= set(keys)
     assert "s_clamped" in typing.get_args(wt.WarningCode) and len(typing.get_args(wt.WarningCode)) == 10
 
 
