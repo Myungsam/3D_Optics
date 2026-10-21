@@ -780,3 +780,14 @@ note = "Rounded heights 9.750 - 9.930 mm give 180.0 µm / -1.813 %, while the pl
 [_open.lambda_rounding]
 source = "plan L771, L782, L808"
 note = "λ_d appears as 0.5875618 (L771 default) and as 0.5876 (AC-6 ref_wl, AC-22 default). Both frozen as written; tests that need the exact PWAV value should read it from the ZMX."
+
+# ---------------------------------------------------------------------------
+# W6 perf gates (W6-C1, w6-lanes.md "A11 / AC-18 timing definition")
+# ---------------------------------------------------------------------------
+[perf]
+source = "w6-lanes.md W6-C1 (lead, 2026-10-22)"
+gsm_m2 = 1.2                 # M² of the GSM perf case (9 modes, <= MAX_REALTIME_MODES)
+gsm_max_p95_s = 0.2          # section_at p95 on a 9-mode GSM cache
+in_glass_max_p95_s = 0.2     # section_at p95 at glass-gap midpoints, preview and full tiers
+led_preview_max_s = 0.2      # = [ac19].max_first_preview_s (LED 256²·1 patch·1 λ)
+rebuild_clock = "t0 = setter call; preview = first CacheStatus in {preview_ready, building_full, ready} of that generation; full = ready of that generation (cumulative, includes the preview tier)"
