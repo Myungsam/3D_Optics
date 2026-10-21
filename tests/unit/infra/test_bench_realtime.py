@@ -130,9 +130,9 @@ def test_rebuild_hooks_use_gate_sizes() -> None:
     args = br.parse_args(["--repeats", "1", "--passes", "1", "--warmup", "0", "--n", "16"])
     p = FakeProvider()
     metrics = br.run(args, provider=p)
-    assert [m.name for m in metrics] == ["section", "rebuild_256", "rebuild_512"]
+    assert [m.name for m in metrics] == ["section", "sweep17", "rebuild_256", "rebuild_512"]
     assert 256 in p.rebuilt and 512 in p.rebuilt
-    assert [m.limit_s for m in metrics] == [None, 0.2, 1.0]
+    assert [m.limit_s for m in metrics] == [None, None, 0.2, 1.0]
     assert not any(m.stand_in for m in metrics)
 
 
@@ -180,5 +180,131 @@ def test_csv_output(tmp_path: Path) -> None:
 
 
 def test_provider_registry_default() -> None:
-    assert "gaussian-asm" in br.PROVIDERS
+    assert {"gaussian-asm", "field-cache"} <= set(br.PROVIDERS)
     assert br.build_parser().get_default("provider") in br.PROVIDERS
+
+
+# --- 17-z sweep and the FieldCache-backed provider --------------------------------------------
+
+
+def test_sweep_positions_are_17_even_points_with_endpoints() -> None:
+    zs = br.sweep_positions(2.0, 18.0)
+    assert len(zs) == br.SWEEP_POINTS == 17
+    assert zs[0] == 2.0 and zs[-1] == 18.0
+    assert np.allclose(np.diff(zs), 1.0)
+
+
+def test_measure_sweep_visits_every_position_equally_often() -> None:
+    p = FakeProvider()
+    m = br.measure_sweep(p, n=8, sweeps=2, passes=2, warmup=1, render=None)
+    zs = br.sweep_positions(0.0, 10.0)
+    assert len(p.queried) == 17 + 2 * 2 * 17  # warm-up sweep + 2 passes x 2 sweeps
+    for z in zs:
+        assert p.queried.count(float(z)) == 5
+    assert (m.name, m.n, m.repeats, m.limit_s) == ("sweep17", 8, 2, None)
+    assert len(m.result.passes) == 2 and all(s.n == 34 for s in m.result.passes)
+    with pytest.raises(ValueError):
+        br.measure_sweep(p, n=8, sweeps=0, passes=1, warmup=0, render=None)
+
+
+def test_measure_sweep_with_render_is_gated_like_section() -> None:
+    p = FakeProvider()
+    m = br.measure_sweep(p, n=8, sweeps=1, passes=1, warmup=0, render=lambda img: None)
+    assert m.name == "sweep17_render" and m.limit_s == br.SECTION_P95_LIMIT_S
+
+
+def test_cli_sweeps_option() -> None:
+    assert br.parse_args([]).sweeps == 2
+    assert br.parse_args(["--sweeps", "5"]).sweeps == 5
+    with pytest.raises(SystemExit):
+        br.parse_args(["--sweeps", "0"])
+
+
+class _FakeCache:
+    """Implements the FieldCache Protocol: a plane-wave Gaussian that ignores s except its amplitude."""
+
+    is_preview = False
+
+    def __init__(self, n: int) -> None:
+        self.n = n
+        self.at_calls: list[float] = []
+
+    def at(self, s_mm: float):  # noqa: ANN201
+        from optray.contracts.optics_types import IDENTITY_FRAME
+        from optray.contracts.wave_types import Field
+
+        self.at_calls.append(s_mm)
+        u = np.full((self.n, self.n), (1.0 + 2.0j) * (1 + s_mm), dtype=np.complex64)
+        return Field(u, 0.1, 0.1, 0.5, 1.0, 0.0, "plane", None, None, IDENTITY_FRAME)
+
+    def medium_mask(self, s_mm: float):  # noqa: ANN201
+        return np.ones((self.n, self.n), dtype=bool)
+
+    def ideal_at(self, s_mm: float):  # noqa: ANN201
+        return np.ones((self.n, self.n))
+
+    def s_range(self) -> tuple[float, float]:
+        return (-5.0, 45.0)
+
+
+class _FakePipeline:
+    def __init__(self, cache: _FakeCache) -> None:
+        self.cache = cache
+        self.built = 0
+
+    def build_cache(self, cancel=None, preview=False):  # noqa: ANN001, ANN201
+        self.built += 1
+        return self.cache
+
+
+def _fake_factory(log: list):  # noqa: ANN202
+    def factory(system, glass, source, grid, surface_model="ray"):  # noqa: ANN001, ANN202
+        log.append((system, glass, source, grid))
+        return _FakePipeline(_FakeCache(grid.n))
+
+    return factory
+
+
+def test_fake_cache_and_pipeline_satisfy_the_protocols() -> None:
+    from optray.contracts.wave_types import FieldCache, WavePipeline
+
+    cache = _FakeCache(4)
+    assert isinstance(cache, FieldCache) and isinstance(_FakePipeline(cache), WavePipeline)
+
+
+def test_field_cache_provider_builds_cache_and_returns_intensity() -> None:
+    log: list = []
+    p = br.FieldCacheProvider("LA1131", factory=_fake_factory(log))
+    assert p.stand_in is False and br.FieldCacheProvider.stand_in is False
+    with pytest.raises(RuntimeError):
+        p.s_range()
+    with pytest.raises(RuntimeError):
+        p.section(0.0)
+    p.rebuild(16)
+    _, _, source, grid = log[-1]
+    assert (grid.n, grid.auto_promote) == (16, False) and grid.preview_n == 16
+    assert source.wl_um > 0 and source.m2 == (1.0, 1.0)
+    assert p.s_range() == (-5.0, 45.0)
+    img = p.section(1.0)
+    assert img.shape == (16, 16) and img.dtype == np.float32
+    assert img[0, 0] == pytest.approx(abs((1 + 2j) * 2) ** 2)
+    p.rebuild(512)
+    assert log[-1][3].n == 512 and log[-1][3].preview_n == 256
+
+
+def test_field_cache_provider_runs_through_the_harness_unflagged() -> None:
+    log: list = []
+    p = br.FieldCacheProvider("LA1131", factory=_fake_factory(log))
+    args = br.parse_args(["--repeats", "1", "--passes", "1", "--warmup", "0", "--sweeps", "1", "--n", "16"])
+    metrics = br.run(args, provider=p)
+    assert [m.name for m in metrics] == ["section", "sweep17", "rebuild_256", "rebuild_512"]
+    assert not any(m.stand_in for m in metrics)
+    assert {g.n for *_, g in log} == {16, 256, 512}
+
+
+def test_resolve_wave_pipeline_is_lazy_and_reports_missing_module() -> None:
+    from optray.config import data_root
+
+    with pytest.raises(RuntimeError, match="not importable"):
+        br.resolve_wave_pipeline("optray.no_such_module_xyz:WavePipeline")
+    assert br.resolve_wave_pipeline("optray.config:data_root") is data_root
