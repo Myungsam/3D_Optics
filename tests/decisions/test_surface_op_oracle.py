@@ -122,6 +122,47 @@ def _remap_term_mm(surface, n2, h):
     return (n2 - 1.0) ** 2 * surface.curv**3 * h**4 / (4.0 * n2)
 
 
+def _fixture_surface(part, index):
+    """(Surface, GLAS name) of SURF ``index`` built from the fixture text (CURV, CONI, PARM), without the loader."""
+    from pathlib import Path
+
+    raw = (Path(__file__).resolve().parents[1] / "data" / "zmx" / f"{part}.zmx").read_bytes()
+    text = raw.decode("utf-16") if raw[:2] == b"\xff\xfe" else raw.decode("ascii")
+    fields = {"kind": "STANDARD", "curv": 0.0, "conic": 0.0, "parm": [], "glas": None}
+    current = None
+    for line in text.splitlines():
+        f = line.split()
+        if not f:
+            continue
+        if f[0] == "SURF":
+            current = int(f[1])
+        elif current == index and f[0] == "TYPE":
+            fields["kind"] = f[1]
+        elif current == index and f[0] in ("CURV", "CONI"):
+            fields["curv" if f[0] == "CURV" else "conic"] = float(f[1])
+        elif current == index and f[0] == "PARM":
+            fields["parm"].append((int(f[1]), float(f[2])))
+        elif current == index and f[0] == "GLAS":
+            fields["glas"] = f[1]
+    surface = make_surface(
+        index, fields["kind"], curv=fields["curv"], conic=fields["conic"], parm=tuple(sorted(fields["parm"]))
+    )
+    return surface, fields["glas"]
+
+
+def _n_fixture_glass(name, wl_um):
+    """Sellmeier (formula 2: n² = 1 + c0 + Σ Bᵢλ²/(λ² − Cᵢ)) of the ``tests/data/glass_fixture.json`` record."""
+    import json
+    from pathlib import Path
+
+    records = json.loads((Path(__file__).resolve().parents[1] / "data" / "glass_fixture.json").read_text("utf-8"))
+    rec = next(r["record"] for r in records if r["record"]["name"] == name)
+    assert rec["formula"] == "formula 2", rec["formula"]
+    c = rec["coefficients"]
+    l2 = wl_um * wl_um
+    return float(np.sqrt(1.0 + c[0] + sum(c[i] * l2 / (l2 - c[i + 1]) for i in (1, 3, 5))))
+
+
 # --- helpers ----------------------------------------------------------------------------------
 
 
@@ -305,12 +346,31 @@ def test_oracle_reproduces_remap_term():
     np.testing.assert_allclose((thin - exact) / (2.0 * np.pi), remap_waves, rtol=0, atol=cfg["tol_rms_waves"])
 
 
+@pytest.mark.parametrize(
+    ("operator", "key"), [("a1", "a1_error_waves_at_42p5mm"), ("no_remap", "no_remap_error_waves_at_42p5mm")]
+)
+def test_oracle_error_at_the_fill_edge_matches_frozen_value(operator, key):
+    """[operator.a1_negative_control]: (φ_op − φ_exact)/2π at output r = fill_diameter/2 on AL100200G S1 with the
+    D18 sign. a1 = thin element k0·(n′ − 1)·sag(r); no_remap = −k0·OPL(h) applied at the input height h = r."""
+    cfg = OP["a1_negative_control"]
+    surface, glass = _fixture_surface(cfg["part"], cfg["surface"])
+    assert surface.kind == "EVENASPH"
+    wl_um = OP["a2_vs_traced"]["lambda_um"]
+    n2 = _n_fixture_glass(glass, wl_um)
+    r = np.array([0.5 * cfg["fill_diameter_mm"]])
+    k0 = 2.0 * np.pi / (wl_um * 1e-3)
+    exact = _oracle_phase(surface, 1.0, n2, wl_um, r)
+    if operator == "a1":
+        phase = k0 * (n2 - 1.0) * _oracle_sag(surface, r)[0]
+    else:
+        phase = -k0 * _oracle_land(surface, 1.0, n2, r)[1]
+    np.testing.assert_allclose((phase - exact) / (2.0 * np.pi), cfg[key], rtol=cfg["tol_rel_error_waves"])
+
+
 def test_oracle_sag_matches_entrypoint_evenasph_sag():
-    """The in-test sag formula and ``sag.EVENASPH`` describe the same AL100200G SURF 1."""
+    """The in-test sag formula and ``sag.EVENASPH`` describe the same AL100200G SURF 1 (from the fixture text)."""
     cfg = OP["a2_vs_traced"]
-    result = _entry("load_zmx")(_fixture_path(cfg["part"]))
-    assert result.ok, result.message
-    surface = result.system.surfaces[cfg["surface"]]
+    surface, _ = _fixture_surface(cfg["part"], cfg["surface"])
     assert surface.kind == "EVENASPH"
     r = np.linspace(0.0, 0.5 * cfg["fill_diameter_mm"], 257)
     z, dzdx, dzdy = _entry("sag.EVENASPH")(surface, r, np.zeros_like(r))

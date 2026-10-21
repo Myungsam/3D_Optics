@@ -239,7 +239,10 @@ parent_focal_mm = 43.36                    # trap: using f_p gives 3.796 µm (-1
 trap_w0_um = 3.796
 numerics_w0_tangential_um = 4.447
 numerics_w0_sagittal_um = 4.4475
-fresnel_criterion_rad = 0.17               # k·a⁴/(8z³) < 0.5 -> Fresnel path
+fresnel_criterion_rad = 0.17               # source: plan L784 (kept for tests/unit/wave/test_pilot.py): k·a⁴/(8z³) with a = w_in_mm (1/e² radius), z = rfl_mm. NOT the route criterion: the "< 0.5 -> Fresnel path" premise is false (R9), see debye_criterion_rad
+field_support_over_w = 2.0                 # source: i1-ccr-batch.md R9 MED (fix-ac-numerics): the criterion uses the field support a ≈ 2w (1 − e⁻⁸ of the power), not the 1/e² radius
+debye_criterion_rad = 2.79                 # source: fix-ac-numerics: k·a⁴/(8z³), a = field_support_over_w·w_in_mm = 4 mm, z = rfl_mm -> 2.7885 rad > 0.5, NOT the Fresnel side. Scratch r9_mpd124.py: a Fresnel transfer of the exact focusing sphere gives a +8.7 % ISO radius
+tol_rel_criterion = 0.005                  # source: fix-ac-numerics: same first-order criterion tolerance as [ac09.physics].tol_rel_criterion (2.7885 vs 2.79 = −0.05 %)
 
 # ---------------------------------------------------------------------------
 # AC-9  Airy first dark ring
@@ -327,6 +330,7 @@ s_after_exit_mm = 10.0
 s_relative_planes = ["BFL-zR", "BFL", "BFL+zR", "2*EFL"]
 surface_models = ["hybrid", "ray"]
 tilt_variant_deg = 1.0                     # COORDBRK-tilted LA1131 vs parabasal pilot
+min_tilt_split_fraction = 0.5              # source: i1-ccr-batch.md R9 MED (lead): measured astigmatic split (max/min − 1) at BFL±zR must be ≥ this × the tilted q-trace split (≈ 1.9 %); an ignored tilt gives 0
 
 # ---------------------------------------------------------------------------
 # AC-12  Source panel / laser M²
@@ -691,8 +695,9 @@ part = "AL100200G"
 surface = 1
 fill_diameter_mm = 85.0
 min_rms_waves = 0.1                        # λ/10; a3 must choose a2
-a1_error_waves_at_42p5mm = -225.0          # L86
-no_remap_error_waves_at_42p5mm = -458.0
+a1_error_waves_at_42p5mm = 244.8           # source: fix-ac-numerics oracle (tests/decisions/test_surface_op_oracle.py, N-BK7 fixture Sellmeier n(0.532 µm) = 1.519473): (φ_a1 − φ_exact)/2π at output r = 42.5 mm with the D18 sign (oracle 244.778); plan L86 had −225 (wrong sign, −8 %)
+no_remap_error_waves_at_42p5mm = 499.1     # source: same oracle: (φ_no_remap − φ_exact)/2π, the OPD applied at input height h = r without the landing remap (oracle 499.052); plan had −458
+tol_rel_error_waves = 0.001                # source: fix-ac-numerics: rounding of the two values above to 0.1 wave (≤ 1e-4 relative)
 
 [operator.concentric]
 source = "plan M4 L509 tests/unit/wave/test_concentric.py, RC-1 L1037, §10.4 #5 L1061"

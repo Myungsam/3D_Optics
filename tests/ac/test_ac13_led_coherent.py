@@ -48,9 +48,11 @@ _DEF_WINDOW_MARGIN = 1.2  # window half width = margin · (|A_eff|·emitter diag
 # shot noise is ≈ 0.6 % there, against ≈ 2 % at 8×8 px, which would use most of the 3 % budget.
 _DEF_COMPARE_BLOCK = 16
 _ORACLE_SEED = 13
-_POINT_EMITTER_PER_PX = 0.1  # "point" LED for the A-only control: emitter = 0.1 px
+_FROZEN_3_DECIMALS_ABS = 5e-4  # A, A_eff and the blur radius are frozen to 3 decimals (rounding, not an AC tolerance)
+_EXACT_RTOL = 1e-12  # identities that hold to float rounding (box area, 2f-2f matrix)
 
 _SECTIONS: dict[tuple, np.ndarray] = {}
+_ORACLES: dict[float, np.ndarray] = {}
 
 
 # --- helpers -------------------------------------------------------------------------------------
@@ -252,6 +254,14 @@ def _def_grid() -> GridSpec:
 
 
 def _geometric_oracle(z_mm: float, grid: GridSpec) -> np.ndarray:
+    """Ray histogram at ``z_mm`` after the lens on the ``_def_grid()`` grid (cached per plane)."""
+    assert grid == _def_grid()
+    if z_mm not in _ORACLES:
+        _ORACLES[z_mm] = _geometric_histogram(z_mm, grid)
+    return _ORACLES[z_mm]
+
+
+def _geometric_histogram(z_mm: float, grid: GridSpec) -> np.ndarray:
     """Ray histogram at ``z_mm`` after the lens: Sobol-sampled emitter points (uniform over the
     emitter) × stop points (uniform over the stop disk), Lambertian weight ``cos^(m+3)θ``
     (``cos^m θ`` intensity × projected solid angle ``cos³θ/L²`` of a stop area element), PARAXIAL
@@ -295,19 +305,75 @@ def test_led_defocus_stop_j_eff_convolution_matches_geometric_oracle():
     assert _def_compare(led_image, _geometric_oracle(z, grid)) <= DEF["max_rel_l2_oracle"]
 
 
-def test_led_defocus_stop_a_only_control_differs_from_geometric_oracle():
-    # [ac13.defocus_stop].A, min_rel_l2_control (plan value expected_control_rel_l2 = 0.227)
-    # Control = the same pipeline with the emitter scaled by the ABCD A instead of J_eff: the
-    # implementation's point-emitter image |U0|² convolved with the emitter magnified by |A|.
-    grid = _def_grid()
-    z = DEF["observation_plane_mm"]
-    point = _POINT_EMITTER_PER_PX * grid.dx_mm
-    psf = _led_section(_def_system(), _def_led((point, point)), z, grid)
+def _defocus_geometry(z_mm: float) -> tuple[float, float, float]:
+    """(A, A_eff, point-emitter blur radius) at ``z_mm`` after the lens, from the reduced ABCD of
+    emitter -L-> PARAXIAL f -z->: A = 1 − z/f; the chief ray through the stop centre maps an emitter
+    point x_e to A_eff·x_e with A_eff = A − B/L; an on-axis point fills a disc of radius |A − A_eff|·ρ."""
+    lead = DEF["led_to_stop_mm"]
+    (a, b), _ = _abcd(("d", lead), ("f", DEF["f_mm"]), ("d", z_mm))
+    a_eff = a - b / lead
+    return float(a), float(a_eff), float(abs(a - a_eff) * DEF["stop_radius_mm"])
+
+
+def _analytic_defocus_image(magnification: float, z_mm: float, grid: GridSpec) -> np.ndarray:
+    """Geometric image model, independent of the code under test: the on-axis point's uniform blur disc
+    convolved with the emitter rectangle scaled by |magnification| (A_eff: the J_eff model; A: the control)."""
     from scipy.signal import fftconvolve
 
+    _, _, blur = _defocus_geometry(z_mm)
+    x = _coords(grid.n, grid.dx_mm)
+    y = _coords(grid.n, grid.dy_mm)
+    disc = (np.hypot(x[None, :], y[:, None]) <= blur).astype(np.float64)
     ex, ey = DEF["emitter_mm"]
-    a = abs(DEF["A"])
-    control = fftconvolve(psf, _box_kernel(a * ex / 2, a * ey / 2, grid.dx_mm), mode="same")
+    m = abs(magnification)
+    if m == 0.0:  # pupil plane: every emitter point fills the same disc, the kernel is a delta
+        return disc
+    return fftconvolve(disc, _box_kernel(m * ex / 2, m * ey / 2, grid.dx_mm), mode="same")
+
+
+def test_oracle_box_kernel_area_is_the_rectangle_area():
+    # Oracle self-check: the exact pixel-overlap weights (lengths in mm) sum to the rectangle area 4·hx·hy.
+    grid = _def_grid()
+    ex, ey = DEF["emitter_mm"]
+    hx, hy = abs(DEF["A_eff"]) * ex / 2, abs(DEF["A_eff"]) * ey / 2
+    area = _box_kernel(hx, hy, grid.dx_mm).sum()
+    assert area == pytest.approx(4.0 * hx * hy, rel=_EXACT_RTOL)
+
+
+def test_oracle_coherent_limit_geometry_is_2f_2f_with_a_minus_one_and_b_zero():
+    # Oracle self-check: [ac13.coherent_limit] led_distance_mm, f_mm, observation_s_mm form a 2f-2f image
+    d, s_obs = _coh_geometry()
+    (a, b), _ = _abcd(("d", d), ("f", COH["f_mm"]), ("d", s_obs))
+    assert a == pytest.approx(-1.0, rel=_EXACT_RTOL)
+    assert b == pytest.approx(0.0, abs=_EXACT_RTOL * d)
+
+
+def test_oracle_defocus_geometry_reproduces_frozen_a_a_eff_and_blur_radius():
+    # Oracle self-check: [ac13.defocus_stop] A, A_eff, geometric_blur_radius_mm (3 decimals) at observation_plane_mm
+    a, a_eff, blur = _defocus_geometry(DEF["observation_plane_mm"])
+    assert a == pytest.approx(DEF["A"], abs=_FROZEN_3_DECIMALS_ABS)
+    assert a_eff == pytest.approx(DEF["A_eff"], abs=_FROZEN_3_DECIMALS_ABS)
+    assert blur == pytest.approx(DEF["geometric_blur_radius_mm"], abs=_FROZEN_3_DECIMALS_ABS)
+
+
+def test_oracle_analytic_j_eff_model_matches_the_geometric_ray_oracle():
+    # Oracle self-check: disc ⊛ |A_eff| box agrees with the ray histogram within max_rel_l2_oracle, so the
+    # histogram is what the J_eff convolution of the code under test must reproduce.
+    grid = _def_grid()
+    z = DEF["observation_plane_mm"]
+    _, a_eff, _ = _defocus_geometry(z)
+    assert _def_compare(_analytic_defocus_image(a_eff, z, grid), _geometric_oracle(z, grid)) <= DEF["max_rel_l2_oracle"]
+
+
+def test_led_defocus_stop_a_only_control_differs_from_geometric_oracle():
+    # [ac13.defocus_stop].A, min_rel_l2_control (plan value expected_control_rel_l2 = 0.227)
+    # Control = the same geometric model with the emitter scaled by the ABCD A instead of J_eff, built
+    # in this file (disc of the point emitter ⊛ |A| box), so the oracle comparison is shown to tell the two
+    # apart without relying on the code under test.
+    grid = _def_grid()
+    z = DEF["observation_plane_mm"]
+    a, _, _ = _defocus_geometry(z)
+    control = _analytic_defocus_image(a, z, grid)
     assert _def_compare(control, _geometric_oracle(z, grid)) >= DEF["min_rel_l2_control"]
 
 
@@ -317,6 +383,26 @@ def test_led_defocus_stop_pupil_plane_section_is_finite():
     led_image = _led_section(_def_system(), _def_led(tuple(DEF["emitter_mm"])), DEF["pupil_image_plane_mm"], grid)
     assert np.all(np.isfinite(led_image))
     assert led_image.sum() > 0
+
+
+def test_oracle_pupil_plane_is_the_sharp_stop_disc():
+    # Oracle self-check at [ac13.defocus_stop].pupil_image_plane_mm: the analytic model's blur disc is the stop
+    # (|A − A_eff|·ρ = ρ) and A_eff = 0, so it is the sharp disc, which the ray histogram matches (max_rel_l2_oracle).
+    grid = _def_grid()
+    z = DEF["pupil_image_plane_mm"]
+    _, a_eff, blur = _defocus_geometry(z)
+    assert a_eff == 0.0 and blur == pytest.approx(DEF["stop_radius_mm"], rel=_EXACT_RTOL)
+    assert _def_compare(_analytic_defocus_image(a_eff, z, grid), _geometric_oracle(z, grid)) <= DEF["max_rel_l2_oracle"]
+
+
+def test_oracle_pupil_plane_comparison_detects_an_emitter_blurred_disc():
+    # Discrimination for the kernel-is-delta test: the stop disc blurred by the unscaled 1×1 mm emitter (an
+    # implementation that kept |A| = 1 there) misses the oracle by more than max_rel_l2_oracle.
+    grid = _def_grid()
+    z = DEF["pupil_image_plane_mm"]
+    a, _, _ = _defocus_geometry(z)
+    blurred = _analytic_defocus_image(a, z, grid)
+    assert _def_compare(blurred, _geometric_oracle(z, grid)) > DEF["max_rel_l2_oracle"]
 
 
 def test_led_defocus_stop_pupil_plane_kernel_is_delta():

@@ -18,10 +18,12 @@ level ``Propagator`` instances with default options, pad 2 per F-asm-9), ``wave_
    segment (before, inside, after the lens) and at the image surface equals the source-plane P times the
    analytic aperture transmission of the apertures already passed (≈ 1 at w = 2 mm), ≤ tol, for every
    SurfaceModel.
-3. Clipped beam (w = [ac10].clipped_w_mm) on LA1131's circular FLAP (a read from the ZMX):
-   ``P_after + P_clipped`` with ``P_clipped = P_in·exp(−2a²/w²)`` equals P_in within tol, inside the lens
-   (only SURF 1 has clipped there) and directly on the anti-aliased mask; the mask has fractional edge
-   pixels.
+3. Clipped beam (w = [ac10].clipped_w_mm) on LA1131's circular FLAP (a read from the ZMX): the measured
+   loss fraction equals the analytic ``exp(−2a²/w²)`` ([ac10].clip_loss_formula) within
+   [ac10.clip].tol_rel_loss (relative to the loss, not to P_in: the loss is only ≈ 0.65 % of P_in, below
+   the 1 % power tolerance, so a power-balance check cannot tell a clipped beam from an unclipped one).
+   Checked directly on the anti-aliased mask and inside the lens (only SURF 1 has clipped there), where
+   the pipeline is compared with the same system without apertures; the mask has fractional edge pixels.
 4. Fresnel steps that change dx (fresnel1, fresnel2, and the POP in→out / out→in grid changes) conserve P.
 """
 
@@ -54,6 +56,7 @@ with (_DATA / "ac_constants.toml").open("rb") as _fh:
     C = tomllib.load(_fh)["ac10"]
 
 TOL = C["tol_rel_power"]  # ac10.tol_rel_power (|ΔP/P|)
+TOL_LOSS = C["clip"]["tol_rel_loss"]  # ac10.clip.tol_rel_loss (|loss_meas/loss_analytic − 1|)
 WL_UM = C["free_space_lambda_um"]  # ac10.free_space_lambda_um
 W0_MM = C["free_space_w0_mm"]  # ac10.free_space_w0_mm
 DISTANCES_MM = C["free_space_distances_mm"]  # ac10.free_space_distances_mm
@@ -276,44 +279,106 @@ def test_la1131_surface_by_surface_power_conserved_apart_from_aperture_loss(la11
 # --- 3. clipped beam on the anti-aliased aperture -----------------------------------------------------------
 
 
-@pytest.mark.ac("AC-10")
-@pytest.mark.wip
-@pytest.mark.parametrize("surface_model", SURFACE_MODELS)
-def test_la1131_clipped_beam_power_matches_analytic_truncation_loss(la1131, surface_model):
-    a = _clear_radius(la1131.surfaces[1])
-    cache = _build_cache(la1131, CLIPPED_W_MM, surface_model)
-    p_in = _power(cache.at(cache.s_range()[0]))
-    p_after = _power(cache.at(_lens_interior_s(la1131)))  # only SURF 1's aperture has acted here
-    p_clipped = p_in * float(np.exp(-2.0 * a**2 / CLIPPED_W_MM**2))  # ac10.clip_loss_formula
-    assert abs(p_after + p_clipped - p_in) <= TOL * p_in
+def _clip_loss(a_mm: float, w_mm: float) -> float:
+    """Analytic power fraction outside radius a of a TEM00 beam of radius w (ac10.clip_loss_formula)."""
+    return float(np.exp(-2.0 * a_mm**2 / w_mm**2))
 
 
-def _mask_on_gaussian(surface, w_mm: float):
-    """(mask, Gaussian field amplitude, dx) on an N = GRID_N_DEFAULT grid over ±WINDOW_W·w."""
+def _loss_ratio_error(p_clipped: float, p_unclipped: float, a_mm: float, w_mm: float) -> float:
+    """|loss_meas/loss_analytic − 1| with loss_meas = 1 − P_clipped/P_unclipped ([ac10.clip].tol_rel_loss)."""
+    return abs((1.0 - p_clipped / p_unclipped) / _clip_loss(a_mm, w_mm) - 1.0)
+
+
+def _without_apertures(system):
+    import dataclasses
+
+    surfaces = tuple(dataclasses.replace(s, apertures=()) for s in system.surfaces)
+    return dataclasses.replace(system, surfaces=surfaces)
+
+
+def _fixture_flap_radius(surface: int) -> float:
+    """FLAP outer radius of ``surface`` read from the LA1131 fixture text (no loader, for the oracle checks)."""
+    current = None
+    for line in (_DATA / "zmx" / "LA1131.zmx").read_text(encoding="ascii").splitlines():
+        f = line.split()
+        if f and f[0] == "SURF":
+            current = int(f[1])
+        elif f and f[0] == "FLAP" and current == surface:
+            return float(f[2])
+    raise AssertionError(f"LA1131 fixture has no FLAP on SURF {surface}")
+
+
+def _test_grid(w_mm: float):
+    """(x, y, dx) of an N = GRID_N_DEFAULT grid over ±WINDOW_W·w."""
     dx = 2.0 * WINDOW_W * w_mm / GRID_N_DEFAULT
     c = (np.arange(GRID_N_DEFAULT) - GRID_N_DEFAULT // 2) * dx
     x, y = np.meshgrid(c, c)
-    mask = np.asarray(_resolve("aperture_mask")(surface, x, y, dx, dx, APERTURE_SUPERSAMPLE), dtype=np.float64)
-    return mask, np.exp(-(x**2 + y**2) / w_mm**2), dx
+    return x, y, dx
+
+
+def _disc_coverage(a_mm: float, x: np.ndarray, y: np.ndarray, dx: float) -> np.ndarray:
+    """In-test anti-aliased disc: fraction of the APERTURE_SUPERSAMPLE² sub-samples of each pixel with r ≤ a."""
+    offsets = ((np.arange(APERTURE_SUPERSAMPLE) + 0.5) / APERTURE_SUPERSAMPLE - 0.5) * dx
+    inside = sum(np.hypot(x + ox, y + oy) <= a_mm for ox in offsets for oy in offsets)
+    return inside / APERTURE_SUPERSAMPLE**2
 
 
 @pytest.mark.ac("AC-10")
 @pytest.mark.wip
-def test_antialiased_aperture_mask_transmits_analytic_gaussian_power(la1131):
+def test_clip_loss_is_below_the_power_tolerance_so_only_the_loss_ratio_detects_clipping():
+    # Premise of the loss-ratio checks below: an unclipped beam would pass a |ΔP/P| <= tol_rel_power balance.
+    assert _clip_loss(_fixture_flap_radius(1), CLIPPED_W_MM) < TOL
+
+
+@pytest.mark.ac("AC-10")
+@pytest.mark.wip
+def test_clip_loss_oracle_on_the_test_grid_matches_the_analytic_loss():
+    # Oracle self-check: an in-test anti-aliased disc on the test grid reproduces exp(−2a²/w²) within
+    # [ac10.clip].tol_rel_loss, so the grid and window cannot be what fails the aperture_mask test.
+    a = _fixture_flap_radius(1)
+    x, y, dx = _test_grid(CLIPPED_W_MM)
+    u = np.exp(-(x**2 + y**2) / CLIPPED_W_MM**2)
+    mask = _disc_coverage(a, x, y, dx)
+    assert _loss_ratio_error(float(np.sum((mask * u) ** 2)), float(np.sum(u**2)), a, CLIPPED_W_MM) <= TOL_LOSS
+
+
+@pytest.mark.ac("AC-10")
+@pytest.mark.wip
+@pytest.mark.parametrize("surface_model", SURFACE_MODELS)
+def test_la1131_clipped_beam_loss_matches_analytic_truncation_loss(la1131, surface_model):
+    # The reference is the same system with every aperture removed, run through the same pipeline: resampling,
+    # padding and window losses are common to both runs and cancel in P_clipped/P_unclipped, so the ratio
+    # isolates the loss of SURF 1's aperture. That loss (≈ 0.65 % of P_in) is held to [ac10.clip].tol_rel_loss
+    # of itself; a missing aperture, a 2a aperture or clipping at a later plane all give ≈ 0 loss here.
+    a = _clear_radius(la1131.surfaces[1])
+    s = _lens_interior_s(la1131)  # only SURF 1's aperture has acted here
+    clipped = _build_cache(la1131, CLIPPED_W_MM, surface_model)
+    unclipped = _build_cache(_without_apertures(la1131), CLIPPED_W_MM, surface_model)
+    assert _loss_ratio_error(_power(clipped.at(s)), _power(unclipped.at(s)), a, CLIPPED_W_MM) <= TOL_LOSS
+
+
+def _mask_on_gaussian(surface, w_mm: float):
+    """(mask, Gaussian field amplitude) on the test grid."""
+    x, y, dx = _test_grid(w_mm)
+    mask = np.asarray(_resolve("aperture_mask")(surface, x, y, dx, dx, APERTURE_SUPERSAMPLE), dtype=np.float64)
+    return mask, np.exp(-(x**2 + y**2) / w_mm**2)
+
+
+@pytest.mark.ac("AC-10")
+@pytest.mark.wip
+def test_antialiased_aperture_mask_loss_matches_analytic_truncation_loss(la1131):
     surface = la1131.surfaces[1]
     a = _clear_radius(surface)
-    mask, u, dx = _mask_on_gaussian(surface, CLIPPED_W_MM)
-    p_in = float(np.sum(u**2)) * dx * dx
-    p_after = float(np.sum((mask * u) ** 2)) * dx * dx
-    p_clipped = p_in * float(np.exp(-2.0 * a**2 / CLIPPED_W_MM**2))  # ac10.clip_loss_formula
-    assert abs(p_after + p_clipped - p_in) <= TOL * p_in
+    mask, u = _mask_on_gaussian(surface, CLIPPED_W_MM)
+    p_after, p_in = float(np.sum((mask * u) ** 2)), float(np.sum(u**2))
+    assert _loss_ratio_error(p_after, p_in, a, CLIPPED_W_MM) <= TOL_LOSS
 
 
 @pytest.mark.ac("AC-10")
 @pytest.mark.wip
 def test_aperture_mask_is_antialiased_on_the_rim(la1131):
     # ac10.aperture = "anti-aliased": rim pixels carry fractional area coverage, not 0/1
-    mask, _, _ = _mask_on_gaussian(la1131.surfaces[1], CLIPPED_W_MM)
+    mask, _ = _mask_on_gaussian(la1131.surfaces[1], CLIPPED_W_MM)
     assert np.all((mask >= 0.0) & (mask <= 1.0))
     assert np.count_nonzero((mask > 0.0) & (mask < 1.0)) > 0
 

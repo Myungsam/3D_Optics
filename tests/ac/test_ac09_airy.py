@@ -5,14 +5,20 @@ Sub-items (numbering follows the plan):
 1. ``PARAXIAL`` D = 10 mm, f = 100 mm (N = 10): r₁ = 1.2197·λN ±2 %, ≥ 8 px per r₁.
 2. Physics check (ray + Debye): AL100200G at 0.532 µm with a uniform plane wave filling
    ENPD 85 mm. r₁ = 3.8317/(k·sin u′) ±3 %; the numerics facts behind it (exit
-   semi-diameter, u′, best focus = paraxial focus); k·a⁴/(8z³) ≈ 637 rad > 0.5 selects Debye.
+   semi-diameter and sin u′ to ``tol_rel_numerics``, wavefront RMS ≤ ``max_wavefront_rms_waves``
+   by ``wavefront_rms_reference``, best focus = paraxial focus); k·a⁴/(8z³) ≈ 637 rad > 0.5
+   selects Debye (``tol_rel_criterion``).
 3. Implementation consistency (Fresnel path): ``PARAXIAL`` ideal parabolic phase,
-   a = 41.06 mm, z = 187.5 mm -> 0.6098·λ·z/a ±2 % (not a physical value).
-4. Slow aperture: AL100200G with a 10 mm beam -> 1.2197·λ·200/10 ±2 % (Fresnel, ≈ 0.14 rad).
+   a = 41.06 mm, z = 187.5 mm -> 0.6098·λ·z/a ±2 % (not a physical value). The Debye
+   (sin-based) radius of the same geometry is only 2.4 % larger, so a separate test requires
+   the measurement to be nearer the Fresnel value than the Debye value.
+4. Slow aperture: AL100200G with a 10 mm beam -> 1.2197·λ·200/10 ±2 % (Fresnel, ≈ 0.14 rad
+   at ``[ac09.slow_aperture].z_mm``).
 
 Reference values and tolerances come from ``tests/data/ac_constants.toml`` ``[ac09.*]``.
-Implementations are resolved only through ``ENTRYPOINTS``. The r₁ measurement and the
-Debye/Fresnel criterion oracles below are independent of the code under test.
+Implementations are resolved only through ``ENTRYPOINTS``. The r₁ measurement, the
+Debye/Fresnel criterion oracles and the meridional AL100200G trace (prescription read from the
+fixture text, N-BK7 from the fixture Sellmeier record) are independent of the code under test.
 """
 
 from __future__ import annotations
@@ -45,6 +51,12 @@ PHYSICS = AC09["physics"]  # [ac09.physics]
 FRESNEL = AC09["fresnel_consistency"]  # [ac09.fresnel_consistency]
 SLOW = AC09["slow_aperture"]  # [ac09.slow_aperture]
 AL100200G_ZMX = _TESTS / "data" / "zmx" / f"{PHYSICS['part']}.zmx"
+GLASS_FIXTURE = _TESTS / "data" / "glass_fixture.json"
+
+# Wavefront RMS sampling (design inputs, not tolerances): a meridional fan over the filled pupil
+# radius with the annulus weight h, and the paraxial-focus ray at this fraction of ENPD/2.
+RMS_FAN_RAYS = 512
+PARAXIAL_RAY_FRACTION = 1e-4
 
 pytestmark = [pytest.mark.ac("AC-9"), pytest.mark.wip]
 
@@ -178,10 +190,9 @@ def _converging_sphere(a_mm: float, z_mm: float, wl_um: float) -> tuple[Field, P
     return field, pilot
 
 
-def _pop4_to_focus(a_mm: float):
-    # a = [ac09.fresnel_consistency].a_mm (filled) or [ac09.slow_aperture] diameter/2 (slow);
-    # the last refracting surface to focus distance is [ac09.fresnel_consistency].z_mm in both.
-    z_mm = FRESNEL["z_mm"]
+def _pop4_to_focus(a_mm: float, z_mm: float):
+    # (a, z) = [ac09.fresnel_consistency] (a_mm, z_mm) for the filled aperture, or
+    # ([ac09.slow_aperture].aperture_diameter_mm / 2, [ac09.slow_aperture].z_mm) for the slow one.
     field, pilot = _converging_sphere(a_mm, z_mm, PHYSICS["lambda_um"])
     return _load("propagator.pop4")(field, pilot, z_mm, Medium(1.0, None))
 
@@ -211,7 +222,7 @@ def paraxial_f10_focus() -> Field:
 
 @pytest.fixture(scope="module")
 def pop4_filled():
-    return _pop4_to_focus(FRESNEL["a_mm"])
+    return _pop4_to_focus(FRESNEL["a_mm"], FRESNEL["z_mm"])
 
 
 # --- the measurement itself ------------------------------------------------------------------
@@ -278,15 +289,151 @@ def _marginal_ray_at_exit():
 
 
 def test_al100200g_marginal_ray_exit_semidiameter_matches_numerics():
-    # [ac09.physics].exit_semidiameter_mm; no dedicated tolerance key, [ac09.physics].tol_rel used
+    # [ac09.physics].exit_semidiameter_mm, tol_rel_numerics (deterministic real trace)
     height_mm, _ = _marginal_ray_at_exit()
-    _assert_rel(height_mm, PHYSICS["exit_semidiameter_mm"], PHYSICS["tol_rel"])
+    _assert_rel(height_mm, PHYSICS["exit_semidiameter_mm"], PHYSICS["tol_rel_numerics"])
 
 
 def test_al100200g_marginal_ray_sin_u_prime_matches_numerics():
-    # [ac09.physics].sin_u_prime (u′ = [ac09.physics].u_prime_deg); tolerance as above
+    # [ac09.physics].sin_u_prime (u′ = [ac09.physics].u_prime_deg), tol_rel_numerics
     _, sin_u = _marginal_ray_at_exit()
-    _assert_rel(sin_u, PHYSICS["sin_u_prime"], PHYSICS["tol_rel"])
+    _assert_rel(sin_u, PHYSICS["sin_u_prime"], PHYSICS["tol_rel_numerics"])
+
+
+# --- (2) wavefront RMS: [ac09.physics].wavefront_rms_reference ---------------------------------
+
+
+def _fixture_prescription() -> dict[int, dict[str, object]]:
+    """{surf: {curv, conic, disz, glas, parm}} straight from the AL100200G fixture text (UTF-16 LE BOM)."""
+    text = AL100200G_ZMX.read_bytes().decode("utf-16")
+    surfs: dict[int, dict[str, object]] = {}
+    cur: dict[str, object] | None = None
+    for line in text.splitlines():
+        f = line.split()
+        if not f:
+            continue
+        if f[0] == "SURF":
+            cur = surfs.setdefault(int(f[1]), {"curv": 0.0, "conic": 0.0, "disz": 0.0, "glas": None, "parm": {}})
+        elif cur is not None and f[0] in ("CURV", "CONI"):
+            cur["curv" if f[0] == "CURV" else "conic"] = float(f[1])
+        elif cur is not None and f[0] == "DISZ":
+            cur["disz"] = np.inf if f[1].upper().startswith("INF") else float(f[1])
+        elif cur is not None and f[0] == "GLAS":
+            cur["glas"] = f[1]
+        elif cur is not None and f[0] == "PARM":
+            cur["parm"][int(f[1])] = float(f[2])  # type: ignore[index]
+    return surfs
+
+
+def _n_fixture_glass(name: str, wl_um: float) -> float:
+    """Sellmeier (formula 2: n² = 1 + c0 + Σ Bᵢλ²/(λ² − Cᵢ)) of the glass fixture record."""
+    import json
+
+    rec = next(r["record"] for r in json.loads(GLASS_FIXTURE.read_text("utf-8")) if r["record"]["name"] == name)
+    assert rec["formula"] == "formula 2", rec["formula"]
+    c = rec["coefficients"]
+    l2 = wl_um * wl_um
+    return float(np.sqrt(1.0 + c[0] + sum(c[i] * l2 / (l2 - c[i + 1]) for i in (1, 3, 5))))
+
+
+def _oracle_meridional_trace(heights: np.ndarray):
+    """Independent meridional trace of collimated rays at ``heights`` through AL100200G (EVENASPH
+    front, plano back, prescription from the fixture text). Returns global (pos, dir, opl) just after
+    SURF 2, with the SURF 1 vertex at the origin and the axis along +z; OPL counts from the z = 0 plane."""
+    p = _fixture_prescription()
+    s1, s2 = p[1], p[2]
+    assert s2["curv"] == 0.0 and s2["glas"] is None, s2
+    n = _n_fixture_glass(str(s1["glas"]), PHYSICS["lambda_um"])
+    c, k, t = float(s1["curv"]), float(s1["conic"]), float(s1["disz"])
+    h = np.asarray(heights, dtype=float)
+    root = np.sqrt(1.0 - (1.0 + k) * c * c * h * h)
+    z = c * h * h / (1.0 + root)
+    slope = c * h / root
+    for i, alpha in s1["parm"].items():  # type: ignore[union-attr]
+        if 1 <= i <= 8:
+            z = z + alpha * h ** (2 * i)
+            slope = slope + 2 * i * alpha * h ** (2 * i - 1)
+    norm = np.sqrt(1.0 + slope * slope)
+    ny, nz = -slope / norm, 1.0 / norm  # surface normal toward +z; the ray comes in along +z
+    cos_t = np.sqrt(1.0 - (1.0 - nz * nz) / n**2)
+    g = cos_t - nz / n
+    dy, dz = g * ny, 1.0 / n + g * nz  # vector Snell, unit direction in the glass
+    path = (t - z) / dz
+    y2 = h + path * dy
+    sin_out = n * dy  # plano exit into air
+    zeros = np.zeros_like(h)
+    pos = np.stack([zeros, y2, np.full_like(h, t)], axis=1)
+    direction = np.stack([zeros, sin_out, np.sqrt(1.0 - sin_out**2)], axis=1)
+    return pos, direction, z + n * path
+
+
+def _axis_crossing(pos: np.ndarray, direction: np.ndarray, origin: np.ndarray, axis: np.ndarray) -> np.ndarray:
+    """Point on the axis line ``origin + s·axis`` where a meridional ray (pos, direction) crosses it."""
+    rel = pos - origin
+    perp_p = rel - np.dot(rel, axis) * axis
+    perp_d = direction - np.dot(direction, axis) * axis
+    t = -np.dot(perp_p, perp_d) / np.dot(perp_d, perp_d)
+    return origin + np.dot(rel + t * direction, axis) * axis
+
+
+def _opd_rms_waves(heights, pos, direction, opl, focus, vertex) -> float:
+    """[ac09.physics].wavefront_rms_reference: OPL from the rays (in air after the exit surface) to the
+    reference sphere centred at the paraxial ``focus`` through the exit-surface ``vertex``; RMS over the
+    uniformly filled pupil (annulus weight h for a meridional fan), piston removed only. In waves."""
+    radius = float(np.linalg.norm(focus - vertex))
+    d = pos - focus
+    b = np.sum(d * direction, axis=1)
+    c = np.sum(d * d, axis=1) - radius**2
+    path = opl + (-b - np.sqrt(b * b - c))  # first crossing of the sphere, downstream of the exit plane
+    w = np.asarray(heights, dtype=float) / np.sum(heights)
+    mean = np.sum(w * path)
+    return float(np.sqrt(np.sum(w * (path - mean) ** 2)) / (PHYSICS["lambda_um"] * 1e-3))
+
+
+def _fan_heights() -> np.ndarray:
+    """Paraxial ray first, then RMS_FAN_RAYS annulus mid-heights over the filled radius ENPD/2."""
+    a = PHYSICS["enpd_mm"] / 2.0
+    fan = (np.arange(RMS_FAN_RAYS) + 0.5) / RMS_FAN_RAYS * a
+    return np.concatenate([[PARAXIAL_RAY_FRACTION * a], fan])
+
+
+def _rms_from_fan(heights, pos, direction, opl, origin, axis) -> float:
+    focus = _axis_crossing(pos[0], direction[0], origin, axis)
+    return _opd_rms_waves(heights[1:], pos[1:], direction[1:], opl[1:], focus, origin)
+
+
+def test_oracle_marginal_ray_reproduces_the_frozen_exit_numerics():
+    # Oracle self-check of the in-test trace: [ac09.physics].exit_semidiameter_mm and sin_u_prime, tol_rel_numerics
+    pos, direction, _ = _oracle_meridional_trace(np.array([PHYSICS["enpd_mm"] / 2.0]))
+    _assert_rel(float(pos[0, 1]), PHYSICS["exit_semidiameter_mm"], PHYSICS["tol_rel_numerics"])
+    _assert_rel(-float(direction[0, 1]), PHYSICS["sin_u_prime"], PHYSICS["tol_rel_numerics"])
+
+
+def test_oracle_wavefront_rms_reproduces_the_frozen_numerics_value():
+    # Oracle self-check of the RMS definition: the in-test trace gives [ac09.physics].wavefront_rms_waves
+    # (two significant digits; reproduction tolerance [ac09.physics].tol_rel) and stays below the maximum.
+    heights = _fan_heights()
+    pos, direction, opl = _oracle_meridional_trace(heights)
+    t = float(_fixture_prescription()[1]["disz"])
+    rms = _rms_from_fan(heights, pos, direction, opl, np.array([0.0, 0.0, t]), np.array([0.0, 0.0, 1.0]))
+    _assert_rel(rms, PHYSICS["wavefront_rms_waves"], PHYSICS["tol_rel"])
+    assert rms <= PHYSICS["max_wavefront_rms_waves"]
+
+
+def test_al100200g_traced_wavefront_rms_is_below_the_numerics_maximum():
+    # [ac09.physics].max_wavefront_rms_waves, definition [ac09.physics].wavefront_rms_reference
+    heights = _fan_heights()
+    system = _load_al100200g()
+    glass = _load("default_glass_provider")()
+    frames = _load("surface_frames")(system)
+    m1, m2 = np.array(frames[1].matrix), np.array(frames[2].matrix)
+    starts = (m1 @ np.stack([np.zeros_like(heights), heights, -np.ones_like(heights), np.ones_like(heights)]))[:3].T
+    rays = RayBundle(pos=starts, dir=np.tile(m1[:3, 2], (heights.size, 1)), wl_um=PHYSICS["lambda_um"])
+    result = _load("trace")(system, rays, glass)
+    assert bool(np.all(result.valid)), f"fan rays failed at SURF {set(result.fail_surface[~result.valid].tolist())}"
+    # row k = surface start_surface + k − 1: row 2 is just after SURF 2, in air
+    rms = _rms_from_fan(heights, result.pos[2], result.dir[2], result.opl[2], m2[:3, 3], m2[:3, 2])
+    assert rms <= PHYSICS["max_wavefront_rms_waves"], f"wavefront RMS {rms:.4f} λ"
 
 
 def test_al100200g_filled_aperture_airy_radius_is_the_sin_based_value(filled_al100200g):
@@ -308,23 +455,24 @@ def test_al100200g_best_focus_is_the_paraxial_focus(filled_al100200g):
 
 
 def test_debye_criterion_oracle_for_filled_aperture_is_637_rad_and_above_threshold():
-    # [ac09.physics].debye_criterion_rad from a, z of [ac09.fresnel_consistency]; tol: [ac09.physics].tol_rel
+    # [ac09.physics].debye_criterion_rad from a, z of [ac09.fresnel_consistency]; tol_rel_criterion
     criterion = _criterion_rad(PHYSICS["lambda_um"], FRESNEL["a_mm"], FRESNEL["z_mm"])
-    _assert_rel(criterion, PHYSICS["debye_criterion_rad"], PHYSICS["tol_rel"])
+    _assert_rel(criterion, PHYSICS["debye_criterion_rad"], PHYSICS["tol_rel_criterion"])
     assert criterion > DEBYE_THRESHOLD_RAD
 
 
 def test_fresnel_criterion_oracle_for_slow_aperture_is_below_threshold():
-    # [ac09.slow_aperture].fresnel_criterion_rad with a = diameter/2, z = [ac09.fresnel_consistency].z_mm
-    criterion = _criterion_rad(SLOW["lambda_um"], SLOW["aperture_diameter_mm"] / 2.0, FRESNEL["z_mm"])
-    _assert_rel(criterion, SLOW["fresnel_criterion_rad"], SLOW["tol_rel"])
+    # [ac09.slow_aperture].fresnel_criterion_rad with a = diameter/2, z = [ac09.slow_aperture].z_mm; same
+    # first-order criterion tolerance [ac09.physics].tol_rel_criterion
+    criterion = _criterion_rad(SLOW["lambda_um"], SLOW["aperture_diameter_mm"] / 2.0, SLOW["z_mm"])
+    _assert_rel(criterion, SLOW["fresnel_criterion_rad"], PHYSICS["tol_rel_criterion"])
     assert criterion < DEBYE_THRESHOLD_RAD
 
 
 def test_pop4_reports_the_637_rad_debye_criterion_for_the_filled_aperture(pop4_filled):
-    # diagnostics["debye_criterion_rad"] ≈ [ac09.physics].debye_criterion_rad; tol: [ac09.physics].tol_rel
+    # diagnostics["debye_criterion_rad"] ≈ [ac09.physics].debye_criterion_rad; tol_rel_criterion
     criterion = pop4_filled.diagnostics["debye_criterion_rad"]
-    _assert_rel(criterion, PHYSICS["debye_criterion_rad"], PHYSICS["tol_rel"])
+    _assert_rel(criterion, PHYSICS["debye_criterion_rad"], PHYSICS["tol_rel_criterion"])
 
 
 def test_pop4_routes_the_filled_aperture_focus_segment_to_debye(pop4_filled):
@@ -340,20 +488,51 @@ def test_pop4_debye_focus_of_a_filled_exact_sphere_has_the_sin_based_airy_radius
 
 def test_pop4_routes_the_slow_aperture_focus_segment_to_fresnel():
     # ≈ [ac09.slow_aperture].fresnel_criterion_rad (0.14) < DEBYE_THRESHOLD_RAD -> route "fresnel"
-    result = _pop4_to_focus(SLOW["aperture_diameter_mm"] / 2.0)
+    result = _pop4_to_focus(SLOW["aperture_diameter_mm"] / 2.0, SLOW["z_mm"])
     assert round(result.diagnostics["route"]) == _route_index("fresnel")
 
 
 # --- (3) implementation consistency: PARAXIAL parabolic phase, Fresnel path -----------------
 
 
-def test_paraxial_parabolic_phase_at_al100200g_geometry_gives_the_fresnel_value():
-    # [ac09.fresnel_consistency].r1_um = 0.6098·λ·z/a, tol_rel. A Debye (sin-based) answer,
-    # 1.517 µm, lies outside this band, so it also checks that PARAXIAL stays on Fresnel.
+@pytest.fixture(scope="module")
+def paraxial_parabolic_focus() -> Field:
     lens = _paraxial_lens(FRESNEL["z_mm"], FRESNEL["a_mm"], FRESNEL["lambda_um"])
     source = PlaneWaveSource(wl_um=FRESNEL["lambda_um"], diameter_mm=2.0 * FRESNEL["a_mm"])
-    focus = _focus_cache(lens, source).at(_image_s_mm(lens))
-    _assert_rel(_airy_radius_um(focus), FRESNEL["r1_um"], FRESNEL["tol_rel"])
+    return _focus_cache(lens, source).at(_image_s_mm(lens))
+
+
+def _fresnel_and_debye_r1_um() -> tuple[float, float]:
+    """r₁ of a uniformly filled a, z ([ac09.fresnel_consistency]): Fresnel 0.6098·λ·z/a, and the Debye
+    (sin-based) 0.6098·λ/sin u with sin u = a/√(a² + z²), which is √(1 + (a/z)²) ≈ 1.024 × larger."""
+    from scipy.special import jn_zeros
+
+    a, z, wl_um = FRESNEL["a_mm"], FRESNEL["z_mm"], FRESNEL["lambda_um"]
+    fresnel = jn_zeros(1, 1)[0] / (2.0 * np.pi) * wl_um * z / a
+    return float(fresnel), float(fresnel * np.sqrt(1.0 + (a / z) ** 2))
+
+
+def test_fresnel_and_debye_r1_oracles_reproduce_the_frozen_values():
+    # Oracle self-check: Fresnel = [ac09.fresnel_consistency].r1_um, Debye = [ac09.physics].r1_um (each
+    # its own tol_rel), and the Debye value lies outside the Fresnel band.
+    fresnel_um, debye_um = _fresnel_and_debye_r1_um()
+    _assert_rel(fresnel_um, FRESNEL["r1_um"], FRESNEL["tol_rel"])
+    _assert_rel(debye_um, PHYSICS["r1_um"], PHYSICS["tol_rel"])
+    assert debye_um / FRESNEL["r1_um"] - 1.0 > FRESNEL["tol_rel"]
+
+
+def test_paraxial_parabolic_phase_at_al100200g_geometry_gives_the_fresnel_value(paraxial_parabolic_focus):
+    # [ac09.fresnel_consistency].r1_um = 0.6098·λ·z/a, tol_rel. The Debye answer (1.517 µm) lies only
+    # 0.36 % outside this ±2 % band; the next test separates the two routes with a symmetric margin.
+    _assert_rel(_airy_radius_um(paraxial_parabolic_focus), FRESNEL["r1_um"], FRESNEL["tol_rel"])
+
+
+def test_paraxial_parabolic_phase_focus_is_nearer_the_fresnel_than_the_debye_radius(paraxial_parabolic_focus):
+    # PARAXIAL must stay on the Fresnel route: r₁ is closer to 0.6098·λ·z/a than to the sin-based value,
+    # i.e. below their midpoint, a ±1.2 % margin to either answer instead of 0.36 %.
+    fresnel_um, debye_um = _fresnel_and_debye_r1_um()
+    r1 = _airy_radius_um(paraxial_parabolic_focus)
+    assert abs(r1 - fresnel_um) < abs(r1 - debye_um), f"r₁ {r1:.5g} µm: Fresnel {fresnel_um:.5g}, Debye {debye_um:.5g}"
 
 
 # --- (4) slow aperture: AL100200G with a 10 mm beam ------------------------------------------
