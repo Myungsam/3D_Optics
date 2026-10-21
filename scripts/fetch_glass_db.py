@@ -16,7 +16,7 @@ import sys
 import urllib.error
 import urllib.request
 import zipfile
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 REPO = "polyanskiy/refractiveindex.info-database"
@@ -107,7 +107,7 @@ def fetch(target: Path) -> Path:
             "commit": COMMIT,
             "url": URL,
             "license": LICENSE_ID,
-            "fetched_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "fetched_utc": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "archive_sha256": sha,
             "archive_bytes": len(blob),
             "file_count": count,

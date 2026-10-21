@@ -122,7 +122,7 @@ def test_perf_exclusive_waits_for_held_slot():
 
 
 def test_perf_pending_blocks_new_session():
-    locks.perf_flag_path().write_text("%d" % __import__("os").getpid())
+    locks.perf_flag_path().write_text(str(__import__("os").getpid()))
     with pytest.raises(locks.LockTimeout):
         locks.wait_while_perf_pending(timeout=0.6)
     locks.perf_flag_path().unlink()

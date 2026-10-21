@@ -46,3 +46,13 @@ markers = [
     "perf: performance measurement; requires --perf and an idle machine",
     "gui: needs PySide6; run with QT_QPA_PLATFORM=offscreen",
 ]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["E501"]
