@@ -3,8 +3,14 @@
 Rows come from the surface list and per-surface glass resolution (match badge, n at ``wl_um``);
 the paraxial summary comes from ``paraxial.cardinal`` and the e1 element matrices (Mondal
 ``[y, θ]`` form, det = n_in/n_out) from ``paraxial.mondal``. Both paraxial parts need every glass
-index, so an unresolved glass or an out-of-range wavelength leaves them NaN/empty and adds a
-warning instead of raising.
+index, so an unresolved glass, an out-of-range wavelength or a numerically degenerate system
+leaves them NaN/empty and adds a warning instead of raising.
+
+Warnings also explain the non-finite summary values: an afocal axis (EFL = inf, NaN principal
+planes, e.g. a plate or a flat fold mirror) and an image at infinity (object at the front focal
+point, or at infinity through an afocal system: ``image_s_mm = inf``, ``magnification = NaN``).
+The contract row has one radius and the e1 matrices one axis, so both are the y axis; an
+anamorphic system (TOROIDAL) gets a warning saying so (x lives only in ``cardinal_x``).
 """
 
 from __future__ import annotations
@@ -22,6 +28,11 @@ from optray.paraxial.cardinal import cardinal_points, conjugate
 from optray.paraxial.reduced import axis_curvature
 
 _NAN_CARDINAL_FIELDS = (math.nan,) * 5
+
+IMAGE_AT_INFINITY_REL = 1e-9
+"""An image farther than ``|EFL| / IMAGE_AT_INFINITY_REL`` from H′ is reported at infinity: the object
+then lies within about 1e-9 of its own distance from F, below what the paraxial data resolves
+(LA1131 exactly at F gives a round-off image at -4.5e17 mm)."""
 
 
 def _glass_cells(
@@ -74,23 +85,41 @@ def build_lens_data(system: LensSystem, glass: GlassProvider, wl_um: float) -> L
     rows = tuple(_row(s, system, glass, wl_um, warnings) for s in system.surfaces)
     object_mm = system.surfaces[0].thickness
 
+    if any(axis_curvature(s, "x") != axis_curvature(s, "y") for s in system.surfaces):
+        warnings.append("anamorphic system: table radii and e1 matrices show the y axis only")
+
     mats: tuple[tuple[str, np.ndarray], ...] = ()
     image_s, mag = math.nan, math.nan
     try:
         card_x = cardinal_points(system, wl_um, glass, "x")
         card_y = cardinal_points(system, wl_um, glass, "y")
         elements = mondal.element_matrices(system, wl_um, glass, "y")
+        afocal = [c.axis for c in (card_x, card_y) if math.isinf(c.efl_mm)]
+        if afocal:
+            warnings.append(f"afocal ({'/'.join(afocal)} axis): infinite EFL, no focal points or principal planes")
         if math.isinf(object_mm):
-            image_s, mag = card_y.hp_s_mm + card_y.efl_mm, 0.0
+            if math.isinf(card_y.efl_mm):
+                image_s, mag = math.inf, math.nan
+                warnings.append("image at infinity: object at infinity through an afocal system")
+            else:
+                image_s, mag = card_y.hp_s_mm + card_y.efl_mm, 0.0
         else:
             image_s, mag = conjugate(system, wl_um, glass, -object_mm)
+            # afocal: conjugate solves B = 0 directly and stays finite; otherwise compare with H′
+            if math.isfinite(card_y.efl_mm) and not (
+                abs(image_s - card_y.hp_s_mm) * IMAGE_AT_INFINITY_REL <= abs(card_y.efl_mm)
+            ):
+                image_s, mag = math.inf, math.nan
+                warnings.append("image at infinity: object at the front focal point")
         total = np.eye(2)
         for _, m, _ in elements:
             total = m @ total
         mats = (*((label, m) for label, m, _ in elements), ("system", total))
-    except ValueError as exc:  # unresolved glass, GlassRangeError, infinite gap
+    except (ValueError, ArithmeticError, np.linalg.LinAlgError) as exc:
+        # unresolved glass, GlassRangeError, infinite gap (ValueError); degenerate system numerics
         warnings.append(f"paraxial data unavailable: {exc}")
         card_x, card_y = _nan_cardinal("x", wl_um), _nan_cardinal("y", wl_um)
+        image_s, mag = math.nan, math.nan
 
     summary = ParaxialSummary(
         wl_um=wl_um,

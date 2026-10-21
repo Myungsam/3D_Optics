@@ -2,7 +2,8 @@
 
 One ``ThreadPoolExecutor`` serves two lanes: ``interactive`` (1 thread, ``scipy.fft`` workers = 6)
 for z queries and cache rebuilds and ``background`` (2 threads, workers = 1) for LED and mask
-accumulation. Background jobs yield at ``JobContext.checkpoint()`` while an interactive job runs.
+accumulation. Background jobs yield at ``JobContext.checkpoint()`` while interactive work is
+queued or running (bounded, see below).
 
 A job is ``fn(ctx)``. It reports progress through ``ctx.report`` and polls ``ctx.token`` (and calls
 ``ctx.checkpoint()``) at sample boundaries. The scheduler adds:
@@ -10,18 +11,40 @@ A job is ``fn(ctx)``. It reports progress through ``ctx.report`` and polls ``ctx
 - generation tags: every ``ProgressUpdate`` carries the job's generation;
 - heartbeats: while a job runs, an image-less update repeats the last progress every
   ``HEARTBEAT_S`` unless a real update was just sent;
-- one terminal update: ``done`` (progress 1) when ``fn`` returns, or ``done`` + ``cancelled`` the
-  moment the job is cancelled. Cancelling emits at once (well inside ``CANCEL_DEADLINE_S``) and
-  every later update of that job is dropped, so nothing arrives after the terminal update;
+- one terminal update: ``done`` (progress 1) when ``fn`` returns, ``done`` + ``cancelled`` the
+  moment the job is cancelled, or an error update when ``fn`` raises (see :func:`is_error`).
+  Cancelling queues the terminal update at once (well inside ``CANCEL_DEADLINE_S``) and every
+  later update of that job is dropped, so nothing arrives after the terminal update;
 - supersession: ``submit`` cancels earlier jobs of the same kind; ``cancel`` selects by generation
   and/or kind (no arguments cancels everything).
 
-Callbacks run on worker or heartbeat threads (or the cancelling thread) and must not block.
+Delivery. A job's updates go through a per-job FIFO and are delivered **outside** the job lock by
+one drainer at a time, so a callback may re-enter the scheduler (submit, cancel, supersede) for its
+own job, and the order (terminal last, nothing after it) holds. Real updates and the terminal update
+are delivered on the reporting thread (worker or cancelling thread) unless a delivery of that job is
+already in progress, in which case that drainer delivers them. Heartbeats are delivered on a small
+pool, one thread per running job at most (a job whose delivery is in progress gets no heartbeat), so
+a blocking callback stalls only its own job. Callbacks should still return quickly.
+
+Errors (I2 R4 M1). ``ProgressUpdate`` has no error field (CCR ``fix-i2-engine``): a job that raises
+ends with ``done=True``, ``cancelled=False``, ``message = ERROR_PREFIX + "<Type>: <text>"``, its
+progress and counts left at their last values and ``image=None`` (no partial image passed off as
+final). A successful ``done`` always has an empty message.
+
+Checkpoint policy (I2 R4 M3). A background job waits in ``checkpoint()`` while an interactive job is
+queued or running, but for at most ``BG_MAX_YIELD_JOBS`` interactive job starts per checkpoint, so a
+continuous interactive burst (each job superseding the last) cannot starve it: it advances at least
+one sample per ``BG_MAX_YIELD_JOBS`` interactive jobs. A single long interactive job still holds it.
+
+Shutdown (I2 R4 M2). ``shutdown(wait=True, timeout=...)`` cancels every token first, then waits up to
+``timeout`` for running jobs to return. A job that does not poll its token is abandoned with a log
+warning; its pool thread keeps running until ``fn`` returns (Python cannot stop a thread, and the
+executor's threads are joined at interpreter exit).
 """
 
 from __future__ import annotations
 
-import contextlib
+import logging
 import threading
 import time
 from collections import deque
@@ -46,7 +69,34 @@ Lane = Literal["interactive", "background"]
 LANE_THREADS: dict[Lane, int] = {"interactive": 1, "background": 2}
 LANE_FFT_WORKERS: dict[Lane, int] = {"interactive": 6, "background": 1}
 
-__all__ = ["CANCEL_DEADLINE_S", "HEARTBEAT_S", "Job", "JobContext", "Lane", "Scheduler"]
+ERROR_PREFIX = "error: "
+"""Message prefix of the terminal update of a job that raised (no error field in the contract)."""
+
+BG_MAX_YIELD_JOBS = 4
+"""A background checkpoint lets at most this many interactive jobs start before it returns."""
+
+SHUTDOWN_TIMEOUT_S = 2.0 * CANCEL_DEADLINE_S
+"""Default bound on ``shutdown(wait=True)``: a cooperative job stops within ``CANCEL_DEADLINE_S``."""
+
+_log = logging.getLogger(__name__)
+
+__all__ = [
+    "BG_MAX_YIELD_JOBS",
+    "CANCEL_DEADLINE_S",
+    "ERROR_PREFIX",
+    "HEARTBEAT_S",
+    "SHUTDOWN_TIMEOUT_S",
+    "Job",
+    "JobContext",
+    "Lane",
+    "Scheduler",
+    "is_error",
+]
+
+
+def is_error(upd: ProgressUpdate) -> bool:
+    """True for the terminal update of a job that raised."""
+    return upd.done and not upd.cancelled and upd.message.startswith(ERROR_PREFIX)
 
 
 class _Token:
@@ -69,7 +119,7 @@ class Job:
         self.generation = generation
         self.token = _Token()
         self._on_progress = on_progress
-        self._lock = threading.Lock()  # serialises emission and the terminal flag
+        self._lock = threading.Lock()  # guards the state below; never held while a callback runs
         self._terminal = False
         self._running = False
         self._progress = 0.0
@@ -80,32 +130,54 @@ class Job:
         self._dy = 0.0
         self._is_preview = False
         self._last_emit = time.monotonic()
-        self.finished = threading.Event()  # set after the terminal update was emitted
+        self._outbox: deque[ProgressUpdate] = deque()
+        self._draining = False
+        self.finished = threading.Event()  # set after the terminal update was delivered
 
     @property
     def cancelled(self) -> bool:
         return self.token.is_cancelled()
 
-    def _emit(
+    def _queue(
         self, *, image: NDArray[np.float64] | None, done: bool, cancelled: bool = False, message: str = ""
-    ) -> None:
-        upd = ProgressUpdate(
-            kind=self.kind,
-            generation=self.generation,
-            progress=self._progress,
-            n_done=self._n_done,
-            n_total=self._n_total,
-            image=image,
-            dx_mm=self._dx,
-            dy_mm=self._dy,
-            is_preview=self._is_preview,
-            done=done,
-            cancelled=cancelled,
-            message=message,
+    ) -> bool:
+        """Snapshot the state into an update and queue it (lock held). True: the caller must drain."""
+        self._outbox.append(
+            ProgressUpdate(
+                kind=self.kind,
+                generation=self.generation,
+                progress=self._progress,
+                n_done=self._n_done,
+                n_total=self._n_total,
+                image=image,
+                dx_mm=self._dx,
+                dy_mm=self._dy,
+                is_preview=self._is_preview,
+                done=done,
+                cancelled=cancelled,
+                message=message,
+            )
         )
         self._last_emit = time.monotonic()
-        with contextlib.suppress(Exception):  # a failing sink must not kill the worker
-            self._on_progress(upd)
+        if self._draining:
+            return False
+        self._draining = True
+        return True
+
+    def _drain(self) -> None:
+        """Deliver queued updates in order, outside the lock (the single active drainer)."""
+        while True:
+            with self._lock:
+                if not self._outbox:
+                    self._draining = False
+                    return
+                upd = self._outbox.popleft()
+            try:
+                self._on_progress(upd)
+            except Exception:  # a failing sink must not kill the worker
+                _log.debug("progress callback raised", exc_info=True)
+            if upd.done:
+                self.finished.set()
 
     def _report(
         self,
@@ -126,26 +198,36 @@ class Job:
             if image is not None:
                 self._image, self._dx, self._dy = image, dx_mm, dy_mm
             self._is_preview = is_preview
-            self._emit(image=image, done=False, message=message)
+            drain = self._queue(image=image, done=False, message=message)
+        if drain:
+            self._drain()
 
-    def _heartbeat(self, now: float) -> None:
+    def _heartbeat(self, now: float) -> bool:
+        """Queue a heartbeat if one is due; True if the caller must ``_drain`` (on another thread)."""
         with self._lock:
-            if self._terminal or not self._running or now - self._last_emit < HEARTBEAT_S:
-                return
-            self._emit(image=None, done=False)
+            if self._terminal or not self._running or self._draining or now - self._last_emit < HEARTBEAT_S:
+                return False
+            return self._queue(image=None, done=False)
 
-    def _finish(self, *, cancelled: bool, message: str = "") -> bool:
+    def _finish(self, *, cancelled: bool, error: str = "") -> bool:
+        """Queue the terminal update (once) and deliver it unless another drainer is active."""
         with self._lock:
             if self._terminal:
                 return False
             self._terminal = True
-            if not cancelled:
+            image = self._image
+            if error:
+                image = None
+            elif not cancelled:
                 self._progress = 1.0
                 if self._n_total:
                     self._n_done = self._n_total
                 self._is_preview = False
-            self._emit(image=self._image, done=True, cancelled=cancelled, message=message)
-        self.finished.set()
+            drain = self._queue(
+                image=image, done=True, cancelled=cancelled, message=ERROR_PREFIX + error if error else ""
+            )
+        if drain:
+            self._drain()
         return True
 
 
@@ -176,8 +258,9 @@ class JobContext:
         self._job._report(progress, n_done, n_total, image, dx_mm, dy_mm, is_preview, message)
 
     def checkpoint(self) -> bool:
-        """Sample boundary: background jobs wait here while an interactive job runs.
-        Returns True if the job was cancelled (the caller should return)."""
+        """Sample boundary: background jobs wait here while interactive work is queued or running
+        (for at most ``BG_MAX_YIELD_JOBS`` interactive starts). Returns True if the job was
+        cancelled (the caller should return)."""
         return self._scheduler._yield_point(self._job)
 
 
@@ -185,12 +268,15 @@ class Scheduler:
     def __init__(self) -> None:
         total = sum(LANE_THREADS.values())
         self._pool = ThreadPoolExecutor(max_workers=total, thread_name_prefix="optray-engine")
+        # heartbeat delivery: a running job uses at most one thread, and at most `total` jobs run
+        self._hb_pool = ThreadPoolExecutor(max_workers=total, thread_name_prefix="optray-heartbeat-cb")
         self._cond = threading.Condition()
         self._pending: dict[Lane, deque[tuple[Job, Callable[[JobContext], None]]]] = {
             "interactive": deque(),
             "background": deque(),
         }
         self._running: dict[Lane, int] = {"interactive": 0, "background": 0}
+        self._interactive_starts = 0
         self._jobs: list[Job] = []  # live (pending or running) jobs
         self._closed = False
         self._hb_stop = threading.Event()
@@ -241,15 +327,29 @@ class Scheduler:
             self._cancel_job(j)
         return len(hit)
 
-    def shutdown(self, wait: bool = True) -> None:
-        """Cancel everything, stop the heartbeat and the pool. Idempotent."""
+    def shutdown(self, wait: bool = True, timeout: float = SHUTDOWN_TIMEOUT_S) -> None:
+        """Cancel everything, then (``wait``) wait up to ``timeout`` s for running jobs to return;
+        jobs still running are abandoned with a warning. Stops the heartbeat and the pools. Idempotent."""
         with self._cond:
             if self._closed:
                 return
             self._closed = True
         self.cancel()
         self._hb_stop.set()
-        self._pool.shutdown(wait=wait, cancel_futures=True)
+        idle = False
+        if wait:
+            with self._cond:
+                idle = self._cond.wait_for(lambda: not any(self._running.values()), timeout=timeout)
+                stuck = [j for j in self._jobs if j._running]
+            if not idle:
+                _log.warning(
+                    "scheduler shutdown: abandoning %d job(s) that ignored cancel for %.2f s: %s",
+                    len(stuck),
+                    timeout,
+                    ", ".join(f"{j.kind} (generation {j.generation})" for j in stuck),
+                )
+        self._pool.shutdown(wait=idle, cancel_futures=True)
+        self._hb_pool.shutdown(wait=False)  # queued deliveries still run (a terminal may be among them)
         if wait:
             self._hb.join()
 
@@ -275,14 +375,20 @@ class Scheduler:
                     job, fn = self._pending[lane].popleft()
                     self._running[lane] += 1
                     job._running = True
+                    if lane == "interactive":
+                        self._interactive_starts += 1
+                        self._cond.notify_all()
                     self._pool.submit(self._run, job, fn)
 
     def _run(self, job: Job, fn: Callable[[JobContext], None]) -> None:
         try:
             if not job.cancelled:
                 fn(JobContext(job, self))
-        except Exception as exc:  # report, never crash the pool thread
-            job._finish(cancelled=job.cancelled, message=f"{type(exc).__name__}: {exc}")
+        except BaseException as exc:  # report, never crash the pool thread
+            error = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+            job._finish(cancelled=job.cancelled, error=error)
+            if not isinstance(exc, Exception):
+                raise
         else:
             job._finish(cancelled=job.cancelled)
         finally:
@@ -298,7 +404,15 @@ class Scheduler:
         if job.lane == "interactive":
             return job.cancelled
         with self._cond:
-            self._cond.wait_for(lambda: job.cancelled or self._running["interactive"] == 0 or self._closed)
+            start = self._interactive_starts
+            self._cond.wait_for(
+                lambda: (
+                    job.cancelled
+                    or self._closed
+                    or not (self._running["interactive"] or self._pending["interactive"])
+                    or self._interactive_starts - start >= BG_MAX_YIELD_JOBS
+                )
+            )
         return job.cancelled
 
     def _heartbeat_loop(self) -> None:
@@ -307,4 +421,5 @@ class Scheduler:
             with self._cond:
                 live = [j for j in self._jobs if j._running]
             for j in live:
-                j._heartbeat(now)
+                if j._heartbeat(now):
+                    self._hb_pool.submit(j._drain)
