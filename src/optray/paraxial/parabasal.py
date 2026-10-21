@@ -95,7 +95,10 @@ def parabasal_matrices(
     free = replace(system, surfaces=tuple(replace(s, apertures=()) for s in system.surfaces))
     # one-surface-deep sub-system per entry: row 1 of the trace is surface k, later surfaces are not needed
     first = chief.start_surface
-    free_to = {k: replace(free, surfaces=free.surfaces[: k + 1]) for k in range(first, first + len(pos) - 1)}
+    free_to = {
+        k: replace(free, surfaces=free.surfaces[: k + 1], stop_index=min(free.stop_index, k))
+        for k in range(first, first + len(pos) - 1)
+    }
     out: list[F64] = []
     for j, (b_in, b_out) in enumerate(tangent_bases(system, chief)):
         k = chief.start_surface + j

@@ -77,7 +77,7 @@ def _stop_target(stop: Surface) -> F64:
     return np.zeros(2)
 
 
-def _start_s(system: LensSystem, vs: list[float], source: Source | None) -> float:
+def start_s(system: LensSystem, vs: list[float], source: Source | None) -> float:
     if isinstance(source, LaserSource):
         return min(source.waist_s_mm, -MIN_LEAD_MM)
     if isinstance(source, LedSource | PointSource):
@@ -157,7 +157,7 @@ def build_side_view(
     frames = surface_frames(system)
     mats = [np.array(f.matrix) for f in frames]
     vs = vertex_s_mm(system)
-    start_s = _start_s(system, vs, source)
+    s0 = start_s(system, vs, source)
     ax = 1 if plane == "yz" else 0
     infinite = math.isinf(surfaces[0].thickness)
     point_like = isinstance(source, LedSource | PointSource) or (source is None and not infinite)
@@ -169,17 +169,17 @@ def build_side_view(
     free = replace(system, surfaces=tuple(replace(s, apertures=()) for s in surfaces))  # geometric aiming
 
     target = tuple(float(v) for v in _stop_target(surfaces[stop]))
-    # a point-like source sits at (xy, start_s): aim from that point as a finite object there, so every ray starts on it
+    # a point-like source sits at (xy, s0): aim from that point as a finite object there, so every ray starts on it
     from_source = point_like and source is not None
     src_xy = source.xy_mm if isinstance(source, PointSource) else (0.0, 0.0)  # an LED emitter is centred on the axis
     finite_obj = (
-        replace(system, surfaces=(replace(surfaces[0], thickness=-start_s), *surfaces[1:])) if from_source else system
+        replace(system, surfaces=(replace(surfaces[0], thickness=-s0), *surfaces[1:])) if from_source else system
     )
     starts, dirs, ray_field = [], [], []
     for fi, (fx, fy) in enumerate(fields):
         if from_source:
             chief = aim_chief_ray(
-                finite_obj, (src_xy[0] + fx, src_xy[1] + fy, start_s), wl_um, glass, target_local=target
+                finite_obj, (src_xy[0] + fx, src_xy[1] + fy, s0), wl_um, glass, target_local=target
             )
         else:
             obj = (fx, fy, 0.0) if infinite else (fx, fy, float(mats[0][2, 3]))
@@ -201,9 +201,9 @@ def build_side_view(
             p = p0 + shift
         if np.any(np.abs(d[:, 2]) < MIN_DIR_NORM):
             raise ValueError("a ray is transverse to the optical axis; it cannot be extended to the source plane")
-        t = (start_s - p[:, 2]) / d[:, 2]
+        t = (s0 - p[:, 2]) / d[:, 2]
         p = p + t[:, None] * d
-        p[:, 2] = start_s
+        p[:, 2] = s0
         starts.append(p)
         dirs.append(d)
         ray_field += [fi] * n_rays
@@ -241,7 +241,7 @@ def build_side_view(
         gap_media=media,
         element_polygons=tuple(polygons),
         envelope=envelope,
-        s_range=(start_s, vs[-1]),
+        s_range=(s0, vs[-1]),
         generation=generation,
         plane=plane,
     )

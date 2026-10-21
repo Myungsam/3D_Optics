@@ -479,3 +479,19 @@ def test_multi_ray_chief_raises():
     chief = trace(_system("LA1131"), bundle, _glass())
     with pytest.raises(ValueError, match="exactly one ray"):
         _mats("LA1131", chief)
+
+
+def test_truncated_sub_systems_keep_the_stop_inside_the_system(monkeypatch):
+    """MPD124-M01 stop (surface 2) sits behind the k = 1 sub-system has two surfaces, so its stop must clamp to the last one."""
+    from optray.paraxial import parabasal
+
+    seen = []
+
+    def recording_trace(system, rays, glass, *, start_surface=1):
+        seen.append((system.stop_index, len(system.surfaces)))
+        return trace(system, rays, glass, start_surface=start_surface)
+
+    monkeypatch.setattr(parabasal, "trace", recording_trace)
+    _mats("MPD124-M01", _axial("MPD124-M01"))
+    assert seen
+    assert all(stop < n for stop, n in seen), seen
