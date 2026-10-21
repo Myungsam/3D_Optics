@@ -558,11 +558,17 @@ KO = inspect.Parameter.KEYWORD_ONLY
           ("patches", PK, (3, 3))]),
         (st.ImageMaskFn, "__call__",
          [("system", PK, E), ("glass", PK, E), ("source", PK, E), ("mask", PK, E), ("out_s_mm", PK, E),
-          ("grid", PK, E), ("cancel", PK, E)]),
+          ("grid", PK, E), ("cancel", PK, E), ("n_points", KO, None)]),  # v1.9 C4
+        (st.LedSectionIterFn, "__call__",  # v1.9 C5
+         [("system", PK, E), ("glass", PK, E), ("led", PK, E), ("s_mm", PK, E), ("grid", PK, E),
+          ("patches", PK, (3, 3)), ("cancel", KO, None)]),
         (st.GratingMaskFn, "__call__", [("freq_lpmm", PK, E), ("n_periods", PK, E), ("profile", PK, E)]),
         (st.LoadMaskFn, "__call__", [("path", PK, E), ("width_mm", PK, E)]),
         (ea.WavePipelineFactory, "__call__",
-         [("system", PK, E), ("glass", PK, E), ("source", PK, E), ("grid", PK, E), ("surface_model", PK, "ray")]),
+         [("system", PK, E), ("glass", PK, E), ("source", PK, E), ("grid", PK, E), ("surface_model", PK, "ray"),
+          ("input_field", KO, None)]),  # v1.9 C1
+        (wt.InputFieldPipeline, "input_plane", [("preview", PK, False)]),  # v1.9 C1
+        (wt.ReplayableFieldCache, "replay", [("field_in", PK, E), ("out_s_mm", PK, E)]),  # v1.9 C2
         (ea.LensIndex, "search", [("term", PK, E), ("limit", PK, 50)]),
         (ea.OpenLensIndexFn, "__call__", [("data_root", PK, E)]),
         (ea.SessionProtocol, "section_at", [("s_mm", PK, E), ("tier", KO, "auto")]),

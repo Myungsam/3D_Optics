@@ -458,7 +458,7 @@
           ],
           "kind": "protocol",
           "methods": {
-            "__call__": "(self, system: LensSystem, glass: GlassProvider, source: Source, grid: GridSpec, surface_model: SurfaceModel = 'ray') -> WavePipeline"
+            "__call__": "(self, system: LensSystem, glass: GlassProvider, source: Source, grid: GridSpec, surface_model: SurfaceModel = 'ray', input_field: tuple[Field, PilotState] | None = None) -> WavePipeline"
           }
         }
       },
@@ -922,7 +922,7 @@
           ],
           "kind": "protocol",
           "methods": {
-            "__call__": "(self, system: LensSystem, glass: GlassProvider, source: Source, mask: Mask, out_s_mm: float, grid: GridSpec, cancel: CancelToken | None) -> Iterator[ProgressiveAccumulator]"
+            "__call__": "(self, system: LensSystem, glass: GlassProvider, source: Source, mask: Mask, out_s_mm: float, grid: GridSpec, cancel: CancelToken | None, n_points: int | None = None) -> Iterator[ProgressiveAccumulator]"
           }
         },
         "LaserSource": {
@@ -975,6 +975,15 @@
           "kind": "protocol",
           "methods": {
             "__call__": "(self, system: LensSystem, glass: GlassProvider, led: LedSource, s_mm: float, grid: GridSpec, patches: tuple[int, int] = (3, 3)) -> NDArray[np.float64]"
+          }
+        },
+        "LedSectionIterFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, system: LensSystem, glass: GlassProvider, led: LedSource, s_mm: float, grid: GridSpec, patches: tuple[int, int] = (3, 3), cancel: CancelToken | None = None) -> Iterator[ProgressiveAccumulator]"
           }
         },
         "LedSource": {
@@ -1281,6 +1290,45 @@
           "kind": "dataclass",
           "order": false
         },
+        "InputFieldPipeline": {
+          "bases": [
+            "WavePipeline",
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "input_plane": "(self, preview: bool = False) -> InputPlane"
+          }
+        },
+        "InputPlane": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "dx_mm": {
+              "type": "float"
+            },
+            "dy_mm": {
+              "type": "float"
+            },
+            "frame": {
+              "type": "Frame"
+            },
+            "n": {
+              "type": "float"
+            },
+            "s_mm": {
+              "type": "float"
+            },
+            "shape": {
+              "type": "tuple[int, int]"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
         "Medium": {
           "bases": [
             "object"
@@ -1380,6 +1428,26 @@
           "kind": "protocol",
           "methods": {
             "__call__": "(self, field: Field, pilot: PilotState, ds: float, medium: Medium) -> PropResult"
+          }
+        },
+        "ReplayableFieldCache": {
+          "bases": [
+            "FieldCache",
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "replay": "(self, field_in: Field, out_s_mm: float) -> Field",
+            "replay_warnings": "(self) -> list[WaveWarning]"
+          }
+        },
+        "ResampleToGridFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, data: Field | NDArray[np.float64], grid: GridSpec, tier: Literal['preview', 'full'] = 'full') -> Field | NDArray[np.float64]"
           }
         },
         "SecondMomentRadiusFn": {

@@ -484,6 +484,54 @@ class WavePipeline(Protocol):
     def build_cache(self, cancel: CancelToken | None = None, preview: bool = False) -> FieldCache: ...
 
 
+@dataclass(frozen=True)
+class InputPlane:
+    """v1.9 (C1): the plane where ``input_field`` enters a pipeline. ``frame`` is the plane's frame
+    (origin on the chief ray at ``s_mm``); an ``input_field`` must match ``s_mm``, ``frame``, ``n``,
+    ``dx_mm``, ``dy_mm`` and ``shape`` (``(ny, nx)``) of the tier it is built for."""
+
+    s_mm: float
+    frame: Frame
+    n: float
+    dx_mm: float
+    dy_mm: float
+    shape: tuple[int, int]
+
+
+@runtime_checkable
+class InputFieldPipeline(WavePipeline, Protocol):
+    """v1.9 (C1): a pipeline that accepts ``input_field`` (``engine_api.WavePipelineFactory``)."""
+
+    def input_plane(self, preview: bool = False) -> InputPlane: ...
+
+
+@runtime_checkable
+class ReplayableFieldCache(FieldCache, Protocol):
+    """v1.9 (C2): isoplanatic reuse (plan l.195). ``replay`` re-runs this build's frozen operator
+    chain, pop4 routes and grids for another input on the same input plane (``InputPlane``) and
+    returns the field at ``out_s_mm`` (post-surface convention). Grids are not re-adapted; a
+    ``nyquist`` warning is emitted (``replay_warnings``) when the input's tilt or curvature breaks
+    the frozen sampling. Used for Abbe points, LED patches and GSM modes."""
+
+    def replay(self, field_in: Field, out_s_mm: float) -> Field: ...
+
+    def replay_warnings(self) -> list[WaveWarning]:
+        """Warnings of the most recent ``replay`` call."""
+        ...
+
+
+class ResampleToGridFn(Protocol):
+    """v1.9 (C3) ``wave/resample.resample_to_grid``: a Field or an intensity array onto ``grid``'s
+    ``n`` (``preview_n`` when ``tier == "preview"``) and ``dx_mm``/``dy_mm`` (None keeps the native
+    pitch). Band-limited when the target is finer, area-weighted when coarser; power
+    Σ|u|²·dx·dy kept to 1e-3; the chief ray stays at pixel ``(ny // 2, nx // 2)``. A Field keeps its
+    ``s_mm``, ``frame``, ``n``, ``wl0_um`` and representation."""
+
+    def __call__(
+        self, data: Field | NDArray[np.float64], grid: GridSpec, *, tier: Literal["preview", "full"] = "full"
+    ) -> Field | NDArray[np.float64]: ...
+
+
 class SecondMomentRadiusFn(Protocol):
     """``wave/metrics.second_moment_radius``: ISO 11146 (x, y) radius in mm with noise-floor removal
     and an iterated 3×D4σ window."""
