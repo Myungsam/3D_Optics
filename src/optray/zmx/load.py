@@ -7,23 +7,24 @@ glass resolution -> ``build_system``. Any :class:`UnsupportedZmx` becomes a fail
 message is the contract template (D17); inside a ZIP it is wrapped as ``ZIP_INNER`` (D6).
 
 Loader-side checks that need the whole system (the single-block parsers keep stored values):
-non-zero PARM on an index the kind does not use (``PARM_IGNORED_WARNING``, F-geom-4), stored
-pickups recomputed within ``PICKUP_TOLERANCE`` (§3.2), unresolved glass (``GLASS_UNRESOLVED``,
+GLAS pickups (``GLAS <name> 2 <from>`` takes the medium of SURF ``from``), non-zero PARM on an
+index the kind does not use (``PARM_IGNORED_WARNING``, F-geom-4), stored pickups recomputed
+within ``PICKUP_TOLERANCE`` (§3.2), unresolved glass (``GLASS_UNRESOLVED``,
 plan §2.3(d) step 8) and the NAME focal length against the paraxial EFL at the primary
 wavelength (``NAME_MISMATCH_WARNING``, contract v1.3).
 """
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 
-from optray.contracts.glass_types import GlassProvider
+from optray.contracts.glass_types import GlassProvider, GlassRangeError
 from optray.contracts.zmx_types import (
-    NAME_MISMATCH_WARN_REL,
-    NAME_MISMATCH_WARNING,
+    MIRROR_GLASS,
     PARM_IGNORED_WARNING,
     PARM_INDICES_USED,
     PICKUP_MISMATCH_WARNING,
@@ -49,9 +50,15 @@ from optray.zmx.decode import decode, zip_zmx_members
 from optray.zmx.lexer import lex
 from optray.zmx.parser import parse_header
 from optray.zmx.surfaces import coordbrk_scbd, evenasph, oddasphe, standard, toroidal
+from optray.zmx.surfaces.standard import GLAS_PICKUP_SOLVE
 
 CURV_PICKUP_SOLVE = "4"
 """``CURV value 4 <from> <scale> <offset> ""``: curvature pickup solve (archive: 19 lines, all reproduce)."""
+GLAS_PICKUP_MISMATCH_WARNING = "픽업 불일치: GLAS (SURF {surf}) 저장값 {stored}, 재계산 {computed}"
+"""Written GLAS name differs from the picked-up medium (i2-r1 HIGH-1). Local template: the contract's
+``PICKUP_MISMATCH_WARNING`` formats numbers only (CCR candidate: add a GLAS variant)."""
+AIR_MEDIUM = "공기"
+"""Medium name in ``GLAS_PICKUP_MISMATCH_WARNING`` for a surface without glass."""
 
 _KIND_PARSERS: dict[str, Callable[[SurfaceBlock], SurfaceGeometry]] = {
     "STANDARD": standard.parse_kind,
@@ -87,7 +94,9 @@ def _kind_of(block: SurfaceBlock) -> str:
     tok = next((t for t in block.tokens if t.keyword == "TYPE"), None)
     if tok is None:
         return "STANDARD"
-    written = tok.fields[0] if tok.fields else ""
+    if not tok.fields:
+        raise _reject(RejectReason.MALFORMED, block.index, line=tok.line_no)
+    written = tok.fields[0]
     if written.upper() not in ZMX_SURFACE_KINDS:
         raise _reject(RejectReason.UNSUPPORTED_TYPE, block.index, type_name=written, surf=block.index)
     return written.upper()
@@ -156,24 +165,68 @@ def _pickup_warnings(blocks: tuple[SurfaceBlock, ...], surfaces: dict[int, Surfa
                     continue
             except (IndexError, KeyError, ValueError, OverflowError):
                 continue
-            if not abs(stored - computed) <= PICKUP_TOLERANCE:
-                out.append(
-                    PICKUP_MISMATCH_WARNING.format(what=what, surf=block.index, stored=stored, computed=computed)
-                )
+            if stored == computed or abs(stored - computed) <= PICKUP_TOLERANCE or math.isnan(computed):
+                continue  # inf == inf is consistent; 0 * inf is NaN and cannot be checked
+            out.append(PICKUP_MISMATCH_WARNING.format(what=what, surf=block.index, stored=stored, computed=computed))
     return out
 
 
-def _glass_warnings(
-    blocks: tuple[SurfaceBlock, ...], surfaces: dict[int, Surface], header: ZmxHeader, glass: GlassProvider
-) -> list[str]:
+def _medium_name(surf: Surface) -> str:
+    return MIRROR_GLASS if surf.is_mirror else surf.glass_name or AIR_MEDIUM
+
+
+def _glass_pickups(blocks: tuple[SurfaceBlock, ...], surfaces: dict[int, Surface]) -> list[str]:
+    """``GLAS <name> 2 <from>``: the surface takes the medium (glass name, model glass, mirror) of
+    SURF ``from``, following chains of pickups; air when that surface has no glass. A missing or
+    unreadable source and a cycle are ``MALFORMED`` at the GLAS line. ``surfaces`` is updated in
+    place; a warning when the written name differs from the picked-up medium."""
+    picks: dict[int, tuple[int, int]] = {}  # surface -> (source surface, GLAS line)
+    for block in blocks:
+        tok = next((t for t in reversed(block.tokens) if t.keyword == "GLAS"), None)
+        if tok is None or len(tok.fields) < 2 or tok.fields[1] != GLAS_PICKUP_SOLVE:
+            continue
+        try:
+            src = int(parse_number(tok.fields[2]))
+        except (IndexError, ValueError, OverflowError):
+            raise _reject(RejectReason.MALFORMED, block.index, line=tok.line_no) from None
+        if src not in surfaces:
+            raise _reject(RejectReason.MALFORMED, block.index, line=tok.line_no)
+        picks[block.index] = (src, tok.line_no)
+
+    out: list[str] = []
+    written = {i: _medium_name(surfaces[i]) for i in picks}
+    for i, (_, line) in picks.items():
+        seen, j = {i}, picks[i][0]
+        while j in picks:
+            if j in seen:
+                raise _reject(RejectReason.MALFORMED, i, line=line)
+            seen.add(j)
+            j = picks[j][0]
+        src = surfaces[j]
+        surfaces[i] = dataclasses.replace(
+            surfaces[i], glass_name=src.glass_name, is_mirror=src.is_mirror, model_glass=src.model_glass
+        )
+        if written[i].upper() != _medium_name(src).upper():
+            out.append(GLAS_PICKUP_MISMATCH_WARNING.format(surf=i, stored=written[i], computed=_medium_name(src)))
+    return out
+
+
+def surface_glas_fields(surf: Surface) -> tuple[str, ...]:
+    """``glas_fields`` for resolving ``surf``: the model nd/vd only, as ``GlassCatalog.indices``
+    passes them, so the loader check, the batch report and the tracer resolve alike."""
+    if surf.model_glass is None:
+        return ()
+    nd, vd = surf.model_glass
+    return (str(surf.glass_name), "0", "0", repr(nd), repr(vd))
+
+
+def _glass_warnings(surfaces: dict[int, Surface], header: ZmxHeader, glass: GlassProvider) -> list[str]:
     """Resolve every non-mirror glass (D4: MIRROR is never resolved); unresolved -> GLASS_UNRESOLVED."""
     out: list[str] = []
-    for block in blocks:
-        surf = surfaces[block.index]
+    for surf in surfaces.values():
         if surf.glass_name is None:
             continue
-        tok = next((t for t in reversed(block.tokens) if t.keyword == "GLAS"), None)
-        fields = tuple(x.strip('"') for x in tok.fields) if tok is not None else ()
+        fields = surface_glas_fields(surf)
         res = glass.resolve(surf.glass_name, gcat=header.gcat, glas_fields=fields, surface_index=surf.index)
         if res.match_type == "missing":
             raise _reject(RejectReason.GLASS_UNRESOLVED, surf.index, name=surf.glass_name, surf=surf.index)
@@ -182,28 +235,22 @@ def _glass_warnings(
 
 
 def _name_mismatch(system: LensSystem, glass: GlassProvider) -> str | None:
-    """NAME f vs paraxial EFL at the primary wavelength (v1.3); None when NAME has no f or the
-    EFL cannot be computed (glass range, no elements, afocal, COORDBRK geometry, ...).
+    """NAME f vs paraxial EFL at the primary wavelength (v1.3, ``nominal.name_mismatch_message``);
+    None when NAME has no f or the EFL cannot be computed (glass range, no elements, afocal,
+    infinite thickness, ...). Any other error is a bug and reaches ``INTERNAL_ERROR``.
 
-    The contract rule is applied here rather than through ``nominal.check_name_mismatch``, which
-    also emits a Python ``NameMismatchWarning``: the loader reports through ``LoadResult.warnings``
-    only, and silencing that warning with ``warnings.catch_warnings`` is not thread-safe (the
-    scheduler loads lenses on worker threads)."""
-    stated = nominal.parse_name_focal_length(system.name)
-    if stated is None:
+    ``nominal.check_name_mismatch`` is not used: it also emits a Python ``NameMismatchWarning``,
+    the loader reports through ``LoadResult.warnings`` only, and silencing that warning with
+    ``warnings.catch_warnings`` is not thread-safe (the scheduler loads lenses on worker threads)."""
+    if nominal.parse_name_focal_length(system.name) is None:
         return None
     from optray.paraxial.cardinal import cardinal_points
 
     try:
         efl = cardinal_points(system, system.wavelengths_um[system.primary_wl_index], glass, "y").efl_mm
-    except Exception:  # noqa: BLE001 - "skip if the EFL cannot be computed" (lane row, v1.3)
+    except (GlassRangeError, ValueError, ArithmeticError, IndexError):  # "skip if the EFL cannot be computed"
         return None
-    if not math.isfinite(efl) or efl == 0.0:
-        return None
-    rel = abs(abs(stated) - abs(efl)) / abs(efl)
-    if rel <= NAME_MISMATCH_WARN_REL:
-        return None
-    return NAME_MISMATCH_WARNING.format(stated=stated, efl=efl, rel=rel)
+    return nominal.name_mismatch_message(system.name, efl)
 
 
 def _load(data: bytes, path: Path, glass: GlassProvider) -> LoadResult:
@@ -222,8 +269,9 @@ def _load(data: bytes, path: Path, glass: GlassProvider) -> LoadResult:
     if list(surfaces) != list(range(len(doc.surfaces))):
         bad = next(b for i, b in enumerate(doc.surfaces) if b.index != i)
         raise _reject(RejectReason.MALFORMED, line=bad.start_line)
+    warnings.extend(_glass_pickups(doc.surfaces, surfaces))
     warnings.extend(_pickup_warnings(doc.surfaces, surfaces))
-    warnings.extend(_glass_warnings(doc.surfaces, surfaces, header, glass))
+    warnings.extend(_glass_warnings(surfaces, header, glass))
     try:
         system = build_system(
             tuple(surfaces.values()),

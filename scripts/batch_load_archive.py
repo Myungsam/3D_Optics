@@ -2,8 +2,10 @@
 
 Writes ``load_report.csv`` and ``resolution_report.csv`` (default ``%LOCALAPPDATA%/optray/batch``).
 ``load_report.csv`` columns: part, vendor, path, ok, reason, message, warnings, encoding.
-``resolution_report.csv`` columns: glass_name, step, match_type, n_files, files (``vendor/part``,
-``;``-joined) for every glass medium of the files that loaded ok.
+``resolution_report.csv`` columns: glass_name, model_nd_vd, step, match_type, n_files, files
+(``vendor/part``, ``;``-joined), glas_fields (the distinct raw GLAS line fields, `` | ``-joined).
+One row per glass medium (name + model nd/vd) of the files that loaded ok, resolved with the same
+arguments as the loader, plus one UNRESOLVED row per name of the ``GLASS_UNRESOLVED`` rejects.
 """
 
 from __future__ import annotations
@@ -11,6 +13,7 @@ from __future__ import annotations
 import argparse
 import csv
 import importlib
+import re
 import sys
 import traceback
 from collections import defaultdict
@@ -19,10 +22,9 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 LOAD_COLUMNS = ["part", "vendor", "path", "ok", "reason", "message", "warnings", "encoding"]
-RESOLUTION_COLUMNS = ["glass_name", "step", "match_type", "n_files", "files"]
+RESOLUTION_COLUMNS = ["glass_name", "model_nd_vd", "step", "match_type", "n_files", "files", "glas_fields"]
 EXCEPTION_REASON = "exception"
-
-_provider = None
+GLAS_FIELDS_SEPARATOR = " | "
 
 
 def _entrypoint(name: str):
@@ -32,16 +34,43 @@ def _entrypoint(name: str):
     return getattr(importlib.import_module(module), attr)
 
 
-def default_resolve(glass_name: str, gcat=(), surface_index=None):
-    """Resolve through the default glass provider (one instance per process)."""
-    global _provider
-    if _provider is None:
-        _provider = _entrypoint("default_glass_provider")()
-    return _provider.resolve(glass_name, gcat=gcat, surface_index=surface_index)
+def default_resolve(glass_name: str, gcat=(), glas_fields=(), surface_index=None):
+    """Resolve through the loader's own process-wide provider (one GlassCatalog per process)."""
+    from optray.zmx.load import _default_glass
+
+    return _default_glass().resolve(glass_name, gcat=gcat, glas_fields=glas_fields, surface_index=surface_index)
+
+
+def raw_glas_fields(path: Path) -> dict[int, str]:
+    """SURF index -> fields of its last GLAS line as written (the line the loader uses)."""
+    from optray.zmx.decode import decode
+    from optray.zmx.lexer import lex
+
+    doc = lex(decode(Path(path).read_bytes(), Path(path)))
+    out: dict[int, str] = {}
+    for block in doc.surfaces:
+        for tok in block.tokens:
+            if tok.keyword == "GLAS":
+                out[block.index] = " ".join(tok.fields)
+    return out
+
+
+def _unresolved_pattern() -> re.Pattern[str]:
+    from optray.contracts.zmx_types import REJECT_MESSAGES, RejectReason
+
+    template = re.escape(REJECT_MESSAGES[RejectReason.GLASS_UNRESOLVED])
+    return re.compile(template.replace(r"\{name\}", r"(?P<name>.+)").replace(r"\{surf\}", r"(?P<surf>\d+)"))
 
 
 def process_one(task, load_fn: Callable | None = None, resolve_fn: Callable | None = None) -> dict:
-    """Load one entry; never raises. ``task`` is ``(vendor, part, path)``."""
+    """Load one entry; never raises. ``task`` is ``(vendor, part, path)``.
+
+    ``glasses`` holds (glass_name, model_nd_vd, step, match_type, raw GLAS fields) per glass surface.
+    """
+    from optray.contracts.glass_types import ResolutionStep
+    from optray.contracts.zmx_types import RejectReason
+    from optray.zmx.load import surface_glas_fields
+
     vendor, part, path = task
     load_fn = load_fn or _entrypoint("load_zmx")
     resolve_fn = resolve_fn or default_resolve
@@ -57,14 +86,23 @@ def process_one(task, load_fn: Callable | None = None, resolve_fn: Callable | No
         row["warnings"] = len(res.warnings)
         if res.ok and res.system is not None:
             row["encoding"] = res.system.encoding
-            seen = set()
+            raw = raw_glas_fields(path)
+            resolved: dict[tuple, tuple[str, str]] = {}
             for s in res.system.surfaces:
-                name = s.glass_name
-                if not name or name in seen or s.is_mirror:
+                if not s.glass_name or s.is_mirror:
                     continue
-                seen.add(name)
-                r = resolve_fn(name, gcat=res.system.gcat, surface_index=s.index)
-                row["glasses"].append((name, r.step.name, r.match_type))
+                key = (s.glass_name, s.model_glass)
+                if key not in resolved:
+                    r = resolve_fn(s.glass_name, gcat=res.system.gcat, glas_fields=surface_glas_fields(s),
+                                   surface_index=s.index)
+                    resolved[key] = (r.step.name, r.match_type)
+                nd_vd = f"{s.model_glass[0]!r} {s.model_glass[1]!r}" if s.model_glass else ""
+                row["glasses"].append((s.glass_name, nd_vd, *resolved[key], raw.get(s.index, "")))
+        elif res.reason == RejectReason.GLASS_UNRESOLVED:
+            match = _unresolved_pattern().fullmatch(res.message)
+            if match is not None:
+                raw = raw_glas_fields(path).get(int(match["surf"]), "")
+                row["glasses"].append((match["name"], "", ResolutionStep.UNRESOLVED.name, "missing", raw))
     except Exception:  # noqa: BLE001 - recorded in the report, never crashes the batch
         row["ok"] = False
         row["reason"] = EXCEPTION_REASON
@@ -85,6 +123,8 @@ def run_batch(
     jobs: int = 1,
 ) -> dict:
     """Process ``tasks``, write both reports, return counts. A custom ``load_fn`` forces ``jobs=1``."""
+    from optray.contracts.zmx_types import RejectReason
+
     tasks = sorted(tasks, key=lambda t: (t[0], t[1], str(t[2])))
     if jobs > 1 and load_fn is None and resolve_fn is None:
         with ProcessPoolExecutor(max_workers=jobs) as pool:
@@ -102,16 +142,18 @@ def run_batch(
             writer.writerow([r["part"], r["vendor"], r["path"], r["ok"], r["reason"],
                              r["message"], r["warnings"], r["encoding"]])
 
-    users: dict[tuple[str, str, str], list[str]] = defaultdict(list)
+    users: dict[tuple[str, str, str, str], set[str]] = defaultdict(set)
+    texts: dict[tuple[str, str, str, str], set[str]] = defaultdict(set)
     for r in rows:
-        for name, step, match in r["glasses"]:
-            users[(name, step, match)].append(f"{r['vendor']}/{r['part']}")
+        for name, nd_vd, step, match, raw in r["glasses"]:
+            users[(name, nd_vd, step, match)].add(f"{r['vendor']}/{r['part']}")
+            texts[(name, nd_vd, step, match)].add(raw)
     with (out_dir / "resolution_report.csv").open("w", newline="", encoding="utf-8") as fh:
         writer = csv.writer(fh)
         writer.writerow(RESOLUTION_COLUMNS)
         for key in sorted(users):
             files = sorted(users[key])
-            writer.writerow([*key, len(files), ";".join(files)])
+            writer.writerow([*key, len(files), ";".join(files), GLAS_FIELDS_SEPARATOR.join(sorted(texts[key]))])
 
     reasons: dict[str, int] = defaultdict(int)
     for r in rows:
@@ -122,6 +164,8 @@ def run_batch(
         "n_ok": sum(1 for r in rows if r["ok"]),
         "n_rejected": sum(1 for r in rows if not r["ok"]),
         "n_exceptions": reasons.get(EXCEPTION_REASON, 0),
+        "n_io_error": reasons.get(RejectReason.IO_ERROR.value, 0),
+        "n_internal_error": reasons.get(RejectReason.INTERNAL_ERROR.value, 0),
         "reasons": dict(sorted(reasons.items())),
         "n_glass_names": len({k[0] for k in users}),
     }

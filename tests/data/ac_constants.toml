@@ -32,12 +32,14 @@ n_reject_zip = 12
 n_reject_binary_ec03 = 13
 n_scbd_files_must_load = 155
 n_ok_without_scbd_support = 6179           # counterfactual n_ok - 155, plan L422 / L976
-n_ok_mode_seq_supported = 6267             # breakdown of the 6,334 (F2)
+n_ok_mode_seq_supported = 6267             # breakdown of the 6,334 (F2): ok files with a MODE SEQ line
 n_ok_no_mode_line = 67                     # 66 legacy + 1 LA1116-AB (F4)
 n_text_parseable = 6475                    # 6,500 - 25 (binary + ZIP), plan L211
-n_missing_glass_files_max = 87             # 83 (9 names) + 4 ___BLANK nd = 0 placeholders
-n_missing_glass_files_named = 83           # plan estimate; I2 real: 41 files before the 2026-10-22 decision, 5 after
-n_blank_nd0_placeholders_max = 4           # 4 (glass agent) or 0 (Critic); I2 real: no ___BLANK rejects
+# n_missing_glass_files_max (87) and n_missing_glass_files_named (83) were plan estimates, removed at the I2 fix
+# round (i2-r1 LOW-8): the real count is n_glass_resolution_errors (5 PTFE files after the 2026-10-22 decision).
+# I2 fix round (i2-r1 HIGH-1): the 13 archive "GLAS ___BLANK" lines are 4 model glasses (45-759, nd > 1) and 9
+# pickups of air (PS875-A/PS879-A/PS883-A); none has nd = 0, so no ___BLANK placeholder is a GLASS_UNRESOLVED reject.
+n_blank_nd0_placeholders = 0               # plan L461: was "max 4 (glass agent) or 0 (Critic)"
 n_glass_resolution_errors = 5              # PTFE only (Thorlabs LAT075/115/150/151/200 THz lenses)
 glass_unresolved_names = ["PTFE"]
 # source: user decision 2026-10-22: keep BD-2 (LightPath table 3-14 um) as is, no substitution; the
@@ -136,6 +138,12 @@ C79-80 = "proxy"
 QUARTZ = "alias"
 n_proxy_warnings_C79-80 = 1
 quartz_warning = "복굴절: o만"
+
+[ac04.resolution_report]
+source = "plan L780 (resolution_report.csv unresolved = the rejected files), user decision 2026-10-22, i2-r1 MED-2"
+unresolved_names = ["PTFE"]                # GLASS_UNRESOLVED rejects only; no ok file has an UNRESOLVED row
+proxy_names = ["BAFN11", "ECO550M", "ECO550_E", "FD10", "SK5", "VIG06"]   # the six user proxies (match_type proxy)
+batch_jobs = 4                             # process pool size of the archive batch (output does not depend on it)
 
 # ---------------------------------------------------------------------------
 # AC-5  Plane-parallel plate lateral shift

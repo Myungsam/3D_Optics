@@ -120,6 +120,15 @@ def test_named_glass_model_fallback_rules():
     assert parse_common(block("GLAS N-BK7")).model_glass is None
 
 
+def test_glas_pickup_keeps_the_written_name_without_model_glass():
+    # "GLAS name 2 <from> ..." (pickup solve): the loader takes the medium of SURF <from>; the
+    # written nd/vd are not a model glass and a short ___BLANK pickup is not malformed
+    for line in ("GLAS ___BLANK 2 6 1.5 40 0 0 0 0 0 0", "GLAS ___BLANK 2 6", "GLAS SILICA 2 2 1.4585 67.8 0 0"):
+        c = parse_common(block(line))
+        assert (c.glass_name, c.model_glass, c.is_mirror) == (line.split()[1], None, False), line
+    assert parse_common(block("GLAS MIRROR 2 2")).is_mirror is True
+
+
 def test_glas_without_name_is_malformed():
     with pytest.raises(UnsupportedZmx) as e:
         parse_common(block("GLAS"))
