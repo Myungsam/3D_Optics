@@ -1447,7 +1447,7 @@
           ],
           "kind": "protocol",
           "methods": {
-            "__call__": "(self, data: Field | NDArray[np.float64], grid: GridSpec, tier: Literal['preview', 'full'] = 'full') -> Field | NDArray[np.float64]"
+            "__call__": "(self, data: Field | NDArray[np.float64], grid: GridSpec, tier: Literal['preview', 'full'] = 'full', src_dx_mm: float | None = None, src_dy_mm: float | None = None) -> Field | NDArray[np.float64]"
           }
         },
         "SecondMomentRadiusFn": {
