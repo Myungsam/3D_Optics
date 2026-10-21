@@ -14,6 +14,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from optray.contracts.engine_api import SectionResult, SessionProtocol
 
+_POLL_MS = 150  # re-fetch cadence while only a preview (or a stale generation) is on screen
 _THEMES = {
     "dark": dict(bg="#14171c", fg="#c9d1d9", wave="#f2a65a", ideal="#7dd3fc", warn="#fde68a"),
     "light": dict(bg="#fbfbfa", fg="#24292f", wave="#c2570c", ideal="#0369a1", warn="#a16207"),
@@ -46,6 +47,9 @@ class ProfileView(QtWidgets.QWidget):
         self._result: SectionResult | None = None
         self._generation = -1
         self._s = 0.0
+        self._poll_timer = QtCore.QTimer(self)
+        self._poll_timer.setInterval(_POLL_MS)
+        self._poll_timer.timeout.connect(self.refresh)
         self._plots = {"x": pg.PlotWidget(), "y": pg.PlotWidget()}
         self._wave: dict[str, pg.PlotDataItem] = {}
         self._ideal: dict[str, pg.PlotDataItem] = {}
@@ -140,12 +144,25 @@ class ProfileView(QtWidgets.QWidget):
         if session is None:
             return
         if session.system is None:
+            self._poll_timer.stop()
             self.set_result(None)
             return
-        result = session.section_at(self._s)
-        if result.generation >= session.generation:
+        try:
+            result = session.section_at(self._s)
+        except Exception as exc:  # noqa: BLE001 - the panel must survive engine errors (e.g. dark field)
+            self._poll_timer.stop()
+            self._status.setText(f"Profile unavailable: {exc}")
+            return
+        stale = result.generation < session.generation
+        if not stale:
             self._s = float(result.s_mm)  # the session clamped it to s_range (F-gui-14)
             self.set_result(result)
+        # keep polling while only a preview or an outdated result is available, like SectionView
+        if stale or result.is_preview:
+            if not self._poll_timer.isActive():
+                self._poll_timer.start()
+        else:
+            self._poll_timer.stop()
 
     @property
     def current_s(self) -> float:
@@ -156,7 +173,11 @@ class ProfileView(QtWidgets.QWidget):
         s = float(s_mm)
         session = self._session
         if session is not None:
-            lo, hi = session.s_range()
-            s = min(max(s, lo), hi)
+            try:
+                lo, hi = session.s_range()
+                s = min(max(s, lo), hi)
+            except Exception as exc:  # noqa: BLE001
+                self._status.setText(f"Profile unavailable: {exc}")
+                return
         self._s = s
         self.refresh()

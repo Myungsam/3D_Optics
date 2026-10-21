@@ -8,7 +8,8 @@ from collections.abc import Sequence
 from functools import partial
 from typing import Any
 
-from optray.contracts.engine_api import ENTRYPOINTS, PanelName
+from optray.config import data_root
+from optray.contracts.engine_api import ENTRYPOINTS, LensIndex, PanelName
 
 _PANEL_NAMES: tuple[PanelName, ...] = (
     "side_view", "section_view", "profile_view", "source_panel", "lens_browser", "mask_tab", "lens_data_tab",
@@ -34,6 +35,18 @@ def build_factories(extras: dict[str, dict[str, Any]] | None = None) -> dict[str
     return {name: partial(make, name) for name in _PANEL_NAMES}
 
 
+def default_extras(lens_index: LensIndex | None = None) -> dict[str, dict[str, Any]]:
+    """Keyword dependencies of the panels, bound by ``build_factories``. ``lens_index`` defaults to the
+    archive index built from the configured data root (``open_lens_index``)."""
+    if lens_index is None:
+        lens_index = _resolve("lens_index")(data_root())
+    return {
+        "lens_browser": {"lens_index": lens_index},
+        "source_panel": {"presets": _resolve("sources.presets")()},
+        "mask_tab": {"load_mask": _resolve("load_mask")},
+    }
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     from PySide6 import QtWidgets
 
@@ -41,11 +54,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication(list(sys.argv if argv is None else argv))
     session = _resolve("session")()
-    extras = {"lens_browser": {"lens_index": _resolve("lens_index"), "open_index": _resolve("lens_index")}}
-    window = MainWindow(session, build_factories(extras))
-    window.resize(1400, 900)
-    window.show()
     try:
+        window = MainWindow(session, build_factories(default_extras()))
+        window.resize(1400, 900)
+        window.show()
         return app.exec()
     finally:
         session.close()

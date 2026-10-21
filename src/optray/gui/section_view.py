@@ -189,7 +189,11 @@ class SectionView(QtWidgets.QWidget):
         wave = np.asarray(res.wave, dtype=float)
         ideal = np.asarray(res.ideal, dtype=float)
         ny, nx = wave.shape
-        rect = QtCore.QRectF(-0.5 * nx * res.dx_mm, -0.5 * ny * res.dy_mm, nx * res.dx_mm, ny * res.dy_mm)
+        # pixel i is centred at (i - n/2) * d (grid convention, same as ProfileView.chief_cuts), so the
+        # image rectangle starts half a pixel before the first centre
+        rect = QtCore.QRectF(
+            -(0.5 * nx + 0.5) * res.dx_mm, -(0.5 * ny + 0.5) * res.dy_mm, nx * res.dx_mm, ny * res.dy_mm
+        )
         fin = [a[np.isfinite(a)] for a in (wave, ideal)]
         vmax = max((float(a.max()) for a in fin if a.size), default=1.0)
         levels = (0.0, vmax if vmax > 0 else 1.0)  # shared levels keep the pair comparable

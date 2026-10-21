@@ -4,6 +4,7 @@ from __future__ import annotations
 import time
 
 import numpy as np
+import pyqtgraph as pg
 import pytest
 from PySide6 import QtCore
 from PySide6.QtTest import QTest
@@ -66,10 +67,15 @@ def make_data(n_surf: int = 2, n_rays: int = 11, pitch: float = 10.0, generation
 
 @pytest.fixture
 def view(qtbot):
+    # pyqtgraph drops mouse moves that arrive within 1000 / mouseRateLimit ms of the last one, so a
+    # synthetic drag loses moves depending on timing; disable the limit (<= 0) for deterministic drags.
+    old_rate = pg.getConfigOption("mouseRateLimit")
+    pg.setConfigOptions(mouseRateLimit=-1)
     v = SideView()
     qtbot.addWidget(v)
     v.resize(800, 500)
-    return v
+    yield v
+    pg.setConfigOptions(mouseRateLimit=old_rate)
 
 
 def test_axis_labels(view):
@@ -128,20 +134,25 @@ def test_mouse_drag_moves_cursor(view, qtbot):
 
     got: list[float] = []
     view.current_s_changed.connect(got.append)
+    release = QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier
     QTest.mouseMove(vp, px(0.0))
-    QTest.mousePress(vp, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, px(0.0))
-    for s in np.linspace(0.0, 6.0, 8):
+    QTest.mousePress(vp, *release, px(0.0))
+    for s in np.linspace(0.0, 6.0, 8)[1:]:
         QTest.mouseMove(vp, px(float(s)))
-        qtbot.wait(5)
-    QTest.mouseRelease(vp, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, px(6.0))
+        # wait on the observable condition (the cursor reached s), not on a sleep
+        qtbot.waitUntil(lambda s=s: abs(view.current_s - float(s)) < 0.1, timeout=2000)
+    QTest.mouseRelease(vp, *release, px(6.0))
     assert got, "drag emitted no current_s_changed"
     assert view.current_s == pytest.approx(6.0, abs=0.15)  # one pixel is ~0.03 mm here
     assert got[-1] == pytest.approx(view.current_s, abs=1e-9)
-    # drag far past the end: clamped to s_range, not beyond
-    QTest.mousePress(vp, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, px(view.current_s))
-    QTest.mouseMove(vp, px(view.current_s) + QtCore.QPoint(3000, 0))
-    QTest.mouseRelease(vp, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, px(view.current_s) + QtCore.QPoint(3000, 0))
-    assert view.current_s <= 10.0 + 1e-9
+    # drag far past the end: must be clamped to s_range, not beyond (a dropped move fails the wait)
+    far = px(view.current_s) + QtCore.QPoint(3000, 0)
+    QTest.mousePress(vp, *release, px(view.current_s))
+    QTest.mouseMove(vp, far)
+    qtbot.waitUntil(lambda: view.current_s >= 10.0 - 1e-9, timeout=2000)
+    QTest.mouseRelease(vp, *release, far)
+    assert view.current_s == pytest.approx(10.0, abs=1e-9)
+    assert got[-1] == pytest.approx(10.0, abs=1e-9)
 
 
 def test_folded_system_uses_s_not_z(view):
@@ -234,7 +245,7 @@ def test_set_current_s_does_not_emit(view, qtbot):
     got: list[float] = []
     view.current_s_changed.connect(got.append)
     view.set_current_s(4.0)
-    qtbot.wait(20)
+    qtbot.wait(20)  # no-emission check: nothing to wait on; assertNotEmitted covers the window
     assert got == [] and view.current_s == pytest.approx(4.0)
     view.set_current_s(99.0)
     assert view.current_s == pytest.approx(10.0) and got == []
@@ -261,3 +272,14 @@ def test_set_session_without_system_clears(view):
     view.set_session(_FakeSession())
     view.set_session(_FakeSession(has_system=False))
     assert view.item_counts()["outlines"] == 0
+
+
+class _BrokenSideSession(_FakeSession):
+    def side_view(self, n_rays: int = 11) -> SideViewData:
+        raise ValueError("no rays reach the image")
+
+
+def test_engine_error_is_shown_not_raised(view):
+    """Review R7 M1: an engine error in side_view() must not escape set_session."""
+    view.set_session(_BrokenSideSession())
+    assert "no rays reach the image" in view.plotItem.titleLabel.text

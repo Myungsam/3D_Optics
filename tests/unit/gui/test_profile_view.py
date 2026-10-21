@@ -128,3 +128,44 @@ def test_replacement_session_resets_generation(view):
         assert view.result().generation < 99
     finally:
         s2.close()
+
+
+class _PreviewThenFull(MockSession):
+    """First section is a preview, later ones full (as when the cache finishes)."""
+
+    def __init__(self) -> None:
+        super().__init__(step_s=0.0)
+        self.n_calls = 0
+
+    def section_at(self, s_mm, *, tier="auto"):
+        self.n_calls += 1
+        res = super().section_at(s_mm, tier=tier)
+        return SectionResult(**{**res.__dict__, "is_preview": self.n_calls < 2})
+
+
+def test_preview_is_upgraded_to_full_without_moving_the_cursor(view, qtbot):
+    """Review R7 M3: like SectionView, poll until the preview is replaced."""
+    s = _PreviewThenFull()
+    view.set_session(s)
+    assert view.result().is_preview
+    qtbot.waitUntil(lambda: not view.result().is_preview, timeout=2_000)
+    assert "(preview)" not in view._status.text()
+    s.close()
+
+
+class _Broken(MockSession):
+    def section_at(self, s_mm, *, tier="auto"):
+        raise ValueError("dark field")
+
+    def s_range(self):
+        raise ValueError("no range")
+
+
+def test_engine_errors_are_shown_not_raised(view):
+    """Review R7 M1: section_at / s_range errors stay inside the panel."""
+    s = _Broken(step_s=0.0)
+    view.set_session(s)
+    assert "dark field" in view._status.text()
+    view.set_current_s(3.0)
+    assert "no range" in view._status.text()
+    s.close()

@@ -214,3 +214,69 @@ def test_start_without_session_or_mask_is_noop(qtbot):
     qtbot.addWidget(w)
     assert not w.start()
     w.cancel()  # no raise
+
+
+def _done(generation: int, progress: float = 1.0) -> ProgressUpdate:
+    return ProgressUpdate("mask", generation, progress, 5, 5, np.ones((4, 4)), 1.0, 1.0, False, True)
+
+
+def test_late_callback_of_old_job_cannot_displace_final_update(tab, qtbot, session):
+    """Review R7 M4: job 1's late heartbeat must not replace job 2's parked final update."""
+    tab.load_file("a.png")
+    tab._running = True
+    old = tab._token
+    tab._invalidate_job()
+    tab._running = True
+    tab._t_start = time.perf_counter()
+    with qtbot.waitSignal(tab.job_finished, timeout=2_000) as sig:
+        tab._post(tab._token, _done(session.generation))
+        tab._post(old, ProgressUpdate("mask", 0, 0.4, 2, 5, None, 0.0, 0.0, True, False))
+    assert sig.args == [False]
+    assert not tab.running
+
+
+def test_stale_image_shows_restart_message(tab, qtbot, session):
+    """Review R7 M5: a withheld (older generation) image is explained, not silently frozen."""
+    tab.load_file("a.png")
+    old_gen = session.generation
+    session.set_grid(session._grid)  # bump
+    tab._running = True
+    tab._t_start = time.perf_counter()
+    tab._post(tab._token, ProgressUpdate("mask", old_gen, 0.5, 1, 2, np.ones((4, 4)), 1.0, 1.0, False, False))
+    qtbot.waitUntil(lambda: "다시 시작" in tab.status_text(), timeout=2_000)
+    assert tab.result_image() is None
+
+
+def test_cancel_watchdog_ends_run_when_session_never_reports(qtbot, monkeypatch):
+    """Review R7 M5: a session that swallows cancel() must not leave the tab running forever."""
+    from optray.gui.tabs import mask_tab
+
+    monkeypatch.setattr(mask_tab, "_CANCEL_WATCHDOG_MS", 50)
+    s = MockSession(step_s=0.2)
+    cancels: list = []
+    s.cancel = lambda generation=None: cancels.append(generation)
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    w.set_session(s)
+    w.load_file("a.png")
+    w.start()
+    qtbot.waitUntil(lambda: w._progress.value() > 0, timeout=5_000)
+    with qtbot.waitSignal(w.job_finished, timeout=2_000) as sig:
+        w._cancel_btn.click()
+    assert sig.args == [True]
+    assert not w.running and w._start_btn.isEnabled()
+    assert cancels and all(isinstance(g, int) for g in cancels)
+    MockSession.cancel(s)  # stop the real worker
+    s.close()
+
+
+def test_cancel_without_job_id_never_cancels_everything(tab, session):
+    """Review R7 M5: session.cancel(None) cancels all work, so it must not be called."""
+    cancels: list = []
+    session.cancel = lambda generation=None: cancels.append(generation)
+    tab.load_file("a.png")
+    tab._running = True
+    tab._job_gen = None
+    tab.cancel()
+    assert cancels == []
+    assert not tab.running
