@@ -107,8 +107,8 @@ FIXTURES: dict[str, LensSystem] = {
             std(0, INF),
             std(1, 50.0),
             cb(2, tx=45.0),
-            mirror(3, -40.0, is_stop=True),
-            cb(4, tx=45.0),
+            mirror(3, 0.0, is_stop=True),
+            cb(4, tx=45.0, thickness=-40.0),
             std(5, 0.0),
         ]
     ),
@@ -374,11 +374,12 @@ def test_mirror_fold(rule):
     assert_frame(frames[1], np.eye(3), (0, 0, 0))
     assert_frame(frames[2], rx(45), mirror_vertex)
     assert_frame(frames[3], rx(45), mirror_vertex)
-    # the mirror frame is not changed; DISZ −40 runs along −z of the 45° frame
-    cb4 = mirror_vertex - 40.0 * rx(45)[:, 2]
-    assert_frame(frames[4], rx(90), cb4)
-    assert_frame(frames[5], rx(90), cb4)
-    assert vertex_s_mm(FIXTURES["mirror_fold"]) == [-INF, 0.0, 50.0, 50.0, 90.0, 90.0]
+    # Zemax fold recipe: CB(tilt 45, DISZ 0) -> mirror (DISZ 0) -> CB(tilt 45, DISZ -40) -> image.
+    # The -40 leg runs along -z of the second CB frame (rx(90)), i.e. +y: the reflected chief ray.
+    assert_frame(frames[4], rx(90), mirror_vertex)
+    image = mirror_vertex + (0.0, 40.0, 0.0)
+    assert_frame(frames[5], rx(90), image)
+    assert vertex_s_mm(FIXTURES["mirror_fold"]) == [-INF, 0.0, 50.0, 50.0, 50.0, 90.0]
 
 
 def _oap_focus_and_hit(vertex: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
