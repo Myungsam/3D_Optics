@@ -186,5 +186,20 @@ def test_input_validation():
     system, wl = _load("LA1131")
     with pytest.raises(ValueError, match="n_rays"):
         build_side_view(system, _GLASS, wl, 0)
+    with pytest.raises(ValueError, match="odd n_rays"):
+        build_side_view(system, _GLASS, wl, 4)
+    assert build_side_view(system, _GLASS, wl, 4, fan="spiral").ray_paths.shape[0] == 4
     with pytest.raises(ValueError, match="fields"):
         build_side_view(system, _GLASS, wl, 3, fields=())
+
+
+def test_meridional_fan_contains_the_chief_ray_through_the_decentred_aperture_centre():
+    system, wl = _load("MPD124-M01")
+    view = build_side_view(system, _GLASS, wl, 5)
+    stop = system.stop_index
+    ap = system.surfaces[stop].apertures[0]
+    m = np.array(surface_frames(system)[stop].matrix)
+    chief = view.ray_paths[2, stop]  # middle of 5
+    local = (chief - m[:3, 3]) @ m[:3, :2]
+    np.testing.assert_allclose(local, [ap.dx, ap.dy], atol=1e-9)
+    assert view.ray_valid[2]

@@ -358,3 +358,63 @@ ORACLE_SLOPE_TOL = 1e-10
 
 def test_tolerance_constant_is_the_operator_value():
     assert aiming.AIM_TOL_MM == RESIDUAL_TOL_MM
+
+
+# --- v1.7 target_local ------------------------------------------------------------------------------
+
+
+def _local_stop_hit(system, glass, chief: RayBundle) -> np.ndarray:
+    res = trace(system, chief, glass)
+    frame = np.array(surface_frames(system)[system.stop_index].matrix)
+    return (res.pos[system.stop_index, 0] - frame[:3, 3]) @ frame[:3, :2]
+
+
+def test_target_local_default_is_the_stop_vertex():
+    system = zt.build_system([std(0, 100.0), std(1, 50.0, is_stop=True), std(2)])
+    a = aim_chief_ray(system, (0.0, 3.0, -100.0), 0.55, AirGlass(3))
+    b = aim_chief_ray(system, (0.0, 3.0, -100.0), 0.55, AirGlass(3), target_local=(0.0, 0.0))
+    np.testing.assert_array_equal(a.dir, b.dir)
+    np.testing.assert_array_equal(a.pos, b.pos)
+
+
+def test_decentred_target_finite_object_hand_calculation():
+    # plane stop at z = 0, object at (0, 1, -100), target (2, 3): direction (2, 2, 100) / |.|
+    system = zt.build_system([std(0, 100.0), std(1, 50.0, is_stop=True), std(2)])
+    chief = aim_chief_ray(system, (0.0, 1.0, -100.0), 0.55, AirGlass(3), target_local=(2.0, 3.0))
+    expected = np.array([2.0, 2.0, 100.0]) / math.sqrt(4.0 + 4.0 + 1e4)
+    np.testing.assert_allclose(chief.dir[0], expected, atol=GEOM_TOL)
+    np.testing.assert_allclose(_local_stop_hit(system, AirGlass(3), chief), [2.0, 3.0], atol=GEOM_TOL)
+
+
+def test_decentred_target_infinite_object_hand_calculation():
+    # field 5 deg in y, stop at z = 0 in air: launch (2, 3 - 0, 0)... the hit is where the ray crosses z = 0
+    system = zt.build_system([std(0, INF), std(1, 50.0, is_stop=True), std(2)])
+    chief = aim_chief_ray(system, (0.0, 5.0, 0.0), 0.55, AirGlass(3), target_local=(2.0, 3.0))
+    np.testing.assert_allclose(chief.pos[0], [2.0, 3.0, 0.0], atol=GEOM_TOL)
+    assert chief.dir[0, 1] / chief.dir[0, 2] == pytest.approx(math.tan(math.radians(5.0)), abs=GEOM_TOL)
+    np.testing.assert_allclose(_local_stop_hit(system, AirGlass(3), chief), [2.0, 3.0], atol=GEOM_TOL)
+
+
+def test_decentred_target_through_a_refracting_surface():
+    system = zt.build_system(
+        [std(0, 60.0), std(1, 8.0, curv=0.03, glass_name="G"), std(2, 30.0, is_stop=True), std(3)], stop_index=2
+    )
+    glass = LensGlass(4)
+    chief = aim_chief_ray(system, (0.0, 7.0, -60.0), 0.55, glass, target_local=(1.5, -2.0))
+    np.testing.assert_allclose(_local_stop_hit(system, glass, chief), [1.5, -2.0], atol=RESIDUAL_TOL_MM)
+
+
+def test_mpd124_chief_ray_passes_the_decentred_aperture_centre_unvignetted():
+    from optray.glass.catalog import default_glass_provider
+    from optray.zmx.load import load_zmx
+
+    glass = default_glass_provider()
+    res = load_zmx(_DATA / "zmx" / "MPD124-M01.zmx", glass=glass)
+    assert res.ok, res.message
+    system = res.system
+    ap = system.surfaces[system.stop_index].apertures[0]
+    chief = aim_chief_ray(system, (0.0, 0.0, 0.0), 0.55, glass, target_local=(ap.dx, ap.dy))
+    traced = trace(system, chief, glass)
+    assert traced.fail_reason[0] != RayFailure.VIGNETTED
+    hit = _local_stop_hit(system, glass, chief)
+    np.testing.assert_allclose(hit, [ap.dx, ap.dy], atol=1e-9)

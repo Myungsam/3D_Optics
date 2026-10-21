@@ -45,9 +45,6 @@ FAN_FILL = 0.8
 """Fan radius as a fraction of the entrance-pupil radius (ENPD / 2, else the stop semi-diameter)."""
 MIN_LEAD_MM = 10.0
 """Rays of a laser or an infinite object start at least this far before the SURF 1 vertex (F-gui-7)."""
-RETARGET_ITER = 12
-RETARGET_TOL_MM = 1e-10
-RETARGET_STEP_MM = 1e-4
 GOLDEN_ANGLE = 2.399963229728653
 
 
@@ -75,45 +72,6 @@ def _stop_target(stop: Surface) -> F64:
         if not ap.obscuration and ap.a > 0.0:
             return np.array([ap.dx, ap.dy])
     return np.zeros(2)
-
-
-def _retarget(
-    system: LensSystem,
-    free: LensSystem,
-    glass: GlassProvider,
-    wl_um: float,
-    chief: RayBundle,
-    stop_hit: F64,
-    target: F64,
-    basis: tuple[F64, F64],
-    point_like: bool,
-) -> F64:
-    """Shift ``u`` (3-vector, in the pupil basis) so the chief ray hits the stop at local ``target``:
-    the start moves for a collimated ray, the aim point on the stop plane for a point-like one.
-    Newton with a forward-difference Jacobian on the geometric (aperture-free) system."""
-    stop = system.stop_index
-    m = np.array(surface_frames(system)[stop].matrix)
-    p0, d0 = chief.pos[0], chief.dir[0]
-
-    def hit(c: F64) -> F64:
-        v = c[0] * basis[0] + c[1] * basis[1]
-        if point_like:
-            d = stop_hit + v - p0
-            ray = RayBundle(p0[None, :], (d / np.linalg.norm(d))[None, :], wl_um)
-        else:
-            ray = RayBundle((p0 + v)[None, :], d0[None, :], wl_um)
-        return (trace(free, ray, glass).pos[stop, 0] - m[:3, 3]) @ m[:3, :2] - target
-
-    c = np.zeros(2)
-    for _ in range(RETARGET_ITER):
-        r = hit(c)
-        if not np.all(np.isfinite(r)):
-            raise ValueError("cannot aim the chief ray at the stop aperture centre: the ray misses the stop")
-        if float(np.hypot(*r)) <= RETARGET_TOL_MM:
-            break
-        jac = np.stack([hit(c + np.eye(2)[i] * RETARGET_STEP_MM) - r for i in range(2)], axis=1) / RETARGET_STEP_MM
-        c = c - np.linalg.solve(jac, r)
-    return c[0] * basis[0] + c[1] * basis[1]
 
 
 def _start_s(system: LensSystem, vs: list[float], source: Source | None) -> float:
@@ -181,9 +139,12 @@ def build_side_view(
 ) -> SideViewData:
     """Build the side view. ``fields`` are object points in mm (finite object) or field angles in
     degrees (object at infinity), as ``trace.aiming.aim_chief_ray``. Raises ``ValueError`` when a
-    chief ray cannot be aimed (no stop, no ray reaches it)."""
+    chief ray cannot be aimed (no stop, no ray reaches it) or ``n_rays`` is even for a meridional fan
+    (the fan is symmetric about the chief ray, which an even count would leave out)."""
     if n_rays < 1:
         raise ValueError("n_rays must be >= 1")
+    if fan == "meridional" and n_rays > 1 and n_rays % 2 == 0:
+        raise ValueError(f"a meridional fan needs an odd n_rays so that it contains the chief ray, got {n_rays}")
     if not fields:
         raise ValueError("fields must not be empty")
     surfaces = system.surfaces
@@ -202,33 +163,33 @@ def build_side_view(
     offsets = _pupil_offsets(n_rays, fan, plane, radius)
     free = replace(system, surfaces=tuple(replace(s, apertures=()) for s in surfaces))  # geometric aiming
 
+    target = tuple(float(v) for v in _stop_target(surfaces[stop]))
+    # an LED in front of a system built for infinity: aim from the source point as a finite object at s = start_s
+    finite_obj = (
+        replace(system, surfaces=(replace(surfaces[0], thickness=-start_s), *surfaces[1:]))
+        if point_like and infinite
+        else system
+    )
     starts, dirs, ray_field = [], [], []
     for fi, (fx, fy) in enumerate(fields):
         if point_like and infinite:  # LED / point source in front of a system built for infinity
-            v = mats[stop][:3, 3] - (fx, fy, start_s)
-            chief = RayBundle(np.array([[fx, fy, start_s]]), (v / np.linalg.norm(v))[None, :], wl_um)
+            chief = aim_chief_ray(finite_obj, (fx, fy, start_s), wl_um, glass, target_local=target)
         else:
             obj = (fx, fy, 0.0) if infinite else (fx, fy, float(mats[0][2, 3]))
-            chief = aim_chief_ray(system, obj, wl_um, glass)
+            chief = aim_chief_ray(system, obj, wl_um, glass, target_local=target)
         p0, d0 = chief.pos[0], chief.dir[0]
         ex = np.cross([0.0, 1.0, 0.0], d0)
         ex /= np.linalg.norm(ex)
         ey = np.cross(d0, ex)
         shift = offsets[:, :1] * ex + offsets[:, 1:] * ey  # (n, 3)
-        target = _stop_target(surfaces[stop])
         stop_hit = trace(free, chief, glass).pos[stop, 0]
-        base = (
-            _retarget(system, free, glass, wl_um, chief, stop_hit, target, (ex, ey), point_like)
-            if target.any()
-            else 0.0
-        )
         if point_like:
-            d = stop_hit + base + shift - p0
+            d = stop_hit + shift - p0
             d /= np.linalg.norm(d, axis=1, keepdims=True)
             p = np.tile(p0, (n_rays, 1))
         else:
             d = np.tile(d0, (n_rays, 1))
-            p = p0 + base + shift
+            p = p0 + shift
         t = (start_s - p[:, 2]) / d[:, 2]
         p = p + t[:, None] * d
         p[:, 2] = start_s
