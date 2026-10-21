@@ -161,23 +161,26 @@ def test_rgb_primary_luminances_sum_to_white(kor_tmp_path):
     assert t[0, 0] ** 2 + t[0, 1] ** 2 + t[0, 2] ** 2 == pytest.approx(t[0, 3] ** 2, abs=TOL)
 
 
-def test_rgb_green_is_brighter_than_red_and_red_brighter_than_blue(kor_tmp_path):
-    # Any standard luminance (Rec.601/709) weights G > R > B
+def test_rgb_primaries_use_rec709_luma_weights(kor_tmp_path):
+    # I = 0.2126 R + 0.7152 G + 0.0722 B on stored values; t = sqrt(I / I_max), with white = I_max
+    w_r, w_g, w_b = _AC17["luma_weights"]  # [ac17].luma_weights (Rec.709)
     rgb = np.zeros((NY, NX, 3), dtype=np.uint8)
     rgb[0, 0] = (255, 0, 0)
     rgb[0, 1] = (0, 255, 0)
     rgb[0, 2] = (0, 0, 255)
+    rgb[0, 3] = (255, 255, 255)
     path = kor_tmp_path / "order.png"
     _save(path, rgb, "RGB")
     t = _t(_load(path))
-    assert t[0, 1] > t[0, 0] > t[0, 2] > 0.0
+    assert t[0, 3] == pytest.approx(1.0, abs=TOL)
+    # t^2 error is about 2 t dt <= 2 TOL
+    for col, weight in enumerate((w_r, w_g, w_b)):
+        assert t[0, col] ** 2 == pytest.approx(weight, abs=2 * TOL)
 
 
 @pytest.mark.gui
 def test_mask_tab_is_a_session_panel_with_injected_loader():
-    # GUI file-open path (moves to W6, lane gui-mask-tab). The factory binds the loader with
-    # functools.partial (SessionPanel docstring); the kwarg name `load_mask` is an assumption
-    # recorded in the CCR for this lane.
+    # The factory binds the loader with functools.partial (SessionPanel docstring).
     from PySide6.QtWidgets import QApplication
 
     from optray.contracts.engine_api import SessionPanel
@@ -189,3 +192,33 @@ def test_mask_tab_is_a_session_panel_with_injected_loader():
     panel = factory(parent=None)
     assert isinstance(panel, SessionPanel)
     panel.set_session(MockSession())
+
+
+@pytest.mark.gui
+def test_mask_tab_open_button_loads_the_chosen_file_and_previews_it(kor_tmp_path, monkeypatch):
+    # GUI file-open path: click "열기..." with the file dialog bypassed (path injected), using the
+    # Korean file name; the injected loader must receive that path and the preview must hold data.
+    import pyqtgraph as pg
+    from PySide6.QtWidgets import QApplication, QFileDialog, QPushButton
+
+    app = QApplication.instance() or QApplication([])
+    path = kor_tmp_path / MASK_FILE
+    _save(path, _gray_ramp(255), "8bit")
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(path), ""))
+
+    real_load = _resolve("load_mask")
+    seen: list[Path] = []
+
+    def spy_load(p, width_mm):
+        seen.append(Path(p))
+        return real_load(p, width_mm)
+
+    panel = partial(_resolve("gui.mask_tab"), load_mask=spy_load)(parent=None)
+    (open_btn,) = [b for b in panel.findChildren(QPushButton) if b.text().startswith("열기")]
+    open_btn.click()
+    app.processEvents()
+    assert seen == [path]
+    assert panel.mask is not None
+    assert panel.mask.t.shape == (NY, NX)
+    shapes = [w.image_shape() for w in panel.findChildren(pg.PlotWidget) if hasattr(w, "image_shape")]
+    assert (NY, NX) in shapes  # the mask preview ImageItem holds the loaded image

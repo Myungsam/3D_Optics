@@ -132,12 +132,16 @@ def _object_plane_z(system) -> float:
     return _ep("surface_frames")(system)[0].matrix[2][3]
 
 
-def _chief_image_height(system, glass, hy_mm: float) -> float:
+def _chief_image_xy(system, glass, hx_mm: float, hy_mm: float) -> tuple[float, float]:
     z0 = _object_plane_z(system)
-    chief = _ep("aim_chief_ray")(system, (0.0, hy_mm, z0), C["lambda_um"], glass)
+    chief = _ep("aim_chief_ray")(system, (hx_mm, hy_mm, z0), C["lambda_um"], glass)
     res = _ep("trace")(system, chief, glass)
     assert bool(res.valid[0]), "chief ray failed to trace"
-    return float(res.pos[-1, 0, 1])
+    return float(res.pos[-1, 0, 0]), float(res.pos[-1, 0, 1])
+
+
+def _chief_image_height(system, glass, hy_mm: float) -> float:
+    return _chief_image_xy(system, glass, 0.0, hy_mm)[1]
 
 
 def _point_source(system, hx_mm: float, hy_mm: float) -> PointSource:
@@ -270,6 +274,38 @@ def test_traced_chief_ray_height_matches_meridional_oracle(h):
     assert _chief_image_height(system, glass, h) == pytest.approx(
         _oracle_chief_height(h), abs=C["tol_chief_vs_oracle_mm"]
     )  # [ac16].tol_chief_vs_oracle_mm
+
+
+@pytest.mark.ac("AC-16")
+@pytest.mark.wip
+def test_traced_diagonal_chief_ray_lies_on_the_radial_oracle_point():
+    """hx = hy = h_max: the lens is rotationally symmetric, so the image point is the meridional
+    oracle at the radial height hypot(hx, hy), along the same azimuth (a sign of -1 for the inverted image)."""
+    system, glass = _load_system(), _glass()
+    h = _H_MAX
+    r = math.hypot(h, h)
+    y_radial = _oracle_chief_height(r)  # signed meridional height for an object at +r
+    x, y = _chief_image_xy(system, glass, h, h)
+    tol = C["tol_chief_vs_oracle_mm"]  # [ac16].tol_chief_vs_oracle_mm
+    assert x == pytest.approx(y_radial * h / r, abs=tol)
+    assert y == pytest.approx(y_radial * h / r, abs=tol)
+
+
+@pytest.mark.ac("AC-16")
+@pytest.mark.wip
+def test_traced_on_axis_chief_ray_stays_on_the_axis():
+    system, glass = _load_system(), _glass()
+    x, y = _chief_image_xy(system, glass, 0.0, 0.0)
+    assert (x, y) == (pytest.approx(0.0, abs=C["tol_chief_vs_oracle_mm"]),) * 2
+
+
+@pytest.mark.ac("AC-16")
+@pytest.mark.wip
+def test_traced_horizontal_chief_ray_matches_vertical_one_by_symmetry():
+    system, glass = _load_system(), _glass()
+    x, y = _chief_image_xy(system, glass, _H_MAX, 0.0)
+    assert x == pytest.approx(_oracle_chief_height(_H_MAX), abs=C["tol_chief_vs_oracle_mm"])
+    assert y == pytest.approx(0.0, abs=C["tol_chief_vs_oracle_mm"])
 
 
 @pytest.mark.ac("AC-16")

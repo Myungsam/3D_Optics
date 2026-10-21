@@ -2,6 +2,11 @@
 
 Runs headless through ``SessionProtocol`` callbacks (callbacks arrive on worker threads, so no Qt
 event loop is needed). Constants come from ``tests/data/ac_constants.toml`` table ``[ac19]``.
+
+Cost control: one job per kind runs to completion in a module-scoped fixture and one cancelled job per
+kind in another; the tests assert on the recorded events. Wall-clock assertions (first preview,
+heartbeat gap, completion, per-point cost, cancel latency) carry ``perf`` and run only in the exclusive
+``--perf`` lane; the rest are load-independent.
 """
 
 from __future__ import annotations
@@ -10,12 +15,13 @@ import importlib
 import threading
 import time
 import tomllib
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from optray.contracts.engine_api import ENTRYPOINTS, ProgressUpdate
+from optray.contracts.engine_api import ENTRYPOINTS, Generation, ProgressUpdate
 from optray.contracts.source_imaging_types import LedSource, Mask, Spectrum
 from optray.contracts.zmx_types import build_system, make_surface, paraxial_surface
 
@@ -25,7 +31,15 @@ _F_MM = 100.0
 _LED_DISTANCE_MM = 200.0  # object at 2f -> image at s = +200 mm (m = -1)
 _OUT_S_MM = 200.0
 
+# Recording waits are generous so a loaded machine still yields a recording; the real time limits are
+# asserted from the recorded timestamps in the perf tests.
+_RECORD_TIMEOUT_FACTOR = 4.0
+_FIRST_IMAGE_WAIT_S = 5.0
+_QUIET_PERIOD_S = 0.2  # after a cancelled-done update, anything arriving is an update after done
+_KINDS = ["led", "mask"]
+
 pytestmark = [pytest.mark.ac("AC-19"), pytest.mark.wip]
+_perf = pytest.mark.perf
 
 
 def _resolve(key: str):
@@ -93,6 +107,30 @@ class _Recorder:
             return list(self.events)
 
 
+@dataclass
+class _Job:
+    t0: float
+    gen: Generation
+    events: list[tuple[float, ProgressUpdate]]
+
+
+@dataclass
+class _CancelJob:
+    t_cancel: float
+    gen: Generation
+    settled: list[tuple[float, ProgressUpdate]]  # snapshot taken after a quiet period
+
+
+def _start(session, which: str, rec: _Recorder) -> tuple[float, Generation]:
+    """Start a job; returns (t0, the generation that ``start_*`` returned)."""
+    t0 = time.perf_counter()
+    if which == "led":
+        gen = session.start_led_section(_OUT_S_MM, rec)
+    else:
+        gen = session.start_mask_imaging(_mask(), _OUT_S_MM, rec, n_points=_C["abbe_points"])
+    return t0, gen
+
+
 @pytest.fixture
 def session():
     s = _new_session()
@@ -100,150 +138,178 @@ def session():
     s.close()
 
 
-def _start(session, which: str, rec: _Recorder) -> float:
-    t0 = time.perf_counter()
-    if which == "led":
-        session.start_led_section(_OUT_S_MM, rec)
-    else:
-        session.start_mask_imaging(_mask(), _OUT_S_MM, rec, n_points=_C["abbe_points"])
-    return t0
+@pytest.fixture(scope="module")
+def jobs() -> dict[str, _Job]:
+    """One recorded run to completion per kind (the 500-point Abbe job is expensive)."""
+    out: dict[str, _Job] = {}
+    for which in _KINDS:
+        session = _new_session()
+        try:
+            rec = _Recorder()
+            t0, gen = _start(session, which, rec)
+            if not rec.finished.wait(timeout=_RECORD_TIMEOUT_FACTOR * _C["max_complete_s"]):
+                session.cancel()
+                pytest.fail(f"{which}: job did not finish within {_RECORD_TIMEOUT_FACTOR:g} x max_complete_s")
+            out[which] = _Job(t0=t0, gen=gen, events=rec.snapshot())
+        finally:
+            session.close()
+    return out
 
 
-def _gaps_ms(t0: float, events: list[tuple[float, ProgressUpdate]]) -> list[float]:
-    times = [t0] + [t for t, _ in events]
-    return [(b - a) * 1e3 for a, b in zip(times, times[1:], strict=False)]
+@pytest.fixture(scope="module")
+def cancel_jobs() -> dict[str, _CancelJob]:
+    """One cancelled run per kind: cancel(gen) right after the first image-bearing update."""
+    out: dict[str, _CancelJob] = {}
+    for which in _KINDS:
+        session = _new_session()
+        try:
+            rec = _Recorder()
+            _, gen = _start(session, which, rec)
+            if not rec.first_image.wait(timeout=_FIRST_IMAGE_WAIT_S):
+                session.cancel()
+                pytest.fail(f"{which}: no image-bearing update before cancel")
+            t_cancel = time.perf_counter()
+            session.cancel(gen)  # the generation start_* returned, not the pre-start one
+            if not rec.finished.wait(timeout=_RECORD_TIMEOUT_FACTOR * _C["max_cancel_s"]):
+                session.cancel()
+                pytest.fail(f"{which}: cancel(gen) produced no done update")
+            time.sleep(_QUIET_PERIOD_S)
+            out[which] = _CancelJob(t_cancel=t_cancel, gen=gen, settled=rec.snapshot())
+        finally:
+            session.close()
+    return out
 
 
-@pytest.mark.parametrize("which", ["led", "mask"])
-def test_first_preview_arrives_within_limit(session, which):
-    rec = _Recorder()
-    t0 = _start(session, which, rec)
-    assert rec.first_image.wait(timeout=5.0), "no image-bearing update arrived"
-    first = next((t, u) for t, u in rec.snapshot() if u.image is not None)
-    assert first[0] - t0 <= _C["max_first_preview_s"]  # [ac19] max_first_preview_s
-    session.cancel()
+def _first_image_index(events: list[tuple[float, ProgressUpdate]]) -> int:
+    return next(i for i, (_, u) in enumerate(events) if u.image is not None)
 
 
-@pytest.mark.parametrize("which", ["led", "mask"])
-def test_first_preview_is_flagged_preview_on_preview_grid(session, which):
-    rec = _Recorder()
-    _start(session, which, rec)
-    assert rec.first_image.wait(timeout=5.0)
-    upd = next(u for _, u in rec.snapshot() if u.image is not None)
+@_perf
+@pytest.mark.parametrize("which", _KINDS)
+def test_first_preview_arrives_within_limit(jobs, which):
+    job = jobs[which]
+    first_t = job.events[_first_image_index(job.events)][0]
+    assert first_t - job.t0 <= _C["max_first_preview_s"]  # [ac19] max_first_preview_s
+
+
+@pytest.mark.parametrize("which", _KINDS)
+def test_first_preview_is_flagged_preview_on_preview_grid(jobs, which):
+    events = jobs[which].events
+    upd = events[_first_image_index(events)][1]
     assert upd.is_preview
     assert max(upd.image.shape) <= _C["preview_n"]  # [ac19] preview_n = 256
     assert upd.kind == which
-    session.cancel()
 
 
-@pytest.mark.parametrize("which", ["led", "mask"])
-def test_heartbeat_gap_stays_within_limit_while_accumulating(session, which):
-    rec = _Recorder()
-    t0 = _start(session, which, rec)
-    assert rec.finished.wait(timeout=_C["max_complete_s"])
-    gaps = _gaps_ms(t0, rec.snapshot())
-    assert max(gaps) <= _C["max_heartbeat_gap_ms"]  # [ac19] max_heartbeat_gap_ms
+@pytest.mark.parametrize("which", _KINDS)
+def test_updates_carry_the_generation_returned_by_start(jobs, which):
+    job = jobs[which]
+    assert {u.generation for _, u in job.events} == {job.gen}
 
 
-@pytest.mark.parametrize("which", ["led", "mask"])
-def test_updates_arrive_at_heartbeat_rate_not_only_at_the_end(session, which):
-    rec = _Recorder()
-    t0 = _start(session, which, rec)
-    assert rec.finished.wait(timeout=_C["max_complete_s"])
-    events = rec.snapshot()
-    duration_ms = (events[-1][0] - t0) * 1e3
-    # at least one update per max_heartbeat_gap_ms over the run; heartbeat_ms is the nominal period
-    assert len(events) >= int(duration_ms // _C["max_heartbeat_gap_ms"])
+@_perf
+@pytest.mark.parametrize("which", _KINDS)
+def test_heartbeat_gap_stays_within_limit_while_accumulating(jobs, which):
+    # plan l.805: the first preview may take up to max_first_preview_s; only the gaps from the first
+    # image-bearing update on are limited.
+    events = jobs[which].events
+    times = [t for t, _ in events[_first_image_index(events) :]]
+    gaps_ms = [(b - a) * 1e3 for a, b in zip(times, times[1:], strict=False)]
+    assert max(gaps_ms) <= _C["max_heartbeat_gap_ms"]  # [ac19] max_heartbeat_gap_ms
+
+
+@_perf
+@pytest.mark.parametrize("which", _KINDS)
+def test_updates_arrive_at_heartbeat_rate_not_only_at_the_end(jobs, which):
+    events = jobs[which].events
+    first = _first_image_index(events)
+    duration_ms = (events[-1][0] - events[first][0]) * 1e3
+    # at least one update per max_heartbeat_gap_ms over the accumulation; heartbeat_ms is the nominal period
+    assert len(events) - first - 1 >= int(duration_ms // _C["max_heartbeat_gap_ms"])
     assert _C["heartbeat_ms"] < _C["max_heartbeat_gap_ms"]
 
 
-@pytest.mark.parametrize("which", ["led", "mask"])
-def test_progress_is_monotonic_and_ends_at_one(session, which):
-    rec = _Recorder()
-    _start(session, which, rec)
-    assert rec.finished.wait(timeout=_C["max_complete_s"])
-    progress = [u.progress for _, u in rec.snapshot()]
+@pytest.mark.parametrize("which", _KINDS)
+def test_progress_is_monotonic_and_ends_at_one(jobs, which):
+    progress = [u.progress for _, u in jobs[which].events]
     assert all(b >= a for a, b in zip(progress, progress[1:], strict=False))
     assert all(0.0 <= p <= 1.0 for p in progress)
     assert progress[-1] == pytest.approx(1.0)
 
 
-@pytest.mark.parametrize("which", ["led", "mask"])
-def test_completes_within_limit_with_final_non_preview_image(session, which):
-    rec = _Recorder()
-    t0 = _start(session, which, rec)
-    assert rec.finished.wait(timeout=_C["max_complete_s"]), "timeout counts as failure"  # [ac19] max_complete_s
-    events = rec.snapshot()
-    assert events[-1][0] - t0 <= _C["max_complete_s"]
-    last = events[-1][1]
+@pytest.mark.parametrize("which", _KINDS)
+def test_final_update_is_done_non_preview_and_not_cancelled(jobs, which):
+    last = jobs[which].events[-1][1]
     assert last.done and not last.cancelled
     assert not last.is_preview
     assert last.n_done == last.n_total
 
 
-def test_mask_imaging_processes_all_abbe_points(session):
-    rec = _Recorder()
-    _start(session, "mask", rec)
-    assert rec.finished.wait(timeout=_C["max_complete_s"])
-    last = rec.snapshot()[-1][1]
+@_perf
+@pytest.mark.parametrize("which", _KINDS)
+def test_completes_within_limit(jobs, which):
+    job = jobs[which]
+    assert job.events[-1][0] - job.t0 <= _C["max_complete_s"]  # [ac19] max_complete_s
+
+
+def test_mask_imaging_processes_all_abbe_points(jobs):
+    last = jobs["mask"].events[-1][1]
     assert last.n_total == _C["abbe_points"]  # [ac19] abbe_points = 500
     assert last.n_done == _C["abbe_points"]
 
 
-def test_final_mask_image_is_finite_nonnegative_and_nonzero(session):
-    rec = _Recorder()
-    _start(session, "mask", rec)
-    assert rec.finished.wait(timeout=_C["max_complete_s"])
-    img = next(u.image for _, u in reversed(rec.snapshot()) if u.image is not None)
+def test_final_mask_image_is_finite_nonnegative_and_nonzero(jobs):
+    img = next(u.image for _, u in reversed(jobs["mask"].events) if u.image is not None)
     assert np.all(np.isfinite(img))
     assert img.min() >= -1e-12
     assert img.max() > 0.0
 
 
-def test_cost_per_abbe_point_within_limit(session):
-    rec = _Recorder()
-    t0 = _start(session, "mask", rec)
-    assert rec.finished.wait(timeout=_C["max_complete_s"])
-    total_s = rec.snapshot()[-1][0] - t0
-    per_point_ms = total_s * 1e3 / _C["abbe_points"]
+@_perf
+def test_cost_per_abbe_point_within_limit(jobs):
+    job = jobs["mask"]
+    per_point_ms = (job.events[-1][0] - job.t0) * 1e3 / _C["abbe_points"]
     assert per_point_ms <= _C["max_abbe_point_ms"]  # [ac19] max_abbe_point_ms
 
 
-@pytest.mark.parametrize("which", ["led", "mask"])
-def test_cancel_takes_effect_within_limit(session, which):
-    rec = _Recorder()
-    gen = session.generation
-    _start(session, which, rec)
-    assert rec.first_image.wait(timeout=5.0)
-    t_cancel = time.perf_counter()
-    session.cancel(gen)
-    assert rec.finished.wait(timeout=_C["max_cancel_s"] + 1.0)
-    final_t, final = next((t, u) for t, u in rec.snapshot() if u.done)
-    assert final.cancelled
-    assert final_t - t_cancel <= _C["max_cancel_s"]  # [ac19] max_cancel_s
+@pytest.mark.parametrize("which", _KINDS)
+def test_cancel_by_returned_generation_ends_with_cancelled_done_update(cancel_jobs, which):
+    job = cancel_jobs[which]
+    done = next(u for _, u in job.settled if u.done)
+    assert done.cancelled
+    assert done.generation == job.gen
 
 
-@pytest.mark.parametrize("which", ["led", "mask"])
-def test_no_updates_after_cancelled_update(session, which):
-    rec = _Recorder()
-    _start(session, which, rec)
-    assert rec.first_image.wait(timeout=5.0)
-    session.cancel()
-    assert rec.finished.wait(timeout=_C["max_cancel_s"] + 1.0)
-    time.sleep(0.2)
-    events = rec.snapshot()
+@_perf
+@pytest.mark.parametrize("which", _KINDS)
+def test_cancel_takes_effect_within_limit(cancel_jobs, which):
+    job = cancel_jobs[which]
+    final_t = next(t for t, u in job.settled if u.done)
+    assert final_t - job.t_cancel <= _C["max_cancel_s"]  # [ac19] max_cancel_s
+
+
+@pytest.mark.parametrize("which", _KINDS)
+def test_no_updates_after_cancelled_update(cancel_jobs, which):
+    events = cancel_jobs[which].settled
     done_idx = next(i for i, (_, u) in enumerate(events) if u.done)
     assert done_idx == len(events) - 1
 
 
-def test_new_mask_job_cancels_previous_mask_job_only_within_limit(session):
+@_perf
+def test_new_mask_job_cancels_previous_mask_job_and_leaves_the_new_one_running(session):
     first, second = _Recorder(), _Recorder()
-    _start(session, "mask", first)
-    assert first.first_image.wait(timeout=5.0)
+    _, gen1 = _start(session, "mask", first)
+    assert first.first_image.wait(timeout=_FIRST_IMAGE_WAIT_S)
     t_restart = time.perf_counter()
-    _start(session, "mask", second)
-    assert first.finished.wait(timeout=_C["max_cancel_s"] + 1.0)
+    _, gen2 = _start(session, "mask", second)
+    assert gen2 != gen1
+    assert first.finished.wait(timeout=_RECORD_TIMEOUT_FACTOR * _C["max_cancel_s"])
     done_t, done = next((t, u) for t, u in first.snapshot() if u.done)
     assert done.cancelled
     assert done_t - t_restart <= _C["max_cancel_s"]
-    session.cancel()
+    # the new job survives its own start: no cancelled update, no generation mix-up
+    assert not any(u.cancelled for _, u in second.snapshot())
+    assert all(u.generation == gen2 for _, u in second.snapshot())
+    session.cancel(gen2)
+    assert second.finished.wait(timeout=_RECORD_TIMEOUT_FACTOR * _C["max_cancel_s"])
+    assert next(u for _, u in second.snapshot() if u.done).cancelled

@@ -30,6 +30,10 @@ _WL_UM = 0.55
 _GLYPH_SHIFT = (0.25, -0.2)  # F bounding-box centre offset, in units of the mask size
 _N = 256
 _PIXELS_PER_MASK = 100  # dx = mask_size / 100
+# Orientation check: correlation of the image with the 180-degree-rotated mask. Thresholds are
+# setup choices (not AC tolerances): the paraxial lens is aberration-free, the real LA1131 blurs more.
+_MIN_CORR_PARAXIAL = 0.9
+_MIN_CORR_LA1131 = 0.8
 
 
 def _entry(name: str):
@@ -187,7 +191,7 @@ def test_paraxial_image_matches_mask_rotated_by_180_degrees_better_than_any_othe
     t = mask.t
     rotated = _corr(img, t[::-1, ::-1])
     others = [_corr(img, t), _corr(img, t[::-1, :]), _corr(img, t[:, ::-1])]
-    assert rotated > 0.9
+    assert rotated > _MIN_CORR_PARAXIAL
     assert rotated > max(others)
 
 
@@ -222,5 +226,16 @@ def test_la1131_image_matches_mask_rotated_by_180_degrees_better_than_any_other_
     t = mask.t
     rotated = _corr(img, t[::-1, ::-1])
     others = [_corr(img, t), _corr(img, t[::-1, :]), _corr(img, t[:, ::-1])]
-    assert rotated > 0.8
+    assert rotated > _MIN_CORR_LA1131
     assert rotated > max(others)
+
+
+@pytest.mark.ac("AC-14")
+@pytest.mark.wip
+def test_la1131_image_size_matches_mask_size_independently_of_conjugate_prediction(la1131_case):
+    # size ratio |m| = 1 measured on the image, independent of the conjugate() value used to place it
+    mask, img, _ = la1131_case
+    wx_i, wy_i = _rms_width(img, mask.dx_mm)
+    wx_m, wy_m = _rms_width(mask.t, mask.dx_mm)
+    assert wx_i / wx_m == pytest.approx(abs(C["magnification"]), rel=C["tol_rel"])
+    assert wy_i / wy_m == pytest.approx(abs(C["magnification"]), rel=C["tol_rel"])
