@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 # --- Surface kinds -----------------------------------------------------------
 
@@ -134,6 +134,8 @@ class RejectReason(StrEnum):
     NO_SURFACES = "no_surfaces"
     GLASS_UNRESOLVED = "glass_unresolved"
     MALFORMED = "malformed"
+    IO_ERROR = "io_error"  # v1.4: file missing / unreadable (CCR zmx-load 2)
+    INTERNAL_ERROR = "internal_error"  # v1.4: unexpected exception inside load_zmx (never raised)
 
 
 REJECT_MESSAGES: MappingProxyType[RejectReason, str] = MappingProxyType(
@@ -151,6 +153,8 @@ REJECT_MESSAGES: MappingProxyType[RejectReason, str] = MappingProxyType(
         RejectReason.NO_SURFACES: "미지원: SURF 없음",
         RejectReason.GLASS_UNRESOLVED: "유리 미해결: {name} (SURF {surf})",
         RejectReason.MALFORMED: "미지원: 형식 오류 (줄 {line})",
+        RejectReason.IO_ERROR: "파일 읽기 실패: {detail}",
+        RejectReason.INTERNAL_ERROR: "내부 오류: {detail}",
     }
 )
 """``str.format`` templates; AC tests compare with ``==``/``re.fullmatch`` (D17).
@@ -158,7 +162,10 @@ REJECT_MESSAGES: MappingProxyType[RejectReason, str] = MappingProxyType(
 - ``ZIP_INNER``: ``detail`` is the inner file's message without the ``미지원: `` prefix (D6).
 - ``TOROIDAL_PARAM``: ``what`` is ``"Zernike 항"`` (XDAT 1 > 0 and a non-zero XDAT
   coefficient) or ``"회전 반경"`` (PARM 1 != 0) (D7).
-- ``MALFORMED``: a number that :func:`parse_number` rejects; ``line`` is the 1-based line."""
+- ``MALFORMED``: a number that :func:`parse_number` rejects; ``line`` is the 1-based line.
+- v1.4 ``IO_ERROR`` / ``INTERNAL_ERROR``: ``detail`` is the exception class and message (one line).
+  Only ``MODE_NSC`` … ``MALFORMED`` and ``ZOS_BINARY`` … ``ZIP_INNER`` start with ``미지원:``;
+  ``GLASS_UNRESOLVED``, ``IO_ERROR`` and ``INTERNAL_ERROR`` do not."""
 
 ZIP_INNER_USED_WARNING = "ZIP 내부 ZMX 사용: {inner_name}"
 """D6: a ZIP whose inner ``.zmx`` (case-insensitive; first by sorted name) loads gives ok=True plus this."""
@@ -176,6 +183,9 @@ Fields: ``stated`` = NAME f as written (signed), ``efl`` = computed EFL (signed)
 ``rel = abs(abs(stated) - abs(efl)) / abs(efl)`` (relative to the computed EFL)."""
 NAME_MISMATCH_WARN_REL = 0.05
 """v1.3: runtime default for the NAME check; equals ``[ac06].name_mismatch_warn_rel``."""
+PICKUP_MISMATCH_WARNING = "픽업 불일치: {what} (SURF {surf}) 저장값 {stored:g}, 재계산 {computed:g}"
+"""v1.4 (CCR zmx-load 1): stored pickup/solve value differs from scale*source+offset by more than
+PICKUP_TOLERANCE. ``what`` is ``CURV``, ``CONI``, ``DISZ`` or ``PARM {i}``. Warning only (ok stays True)."""
 
 
 class UnsupportedZmx(Exception):
@@ -475,9 +485,11 @@ class CoordbrkDecenterFn(Protocol):
 
 class LoadZmxFn(Protocol):
     """Signature of ``optray.zmx.load.load_zmx`` (D2). Never raises; all failures become
-    ``LoadResult(ok=False, reason=..., message=REJECT_MESSAGES[...].format(...))``."""
+    ``LoadResult(ok=False, reason=..., message=REJECT_MESSAGES[...].format(...))``.
+    v1.4: optional keyword ``glass`` injects a GlassProvider (default: a process-wide cached
+    ``default_glass_provider()``)."""
 
-    def __call__(self, path: Path) -> LoadResult: ...
+    def __call__(self, path: Path, *, glass: Any = None) -> LoadResult: ...
 
 
 # --- Synthetic systems (D1) ---------------------------------------------------------

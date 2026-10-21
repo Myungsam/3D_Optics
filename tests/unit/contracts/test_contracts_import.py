@@ -519,7 +519,7 @@ KO = inspect.Parameter.KEYWORD_ONLY
     "proto, method, expected",
     [
         (wt.Propagator, "__call__", [("field", PK, E), ("pilot", PK, E), ("ds", PK, E), ("medium", PK, E)]),
-        (zt.LoadZmxFn, "__call__", [("path", PK, E)]),
+        (zt.LoadZmxFn, "__call__", [("path", PK, E), ("glass", KO, None)]),
         (zt.HeaderParseFn, "__call__", [("doc", PK, E)]),
         (zt.SurfaceKindParseFn, "__call__", [("block", PK, E)]),
         (zt.CommonSurfaceParseFn, "__call__", [("block", PK, E)]),

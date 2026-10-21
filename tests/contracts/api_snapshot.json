@@ -1679,7 +1679,7 @@
           ],
           "kind": "protocol",
           "methods": {
-            "__call__": "(self, path: Path) -> LoadResult"
+            "__call__": "(self, path: Path, glass: Any = None) -> LoadResult"
           }
         },
         "RejectReason": {
@@ -1689,6 +1689,8 @@
           "kind": "enum",
           "members": {
             "GLASS_UNRESOLVED": "'glass_unresolved'",
+            "INTERNAL_ERROR": "'internal_error'",
+            "IO_ERROR": "'io_error'",
             "MALFORMED": "'malformed'",
             "MODE_NSC": "'mode_nsc'",
             "NO_SURFACES": "'no_surfaces'",
@@ -1938,6 +1940,7 @@
         "NAME_MISMATCH_WARN_REL": "0.05",
         "PARAXIAL_FOCAL_PARM": "1",
         "PARM_IGNORED_WARNING": "'무시: PARM {i} (SURF {n})'",
+        "PICKUP_MISMATCH_WARNING": "'픽업 불일치: {what} (SURF {surf}) 저장값 {stored:g}, 재계산 {computed:g}'",
         "PICKUP_TOLERANCE": "1e-09",
         "SCBD_ALLOWED_ORDER": "(0, 1)",
         "SCBD_REQUIRED_F0": "1",

@@ -176,3 +176,12 @@ def test_v13_sphere_exact_phase_infinite_and_zero_radius():
     assert np.all(wt.sphere_exact_phase(x, y, (math.inf, math.inf), 1.0e4, 1.0) == 0.0)
     with pytest.raises(ValueError):
         wt.sphere_exact_phase(x, y, (0.0, -100.0), 1.0e4, 1.0)
+
+
+def test_v14_reject_reasons_and_pickup_warning():
+    from optray.contracts import zmx_types as zt
+
+    assert zt.REJECT_MESSAGES[zt.RejectReason.IO_ERROR].format(detail="x") == "파일 읽기 실패: x"
+    assert zt.REJECT_MESSAGES[zt.RejectReason.INTERNAL_ERROR].format(detail="x") == "내부 오류: x"
+    msg = zt.PICKUP_MISMATCH_WARNING.format(what="CURV", surf=3, stored=0.1, computed=0.2)
+    assert msg == "픽업 불일치: CURV (SURF 3) 저장값 0.1, 재계산 0.2"
