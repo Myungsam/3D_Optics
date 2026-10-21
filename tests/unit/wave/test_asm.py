@@ -218,6 +218,12 @@ def test_band_limit_formula():
     assert band_limit(2 * N_GRID, DX_MM, wl, 1000.0) == pytest.approx(expected, rel=1e-12)
     assert band_limit(N_GRID, DX_MM, wl, 0.0) == pytest.approx(1 / wl)
     assert band_limit(N_GRID, DX_MM, wl, -1000.0) == band_limit(N_GRID, DX_MM, wl, 1000.0)
+    d = asm(_field(_gaussian(0.0)), _pilot(), 1000.0, Medium(1.0, None)).diagnostics
+    assert d["band_limit_fx_per_mm"] == d["band_limit_fy_per_mm"] == pytest.approx(expected, rel=1e-12)
+    assert d["nyquist_fx_per_mm"] == d["nyquist_fy_per_mm"] == pytest.approx(0.5 / DX_MM)
+    assert d["pad"] == 2.0
+    d1 = _asm(pad=1, limit=False)(_field(_gaussian(0.0)), _pilot(), 1000.0, Medium(1.0, None)).diagnostics
+    assert d1["pad"] == 1.0 and d1["band_limit_fx_per_mm"] == math.inf
 
 
 def test_transfer_function_band_limit_mask():
