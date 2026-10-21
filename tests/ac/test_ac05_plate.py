@@ -108,14 +108,12 @@ _IDS = [f"{v}-{th:g}deg-{az}" for v, th, az in _CASES]
 
 
 @pytest.mark.ac("AC-5")
-@pytest.mark.wip
 def test_oracle_reproduces_published_shift_at_30_degrees():
     shift = _snell_shift(C["plate_thickness_mm"], math.radians(30.0), _n_bk7(C["lambda_um"]))
-    assert shift == pytest.approx(C["shift_at_30deg_mm"], abs=5e-6)  # shift_at_30deg_mm has 6 digits
+    assert shift == pytest.approx(C["shift_at_30deg_mm"], abs=C["tol_published_mm"])  # [ac05].tol_published_mm
 
 
 @pytest.mark.ac("AC-5")
-@pytest.mark.wip
 @pytest.mark.parametrize(("variant", "theta", "azimuth"), _CASES, ids=_IDS)
 def test_lateral_shift_matches_exact_snell_within_tolerance(variant, theta, azimuth):
     shifts, _res, _rays, _row = _measured_shifts(variant, theta, azimuth)
@@ -124,7 +122,6 @@ def test_lateral_shift_matches_exact_snell_within_tolerance(variant, theta, azim
 
 
 @pytest.mark.ac("AC-5")
-@pytest.mark.wip
 @pytest.mark.parametrize(("variant", "theta", "azimuth"), _CASES, ids=_IDS)
 def test_all_rays_trace_validly_through_the_plate(variant, theta, azimuth):
     _shifts, res, rays, _row = _measured_shifts(variant, theta, azimuth)
@@ -133,7 +130,6 @@ def test_all_rays_trace_validly_through_the_plate(variant, theta, azimuth):
 
 
 @pytest.mark.ac("AC-5")
-@pytest.mark.wip
 @pytest.mark.parametrize(("variant", "theta", "azimuth"), _CASES, ids=_IDS)
 def test_exit_ray_is_parallel_to_incident_ray(variant, theta, azimuth):
     _shifts, res, rays, row = _measured_shifts(variant, theta, azimuth)
@@ -142,7 +138,6 @@ def test_exit_ray_is_parallel_to_incident_ray(variant, theta, azimuth):
 
 
 @pytest.mark.ac("AC-5")
-@pytest.mark.wip
 @pytest.mark.parametrize("variant", list(_VARIANTS))
 def test_normal_incidence_has_zero_shift_on_untilted_plate_only(variant):
     shifts, _res, _rays, _row = _measured_shifts(variant, 0.0, "x")
@@ -155,7 +150,6 @@ def test_normal_incidence_has_zero_shift_on_untilted_plate_only(variant):
 
 
 @pytest.mark.ac("AC-5")
-@pytest.mark.wip
 @pytest.mark.parametrize("variant", list(_VARIANTS))
 def test_shift_is_independent_of_ray_offset_within_the_bundle(variant):
     shifts, _res, _rays, _row = _measured_shifts(variant, 30.0, "x")
@@ -163,7 +157,6 @@ def test_shift_is_independent_of_ray_offset_within_the_bundle(variant):
 
 
 @pytest.mark.ac("AC-5")
-@pytest.mark.wip
 def test_plate_shift_at_30_degrees_matches_published_value():
     shifts, _res, _rays, _row = _measured_shifts("plate", 30.0, "x")
-    assert np.max(np.abs(shifts - C["shift_at_30deg_mm"])) <= 5e-6  # published value has 6 digits
+    assert np.max(np.abs(shifts - C["shift_at_30deg_mm"])) <= C["tol_published_mm"]  # [ac05].tol_published_mm

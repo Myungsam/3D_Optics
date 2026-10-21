@@ -202,7 +202,6 @@ def _geometric_centroid_local(system, glass, field, hx_mm: float, hy_mm: float) 
 
 
 @pytest.mark.ac("AC-16")
-@pytest.mark.wip
 def test_distortion_at_corner_field_exceeds_five_pixels():
     """Precondition (A8, R5): |y_chief - m*h| >= min_measurable_dx_multiple * dx at h = 10 mm."""
     y_chief = _oracle_chief_height(_H_MAX)
@@ -211,14 +210,12 @@ def test_distortion_at_corner_field_exceeds_five_pixels():
 
 
 @pytest.mark.ac("AC-16")
-@pytest.mark.wip
 def test_distortion_um_spans_distortion_px_pixels():
     """[ac16].distortion_um / dx_um rounds to distortion_px (45 px at 4 um)."""
     assert round(C["distortion_um"] / C["dx_um"]) == C["distortion_px"]
 
 
 @pytest.mark.ac("AC-16")
-@pytest.mark.wip
 def test_fixture_places_object_100mm_and_stop_20mm_before_lens_vertex():
     """The synthetic fixture honours the [ac16] layout (object/stop distances before the lens vertex)."""
     system = _load_system()
@@ -230,7 +227,6 @@ def test_fixture_places_object_100mm_and_stop_20mm_before_lens_vertex():
 
 
 @pytest.mark.ac("AC-16")
-@pytest.mark.wip
 def test_oracle_chief_ray_height_at_10mm_matches_plan_value():
     """Real chief-ray height at h = 10 mm is chief_ray_height_mm (9.750), to within tol_distortion_pp of the image height."""
     tol_mm = C["tol_distortion_pp"] / 100.0 * C["paraxial_image_height_mm"]
@@ -238,7 +234,6 @@ def test_oracle_chief_ray_height_at_10mm_matches_plan_value():
 
 
 @pytest.mark.ac("AC-16")
-@pytest.mark.wip
 def test_oracle_distortion_percent_at_10mm_matches_plan_value():
     """Distortion at h = 10 mm equals distortion_pct (-1.819 %) within tol_distortion_pp (percentage points)."""
     pct = _distortion_pct(_oracle_chief_height(_H_MAX), _H_MAX)
@@ -246,7 +241,6 @@ def test_oracle_distortion_percent_at_10mm_matches_plan_value():
 
 
 @pytest.mark.ac("AC-16")
-@pytest.mark.wip
 def test_oracle_distortion_um_at_10mm_matches_plan_value():
     """Distortion at h = 10 mm in micrometres equals distortion_um (180.6) within tol_distortion_pp of the image height."""
     y_chief = _oracle_chief_height(_H_MAX)
@@ -256,7 +250,6 @@ def test_oracle_distortion_um_at_10mm_matches_plan_value():
 
 
 @pytest.mark.ac("AC-16")
-@pytest.mark.wip
 def test_oracle_distortion_um_at_5mm_matches_plan_value():
     """Distortion at h = 5 mm equals distortion_at_5mm_um (22.4) within tol_distortion_pp of the ideal height."""
     h = 5.0
@@ -266,7 +259,6 @@ def test_oracle_distortion_um_at_5mm_matches_plan_value():
 
 
 @pytest.mark.ac("AC-16")
-@pytest.mark.wip
 @pytest.mark.parametrize("h", [-10.0, -5.0, 5.0, 10.0])
 def test_traced_chief_ray_height_matches_meridional_oracle(h):
     """trace() of the aimed chief ray equals the stdlib meridional oracle within tol_chief_vs_oracle_mm."""
@@ -277,7 +269,6 @@ def test_traced_chief_ray_height_matches_meridional_oracle(h):
 
 
 @pytest.mark.ac("AC-16")
-@pytest.mark.wip
 def test_traced_diagonal_chief_ray_lies_on_the_radial_oracle_point():
     """hx = hy = h_max: the lens is rotationally symmetric, so the image point is the meridional
     oracle at the radial height hypot(hx, hy), along the same azimuth (a sign of -1 for the inverted image)."""
@@ -292,7 +283,6 @@ def test_traced_diagonal_chief_ray_lies_on_the_radial_oracle_point():
 
 
 @pytest.mark.ac("AC-16")
-@pytest.mark.wip
 def test_traced_on_axis_chief_ray_stays_on_the_axis():
     system, glass = _load_system(), _glass()
     x, y = _chief_image_xy(system, glass, 0.0, 0.0)
@@ -300,7 +290,6 @@ def test_traced_on_axis_chief_ray_stays_on_the_axis():
 
 
 @pytest.mark.ac("AC-16")
-@pytest.mark.wip
 def test_traced_horizontal_chief_ray_matches_vertical_one_by_symmetry():
     system, glass = _load_system(), _glass()
     x, y = _chief_image_xy(system, glass, _H_MAX, 0.0)
@@ -309,7 +298,6 @@ def test_traced_horizontal_chief_ray_matches_vertical_one_by_symmetry():
 
 
 @pytest.mark.ac("AC-16")
-@pytest.mark.wip
 def test_traced_distortion_percent_at_10mm_matches_plan_value():
     """Distortion from the traced chief ray at h = 10 mm is distortion_pct within tol_distortion_pp."""
     system, glass = _load_system(), _glass()
