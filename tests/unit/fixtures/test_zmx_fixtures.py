@@ -63,7 +63,7 @@ def test_manifest_header():
 
 
 def test_manifest_covers_directory_exactly():
-    on_disk = {p.name for p in ZMX_DIR.iterdir() if p.name != "MANIFEST.csv"}
+    on_disk = {p.name for p in ZMX_DIR.iterdir() if p.name not in {"MANIFEST.csv", ".gitattributes"}}
     assert on_disk == set(BY_FILE)
     assert len(BY_FILE) == len(ROWS)
 
