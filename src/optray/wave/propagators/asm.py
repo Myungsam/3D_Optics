@@ -121,12 +121,17 @@ class AngularSpectrum:
             raise ValueError(f"pilot plane s = {pilot.s_mm} differs from field plane s = {field.s_mm}")
 
         u = field.u
+        pad = self.grid.pad
+        ny, nx = u.shape
+        nyp, nxp = ny * pad, nx * pad
+        wl_m_mm = field.wl0_mm / medium.n
+        if self.limit:
+            ux, uy = band_limit(nxp, field.dx, wl_m_mm, ds), band_limit(nyp, field.dy, wl_m_mm, ds)
+        else:
+            ux = uy = math.inf
         if ds == 0.0:
             out = u
         else:
-            pad = self.grid.pad
-            ny, nx = u.shape
-            nyp, nxp = ny * pad, nx * pad
             # The chief ray (ny//2, nx//2) lands on the padded centre (nyp//2, nxp//2).
             y0, x0 = nyp // 2 - ny // 2, nxp // 2 - nx // 2
             if pad == 1:
@@ -135,7 +140,7 @@ class AngularSpectrum:
                 buf = np.zeros((nyp, nxp), FIELD_DTYPE)
                 buf[y0 : y0 + ny, x0 : x0 + nx] = u
                 spec = sfft.fft2(buf, overwrite_x=True)
-            h, _, _ = transfer_function((nyp, nxp), field.dx, field.dy, field.wl0_mm / medium.n, ds, limit=self.limit)
+            h, _, _ = transfer_function((nyp, nxp), field.dx, field.dy, wl_m_mm, ds, limit=self.limit)
             spec *= h
             out = sfft.ifft2(spec, overwrite_x=True)
             if pad != 1:
@@ -155,6 +160,11 @@ class AngularSpectrum:
         diagnostics = {
             "energy_ratio": p_out / p_in if p_in > 0.0 else 1.0,
             "pop_case": _pop_case(pilot, field.s_mm, s_end),
+            "band_limit_fx_per_mm": ux,
+            "band_limit_fy_per_mm": uy,
+            "nyquist_fx_per_mm": 0.5 / field.dx,
+            "nyquist_fy_per_mm": 0.5 / field.dy,
+            "pad": float(pad),
         }
         return PropResult(new_field, new_pilot, diagnostics=diagnostics)
 
