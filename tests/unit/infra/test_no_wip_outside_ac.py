@@ -14,7 +14,6 @@ TESTS = REPO_ROOT / "tests"
 # Decision tests that stay wip until their gate (plan R4, R14); everything else must run by default.
 WIP_ALLOWED = {
     "tests/decisions/test_proxy_efl.py",
-    "tests/decisions/test_surface_op_oracle.py",
 }
 WIP_RE = re.compile(r"\bmark\.wip\b|[\"']wip[\"']")
 
