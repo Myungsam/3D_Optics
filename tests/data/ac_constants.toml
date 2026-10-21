@@ -270,6 +270,10 @@ r1_um = 1.517                              # 3.8317/(k·sin u′)
 tol_rel = 0.03
 numerics_spread_um = [1.498, 1.522]
 debye_criterion_rad = 637.0                # k·a⁴/(8z³) > 0.5 -> Debye
+tol_rel_numerics = 1e-4                    # source: ccr/ac09-airy.md 1 (exit_semidiameter_mm, sin_u_prime; deterministic trace, index pinned by AC-4 to 1e-5)
+tol_rel_criterion = 0.005                  # source: ccr/ac09-airy.md 1 (debye_criterion_rad; oracle 636.58 = −0.07 %, traced a = 41.0568 gives −0.10 %; first-order criterion)
+max_wavefront_rms_waves = 0.02             # source: ccr/ac09-airy.md 2 (numerics 0.0083 λ + ≈0.004 λ from the 0.3 µm focus offset, with margin)
+wavefront_rms_reference = "OPD RMS over the uniformly filled exit pupil vs a sphere centred at the paraxial focus, piston removed only"  # source: ccr/ac09-airy.md 2
 
 [ac09.fresnel_consistency]
 source = "plan L791 (3): PARAXIAL parabolic phase, implementation self-consistency only"
@@ -288,6 +292,7 @@ f_mm = 200.0
 r1_um = 12.98                              # 1.2197·λ·200/10
 tol_rel = 0.02
 fresnel_criterion_rad = 0.14
+z_mm = 187.5                               # source: ccr/ac09-airy.md 3 (last surface to focus; reproduces fresnel_criterion_rad, f_mm gives 0.115)
 
 # ---------------------------------------------------------------------------
 # AC-10  Energy conservation
@@ -303,6 +308,10 @@ la1131_w_mm = 2.0
 clipped_w_mm = 8.0
 clip_loss_formula = "exp(-2 a^2 / w^2)"
 aperture = "anti-aliased"
+
+[ac10.clip]
+source = "ccr/ac10-energy.md 1b (I1 lead decision): AC-10(3) loss check vs the analytic exp(-2a²/w²)"
+tol_rel_loss = 0.05                        # source: ccr/ac10-energy.md 1b (|loss_meas/loss_analytic − 1|; measured 1.5 % at dx = 0.125 mm, supersample 4)
 
 # ---------------------------------------------------------------------------
 # AC-11  Wave vs ABCD sections
@@ -375,6 +384,8 @@ max_rel_l2_at_smallest = 0.02              # strict "< 2%"
 tol_rel_l2_explicit_sum = 0.03             # cross-check 1 at s = 0.05 mm
 explicit_sum_emitter_mm = 0.05
 explicit_sum_points = 256
+led_distance_mm = 200.0                    # source: ccr/ac13-led-coherent.md CCR-1 (emitter to the PARAXIAL lens, 2f)
+observation_s_mm = 200.0                   # source: ccr/ac13-led-coherent.md CCR-1 (2f-2f image, A = -1, B = 0; the BFP has A = 0 and is degenerate)
 
 [ac13.defocus_stop]
 source = "plan L799 test_led_defocus_stop, RC-5 L1041, §10.4 #1 L1057"
@@ -514,6 +525,7 @@ mask_file = "마스크.png"
 formats = ["8bit", "16bit", "RGB"]
 tol_amplitude = 1e-6                       # t = sqrt(I/I_max)
 t_range = [0.0, 1.0]
+luma_weights = [0.299, 0.587, 0.114]       # source: ccr/ac17-mask-io.md 1 (Rec.601 R, G, B; row 0 = first image row)
 
 # ---------------------------------------------------------------------------
 # AC-18  Laser latency

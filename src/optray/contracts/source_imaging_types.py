@@ -159,7 +159,10 @@ class GsmModesFn(Protocol):
 
 
 class LedSectionFn(Protocol):
-    """``sources/led_section.led_section``: isoplanatic convolution intensity at ``s_mm``."""
+    """``sources/led_section.led_section``: isoplanatic convolution intensity at ``s_mm``.
+
+    At exactly a surface's s the section is taken just AFTER that surface (post-operator,
+    post-aperture), as ``FieldCache.at`` (v1.2, CCR ac13-led-coherent 2)."""
 
     def __call__(
         self,
@@ -189,7 +192,9 @@ class ImageMaskFn(Protocol):
 
 class LoadMaskFn(Protocol):
     """``imaging/mask.load_mask``: 8/16-bit or RGB image -> amplitude ``t = √(I/I_max)``, shape
-    preserved, ``dx_mm = dy_mm = width_mm / nx`` (AC-17)."""
+    preserved, ``dx_mm = dy_mm = width_mm / nx`` (AC-17). v1.2 (CCR ac17-mask-io): row 0 of ``t``
+    is the first image row of the file; RGB is reduced to luminance with
+    ``[ac17].luma_weights`` (Rec.601) before ``t = √(I/I_max)``."""
 
     def __call__(self, path: Path, width_mm: float) -> Mask: ...
 

@@ -1,4 +1,4 @@
-"""Wave-propagation contract (contract v1).
+"""Wave-propagation contract (contract v1; v1.2 additions marked).
 
 Implements plan §3.1 ``optray/contracts/wave_types.py`` (RC-2), the ``wave`` and
 ``wave/metrics.py`` blocks, the parameters of §2.3(a) (a2 inverse-aimed surface
@@ -20,6 +20,16 @@ Sign convention (D18 revision 2, Siegman)
   ``Q⁻¹ = n/R − i·λ0/(π·w²)``.
 - Exact sphere reference: ``φ_ref = −k0·n·sgn(R)·(√(r² + R²) − |R|)``; R > 0 diverges
   (centre upstream at ``s_mm − R``), R < 0 converges.
+- Anamorphic exact reference (v1.2, CCR wave-concentric 1–3): ``sphere_exact`` allows
+  ``ref_R = (R_x, R_y)`` with R_x ≠ R_y. With ``t = (x/R_x, y/R_y)`` (constant along each ray
+  through the centre) and ``G(t) = √(1 + |t|²) − 1``: ``φ_ref = −k0·n·F``,
+  ``F = ½·R_x·(G(t) − G(t_y) + G(t_x)) + ½·R_y·(G(t) + G(t_y) − G(t_x))``
+  (:func:`sphere_exact_phase`). R_x = R_y = R gives D18 above; the quadratic term is
+  ``(x²/R_x + y²/R_y)/2``; ``F(R + Δs) − F(R) = Δs·G(t)`` along rays.
+  The reference axes are the Field frame's x/y axes (no separate reference angle). A producer
+  whose principal axes are rotated by θ rotates the output frame by θ about local z, so such a
+  plane is in a different ``Frame`` (A5). For a ``plane`` input converted to ``sphere_exact``
+  the reference centre is the pilot focus: ``R_i = s_mm − s_waist_i`` (not ``n/Re(Q⁻¹)``).
 - Thin element (a1 oracle): ``exp(+i·k0·(n′ − n)·sag)``. PARAXIAL: ``exp(+i·k0·r²/(2f))``.
 
 Carrier and coherent sums (F-asm-2)
@@ -100,6 +110,8 @@ WarningCode = Literal[
     "birefringent_o_only",
     "model_glass",
     "s_clamped",
+    "energy_loss",  # v1.2: |1 − energy_ratio| > [ac10].tol_rel_power (CCR c-wave-asm 1)
+    "pop_case_mismatch",  # v1.2: a propagator was called on a POP case it does not cover, e.g. ASM off in_in
 ]
 WaveWarning = tuple[WarningCode, str]
 """(code, Korean display text) (F-asm-10)."""
@@ -169,7 +181,8 @@ class Field:
     ``ref_Q`` are made read-only; propagators copy before modifying.
 
     - ``sphere_quad``: ``φ_ref = −(k0/2)·rᵀ Re(ref_Q⁻¹) r`` (D10).
-    - ``sphere_exact``: ``φ_ref`` per D18 with the signed radii ``ref_R``.
+    - ``sphere_exact``: ``φ_ref`` per D18 with the signed radii ``ref_R``; anamorphic
+      (R_x ≠ R_y) along the frame x/y axes per :func:`sphere_exact_phase` (v1.2).
     - ``pupil_dc`` (D9): ``u`` sampled on the (α, β) direction-cosine grid, ``dx``/``dy`` are
       dα/dβ (dimensionless), the centre pixel is the chief-ray direction, ``ref_R`` is the
       signed radius of the sphere P was sampled on (focus at ``s_mm − ref_R``), ``n`` is the
@@ -299,6 +312,28 @@ def pilot_from_waist(
     return PilotState(np.diag(diag).astype(np.complex128), s_mm, n, wl0_um, frame)
 
 
+def sphere_exact_phase(
+    x: NDArray[np.float64],
+    y: NDArray[np.float64],
+    ref_R: tuple[float, float],
+    k0_per_mm: float,
+    n: float,
+) -> NDArray[np.float64]:
+    """``sphere_exact`` reference phase (rad) at frame-plane points ``x``, ``y`` (mm, broadcastable),
+    v1.2: ``φ_ref = −k0·n·F`` with the anamorphic ``F`` of the module docstring (equals D18 for
+    R_x = R_y). Transcribed from ``wave/propagators/concentric.reference_opl``."""
+
+    def g(t2: NDArray[np.float64]) -> NDArray[np.float64]:
+        return t2 / (np.sqrt(1.0 + t2) + 1.0)  # √(1 + t²) − 1 without cancellation
+
+    rx, ry = ref_R
+    tx2 = (np.asarray(x, dtype=np.float64) / rx) ** 2
+    ty2 = (np.asarray(y, dtype=np.float64) / ry) ** 2
+    gt, gx, gy = g(tx2 + ty2), g(tx2), g(ty2)
+    f = 0.5 * rx * (gt - gy + gx) + 0.5 * ry * (gt + gy - gx)
+    return -k0_per_mm * n * f
+
+
 @dataclass(eq=False)
 class PropResult:
     field: Field
@@ -306,6 +341,9 @@ class PropResult:
     extras: Mapping[str, Field] = field(default_factory=dict)  # e.g. extras["waist"] for the cache
     diagnostics: Mapping[DiagnosticKey, float] = field(default_factory=dict)
     warnings: tuple[WaveWarning, ...] = ()
+    pop_case: PopCase | None = None
+    """v1.2 (CCR c-wave-asm 5): typed POP case of the segment, None when the producer does not
+    decide one. ``diagnostics["pop_case"]`` (float index) is still emitted for compatibility."""
 
 
 @runtime_checkable
@@ -315,7 +353,13 @@ class Propagator(Protocol):
 
     - ``ds`` may be negative (out→in, virtual waists); ``ds = 0`` returns an equivalent new
       Field. Output ``s_mm = s_mm + ds`` for field and pilot (F-asm-12).
-    - The frame origin moves by ``ds`` along local z for field and pilot (F-asm-4).
+    - The frame origin moves by ``ds`` along local z for field and pilot (F-asm-4), i.e. the
+      output frame is ``frame.translated_along_z(ds)`` unless the producer documents a rotation
+      about local z (anamorphic ``sphere_exact``, see the module docstring).
+    - Inputs are never mutated; the result holds a new Field and a new PilotState even for
+      ``ds = 0`` (v1.2).
+    - Input invariants (v1.2, CCR c-wave-asm 3): ``pilot.s_mm == field.s_mm``,
+      ``pilot.n == medium.n`` and ``pilot.wl0_um == field.wl0_um``.
     - Invariant ``|field.n − medium.n| ≤ INDEX_MATCH_TOL``, else ``ValueError``; outputs carry
       ``medium.n`` (F-asm-3).
     - Options are bound at construction (class instance or ``functools.partial``); FFTs use
@@ -393,7 +437,10 @@ class FieldCache(Protocol):
 
     is_preview: bool
 
-    def at(self, s_mm: float) -> Field: ...
+    def at(self, s_mm: float) -> Field:
+        """Field at ``s_mm``. At exactly a surface's s it is the field just AFTER that surface
+        (post-operator, post-aperture) (v1.2, CCR ac13-led-coherent 2)."""
+        ...
 
     def medium_mask(self, s_mm: float) -> NDArray[np.bool_]: ...
 

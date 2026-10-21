@@ -1,5 +1,5 @@
 {
-  "ac_constants_sha256": "241b53ff8b7e6e0dcc335e87a0fea4de4bbc2fb86c2956109b8d9fed76436996",
+  "ac_constants_sha256": "1b24e780028cc3ddb9deac1ddf15062c319900fd16697eee2b567cf84b86aa7d",
   "modules": {
     "engine_api": {
       "classes": {
@@ -731,6 +731,9 @@
           },
           "frozen": true,
           "kind": "dataclass",
+          "methods": {
+            "translated_along_z": "(self, ds: float) -> Frame"
+          },
           "order": false
         },
         "ParabasalMatricesFn": {
@@ -1352,6 +1355,10 @@
             "pilot": {
               "type": "PilotState"
             },
+            "pop_case": {
+              "default": "None",
+              "type": "PopCase | None"
+            },
             "warnings": {
               "default": "()",
               "type": "tuple[WaveWarning, ...]"
@@ -1427,7 +1434,8 @@
         "NYQUIST_GRADIENT_LIMIT": "1.5707963267948966"
       },
       "functions": {
-        "pilot_from_waist": "(w0_mm: tuple[float, float], s_waist_mm: tuple[float, float], s_mm: float, n: float, wl0_um: float, frame: Frame) -> PilotState"
+        "pilot_from_waist": "(w0_mm: tuple[float, float], s_waist_mm: tuple[float, float], s_mm: float, n: float, wl0_um: float, frame: Frame) -> PilotState",
+        "sphere_exact_phase": "(x: NDArray[np.float64], y: NDArray[np.float64], ref_R: tuple[float, float], k0_per_mm: float, n: float) -> NDArray[np.float64]"
       }
     },
     "zmx_types": {

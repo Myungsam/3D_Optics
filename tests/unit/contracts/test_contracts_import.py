@@ -280,7 +280,8 @@ def test_representation_and_wave_literals():
     assert len(keys) == 14 and len(set(keys)) == 14
     asm_keys = {"band_limit_fx_per_mm", "band_limit_fy_per_mm", "nyquist_fx_per_mm", "nyquist_fy_per_mm", "pad"}
     assert asm_keys <= set(keys)
-    assert "s_clamped" in typing.get_args(wt.WarningCode) and len(typing.get_args(wt.WarningCode)) == 10
+    assert "s_clamped" in typing.get_args(wt.WarningCode) and len(typing.get_args(wt.WarningCode)) == 12
+    assert {"energy_loss", "pop_case_mismatch"} <= set(typing.get_args(wt.WarningCode))  # v1.2
 
 
 def test_match_type_and_resolution_steps():

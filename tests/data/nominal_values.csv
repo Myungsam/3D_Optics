@@ -26,6 +26,7 @@ C220TMD-A,thorlabs,efl,11,0.633,nominal,0.01,thorlabs/Optics/Optical_Elements/Le
 C240TMD-A,thorlabs,efl,8,0.78,nominal,0.01,thorlabs/Optics/Optical_Elements/Lenses/Aspheric_Lenses/Molded_Aspheric_Lenses/Glass_Aspheres_Infinite_Conjugate_A_Coated/C240TMD-A/C240TMD-A.pdf,proxy 유리 D-ZK3M (BK7 창 포함). 도면 f는 ZMX NAME과 동일 (8.00). test_proxy_efl 용
 AL72512-E1,thorlabs,efl,12.7,4,nominal,,thorlabs/Optics/Optical_Elements/Lenses/Aspheric_Lenses/Polished_Aspheres/ZnSe_Aspheres/AL72512-E1/AL72512-E1.pdf,proxy 유리 ZNSE @4 um. 공차 PDF에 없음. test_proxy_efl 용
 AL72512-E1,thorlabs,wd,9.9,4,nominal_ref,,thorlabs/Optics/Optical_Elements/Lenses/Aspheric_Lenses/Polished_Aspheres/ZnSe_Aspheres/AL72512-E1/AL72512-E1.pdf,WD (REF)
+ASL10142,thorlabs,efl,79.0,0.78,nominal,0.005,thorlabs/Optics/Optical_Elements/Lenses/Aspheric_Lenses/Polished_Aspheres/UV_Fused_Silica_Aspheres/ASL10142/ASL10142.pdf,proxy 유리 C79-80 (DESIGN WAVELENGTH 780 nm). test_proxy_efl 용
 45-089,edmundoptics,efl,6,0.5876,nominal,,edmundoptics/Optics/Optical_Lenses/Achromatic_Lenses/45-089/45-089.zmx:6,PDF 없음. NOTE 'LENS ACH 3 X 6' (EFL 6 mm). 공차 미상
 45-089,edmundoptics,bfl,4.3455,0.5876,self_consistency,,edmundoptics/Optics/Optical_Lenses/Achromatic_Lenses/45-089/45-089.zmx:60,SURF 3 DISZ 4.3455217039572123 (마지막 굴절면 뒤 두께). 허용치 ±0.01%
 AL100200G,thorlabs,wd,187.4963,0.532,self_consistency,,thorlabs/Optics/Optical_Elements/Lenses/Aspheric_Lenses/Diffraction-Limited_Aspheres/AL100200G/AL100200G.zmx:115,SURF 2 DISZ 187.49632606588858. 허용치 ±0.01%

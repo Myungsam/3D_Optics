@@ -1,4 +1,4 @@
-"""Geometry, ray tracing and paraxial contract (contract v1).
+"""Geometry, ray tracing and paraxial contract (contract v1; v1.2 adds ``Frame.translated_along_z``).
 
 Implements the plan §3.1 blocks ``geometry/frames.py``, ``geometry/apertures.py``,
 ``trace/tracer.py``, ``trace/aiming.py``, ``paraxial (M3a)`` and
@@ -69,6 +69,12 @@ class Frame:
     """
 
     matrix: Matrix4
+
+    def translated_along_z(self, ds: float) -> Frame:
+        """New frame with the origin (column 3) moved by ``ds`` mm along local z (column 2); the
+        axes are unchanged. ``ds`` may be negative. This is the propagator frame step (F-asm-4,
+        contract v1.2)."""
+        return Frame(tuple((r[0], r[1], r[2], float(r[3] + ds * r[2])) for r in self.matrix))  # type: ignore[arg-type]
 
 
 IDENTITY_FRAME = Frame(
