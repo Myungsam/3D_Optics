@@ -42,6 +42,7 @@ from numpy.typing import NDArray
 from optray.contracts.glass_types import GlassProvider
 from optray.contracts.optics_types import PARABASAL_EPS, RayBundle, RayFailure, TraceResult
 from optray.contracts.zmx_types import LensSystem
+from optray.geometry.basis import min_rotation, transport_basis
 from optray.trace.tracer import trace
 
 F64 = NDArray[np.float64]
@@ -54,36 +55,16 @@ _RICHARDSON_SCALES = (1.0, 0.5)
 """Central differences at ``eps`` and ``eps/2``, combined as ``(4·M(eps/2) − M(eps))/3``."""
 
 
-def _min_rotation(basis: F64, d: F64, d2: F64) -> F64:
-    """Rows of ``basis`` rotated by the minimal rotation taking unit ``d`` to unit ``d2`` (Rodrigues,
-    ``v′ = c·v + a × v + (a·v)·a/(1 + c)`` with ``a = d × d2``, ``c = d·d2``; needs ``c > −1``)."""
-    a = np.cross(d, d2)
-    c = float(d @ d2)
-    return c * basis + np.cross(a, basis) + np.outer(basis @ a, a) / (1.0 + c)
-
-
 def _initial_basis(d: F64) -> F64:
     """Start basis for unit ``d``. Near −z the Rodrigues term divides by ``1 + d·z``, so the x row is
     re-orthogonalised against ``d`` (Gram–Schmidt) and ``e_y = d × e_x`` keeps the pair orthonormal."""
     if 1.0 + float(d @ _Z) <= HALF_TURN_TOL:  # travelling −z: half turn about x
         ex = np.array([1.0, 0.0, 0.0])
     else:
-        ex = _min_rotation(_GLOBAL_XY, _Z, d)[0]
+        ex = min_rotation(_GLOBAL_XY, _Z, d)[0]
     ex = ex - float(ex @ d) * d
     ex /= np.linalg.norm(ex)
     return np.stack([ex, np.cross(d, ex)])
-
-
-def _reflected_basis(basis: F64, d: F64, d2: F64) -> F64:
-    normal = d - d2
-    norm = float(np.linalg.norm(normal))
-    if norm == 0.0:
-        raise ValueError("grazing reflection: the mirror normal is undefined")
-    normal /= norm
-    ex = basis[0] - 2.0 * float(basis[0] @ normal) * normal
-    ex -= float(ex @ d2) * d2
-    ex /= np.linalg.norm(ex)
-    return np.stack([ex, np.cross(d2, ex)])
 
 
 def _chief_rows(chief: TraceResult) -> tuple[F64, F64]:
@@ -105,10 +86,7 @@ def tangent_bases(system: LensSystem, chief: TraceResult) -> list[tuple[F64, F64
     out: list[tuple[F64, F64]] = []
     for j in range(dirs.shape[0] - 1):
         d, d2 = dirs[j], dirs[j + 1]
-        if system.surfaces[chief.start_surface + j].is_mirror:
-            new = _reflected_basis(basis, d, d2)
-        else:
-            new = _min_rotation(basis, d, d2)
+        new = transport_basis(basis, d, d2, system.surfaces[chief.start_surface + j].is_mirror)
         out.append((basis, new))
         basis = new
     return out

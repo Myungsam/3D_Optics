@@ -5,8 +5,8 @@ import math
 import numpy as np
 import pytest
 
-from optray.contracts.optics_types import RayBundle
-from optray.contracts.wave_types import Field, Medium, pilot_from_waist
+from optray.contracts.optics_types import Frame, RayBundle
+from optray.contracts.wave_types import Field, Medium, PilotState, pilot_from_waist
 from optray.contracts.zmx_types import Aperture, build_system, make_surface, paraxial_surface
 from optray.geometry.frames import surface_frames
 from optray.glass.catalog import default_glass_provider
@@ -18,7 +18,15 @@ from optray.wave.surface_op.thin import build_operator
 WL_UM = 0.5
 N_GLASS = 1.5
 GLASS = {"glass_name": "___BLANK", "model_glass": (N_GLASS, 60.0)}
-PHASE_TOL_RAD = 1e-5
+# numerics-only tolerances (no AC key)
+PHASE_TOL_RAD = 1e-5  # paraxial element: exact closed form, float32 field round-off only
+SAG_PHASE_TOL_RAD = 1e-3  # sag phase vs the closed-form sphere (Richardson carrier removal, float32 field)
+PARAXIAL_RMS_WAVES = 0.02  # λ/50: exact sphere vs its paraxial parabola on the weak c = 0.01 surface
+PILOT_TOL_REL = 1e-6  # reduced power / waist from the Richardson Hessian
+AMP_TOL = 1e-6  # unclipped amplitude is unchanged (pure phase screen)
+FOCUS_TOL_REL = 0.05  # ASM focal spot vs λf/(πw0) on a 512² grid
+FRAME_TOL = 1e-12  # frame axes vs the chief ray
+MIRROR_FOCUS_TOL_REL = 1e-3  # pilot waist of the R = 200 mm mirror vs R/2 (Gaussian waist shift)
 
 
 def _system(surface, image_thickness=10.0):
@@ -68,15 +76,15 @@ def test_paraxial_f100_focuses_at_plus_100():
     result = _operator(system, glass, chief)(field, pilot)
     z_r = math.pi * w0 * w0 / (WL_UM * 1e-3)
     s_waist = f_mm / (1.0 + (f_mm / z_r) ** 2)  # Gaussian-beam waist shift, ~ f for z_R >> f
-    assert result.pilot.s_waist_mm[0] == pytest.approx(s_waist, rel=1e-6)
-    assert result.pilot.s_waist_mm[1] == pytest.approx(s_waist, rel=1e-6)
+    assert result.pilot.s_waist_mm[0] == pytest.approx(s_waist, rel=PILOT_TOL_REL)
+    assert result.pilot.s_waist_mm[1] == pytest.approx(s_waist, rel=PILOT_TOL_REL)
     asm = AngularSpectrum()
     radius = {}
     for z in (70.0, f_mm, 130.0):
         out = asm(result.field, result.pilot, z, Medium(1.0, None))
         radius[z] = second_moment_radius(out.field)[0]
     assert radius[f_mm] < 0.5 * min(radius[70.0], radius[130.0])
-    assert radius[f_mm] == pytest.approx(WL_UM * 1e-3 * f_mm / (math.pi * w0), rel=0.05)
+    assert radius[f_mm] == pytest.approx(WL_UM * 1e-3 * f_mm / (math.pi * w0), rel=FOCUS_TOL_REL)
 
 
 def test_paraxial_phase_is_exp_plus_i_k0_rho2_over_2f():
@@ -105,13 +113,13 @@ def test_weak_sphere_matches_paraxial_lens_phase():
     expected = np.exp(1j * field.k0_per_mm * (n2 - 1.0) * sag)
     weight = np.abs(field.u) ** 2 > 1e-6
     err = np.angle(res.field.u[weight] * np.conj(field.u[weight] * expected[weight]))
-    assert np.max(np.abs(err)) < 1e-3
+    assert np.max(np.abs(err)) < SAG_PHASE_TOL_RAD
     paraxial = np.exp(1j * field.k0_per_mm * (n2 - 1.0) * c * r2 / 2.0)
     rms = np.sqrt(np.mean(np.angle(res.field.u[weight] * np.conj(field.u[weight] * paraxial[weight])) ** 2))
-    assert rms / (2 * math.pi) < 0.02
+    assert rms / (2 * math.pi) < PARAXIAL_RMS_WAVES
     # pilot: reduced power (n′ − n)c
     q_in = pilot.Q[0, 0]
-    assert 1.0 / res.pilot.Q[0, 0] == pytest.approx(1.0 / q_in - (n2 - 1.0) * c, rel=1e-6)
+    assert 1.0 / res.pilot.Q[0, 0] == pytest.approx(1.0 / q_in - (n2 - 1.0) * c, rel=PILOT_TOL_REL)
     assert res.field.n == pytest.approx(n2)
     assert res.pilot.n == pytest.approx(n2)
 
@@ -129,7 +137,7 @@ def test_strong_sphere_exact_sag_phase():
     # compare after removing the (zero) linear carrier: the axis is stationary, so none is removed
     weight = np.abs(field.u) ** 2 > 1e-4
     err = np.angle(res.field.u[weight] * np.conj(field.u[weight] * expected[weight]))
-    assert np.max(np.abs(err)) < 1e-3
+    assert np.max(np.abs(err)) < SAG_PHASE_TOL_RAD
 
 
 def test_aperture_clips_with_antialiasing_and_diam_does_not():
@@ -141,7 +149,7 @@ def test_aperture_clips_with_antialiasing_and_diam_does_not():
     out = _operator(clipped, glass, chief)(field, pilot).field
     amp = np.abs(out.u) / np.abs(field.u)
     r = np.hypot(x, y)
-    np.testing.assert_allclose(amp[r < r_ap - 1.5 * dx], 1.0, atol=1e-6)
+    np.testing.assert_allclose(amp[r < r_ap - 1.5 * dx], 1.0, atol=AMP_TOL)
     assert np.all(amp[r > r_ap + 1.5 * dx] == 0.0)
     edge = (r > r_ap - 0.5 * dx) & (r < r_ap + 0.5 * dx)
     assert np.any((amp[edge] > 0.05) & (amp[edge] < 0.95))
@@ -149,7 +157,7 @@ def test_aperture_clips_with_antialiasing_and_diam_does_not():
     open_sys = _system(make_surface(1, curv=0.01, semi_diameter=1.0, semi_diameter_auto=False, **GLASS))
     chief, field, pilot, _, _ = _gaussian(open_sys, glass, 128, dx, 100.0)
     out = _operator(open_sys, glass, chief)(field, pilot).field
-    np.testing.assert_allclose(np.abs(out.u), np.abs(field.u), rtol=1e-6)
+    np.testing.assert_allclose(np.abs(out.u), np.abs(field.u), rtol=AMP_TOL)
 
 
 def test_energy_conserved_without_aperture():
@@ -158,7 +166,7 @@ def test_energy_conserved_without_aperture():
     chief, field, pilot, _, _ = _gaussian(system, glass, 128, 0.1, 2.0)
     out = _operator(system, glass, chief)(field, pilot).field
     p_in, p_out = float(np.sum(np.abs(field.u) ** 2)), float(np.sum(np.abs(out.u) ** 2))
-    assert p_out == pytest.approx(p_in, rel=1e-6)
+    assert p_out == pytest.approx(p_in, rel=AMP_TOL)
 
 
 def test_field_and_pilot_invariants():
@@ -175,9 +183,9 @@ def test_field_and_pilot_invariants():
     assert res.pilot.s_mm == field.s_mm and res.pilot.wl0_um == field.wl0_um
     assert res.pilot.frame is out.frame
     m = np.asarray(out.frame.matrix)
-    np.testing.assert_allclose(m[:3, :3].T @ m[:3, :3], np.eye(3), atol=1e-12)
+    np.testing.assert_allclose(m[:3, :3].T @ m[:3, :3], np.eye(3), atol=FRAME_TOL)
     assert np.linalg.det(m[:3, :3]) == pytest.approx(1.0)
-    np.testing.assert_allclose(m[:3, 2], chief.dir[1, 0], atol=1e-12)
+    np.testing.assert_allclose(m[:3, 2], chief.dir[1, 0], atol=FRAME_TOL)
     np.testing.assert_allclose(m[:3, 3], np.asarray(field.frame.matrix)[:3, 3])
     # the input is untouched and Q stays symmetric
     assert np.array_equal(field.u, _gaussian(system, glass, 64, 0.1, 2.0)[1].u)
@@ -207,7 +215,7 @@ def test_sphere_quad_keeps_total_field_and_exact_is_baked():
     in_total = quad.u * np.exp(1j * ref_in)
     thin_phase = plain.u / np.where(np.abs(field.u) > 0, field.u, 1.0)
     err = np.angle(total_out[weight] * np.conj(in_total[weight] * thin_phase[weight]))
-    assert np.max(np.abs(err)) < 1e-3
+    assert np.max(np.abs(err)) < SAG_PHASE_TOL_RAD
 
     exact = Field(
         u=field.u, dx=field.dx, dy=field.dy, wl0_um=WL_UM, n=1.0, s_mm=0.0, representation="sphere_exact",
@@ -236,21 +244,72 @@ def test_factory_argument_errors():
         _operator(system, glass, chief, index=7)
 
 
+def _frame(ex, ey, ez, origin) -> Frame:
+    m = np.eye(4)
+    m[:3, 0], m[:3, 1], m[:3, 2], m[:3, 3] = ex, ey, ez, origin
+    return Frame(tuple(tuple(float(v) for v in row) for row in m))  # type: ignore[arg-type]
+
+
+def _plane_field(frame, n=1.0, s_mm=0.0):
+    field = Field(
+        u=np.ones((32, 32), np.complex64), dx=0.1, dy=0.1, wl0_um=WL_UM, n=n, s_mm=s_mm,
+        representation="plane", ref_Q=None, ref_R=None, frame=frame,
+    )
+    return field, pilot_from_waist((1.0, 1.0), (0.0, 0.0), s_mm, n, WL_UM, frame)
+
+
 def test_oblique_refraction_frame_follows_chief_and_stays_right_handed():
     system = _system(make_surface(1, curv=0.02, **GLASS))
     glass = default_glass_provider()
     d = np.array([0.0, math.sin(0.1), math.cos(0.1)])
     chief = _chief(system, glass, direction=tuple(d))
-    frame = surface_frames(system)[1]
-    field = Field(
-        u=np.ones((32, 32), np.complex64), dx=0.1, dy=0.1, wl0_um=WL_UM, n=1.0, s_mm=0.0,
-        representation="plane", ref_Q=None, ref_R=None, frame=frame,
-    )
-    pilot = pilot_from_waist((1.0, 1.0), (0.0, 0.0), 0.0, 1.0, WL_UM, frame)
+    ex = np.array([1.0, 0.0, 0.0])
+    field, pilot = _plane_field(_frame(ex, np.cross(d, ex), d, chief.pos[1, 0]))
     res = _operator(system, glass, chief)(field, pilot)
     m = np.asarray(res.field.frame.matrix)[:3, :3]
-    np.testing.assert_allclose(m[:, 2], chief.dir[1, 0], atol=1e-12)
+    np.testing.assert_allclose(m[:, 2], chief.dir[1, 0], atol=FRAME_TOL)
     assert np.linalg.det(m) == pytest.approx(1.0)
+
+
+def test_field_axis_must_follow_the_chief_ray():
+    """I3 R2 L1: the rays leave along the field's z and the output follows the chief ray, so the two
+    must agree; a vertex frame under a chief tilted by 0.1 rad is rejected."""
+    system = _system(make_surface(1, curv=0.02, **GLASS))
+    glass = default_glass_provider()
+    chief = _chief(system, glass, direction=(0.0, math.sin(0.1), math.cos(0.1)))
+    field, pilot = _plane_field(surface_frames(system)[1])
+    with pytest.raises(ValueError, match="chief"):
+        _operator(system, glass, chief)(field, pilot)
+
+
+def test_inputs_are_checked():
+    """I3 R2 L2: the Propagator invariants (field and pilot index = medium before the surface, same plane)."""
+    system = _system(make_surface(1, curv=0.02, **GLASS))
+    glass = default_glass_provider()
+    chief, field, pilot, _, _ = _gaussian(system, glass, 32, 0.1, 1.0)
+    op = _operator(system, glass, chief)
+    with pytest.raises(ValueError, match="index"):
+        op(*_gaussian(system, glass, 32, 0.1, 1.0, n_in=N_GLASS)[1:3])
+    with pytest.raises(ValueError, match="plane"):
+        op(field, PilotState(pilot.Q, 1.0, pilot.n, pilot.wl0_um, pilot.frame))
+
+
+def test_out_s_uses_the_chief_hit_s():
+    """I3 R2 L3 (same rule as a2): an off-vertex chief hit (y = 3 mm, local z = sag) is accepted at its
+    own s, the factory allows the off-vertex label slack, and at call time out_s_mm must equal the
+    field plane s (the output stays on the input plane)."""
+    c, h = 0.02, 3.0
+    system = _system(make_surface(1, curv=c, **GLASS))
+    glass = default_glass_provider()
+    chief = _chief(system, glass, offset=(0.0, h))
+    sag = c * h * h / (1.0 + math.sqrt(1.0 - c * c * h * h))
+    axes = np.eye(3)
+    field, pilot = _plane_field(_frame(*axes, chief.pos[1, 0]), s_mm=sag)
+    assert _operator(system, glass, chief, out_s_mm=sag)(field, pilot).field.s_mm == sag
+    with pytest.raises(ValueError, match="out_s_mm"):
+        _operator(system, glass, chief, out_s_mm=0.0)(field, pilot)
+    with pytest.raises(ValueError, match="out_s_mm"):
+        _operator(system, glass, chief, out_s_mm=3.0 * sag)
 
 
 def test_concave_mirror_focuses_at_half_radius_with_reversed_axis():
@@ -260,8 +319,8 @@ def test_concave_mirror_focuses_at_half_radius_with_reversed_axis():
     chief, field, pilot, _, _ = _gaussian(system, glass, 64, 0.1, 1.0)
     res = _operator(system, glass, chief)(field, pilot)
     m = np.asarray(res.field.frame.matrix)[:3, :3]
-    np.testing.assert_allclose(m[:, 2], [0.0, 0.0, -1.0], atol=1e-12)
+    np.testing.assert_allclose(m[:, 2], [0.0, 0.0, -1.0], atol=FRAME_TOL)
     assert np.linalg.det(m) == pytest.approx(1.0)
     assert res.field.n == pytest.approx(1.0)
     # reduced power of a mirror (n′ = -n in the unfolded sense) is 2/R: the focus lies R/2 ahead
-    assert res.pilot.s_waist_mm[0] == pytest.approx(radius / 2.0, rel=1e-3)
+    assert res.pilot.s_waist_mm[0] == pytest.approx(radius / 2.0, rel=MIRROR_FOCUS_TOL_REL)

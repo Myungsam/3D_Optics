@@ -20,8 +20,11 @@ from optray.contracts import zmx_types as zt
 from optray.contracts.engine_api import ENTRYPOINTS
 from optray.contracts.optics_types import IDENTITY_FRAME, Frame, RayBundle
 from optray.contracts.wave_types import (
+    A2_GRID,
     A2_NEWTON_TOL_MM,
+    ENERGY_LOSS_WARN_REL,
     GRID_N_PREVIEW,
+    NYQUIST_GRADIENT_LIMIT,
     Field,
     Medium,
     PilotState,
@@ -40,11 +43,23 @@ OP = tomllib.loads((_DATA / "ac_constants.toml").read_text(encoding="utf-8"))["o
 INF = math.inf
 WL_UM = 0.5875618
 N_GLASS = 1.5168  # any fixed n > 1 serves the synthetic cases
-PHASE_TOL_WAVES = 1e-3  # exact-geometry cases: spline and Newton residue only
+# numerics-only tolerances (no AC key): the exact-geometry cases leave only spline and Newton residue,
+# measured <= 1e-5 waves, <= 2e-5 relative energy and <= 3e-6 relative amplitude (I3 R2 oracle)
+PHASE_TOL_WAVES = 1e-3
 ENERGY_TOL_REL = 1e-4
 AMP_TOL_REL = 1e-3
 ORACLE_FD_MM = 1e-6
 ORACLE_ITER = 50
+ORACLE_TOL_MM = 1e-13  # oracle sag-intersection and landing Newton
+FRAME_TOL = 1e-9  # output frame axes vs the chief ray / an independently built frame
+PILOT_TOL_REL = 1e-6  # pilot waist positions and diagnostics copied from the same arrays
+SEED_TOL = 1e-5  # field difference caused by a different Newton start (converged to A2_NEWTON_TOL_MM)
+POINT_SOURCE_TOL_WAVES = 2e-3  # sphere − paraboloid of the ideal lens, k0·r⁴/(8R³) <= 5e-3 waves at r = 2 mm
+CHAIN_AMP_TOL = 1e-2  # element vs surface-by-surface amplitude: ASM sampling of the glass gap
+RATIO_TOL_REL = 1e-3  # nyquist_ratio of an exactly linear envelope phase (complex64 round-off)
+THETA_TOL_RAD = 1e-6  # theta_max of an exact identity map
+COSINE_FD_TOL = 1e-7  # central difference (h = 1e-5 mm) of the reference phase vs the analytic cosines
+MIRROR_AMP_TOL = 2e-3  # a1 (no remap, no |det J|) vs a2 on the weak R = 1000 mm mirror
 
 
 def _entry(key):
@@ -75,6 +90,16 @@ def _frame_at(origin, ez=(0.0, 0.0, 1.0)) -> Frame:
     m = np.eye(4)
     m[:3, 2], m[:3, 3] = ez, origin
     return Frame(tuple(tuple(float(v) for v in row) for row in m))  # type: ignore[arg-type]
+
+
+def _frame_axes(ex, ey, ez, origin) -> Frame:
+    m = np.eye(4)
+    m[:3, 0], m[:3, 1], m[:3, 2], m[:3, 3] = ex, ey, ez, origin
+    return Frame(tuple(tuple(float(v) for v in row) for row in m))  # type: ignore[arg-type]
+
+
+def _codes(res) -> list[str]:
+    return [code for code, _ in res.warnings]
 
 
 def _field(u, d, n, frame, *, s_mm=0.0, rep="plane", ref_R=None, ref_Q=None, wl_um=WL_UM) -> Field:
@@ -133,11 +158,12 @@ class _Lens:
         self.frame = _entry("surface_frames")(self.system)[index]
         self.chief = _chief(self.system, self.glass, index, self.frame, wl_um)
 
-    def gaussian(self, w, n_grid, half_width):
+    def gaussian(self, w, n_grid, half_width, frame=None):
+        frame = frame or self.frame
         d = 2.0 * half_width / n_grid
         x, y = _grid(n_grid, d)
-        field = _field(np.exp(-(x * x + y * y) / (w * w)), d, self.n1, self.frame, wl_um=self.wl_um)
-        return field, pilot_from_waist((w, w), (0.0, 0.0), 0.0, self.n1, self.wl_um, self.frame)
+        field = _field(np.exp(-(x * x + y * y) / (w * w)), d, self.n1, frame, wl_um=self.wl_um)
+        return field, pilot_from_waist((w, w), (0.0, 0.0), 0.0, self.n1, self.wl_um, frame)
 
     def operator(self, **kw):
         return build_operator(self.system, self.glass, self.chief, self.index, self.wl_um, **kw)
@@ -177,7 +203,7 @@ def _oracle_phase(surface, n1, n2, wl_um, r):
         )
         step = (x - r) / slope
         h = h - step
-        if np.max(np.abs(step), initial=0.0) <= 1e-12:
+        if np.max(np.abs(step), initial=0.0) <= ORACLE_TOL_MM:
             break
     return -2.0 * np.pi / (wl_um * 1e-3) * _land(surface, n1, n2, h)[1], h
 
@@ -205,8 +231,8 @@ def test_reference_ray_cosines_are_the_reference_phase_gradient(rep, ref):
     gx = (phi(f, x + h, y) - phi(f, x - h, y)) / (2 * h)
     gy = (phi(f, x, y + h) - phi(f, x, y - h)) / (2 * h)
     scale = -1.0 / (f.k0_per_mm * f.n)
-    np.testing.assert_allclose(a, scale * gx, rtol=0, atol=1e-7)
-    np.testing.assert_allclose(b, scale * gy, rtol=0, atol=1e-7)
+    np.testing.assert_allclose(a, scale * gx, rtol=0, atol=COSINE_FD_TOL)
+    np.testing.assert_allclose(b, scale * gy, rtol=0, atol=COSINE_FD_TOL)
 
 
 def test_factory_satisfies_the_entrypoint_and_protocol():
@@ -244,8 +270,8 @@ def test_paraxial_lens_matches_paraxial_operator_and_focuses_downstream():
     z_r = math.pi * w * w / (WL_UM * 1e-3)
     waist = f_mm / (1.0 + (f_mm / z_r) ** 2)
     assert ray.field.representation == "sphere_exact"
-    np.testing.assert_allclose(ray.field.ref_R, (-waist, -waist), rtol=1e-6)
-    np.testing.assert_allclose(ray.pilot.s_waist_mm, (waist, waist), rtol=1e-6)
+    np.testing.assert_allclose(ray.field.ref_R, (-waist, -waist), rtol=PILOT_TOL_REL)
+    np.testing.assert_allclose(ray.pilot.s_waist_mm, (waist, waist), rtol=PILOT_TOL_REL)
     # the total phase is +k0·r²/(2f) near the axis (relative to the chief ray)
     k0 = ray.field.k0_per_mm
     near = np.hypot(x, y) <= 0.5
@@ -318,7 +344,7 @@ def test_d14_output_plane_and_converging_reference(strong):
     assert res.field.representation == "sphere_exact"
     rx, ry = res.field.ref_R
     assert rx == ry < 0.0  # converging: centre downstream at s − R
-    np.testing.assert_allclose(np.asarray(res.field.frame.matrix), np.asarray(field.frame.matrix), atol=1e-12)
+    np.testing.assert_allclose(np.asarray(res.field.frame.matrix), np.asarray(field.frame.matrix), atol=FRAME_TOL)
 
 
 def test_energy_is_conserved(strong):
@@ -326,14 +352,15 @@ def test_energy_is_conserved(strong):
     _, field, _, _, res = strong
     ratio = total_power(res.field) / total_power(field)
     assert abs(ratio - 1.0) <= ENERGY_TOL_REL
-    assert res.diagnostics["energy_ratio"] == pytest.approx(ratio, rel=1e-6)
+    assert res.diagnostics["energy_ratio"] == pytest.approx(ratio, rel=PILOT_TOL_REL)
+    assert "energy_loss" not in _codes(res)
 
 
 def test_jacobian_seed_only_changes_the_newton_start(strong):
     """RC-3: a seed (even a poor one) gives the same field as the self-seeded operator."""
     lens, field, pilot, _, res = strong
     seeded = lens.operator(jacobian_seed=lambda i: np.eye(4))(field, pilot)
-    np.testing.assert_allclose(seeded.field.u, res.field.u, rtol=0, atol=1e-5)
+    np.testing.assert_allclose(seeded.field.u, res.field.u, rtol=0, atol=SEED_TOL)
     assert seeded.diagnostics["n_holes"] == res.diagnostics["n_holes"] == 0.0
 
 
@@ -355,12 +382,12 @@ def test_point_source_is_collimated_by_an_ideal_lens(rep):
     else:
         field = _field(amp, d, 1.0, IDENTITY_FRAME, rep=rep, ref_Q=pilot.Q)
     res = build_operator(system, glass, chief, 1, WL_UM, end_surface_index=2)(field, pilot)
-    assert res.field.s_mm == pytest.approx(50.0, abs=1e-12)
+    assert res.field.s_mm == pytest.approx(50.0, abs=A2_NEWTON_TOL_MM)
     _, _, total = _total(res.field)
     np.testing.assert_allclose(np.abs(total), amp, rtol=0, atol=AMP_TOL_REL)
     lit = amp > 1e-2
     # the ideal lens leaves the sphere − paraboloid difference k0·r⁴/(8R³) (≤ 5e-3 waves at r = 2 mm)
-    assert _rms_waves(np.angle(total)[lit], (amp**2)[lit]) <= 2e-3
+    assert _rms_waves(np.angle(total)[lit], (amp**2)[lit]) <= POINT_SOURCE_TOL_WAVES
 
 
 def test_element_mode_matches_surface_by_surface_with_asm():
@@ -379,18 +406,18 @@ def test_element_mode_matches_surface_by_surface_with_asm():
     mid = asm(as_plane, s1.pilot, 0.5 * t, medium)
     ref_mid = _total(mid.field)[2]
     inner = lens.operator(end_surface_index=2, out_s_mm=0.5 * t)(field, pilot)
-    assert inner.field.s_mm == pytest.approx(0.5 * t, abs=1e-12) and inner.field.n == lens.n2
+    assert inner.field.s_mm == pytest.approx(0.5 * t, abs=A2_NEWTON_TOL_MM) and inner.field.n == lens.n2
     tot = _total(inner.field)[2]
     assert _rms_waves(np.angle(tot * np.conj(ref_mid)), np.abs(ref_mid) ** 2) <= OP["weak_surface"]["tol_rms_waves"]
 
     end = asm(as_plane, s1.pilot, t, medium)
     chained = build_operator(lens.system, lens.glass, lens.chief, 2, WL_UM)(end.field, end.pilot)
     element = lens.operator(end_surface_index=2)(field, pilot)
-    assert element.field.s_mm == pytest.approx(t, abs=1e-12) and element.field.n == 1.0
+    assert element.field.s_mm == pytest.approx(t, abs=A2_NEWTON_TOL_MM) and element.field.n == 1.0
     a, b = _total(chained.field)[2], _total(element.field)[2]
     assert _rms_waves(np.angle(b * np.conj(a)), np.abs(a) ** 2) <= OP["weak_surface"]["tol_rms_waves"]
-    np.testing.assert_allclose(np.abs(b), np.abs(a), rtol=0, atol=1e-2)
-    np.testing.assert_allclose(element.pilot.s_waist_mm, chained.pilot.s_waist_mm, rtol=1e-6)
+    np.testing.assert_allclose(np.abs(b), np.abs(a), rtol=0, atol=CHAIN_AMP_TOL)
+    np.testing.assert_allclose(element.pilot.s_waist_mm, chained.pilot.s_waist_mm, rtol=PILOT_TOL_REL)
 
 
 def test_fold_mirror_keeps_a_flat_wavefront_in_a_right_handed_frame():
@@ -407,8 +434,8 @@ def test_fold_mirror_keeps_a_flat_wavefront_in_a_right_handed_frame():
     pilot = pilot_from_waist((1.0, 1.0), (0.0, 0.0), 0.0, 1.0, WL_UM, IDENTITY_FRAME)
     res = build_operator(system, glass, chief, 2, WL_UM)(field, pilot)
     m = np.asarray(res.field.frame.matrix)
-    np.testing.assert_allclose(m[:3, 2], chief.dir[2, 0], atol=1e-12)
-    assert np.linalg.det(m[:3, :3]) == pytest.approx(1.0, abs=1e-12)
+    np.testing.assert_allclose(m[:3, 2], chief.dir[2, 0], atol=FRAME_TOL)
+    assert np.linalg.det(m[:3, :3]) == pytest.approx(1.0, abs=FRAME_TOL)
     u = res.field.u.astype(np.complex128)
     # lead mirror rule: x′ = reflect(x) = x here (x lies in the mirror plane), so the x offset is kept
     assert np.max(np.abs(np.abs(u) - amp)) <= AMP_TOL_REL
@@ -449,16 +476,16 @@ def test_mirror_output_frame_and_orientation_match_a1(tilt_deg, curv):
     a1 = _entry("surface_op.thin")(system, glass, chief, 2, WL_UM)(field, pilot)
 
     m1, m2 = np.asarray(a1.field.frame.matrix), np.asarray(a2.field.frame.matrix)
-    np.testing.assert_allclose(m2, m1, rtol=0, atol=1e-12)
-    np.testing.assert_allclose(m2[:3, 2], chief.dir[2, 0], rtol=0, atol=1e-12)
-    np.testing.assert_allclose(m2[:3, 1], np.cross(m2[:3, 2], m2[:3, 0]), rtol=0, atol=1e-12)
+    np.testing.assert_allclose(m2, m1, rtol=0, atol=FRAME_TOL)
+    np.testing.assert_allclose(m2[:3, 2], chief.dir[2, 0], rtol=0, atol=FRAME_TOL)
+    np.testing.assert_allclose(m2[:3, 1], np.cross(m2[:3, 2], m2[:3, 0]), rtol=0, atol=FRAME_TOL)
     # the input x axis lies in the mirror plane for a tilt about x, so x′ = x and y′ is flipped
-    np.testing.assert_allclose(m2[:3, 0], (1.0, 0.0, 0.0), rtol=0, atol=1e-12)
+    np.testing.assert_allclose(m2[:3, 0], (1.0, 0.0, 0.0), rtol=0, atol=FRAME_TOL)
 
     i2 = np.abs(a2.field.u.astype(np.complex128)) ** 2
     yc = float(np.sum(i2 * y) / np.sum(i2))
     assert yc == pytest.approx(-y0, abs=2 * d)  # y′ = −reflect(y): the beam centre lands at y′ = −y0
-    np.testing.assert_allclose(np.abs(a2.field.u), np.abs(a1.field.u), rtol=0, atol=2e-3)
+    np.testing.assert_allclose(np.abs(a2.field.u), np.abs(a1.field.u), rtol=0, atol=MIRROR_AMP_TOL)
     t1 = _total(a1.field)[2]
     t2 = _total(a2.field)[2]
     assert _rms_waves(np.angle(t2 * np.conj(t1)), np.abs(t1) ** 2) <= OP["weak_surface"]["tol_rms_waves"]
@@ -547,3 +574,251 @@ def test_inputs_are_checked():
     off = PilotState(pilot.Q, 1.0, pilot.n, pilot.wl0_um, pilot.frame)
     with pytest.raises(ValueError, match="plane"):
         op(field, off)
+
+
+# --- off-axis chief rays (I3 R2 M3, L7) -----------------------------------------------------------
+
+OBLIQUE_DEG = 10.0
+OBLIQUE_HIT_MM = 15.0  # chief hit height on AL100200G S1 (local z = 1.085 mm, off the vertex)
+OUT_STEP_MM = 0.5
+OFF_AXIS_FILL_MM = 30.0
+OFF_AXIS_GRID = 128
+ORACLE_STRIDE = 4  # compare the oracle on every 4th output pixel per axis
+ORACLE_FILL_FRACTION = 0.95  # inside the flat part of the fill (the cos² taper starts at 1.0)
+AMP_FILL_FRACTION = 0.9
+LIT_AMP = 0.5  # output pixels compared with the oracle: well inside the lit core
+
+
+def _sag3(surface, x, y):
+    """(z, ∂z/∂x, ∂z/∂y) of the in-test meridional sag ``_sag`` (rotationally symmetric)."""
+    r = np.hypot(x, y)
+    z, slope = _sag(surface, r)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        g = np.where(r > 0.0, slope / r, 0.0)
+    return z, g * x, g * y
+
+
+def _oblique(lens, theta_deg, y_hit):
+    """Input frame (origin = chief hit at local (0, y_hit), z = chief, x = surface x) and the chief ray."""
+    m = np.asarray(lens.frame.matrix)
+    rot, origin = m[:3, :3], m[:3, 3]
+    t = math.radians(theta_deg)
+    d = rot @ np.array([0.0, math.sin(t), math.cos(t)])
+    hit = origin + rot @ np.array([0.0, y_hit, float(_sag(lens.surface, np.array(abs(y_hit)))[0])])
+    frame = _frame_axes(rot[:, 0], np.cross(d, rot[:, 0]), d, hit)
+    bundle = RayBundle(pos=(hit - d)[None, :], dir=d[None, :], wl_um=lens.wl_um, surface_index=lens.index)
+    return frame, trace(lens.system, bundle, lens.glass, start_surface=lens.index)
+
+
+def _refract_land(lens, start, d, out_origin, out_dir):
+    """Exact 3-D oracle: rays (start, d) meet the surface (sag Newton), refract (vector Snell) and go on
+    to the plane through ``out_origin`` normal to ``out_dir``; returns (landing point, OPL)."""
+    m = np.asarray(lens.frame.matrix)
+    rot, org = m[:3, :3], m[:3, 3]
+    pl, dl = (start - org) @ rot, d @ rot
+    t = -pl[:, 2] / dl[:, 2]
+    for _ in range(ORACLE_ITER):
+        z, gx, gy = _sag3(lens.surface, pl[:, 0] + t * dl[:, 0], pl[:, 1] + t * dl[:, 1])
+        dt = (pl[:, 2] + t * dl[:, 2] - z) / (dl[:, 2] - gx * dl[:, 0] - gy * dl[:, 1])
+        t = t - dt
+        if np.max(np.abs(dt)) <= ORACLE_TOL_MM:
+            break
+    hit = pl + t[:, None] * dl
+    _, gx, gy = _sag3(lens.surface, hit[:, 0], hit[:, 1])
+    nrm = np.stack([-gx, -gy, np.ones_like(gx)], axis=1)
+    nrm /= np.linalg.norm(nrm, axis=1, keepdims=True)
+    mu = lens.n1 / lens.n2
+    ci = np.sum(dl * nrm, axis=1)
+    d2 = mu * dl + (np.sqrt(1.0 - mu * mu * (1.0 - ci * ci)) - mu * ci)[:, None] * nrm
+    hit_g, d2_g = hit @ rot.T + org, d2 @ rot.T
+    t2 = -((hit_g - out_origin) @ out_dir) / (d2_g @ out_dir)
+    return hit_g + t2[:, None] * d2_g, lens.n1 * t + lens.n2 * t2
+
+
+def test_off_axis_chief_matches_an_exact_3d_oracle():
+    """AL100200G S1, chief at 10° hitting y = 15 mm, filled to r = 30 mm (128², default ray grid). Output
+    frame: origin at the hit, z = Snell-refracted chief, x = Rodrigues-carried input x. Phase within
+    PHASE_TOL_WAVES and amplitude |det J|^(−1/2) within AMP_TOL_REL of an exact 3-D trace with Newton
+    landing inversion (independent of the project geometry)."""
+    lens = _Lens("AL100200G", 1, OP["a2_vs_traced"]["lambda_um"])
+    frame, chief = _oblique(lens, OBLIQUE_DEG, OBLIQUE_HIT_MM)
+    fin = np.asarray(frame.matrix)
+    o, ex, ey, d_in = fin[:3, 3], fin[:3, 0], fin[:3, 1], fin[:3, 2]
+    taper = 0.1 * OFF_AXIS_FILL_MM
+    d = 2.0 * 1.25 * (OFF_AXIS_FILL_MM + taper) / OFF_AXIS_GRID
+    x, y = _grid(OFF_AXIS_GRID, d)
+    edge = np.clip((np.hypot(x, y) - OFF_AXIS_FILL_MM) / taper, 0.0, 1.0)
+    field = _field(np.cos(0.5 * np.pi * edge) ** 2, d, lens.n1, frame, wl_um=lens.wl_um)
+    pilot = pilot_from_waist((OFF_AXIS_FILL_MM,) * 2, (0.0, 0.0), 0.0, lens.n1, lens.wl_um, frame)
+    res = lens.operator()(field, pilot)
+
+    m = np.asarray(res.field.frame.matrix)
+    d_out = chief.dir[1, 0]
+    axis = np.cross(d_in, d_out)
+    sin_a, cos_a = np.linalg.norm(axis), d_in @ d_out
+    k = axis / sin_a
+    ex_out = ex * cos_a + np.cross(k, ex) * sin_a + k * (k @ ex) * (1.0 - cos_a)
+    np.testing.assert_allclose(m[:3, 3], o, rtol=0, atol=FRAME_TOL)
+    np.testing.assert_allclose(m[:3, 2], d_out, rtol=0, atol=FRAME_TOL)
+    np.testing.assert_allclose(m[:3, 0], ex_out, rtol=0, atol=FRAME_TOL)
+
+    _, _, total = _total(res.field)
+    u = res.field.u.astype(np.complex128)
+    sub = np.zeros(u.shape, dtype=bool)
+    sub[::ORACLE_STRIDE, ::ORACLE_STRIDE] = True
+    sel = sub & (np.abs(u) > LIT_AMP)
+    target = np.stack([x[sel], y[sel]], axis=1)
+
+    def land(xy):
+        start = o + xy[:, :1] * ex + xy[:, 1:] * ey
+        q, opl = _refract_land(lens, start, np.broadcast_to(d_in, start.shape), o, d_out)
+        return np.stack([(q - o) @ m[:3, 0], (q - o) @ m[:3, 1]], axis=1), opl
+
+    def jac(xy):
+        h = ORACLE_FD_MM
+        cols = [(land(xy + e)[0] - land(xy - e)[0]) / (2.0 * h) for e in (np.array([h, 0.0]), np.array([0.0, h]))]
+        return np.stack(cols, axis=2)
+
+    xi = target.copy()
+    for _ in range(ORACLE_ITER):
+        step = np.linalg.solve(jac(xi), (land(xi)[0] - target)[..., None])[..., 0]
+        xi -= step
+        if np.max(np.abs(step)) <= ORACLE_TOL_MM:
+            break
+    q, opl = land(xi)
+    assert np.max(np.abs(q - target)) <= A2_NEWTON_TOL_MM
+    r_in = np.hypot(xi[:, 0], xi[:, 1])
+    keep = r_in <= ORACLE_FILL_FRACTION * OFF_AXIS_FILL_MM
+    err = np.angle(total[sel][keep] * np.exp(1j * res.field.k0_per_mm * opl[keep]))
+    assert _rms_waves(err, np.abs(total[sel][keep]) ** 2) <= PHASE_TOL_WAVES
+    inner = r_in <= AMP_FILL_FRACTION * OFF_AXIS_FILL_MM
+    expected = np.abs(np.linalg.det(jac(xi[inner]))) ** -0.5
+    np.testing.assert_allclose(np.abs(u[sel][inner]), expected, rtol=AMP_TOL_REL)
+
+
+def test_out_s_follows_the_call_time_chief_path():
+    """M3 (I3 R2): AL100200G, chief at 10 deg hitting S1 at y = 15 mm (local z 1.085 mm) with the field
+    labelled s = 0. The call-time rule (s = field.s_mm + sum of chief segments) picks the last surface:
+    a plane 0.5 mm past the S2 hit (span S1..S3) is in air (S2 refracts, n = 1), one 0.5 mm after the
+    S1 hit is in the glass, and the same plane past S2 with the span ending at S2 is outside the span
+    (the factory accepts it within the off-vertex slack; the call raises)."""
+    lens = _Lens("AL100200G", 1, OP["a2_vs_traced"]["lambda_um"])
+    frame, chief = _oblique(lens, OBLIQUE_DEG, OBLIQUE_HIT_MM)
+    seg = float((chief.pos[2, 0] - chief.pos[1, 0]) @ chief.dir[1, 0])
+    field, pilot = lens.gaussian(1.0, 32, 4.0, frame)
+
+    def at(out_s, end):
+        return lens.operator(end_surface_index=end, out_s_mm=out_s, n_rays=16)
+
+    after = at(seg + OUT_STEP_MM, 3)(field, pilot)
+    m = np.asarray(after.field.frame.matrix)
+    assert after.field.n == lens.media[2] == after.pilot.n
+    assert after.field.s_mm == pytest.approx(seg + OUT_STEP_MM, abs=A2_NEWTON_TOL_MM)
+    np.testing.assert_allclose(m[:3, 2], chief.dir[2, 0], rtol=0, atol=FRAME_TOL)
+    np.testing.assert_allclose(m[:3, 3], chief.pos[2, 0] + OUT_STEP_MM * chief.dir[2, 0], rtol=0, atol=FRAME_TOL)
+
+    inside = at(OUT_STEP_MM, 2)(field, pilot)
+    assert inside.field.n == lens.media[1]
+    np.testing.assert_allclose(np.asarray(inside.field.frame.matrix)[:3, 2], chief.dir[1, 0], rtol=0, atol=FRAME_TOL)
+
+    beyond = at(seg + OUT_STEP_MM, 2)
+    with pytest.raises(ValueError, match="out_s_mm"):
+        beyond(field, pilot)
+
+
+# --- diagnostics and warnings (I3 R2 M4, M5, L7) ----------------------------------------------------
+
+
+def test_map_loss_out_of_the_window_warns_energy_loss():
+    """M4: a diverging element (c = −0.1, n = 1.5, 10 mm) spreads a w = 2.5 mm beam past the ±4 mm
+    output window; the lost power is reported (energy_ratio) and warned (energy_loss)."""
+    system = zt.build_system([std(0, INF), std(1, 10.0, curv=-0.1, glass_name="G"), std(2, 10.0), std(3)])
+    glass = FakeGlass((1.0, 1.5, 1.0, 1.0))
+    chief = _chief(system, glass, 1, IDENTITY_FRAME)
+    d, w = 0.125, 2.5
+    x, y = _grid(64, d)
+    field = _field(np.exp(-(x * x + y * y) / (w * w)), d, 1.0, IDENTITY_FRAME)
+    pilot = pilot_from_waist((w, w), (0.0, 0.0), 0.0, 1.0, WL_UM, IDENTITY_FRAME)
+    res = build_operator(system, glass, chief, 1, WL_UM, end_surface_index=2, n_rays=32)(field, pilot)
+    assert 1.0 - res.diagnostics["energy_ratio"] > ENERGY_LOSS_WARN_REL
+    assert "energy_loss" in _codes(res)
+
+
+@pytest.mark.parametrize(("centre_mm", "end"), [(2.0, 1), (2.0, 2), (10.0, 1)], ids=["partial", "element", "blocked"])
+def test_chief_blocked_by_an_aperture_is_accepted_with_a_warning(centre_mm, end):
+    """M4: the chief ray misses a decentred 1 mm aperture. The operator is still built (central
+    obscurations need a blocked chief) and traces without the aperture; the light through the aperture
+    survives, and an energy_loss warning names the blocked chief. A beam that is blocked entirely
+    (aperture outside the window) gives a zero field and the same warning."""
+    ap = zt.Aperture("circ", 0.0, 1.0, 1.0, centre_mm, 0.0, False)
+    system = zt.build_system(
+        [std(0, INF), std(1, 5.0, curv=0.02, glass_name="G", apertures=(ap,)), std(2, 10.0), std(3)]
+    )
+    glass = FakeGlass((1.0, N_GLASS, 1.0, 1.0))
+    chief = _chief(system, glass, 1, IDENTITY_FRAME)
+    assert not chief.valid[0]
+    d, w = 0.05, 1.5
+    x, y = _grid(128, d)
+    field = _field(np.exp(-(x * x + y * y) / (w * w)), d, 1.0, IDENTITY_FRAME)
+    pilot = pilot_from_waist((w, w), (0.0, 0.0), 0.0, 1.0, WL_UM, IDENTITY_FRAME)
+    res = build_operator(system, glass, chief, 1, WL_UM, end_surface_index=end, n_rays=32)(field, pilot)
+    assert "energy_loss" in _codes(res)
+    lit = np.abs(res.field.u) > 0.0
+    if centre_mm < x.max():
+        assert lit.any() and not lit[np.hypot(x, y) < 0.5].any()
+    else:
+        assert not lit.any() and res.diagnostics["energy_ratio"] == 0.0
+
+
+def test_nyquist_ratio_counts_the_input_envelope_phase():
+    """M5: a flat air–air surface leaves the residual D = 0, but an input envelope tilted by 2 rad per
+    pixel (diagonal) stays in the output: nyquist_ratio = 2/(π/2) (vector norm of the full phase step)
+    and a nyquist warning."""
+    system = zt.build_system([std(0, INF), std(1, 10.0), std(2)])
+    glass = FakeGlass((1.0, 1.0, 1.0))
+    chief = _chief(system, glass, 1, IDENTITY_FRAME)
+    d, step = 0.05, 2.0
+    x, y = _grid(64, d)
+    u = np.exp(-(x * x + y * y)) * np.exp(1j * step * (x + y) / (d * math.sqrt(2.0)))
+    pilot = pilot_from_waist((1.0, 1.0), (0.0, 0.0), 0.0, 1.0, WL_UM, IDENTITY_FRAME)
+    res = build_operator(system, glass, chief, 1, WL_UM, n_rays=32)(_field(u, d, 1.0, IDENTITY_FRAME), pilot)
+    assert res.diagnostics["nyquist_ratio"] == pytest.approx(step / NYQUIST_GRADIENT_LIMIT, rel=RATIO_TOL_REL)
+    assert "nyquist" in _codes(res)
+
+
+def test_nyquist_warns_on_a_strong_single_surface_but_not_on_the_element(strong):
+    """I3 R2 M1/L7: AL100200G S1 alone leaves a residual far above Nyquist (warned); the whole element
+    S1..S2 against its exact output sphere is well sampled (silent)."""
+    lens, field, pilot, _, res = strong
+    assert res.diagnostics["nyquist_ratio"] > 1.0 and "nyquist" in _codes(res)
+    element = lens.operator(end_surface_index=2)(field, pilot)
+    assert element.diagnostics["nyquist_ratio"] <= 1.0 and "nyquist" not in _codes(element)
+
+
+def test_theta_max_is_the_steepest_lit_ray():
+    """A point source R = 20 mm before a flat air–air surface: the map is the identity, so θ_max is the
+    angle of the reference normal, asin(r/√(r² + R²)), at the outermost ray-grid node whose input
+    amplitude is above ``LIT_REL`` of the maximum."""
+    radius, n_rays, w, d = 20.0, 32, 1.0, 0.1
+    system = zt.build_system([std(0, INF), std(1, 10.0), std(2)])
+    glass = FakeGlass((1.0, 1.0, 1.0))
+    chief = _chief(system, glass, 1, IDENTITY_FRAME)
+    x, y = _grid(64, d)
+    amp = np.exp(-(x * x + y * y) / (w * w))
+    field = _field(amp, d, 1.0, IDENTITY_FRAME, rep="sphere_exact", ref_R=(radius, radius))
+    pilot = pilot_from_waist((0.01, 0.01), (-radius, -radius), 0.0, 1.0, WL_UM, IDENTITY_FRAME)
+    res = build_operator(system, glass, chief, 1, WL_UM, n_rays=n_rays)(field, pilot)
+    g = np.linspace(x[0, 0], x[0, -1], n_rays)
+    gx, gy = np.meshgrid(g, g)
+    node_amp = np.exp(-(gx * gx + gy * gy) / (w * w))
+    r = np.hypot(gx, gy)[node_amp > inverse_aim.LIT_REL * node_amp.max()].max()
+    expected = math.asin(r / math.hypot(r, radius))
+    assert res.diagnostics["theta_max_rad"] == pytest.approx(expected, abs=THETA_TOL_RAD)
+
+
+def test_default_ray_grid_is_the_fast_preview_grid():
+    """Lead decision (I3 R2 M2): 64 rays per axis by default; the contract A2_GRID = 128 stays available."""
+    assert inverse_aim.DEFAULT_N_RAYS == 64
+    lens = _Lens("LA1131", 1, WL_UM)
+    assert lens.operator()._n_rays == inverse_aim.DEFAULT_N_RAYS
+    assert lens.operator(n_rays=A2_GRID)._n_rays == A2_GRID

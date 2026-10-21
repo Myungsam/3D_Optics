@@ -9,11 +9,20 @@ Planes (D14)
 - Output: through the chief-ray intersection of the end surface (``end_surface_index``, element mode,
   inclusive; ``None`` = single surface), normal to the outgoing chief ray. With ``out_s_mm`` it is the
   plane normal to the chief ray at unfolded ``s = out_s_mm`` inside the traversed span (an interior
-  section of an element); the span is checked against ``chief`` when the operator is built. At call
-  time the chief ray is re-traced from the input origin along ``field.frame`` z.
-- Output x/y axes: the input axes carried along the chief ray, by the minimal (Rodrigues) rotation at a
-  refraction and by reflection + Gram-Schmidt (``ey = ez × ex``, right-handed) at a mirror.
+  section of an element). At call time the chief ray is re-traced from the input origin along
+  ``field.frame`` z.
+- Output x/y axes: the input axes carried along the chief ray by the shared transverse-basis rule
+  (``geometry/basis.py``: Rodrigues at a refraction, ``x′ = reflect(x)``, ``y′ = z′ × x′`` at a mirror).
 - ``s_out = field.s_mm + Σ`` signed chief-ray segment lengths (D19), or ``out_s_mm``.
+
+s rule for ``out_s_mm`` (I3 R2 M3)
+----------------------------------
+The input plane is at ``field.s_mm`` and the chief hits follow at ``field.s_mm + Σ`` signed segment
+lengths of the re-traced chief ray. At call time this one list checks the span (``ValueError``) and
+picks the last surface crossed, the last hit at or before ``out_s_mm``; the plane lies in the medium
+after it. The factory has no field yet: it puts the first hit at its vertex s plus its local z
+(:func:`chief_hit_s`, exact for a chief through the vertex) and widens the span check by that local z,
+because an off-vertex first hit has no pinned D19 label (the field's own ``s_mm`` decides).
 
 Rays
 ----
@@ -50,6 +59,29 @@ difference), so radii equal within ``ISOTROPY_SNAP_REL`` are made equal.
 Holes: ray-grid nodes that miss, TIR, fail Newton or turn back get amplitude 0. Their node values are
 copied from the nearest valid node (finite spline) and the node validity, interpolated bilinearly, is a
 soft mask on the pixels.
+
+The amplitude has no extra obliquity factor ``cos θ_in / cos θ_out``: the Jacobian is taken between the
+actual (tilted) input and output planes, so it already holds the projection of the ray tube onto them,
+and Σ|u|²·dx·dy (AC-10, ASM-unitary) is the conserved quantity. The physical flux n·cos θ·|u|² would
+need ``n_in·cos θ_in / (n_out·cos θ_out)``; measured on AL100200G S1 and 45-089 S1 (θ_out ≤ 14.6°, on
+and off axis) the cos part alone moves Σ|u|² by +0.29 to +0.54 % (growing as 1/cos θ − 1) and the full
+factor by −34 to −40 %, so neither keeps the AC-10 energy (I3 fix lane report).
+
+Diagnostics and warnings
+------------------------
+- ``energy_ratio`` = Σ|u_out|²/Σ|u_in|² (apertures included). The map alone (holes, power landing
+  outside the output window) may change it by at most ``ENERGY_LOSS_WARN_REL``, else ``energy_loss``.
+- A chief ray blocked by an aperture of the span is accepted (central obscurations need it): the
+  factory re-traces it without apertures and every call warns ``energy_loss``; so does a beam whose
+  power through the apertures is below ``BLOCKED_POWER_REL`` of the input.
+- ``nyquist_ratio`` = max|∇φ|·d / ``NYQUIST_GRADIENT_LIMIT`` (vector norm) of the whole stored phase
+  ``φ = arg u_in(x_in) + D`` over pixels above ``LIT_REL`` of the peak amplitude: D by finite differences,
+  the input envelope by its wrap-safe per-pixel phase step on the input grid carried through the map
+  (chain rule with ∂x_in/∂x_out). Above 1 -> ``nyquist``.
+- ``theta_max_rad``: the steepest output ray over nodes lit above ``LIT_REL``.
+
+The default ray grid is ``DEFAULT_N_RAYS`` = 64 per axis (lead decision, I3 R2 M2; the contract's
+``A2_GRID`` = 128 stays available through ``n_rays``).
 """
 
 from __future__ import annotations
@@ -63,14 +95,14 @@ from scipy.interpolate import RectBivariateSpline
 from scipy.ndimage import distance_transform_edt, map_coordinates, spline_filter
 
 from optray.contracts.glass_types import GlassProvider
-from optray.contracts.optics_types import PARABASAL_EPS, Frame, RayBundle, TraceResult
+from optray.contracts.optics_types import PARABASAL_EPS, Frame, RayBundle, RayFailure, TraceResult
 from optray.contracts.wave_types import (
     A2_FD_STEP_MM,
-    A2_GRID,
     A2_NEWTON_MAX_ITER,
     A2_NEWTON_TOL_MM,
     A2_SPLINE_ORDER,
     APERTURE_SUPERSAMPLE,
+    ENERGY_LOSS_WARN_REL,
     FIELD_DTYPE,
     NYQUIST_GRADIENT_LIMIT,
     DiagnosticKey,
@@ -85,6 +117,7 @@ from optray.contracts.wave_types import (
 )
 from optray.contracts.zmx_types import LensSystem
 from optray.geometry.apertures import aperture_mask
+from optray.geometry.basis import transport_basis
 from optray.geometry.frames import surface_frames, vertex_s_mm
 from optray.trace.tracer import trace
 from optray.wave.pilot import apply_abcd, is_in
@@ -105,6 +138,15 @@ UNIT_TOL = 1e-9
 """A reference direction with α² + β² ≥ 1 (no forward ray) leaves a hole."""
 CONTINUATION_PASSES = 3
 """Newton restarts (each ≤ ``A2_NEWTON_MAX_ITER`` updates) of unconverged nodes from their nearest converged node."""
+DEFAULT_N_RAYS = 64
+"""Default ray grid per axis (lead decision, I3 R2 M2): ≤ 6e-6 waves vs an independent oracle on AL100200G S1
+and about a third of the 128-ray time; pass ``n_rays=A2_GRID`` (128) for the full grid."""
+BLOCKED_POWER_REL = 1e-6
+"""Output power below this fraction of the input (apertures included) warns that the beam is blocked."""
+EDGE_SNAP_PX = 1e-6
+"""Input sample points this far (pixels) past the grid edge read the edge sample (Newton and spline round-off)."""
+SINGULAR_LIN_DET = 1e-12
+"""A linear start map with |det| below this (mm²/mm²) falls back to the identity start."""
 
 
 @dataclass(frozen=True)
@@ -132,26 +174,6 @@ class _Landing:
     opl: F64  # (M,) optical path from the start point to the output plane
     ok: B1  # (M,)
     ap_hits: tuple[F64, ...]  # (M, 2) local hit points, one per aperture surface
-
-
-def _rotate(v: F64, axis: F64, cos_a: float, sin_a: float) -> F64:
-    """Rodrigues rotation of ``v`` about the unit ``axis``."""
-    return v * cos_a + np.cross(axis, v) * sin_a + axis * float(axis @ v) * (1.0 - cos_a)
-
-
-def _transport(ex: F64, d_before: F64, d_after: F64, is_mirror: bool) -> F64:
-    """Carry the transverse x axis across one surface; ``ey = d_after × ex`` completes the frame."""
-    if is_mirror:
-        nrm = d_after - d_before
-        nrm = nrm / np.linalg.norm(nrm)
-        ex = ex - 2.0 * float(ex @ nrm) * nrm
-    else:
-        axis = np.cross(d_before, d_after)
-        sin_a = float(np.linalg.norm(axis))
-        if sin_a > 0.0:
-            ex = _rotate(ex, axis / sin_a, float(d_before @ d_after), sin_a)
-    ex = ex - float(ex @ d_after) * d_after
-    return ex / np.linalg.norm(ex)
 
 
 def _ref_cosines(field: Field, x: F64, y: F64) -> tuple[F64, F64]:
@@ -227,18 +249,32 @@ def _fill_nearest(values: F64, valid: B1) -> F64:
     return values[tuple(idx)]
 
 
-def _chief_s(system: LensSystem, chief: TraceResult, first: int, last: int) -> list[float]:
-    """Unfolded s (D19) of the chief-ray hits on surfaces ``first..last`` (ray 0 of ``chief``).
+def chief_hit_s(system: LensSystem, chief: TraceResult, first: int, last: int) -> tuple[list[float], float]:
+    """Factory-time s rule (module docstring): unfolded s (D19) of the chief-ray hits on surfaces
+    ``first..last`` (ray 0 of ``chief``) and the slack of the first label.
 
-    The first hit is placed at its vertex s plus its local z (exact for an on-axis chief ray); the
-    others follow by the signed segment lengths."""
+    The first hit is placed at its vertex s plus its local z (exact for a chief through the vertex),
+    the others follow by the signed segment lengths. The slack is that |local z|: the field's own
+    ``s_mm`` labels an off-vertex first hit at call time."""
     frame = np.asarray(surface_frames(system)[first].matrix, dtype=np.float64)
     rows = [k - chief.start_surface + 1 for k in range(first, last + 1)]
     pos, dirs = chief.pos[:, 0], chief.dir[:, 0]
-    s = [vertex_s_mm(system)[first] + float((pos[rows[0]] - frame[:3, 3]) @ frame[:3, 2])]
+    local_z = float((pos[rows[0]] - frame[:3, 3]) @ frame[:3, 2])
+    s = [vertex_s_mm(system)[first] + local_z]
     for r0, r1 in zip(rows, rows[1:], strict=False):
         s.append(s[-1] + float((pos[r1] - pos[r0]) @ dirs[r0]))
-    return s
+    return s, abs(local_z)
+
+
+def check_out_s(s: list[float], out_s_mm: float, slack: float = 0.0) -> None:
+    """``ValueError`` unless ``out_s_mm`` lies in ``[s[0], s[-1]]`` widened by ``slack + SPAN_TOL_MM``."""
+    if not s[0] - slack - SPAN_TOL_MM <= out_s_mm <= s[-1] + slack + SPAN_TOL_MM:
+        raise ValueError(f"out_s_mm {out_s_mm} outside the traversed span [{s[0]}, {s[-1]}]")
+
+
+def _pick_last(first: int, s: list[float], out_s_mm: float) -> int:
+    """The last surface crossed before the plane at ``out_s_mm``: the last hit at or before it."""
+    return first + max(i for i, si in enumerate(s) if si <= out_s_mm + SPAN_TOL_MM or i == 0)
 
 
 class InverseAimOperator:
@@ -258,6 +294,8 @@ class InverseAimOperator:
         out_s_mm: float | None,
         n_rays: int,
         jacobian_seed: JacobianSeed | None,
+        chief_blocked_at: int | None = None,
+        pinned: bool = False,
     ) -> None:
         self.surface_index = surface_index
         self.end_surface_index = end_surface_index
@@ -266,13 +304,17 @@ class InverseAimOperator:
         self._wl_um = wl_um
         self._n_rays = n_rays
         self._seed = jacobian_seed
+        self._chief_blocked_at = chief_blocked_at  # surface whose aperture blocks the factory's chief ray
+        self._pinned = pinned  # ``_last`` was picked by the call-time s rule of a parent operator
+        self._source = system
+        self._glass = glass
+        self._siblings: dict[int, InverseAimOperator] = {}
         surfaces = system.surfaces[: last_surface_index + 1]
         self._system = replace(
             system,
             surfaces=tuple(replace(s, apertures=()) for s in surfaces),
             stop_index=min(system.stop_index, last_surface_index),
         )
-        self._glass = glass
         self._media = glass.indices(self._system, wl_um)
         self._span = range(surface_index, last_surface_index + 1)
         self._ap_surfaces = tuple(surfaces[k] for k in self._span if surfaces[k].apertures)
@@ -311,25 +353,27 @@ class InverseAimOperator:
             ap_hits=tuple(hits),
         )
 
-    def _planes(self, field: Field) -> tuple[_Plane, _Plane, float, list[float], float]:
+    def _planes(self, field: Field) -> tuple[_Plane, _Plane, float, list[float], float, list[float]]:
         """Input plane, output plane, output s, chief segment lengths per step (last = to the output
-        plane) and the chief OPL from the input origin to the output origin."""
+        plane), the chief OPL from the input origin to the output origin and the call-time s of each
+        chief hit (module docstring, s rule)."""
         inp = _Plane.from_frame(field.frame)
         res = self._trace(inp.origin[None, :], inp.ez[None, :])
         if not res.valid[0]:
             raise ValueError(f"surface operator {self.surface_index}: the chief ray from the field origin failed")
         pos, dirs = res.pos[:, 0], res.dir[:, 0]
-        ex = inp.ex
+        basis = np.stack([inp.ex, inp.ey])
         s = field.s_mm
-        seg = []
+        seg, hits = [], []
         for row, k in enumerate(self._span, start=1):
             seg.append(float((pos[row] - pos[row - 1]) @ dirs[row - 1]))
             s += seg[-1]
-            ex = _transport(ex, dirs[row - 1], dirs[row], self._system.surfaces[k].is_mirror)
+            hits.append(s)
+            basis = transport_basis(basis, dirs[row - 1], dirs[row], self._system.surfaces[k].is_mirror)
         length = 0.0 if self.out_s_mm is None else self.out_s_mm - s
         ez = dirs[-1]
-        out = _Plane(pos[-1] + length * ez, ex, np.cross(ez, ex), ez)
-        return inp, out, s + length, [*seg, length], float(res.opl[-1, 0]) + self.n_out * length
+        out = _Plane(pos[-1] + length * ez, basis[0], basis[1], ez)
+        return inp, out, s + length, [*seg, length], float(res.opl[-1, 0]) + self.n_out * length, hits
 
     def _shoot(self, field: Field, inp: _Plane, xy: F64) -> tuple[F64, F64, B1]:
         """Start points and reference directions (global) of rays at input-plane points ``xy``."""
@@ -387,7 +431,7 @@ class InverseAimOperator:
         ay, by = _ref_cosines(field, np.zeros(2), np.array([e, -e]))
         n_ref = self.n_in * np.array([[ax[0] - ax[1], ay[0] - ay[1]], [bx[0] - bx[1], by[0] - by[1]]]) / (2.0 * e)
         lin = m[:2, :2] + m[:2, 2:] @ n_ref
-        if not np.all(np.isfinite(lin)) or abs(np.linalg.det(lin)) < 1e-12:
+        if not np.all(np.isfinite(lin)) or abs(np.linalg.det(lin)) < SINGULAR_LIN_DET:
             return np.eye(2)
         return lin
 
@@ -459,7 +503,12 @@ class InverseAimOperator:
         if field.representation == "pupil_dc":
             raise ValueError("a2 surface operator needs a spatial field, not pupil_dc")
         check_inputs(field, pilot, 0.0, Medium(self.n_in, None))
-        inp, out, s_out, seg, opl_chief = self._planes(field)
+        inp, out, s_out, seg, opl_chief, hits = self._planes(field)
+        if self.out_s_mm is not None and not self._pinned:
+            check_out_s(hits, self.out_s_mm)
+            last = _pick_last(self.surface_index, hits, self.out_s_mm)
+            if last != self._last:
+                return self._sibling(last)(field, pilot)
         out_frame = out.frame()
         m_self = self._abcd(inp, out)
         pilot_out = replace(apply_abcd(pilot, m_self, self.n_out, frame=out_frame), s_mm=s_out)
@@ -499,16 +548,17 @@ class InverseAimOperator:
             soft = RectBivariateSpline(gy, gx, vmask.astype(np.float64), kx=1, ky=1)(py, px)
             soft = np.clip(soft, 0.0, 1.0)
 
-        mask = soft
+        apertures = np.ones_like(soft)
         for i, surface in enumerate(self._ap_surfaces):
             scale = _footprint_scale(nodes[4 + 2 * i], nodes[5 + 2 * i], gx, gy, vmask)
-            mask = mask * aperture_mask(
+            apertures = apertures * aperture_mask(
                 surface, pix[4 + 2 * i], pix[5 + 2 * i], scale * field.dx, scale * field.dy, APERTURE_SUPERSAMPLE
             )
 
         sample = _Sampler(field)
         x_in, y_in, d_pix, a_pix = pix[:4]
-        u_out = sample(x_in, y_in) * a_pix * mask * np.exp(1j * d_pix)
+        u_map = sample(x_in, y_in) * a_pix * soft
+        u_out = u_map * apertures * np.exp(1j * d_pix)
 
         diagnostics: dict[DiagnosticKey, float] = {
             "newton_max_residual_mm": float(np.max(resid[valid])) if valid.any() else math.nan,
@@ -519,11 +569,24 @@ class InverseAimOperator:
         if lit.any():
             sin2 = np.sum(cos[lit] ** 2, axis=1)
             diagnostics["theta_max_rad"] = float(np.arcsin(np.sqrt(np.clip(sin2.max(), 0.0, 1.0))))
+        warnings: list[WaveWarning] = []
+        span = f"{self.surface_index}..{self._last}"
         p_in = float(np.sum(np.abs(field.u.astype(np.complex128)) ** 2))
         if p_in > 0.0:
-            diagnostics["energy_ratio"] = float(np.sum(np.abs(u_out) ** 2)) / p_in
-        warnings: list[WaveWarning] = []
-        ratio = _nyquist_ratio(d_pix, (mask > 0.0) & (np.abs(u_out) > 0.0))
+            ratio = float(np.sum(np.abs(u_out) ** 2)) / p_in
+            diagnostics["energy_ratio"] = ratio
+            map_ratio = float(np.sum(np.abs(u_map) ** 2)) / p_in
+            if abs(map_ratio - 1.0) > ENERGY_LOSS_WARN_REL:
+                text = f"면 {span} a2 사상 손실 (구멍, 창 밖): P = {map_ratio:.4f} (허용 ±{ENERGY_LOSS_WARN_REL:g})"
+                warnings.append(("energy_loss", text))
+            if self._chief_blocked_at is not None:
+                warnings.append(
+                    ("energy_loss", f"면 {self._chief_blocked_at} 구경이 chief ray를 가림: P_out/P_in = {ratio:.4f}")
+                )
+            elif ratio < BLOCKED_POWER_REL:
+                warnings.append(("energy_loss", f"면 {span} 구경이 빔을 모두 가림: P_out/P_in = {ratio:.2e}"))
+        amp_out = np.abs(u_out)
+        ratio = _nyquist_ratio(field, x_in, y_in, d_pix, amp_out > LIT_REL * amp_out.max(initial=0.0))
         diagnostics["nyquist_ratio"] = ratio
         if ratio > 1.0:
             warnings.append(("nyquist", f"면 {self.surface_index} a2 잔여 위상이 Nyquist 한계를 넘음 (비 {ratio:.2f})"))
@@ -542,6 +605,24 @@ class InverseAimOperator:
         )
         return PropResult(field=new_field, pilot=pilot_out, diagnostics=diagnostics, warnings=tuple(warnings))
 
+    def _sibling(self, last: int) -> InverseAimOperator:
+        """The operator whose rays stop after surface ``last`` (picked by the call-time s rule)."""
+        if last not in self._siblings:
+            self._siblings[last] = InverseAimOperator(
+                self._source,
+                self._glass,
+                self.surface_index,
+                last,
+                self._wl_um,
+                end_surface_index=self.end_surface_index,
+                out_s_mm=self.out_s_mm,
+                n_rays=self._n_rays,
+                jacobian_seed=self._seed,
+                chief_blocked_at=self._chief_blocked_at,
+                pinned=True,
+            )
+        return self._siblings[last]
+
 
 class _Sampler:
     """Cubic regular-grid spline of a field's envelope at frame-plane points (zero outside the grid)."""
@@ -555,9 +636,16 @@ class _Sampler:
     def __call__(self, x: F64, y: F64) -> NDArray[np.complex128]:
         f = self._field
         ny, nx = f.u.shape
-        coords = [np.asarray(y) / f.dy + ny // 2, np.asarray(x) / f.dx + nx // 2]
+        coords = [_snap_edges(np.asarray(y) / f.dy + ny // 2, ny), _snap_edges(np.asarray(x) / f.dx + nx // 2, nx)]
         kw = {"order": A2_SPLINE_ORDER, "mode": "constant", "cval": 0.0, "prefilter": False}
         return map_coordinates(self._re, coords, **kw) + 1j * map_coordinates(self._im, coords, **kw)
+
+
+def _snap_edges(c: F64, n: int) -> F64:
+    """Pixel coordinates within ``EDGE_SNAP_PX`` outside ``[0, n − 1]`` moved onto the edge sample
+    (``map_coordinates`` with ``mode="constant"`` returns 0 just past the last sample)."""
+    c = np.where((c < 0.0) & (c > -EDGE_SNAP_PX), 0.0, c)
+    return np.where((c > n - 1) & (c < n - 1 + EDGE_SNAP_PX), n - 1, c)
 
 
 def _footprint_scale(hx: F64, hy: F64, gx: F64, gy: F64, valid: B1) -> float:
@@ -569,12 +657,34 @@ def _footprint_scale(hx: F64, hy: F64, gx: F64, gy: F64, valid: B1) -> float:
     return float(np.median(np.sqrt(np.abs(jxx * jyy - jxy * jyx))[valid]))
 
 
-def _nyquist_ratio(phase: F64, lit: B1) -> float:
-    """``max|∇D|·d / NYQUIST_GRADIENT_LIMIT`` (phase step per pixel) of the residual phase over lit pixels."""
+def _envelope_gradient(field: Field) -> tuple[F64, F64]:
+    """Phase gradient (rad/mm) of the field envelope on its own grid: wrap-safe forward differences
+    ``arg(u[i+1]·conj(u[i]))`` (exact up to π per pixel), the last row/column repeated."""
+    u = field.u.astype(np.complex128)
+    gx, gy = np.zeros(u.shape), np.zeros(u.shape)
+    if u.shape[1] > 1:
+        gx[:, :-1] = np.angle(u[:, 1:] * np.conj(u[:, :-1])) / field.dx
+        gx[:, -1] = gx[:, -2]
+    if u.shape[0] > 1:
+        gy[:-1, :] = np.angle(u[1:, :] * np.conj(u[:-1, :])) / field.dy
+        gy[-1, :] = gy[-2, :]
+    return gx, gy
+
+
+def _nyquist_ratio(field: Field, x_in: F64, y_in: F64, phase: F64, lit: B1) -> float:
+    """``max|∇φ|·d / NYQUIST_GRADIENT_LIMIT`` over lit pixels, φ = arg u_in(x_in) + D (module docstring)."""
     if phase.shape[0] < 2 or phase.shape[1] < 2 or not lit.any():
         return 0.0
-    gy, gx = np.gradient(phase)
-    return float(np.maximum(np.abs(gx), np.abs(gy))[lit].max()) / NYQUIST_GRADIENT_LIMIT
+    dx, dy = field.dx, field.dy
+    gy, gx = np.gradient(phase, dy, dx)
+    ny, nx = field.u.shape
+    coords = [np.asarray(y_in) / dy + ny // 2, np.asarray(x_in) / dx + nx // 2]
+    ex, ey = (map_coordinates(g, coords, order=1, mode="nearest") for g in _envelope_gradient(field))
+    xin_y, xin_x = np.gradient(x_in, dy, dx)
+    yin_y, yin_x = np.gradient(y_in, dy, dx)
+    gx = gx + ex * xin_x + ey * yin_x
+    gy = gy + ex * xin_y + ey * yin_y
+    return float(np.hypot(gx * dx, gy * dy)[lit].max()) / NYQUIST_GRADIENT_LIMIT
 
 
 def build_operator(
@@ -586,14 +696,16 @@ def build_operator(
     *,
     end_surface_index: int | None = None,
     out_s_mm: float | None = None,
-    n_rays: int = A2_GRID,
+    n_rays: int = DEFAULT_N_RAYS,
     jacobian_seed: JacobianSeed | None = None,
 ) -> InverseAimOperator:
     """``SurfaceOperatorFactory`` (D14) for the a2 inverse-aimed ray-OPD map (module docstring).
 
     Raises ``ValueError`` for surface indices outside ``1..len(surfaces) − 1`` or reversed,
     ``n_rays < MIN_RAYS``, a ``chief`` that does not cover the traversed surfaces, or an ``out_s_mm``
-    outside the traversed span (from the first to the end surface's chief-ray hit)."""
+    outside the traversed span (factory-time s rule, :func:`chief_hit_s`; the call re-checks it with the
+    field's own s). A chief blocked by an aperture of the span is re-traced without apertures and
+    accepted; the calls warn ``energy_loss``."""
     count = len(system.surfaces)
     end = surface_index if end_surface_index is None else end_surface_index
     if not 1 <= surface_index <= end < count:
@@ -601,23 +713,29 @@ def build_operator(
     if n_rays < MIN_RAYS:
         raise ValueError(f"n_rays must be >= {MIN_RAYS}, got {n_rays}")
     first_row, end_row = surface_index - chief.start_surface + 1, end - chief.start_surface + 1
+    blocked = None
+    fail_at = int(chief.fail_surface[0])
+    if first_row >= 1 and int(chief.fail_reason[0]) == RayFailure.VIGNETTED and surface_index <= fail_at <= end:
+        blocked = fail_at
+        free = replace(system, surfaces=tuple(replace(s, apertures=()) for s in system.surfaces))
+        row = first_row - 1
+        start = RayBundle(chief.pos[row, :1], chief.dir[row, :1], wl_um, surface_index=surface_index)
+        chief = trace(free, start, glass, start_surface=surface_index)
+        first_row, end_row = 1, end - surface_index + 1
     if first_row < 1 or end_row >= chief.pos.shape[0] or not np.all(np.isfinite(chief.pos[first_row : end_row + 1, 0])):
         raise ValueError(f"chief ray does not cover surfaces {surface_index}..{end}")
-    last = end
     if out_s_mm is not None:
-        s = _chief_s(system, chief, surface_index, end)
-        if not s[0] - SPAN_TOL_MM <= out_s_mm <= s[-1] + SPAN_TOL_MM:
-            raise ValueError(f"out_s_mm {out_s_mm} outside the traversed span [{s[0]}, {s[-1]}]")
-        # the plane lies after the last hit at or before out_s_mm
-        last = surface_index + max(i for i, si in enumerate(s) if si <= out_s_mm + SPAN_TOL_MM or i == 0)
+        s, slack = chief_hit_s(system, chief, surface_index, end)
+        check_out_s(s, out_s_mm, slack)
     return InverseAimOperator(
         system,
         glass,
         surface_index,
-        last,
+        end,
         wl_um,
         end_surface_index=end,
         out_s_mm=out_s_mm,
         n_rays=n_rays,
         jacobian_seed=jacobian_seed,
+        chief_blocked_at=blocked,
     )
