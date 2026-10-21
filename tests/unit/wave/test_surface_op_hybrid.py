@@ -210,8 +210,8 @@ def _true_rms(lens, field, pilot):
     ids=["oap-diverging", "oap-converging", "lens-r10"],
 )
 def test_curved_input_is_probed_with_its_curvature(part, index, w, s_waist):
-    w0 = 0.01  # small waist: the plane sits in the far field, R ~ |s_waist|
     """I4 R2 #1: the probe keeps ref_Q, so a beam whose true a1-vs-a2 RMS exceeds lambda/50 selects a2."""
+    w0 = 0.01  # small waist: the plane sits in the far field, R ~ |s_waist|
     lens = _Lens(part, index, free_chief=True, from_previous=part == "MPD124-M01")
     field, pilot = lens.curved(w, s_waist, w0=w0)
     assert _true_rms(lens, field, pilot) > A3_RMS_THRESHOLD_WAVES
@@ -256,3 +256,20 @@ def test_call_time_a1_refusal_falls_back_to_a2():
     op = lens.operator()
     op(field, pilot)
     assert op.selection == "ray" and "refused" in op.selection_reason
+
+
+PROBE_TRUE_TOL_REL = 0.10  # the beam-support probe reads the full-field a1-vs-a2 RMS within 10 %
+
+
+@pytest.mark.parametrize(("w", "s_waist"), [(1.0, -30.0), (1.0, -10.0), (2.0, 0.0)], ids=["r30", "r10", "w2"])
+def test_probe_rms_matches_the_full_field_rms(w, s_waist):
+    """I4 R2 re-review: the probe must not cut off the beam tail where the a1 error is largest. LA1131 S1,
+    R = 30 mm has a true RMS just above lambda/50 and must select a2."""
+    lens = _Lens("LA1131", 1)
+    field, pilot = lens.curved(w, s_waist, w0=0.01 if s_waist else None)
+    true = _true_rms(lens, field, pilot)
+    op = lens.operator()
+    op(field, pilot)
+    assert op.probe_rms_waves == pytest.approx(true, rel=PROBE_TRUE_TOL_REL)
+    if s_waist == -30.0:
+        assert true > A3_RMS_THRESHOLD_WAVES and op.selection == "ray"
