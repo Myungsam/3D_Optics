@@ -1,0 +1,346 @@
+"""Mask-imaging tab (plan M7 mask tab, AC-17 GUI path, AC-19), contract v1.
+
+Opens an image file through an injected loader (``load_mask(path, width_mm) -> Mask``), starts
+``SessionProtocol.start_mask_imaging`` and shows the progressively refined image with a progress
+bar and a cancel button. Session callbacks arrive on worker threads: the newest update is parked
+in a slot and handed to the GUI thread through a queued signal, so a slow GUI never builds a
+backlog (AC-19 responsiveness). Updates of a superseded job or of an older generation never
+overwrite the display.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+import numpy as np
+import pyqtgraph as pg
+from PySide6 import QtCore, QtGui, QtWidgets
+
+from optray.contracts.engine_api import ProgressUpdate, SessionProtocol
+from optray.contracts.source_imaging_types import ABBE_POINTS_DEFAULT, Mask
+
+LoadMask = Callable[[Path, float], Mask]
+
+_PROGRESS_STEPS = 1000
+_DEFAULT_WIDTH_MM = 5.0
+_IMAGE_FILTER = "이미지 (*.png *.jpg *.jpeg *.bmp *.tif *.tiff);;모든 파일 (*)"
+
+_THEMES = {
+    "dark": dict(bg="#14171c", fg="#c9d1d9"),
+    "light": dict(bg="#fbfbfa", fg="#24292f"),
+}
+
+
+def _is_dark(widget: QtWidgets.QWidget) -> bool:
+    return widget.palette().color(QtGui.QPalette.ColorRole.Window).lightness() < 128
+
+
+class _ImagePlot(pg.PlotWidget):
+    """Grey-scale image on a physical (mm) axis, centred on the optical axis."""
+
+    def __init__(self, title: str, parent: QtWidgets.QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._title = title
+        self._item = pg.ImageItem(axisOrder="row-major")
+        self._item.setColorMap(pg.colormap.get("CET-L1"))
+        self.addItem(self._item)
+        self.setAspectLocked(True)
+        self.invertY(True)  # row 0 on top, like an image
+        self.setMenuEnabled(False)
+        self.setMouseEnabled(False, False)
+        self.setTitle(title)
+        self.setLabel("bottom", "x (mm)")
+        self.setLabel("left", "y (mm)")
+        self.setMinimumSize(180, 160)
+        self._shape: tuple[int, int] | None = None
+        self._apply_theme()
+
+    def _apply_theme(self) -> None:
+        t = _THEMES["dark" if _is_dark(self) else "light"]
+        self.setBackground(t["bg"])
+        for ax in ("bottom", "left"):
+            a = self.getAxis(ax)
+            a.setPen(pg.mkPen(t["fg"]))
+            a.setTextPen(pg.mkPen(t["fg"]))
+        self.setTitle(self._title, color=t["fg"])
+
+    def changeEvent(self, e: QtCore.QEvent) -> None:  # noqa: N802
+        if e.type() == QtCore.QEvent.Type.PaletteChange and hasattr(self, "_item"):
+            self._apply_theme()
+        super().changeEvent(e)
+
+    def set_image(self, img: np.ndarray | None, dx_mm: float, dy_mm: float) -> None:
+        if img is None or img.size == 0:
+            self._item.clear()
+            self._shape = None
+            return
+        ny, nx = img.shape[:2]
+        self._item.setImage(np.ascontiguousarray(img, dtype=np.float32), autoLevels=False,
+                            levels=(0.0, max(float(np.nanmax(img)), 1e-30)))
+        w, h = nx * dx_mm, ny * dy_mm
+        self._item.setRect(QtCore.QRectF(-w / 2, -h / 2, w, h))
+        if self._shape != (ny, nx):
+            self._shape = (ny, nx)
+            self.autoRange()
+
+    def image_shape(self) -> tuple[int, int] | None:
+        return self._shape
+
+
+class MaskTab(QtWidgets.QWidget):
+    """``SessionPanel`` for mask imaging. Bind the loader: ``partial(MaskTab, load_mask=load_mask)``."""
+
+    _update_ready = QtCore.Signal()  # worker thread -> GUI thread (queued)
+    job_finished = QtCore.Signal(bool)  # True when the job ended cancelled
+
+    def __init__(self, parent: QtWidgets.QWidget | None = None, *, load_mask: LoadMask | None = None) -> None:
+        super().__init__(parent)
+        self._load_mask = load_mask
+        self._session: SessionProtocol | None = None
+        self._mask: Mask | None = None
+        self._token = 0  # identifies the current job; callbacks of older jobs are ignored
+        self._job_gen: int | None = None
+        self._running = False
+        self._t_start = 0.0
+        self._lock = threading.Lock()
+        self._pending: tuple[int, ProgressUpdate] | None = None
+        self._last_image: np.ndarray | None = None
+
+        # -- controls
+        self._path_edit = QtWidgets.QLineEdit()
+        self._path_edit.setReadOnly(True)
+        self._path_edit.setPlaceholderText("마스크 이미지 파일을 여세요")
+        self._open_btn = QtWidgets.QPushButton("열기...")
+        self._width = self._spin(0.001, 1e4, _DEFAULT_WIDTH_MM, 3, " mm")
+        self._out_s = self._spin(-1e6, 1e6, 0.0, 3, " mm")
+        self._n_points = QtWidgets.QSpinBox()
+        self._n_points.setRange(1, 100_000)
+        self._n_points.setValue(ABBE_POINTS_DEFAULT)
+        self._start_btn = QtWidgets.QPushButton("결상 시작")
+        self._cancel_btn = QtWidgets.QPushButton("취소")
+        self._progress = QtWidgets.QProgressBar()
+        self._progress.setRange(0, _PROGRESS_STEPS)
+        self._progress.setTextVisible(True)
+        self._status = QtWidgets.QLabel("세션 없음")
+        self._status.setWordWrap(True)
+        self._mask_plot = _ImagePlot("마스크 |t|²")
+        self._image_plot = _ImagePlot("결상 세기")
+
+        form = QtWidgets.QFormLayout()
+        form.setFieldGrowthPolicy(QtWidgets.QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        row = QtWidgets.QHBoxLayout()
+        row.addWidget(self._path_edit, 1)
+        row.addWidget(self._open_btn)
+        form.addRow("파일", row)
+        form.addRow("마스크 폭", self._width)
+        form.addRow("출력 위치 s", self._out_s)
+        form.addRow("Abbe 점 수", self._n_points)
+        buttons = QtWidgets.QHBoxLayout()
+        buttons.addWidget(self._start_btn)
+        buttons.addWidget(self._cancel_btn)
+        plots = QtWidgets.QHBoxLayout()
+        plots.addWidget(self._mask_plot, 1)
+        plots.addWidget(self._image_plot, 1)
+        lay = QtWidgets.QVBoxLayout(self)
+        lay.addLayout(form)
+        lay.addLayout(buttons)
+        lay.addWidget(self._progress)
+        lay.addWidget(self._status)
+        lay.addLayout(plots, 1)
+
+        self._open_btn.clicked.connect(self._on_open_clicked)
+        self._start_btn.clicked.connect(self.start)
+        self._cancel_btn.clicked.connect(self.cancel)
+        self._update_ready.connect(self._drain, QtCore.Qt.ConnectionType.QueuedConnection)
+        self._refresh_enabled()
+
+    @staticmethod
+    def _spin(lo: float, hi: float, value: float, decimals: int, suffix: str) -> QtWidgets.QDoubleSpinBox:
+        s = QtWidgets.QDoubleSpinBox()
+        s.setRange(lo, hi)
+        s.setDecimals(decimals)
+        s.setValue(value)
+        s.setSuffix(suffix)
+        return s
+
+    # -- SessionPanel ---------------------------------------------------------
+    def set_session(self, session: SessionProtocol) -> None:
+        """Attach (or replace) the session; a job running on the previous one is cancelled."""
+        if self._running:
+            self.cancel()
+        self._invalidate_job()
+        self._session = session
+        self._image_plot.set_image(None, 1.0, 1.0)
+        self._progress.setValue(0)
+        self._set_status("준비됨" if self._mask is not None else "마스크 파일을 여세요")
+        self._refresh_enabled()
+
+    # -- public API (also used by tests) --------------------------------------
+    @property
+    def running(self) -> bool:
+        return self._running
+
+    @property
+    def mask(self) -> Mask | None:
+        return self._mask
+
+    def set_mask_width_mm(self, width_mm: float) -> None:
+        self._width.setValue(width_mm)
+
+    def set_out_s_mm(self, s_mm: float) -> None:
+        self._out_s.setValue(s_mm)
+
+    def set_n_points(self, n: int) -> None:
+        self._n_points.setValue(n)
+
+    def set_mask(self, mask: Mask) -> None:
+        """Use an already-built mask (e.g. a grating) instead of a file."""
+        self._mask = mask
+        t = np.abs(np.asarray(mask.t)) ** 2
+        self._mask_plot.set_image(t, mask.dx_mm, mask.dy_mm)
+        self._path_edit.setText(mask.name)
+        self._set_status(f"마스크 {t.shape[1]}×{t.shape[0]} 픽셀 준비됨")
+        self._refresh_enabled()
+
+    def load_file(self, path: Path | str) -> bool:
+        """Load an image through the injected loader. Returns False (and shows why) on failure."""
+        if self._load_mask is None:
+            self._set_status("마스크 로더가 연결되지 않았습니다", error=True)
+            return False
+        p = Path(path)
+        try:
+            mask = self._load_mask(p, float(self._width.value()))
+        except Exception as exc:  # loader errors are user-facing (bad file, bad format)
+            self._set_status(f"불러오기 실패: {exc}", error=True)
+            return False
+        self.set_mask(mask)
+        self._path_edit.setText(str(p))
+        return True
+
+    def start(self) -> bool:
+        """Start (or restart) progressive imaging. A running job is superseded by the session."""
+        session, mask = self._session, self._mask
+        if session is None or mask is None:
+            return False
+        self._invalidate_job()
+        token = self._token
+        self._running = True
+        self._t_start = time.perf_counter()
+        self._progress.setValue(0)
+        self._image_plot.set_image(None, 1.0, 1.0)
+        self._set_status("계산 시작...")
+        self._refresh_enabled()
+
+        def on_progress(upd: ProgressUpdate) -> None:  # worker thread
+            self._post(token, upd)
+
+        try:
+            gen = session.start_mask_imaging(
+                mask, float(self._out_s.value()), on_progress, n_points=int(self._n_points.value())
+            )
+        except Exception as exc:
+            if token == self._token:
+                self._running = False
+                self._set_status(f"시작 실패: {exc}", error=True)
+                self._refresh_enabled()
+            return False
+        if token == self._token:
+            self._job_gen = gen
+        return True
+
+    def cancel(self) -> None:
+        """Ask the session to cancel this job; the final ``cancelled`` update ends the run."""
+        session = self._session
+        if session is None or not self._running:
+            return
+        self._set_status("취소 중...")
+        session.cancel(self._job_gen)
+
+    def result_image(self) -> np.ndarray | None:
+        return self._last_image
+
+    def status_text(self) -> str:
+        return self._status.text()
+
+    # -- internals ------------------------------------------------------------
+    def _invalidate_job(self) -> None:
+        with self._lock:
+            self._token += 1
+            self._pending = None
+        self._job_gen = None
+        self._running = False
+        self._last_image = None
+
+    def _post(self, token: int, upd: ProgressUpdate) -> None:
+        """Worker thread: park the newest update; only the first one after a drain emits."""
+        with self._lock:
+            was_empty = self._pending is None
+            prev = self._pending
+            # keep an image-bearing estimate when a later heartbeat has none, but never drop final state
+            if prev is not None and prev[0] == token and upd.image is None and prev[1].image is not None \
+                    and not upd.done:
+                upd = ProgressUpdate(upd.kind, upd.generation, upd.progress, upd.n_done, upd.n_total,
+                                     prev[1].image, prev[1].dx_mm, prev[1].dy_mm, prev[1].is_preview,
+                                     upd.done, upd.cancelled, upd.message)
+            self._pending = (token, upd)
+        if was_empty:
+            try:
+                self._update_ready.emit()
+            except RuntimeError:  # widget already deleted
+                pass
+
+    @QtCore.Slot()
+    def _drain(self) -> None:
+        with self._lock:
+            item, self._pending = self._pending, None
+        if item is None:
+            return
+        token, upd = item
+        if token != self._token:
+            return
+        session = self._session
+        stale = session is not None and upd.generation < session.generation
+        self._progress.setValue(round(min(max(upd.progress, 0.0), 1.0) * _PROGRESS_STEPS))
+        if upd.image is not None and not stale:
+            self._last_image = upd.image
+            self._image_plot.set_image(upd.image, upd.dx_mm, upd.dy_mm)
+        elapsed = time.perf_counter() - self._t_start
+        tag = "미리보기" if upd.is_preview else "정밀"
+        if upd.cancelled:
+            self._finish(True, f"취소됨 ({upd.n_done}/{upd.n_total}, {elapsed:.1f} s)")
+        elif upd.done:
+            self._finish(False, f"완료: {upd.n_done}/{upd.n_total} 점, {elapsed:.1f} s")
+        else:
+            self._set_status(f"{tag} {upd.progress * 100:.0f}% - {upd.n_done}/{upd.n_total} 점, {elapsed:.1f} s")
+
+    def _finish(self, cancelled: bool, text: str) -> None:
+        self._running = False
+        self._set_status(text)
+        self._refresh_enabled()
+        self.job_finished.emit(cancelled)
+
+    def _set_status(self, text: str, *, error: bool = False) -> None:
+        self._status.setText(text)
+        self._status.setStyleSheet("color: #d1243f;" if error else "")
+
+    def _on_open_clicked(self) -> None:
+        path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "마스크 이미지 열기", "", _IMAGE_FILTER)
+        if path:
+            self.load_file(path)
+
+    def _refresh_enabled(self) -> None:
+        have = self._session is not None
+        self._open_btn.setEnabled(not self._running)
+        self._width.setEnabled(not self._running)
+        self._start_btn.setEnabled(have and self._mask is not None)
+        self._start_btn.setText("다시 시작" if self._running else "결상 시작")
+        self._cancel_btn.setEnabled(have and self._running)
+
+    def closeEvent(self, e: QtGui.QCloseEvent) -> None:  # noqa: N802
+        if self._running and self._session is not None:
+            self._session.cancel(self._job_gen)
+        self._invalidate_job()
+        super().closeEvent(e)
