@@ -17,13 +17,18 @@ Output field (single surface, zero thickness):
 
 - ``s_mm`` unchanged, ``n`` = index after the surface, same grid, ``wl0_um``;
 - frame: origin unchanged, local z = outgoing chief direction; the transverse axes follow the input
-  axes (Rodrigues rotation; reflection mirrors x and flips y so the frame stays right-handed, the
-  array is flipped along y accordingly);
+  axes by the shared rule of ``geometry/basis.py`` (Rodrigues rotation; reflection mirrors x and
+  flips y so the frame stays right-handed, the array is flipped along y accordingly);
 - the center-pixel gradient of the OPL is removed (the chief carrier is carried by the frame);
 - ``plane`` stays ``plane``; ``sphere_quad`` keeps its reference with the OPL Hessian folded into
   ``ref_Q`` (Q′⁻¹ = Q⁻¹ + B); ``sphere_exact`` is baked into a ``plane`` field (its reference
   phase depends on ``n``); ``pupil_dc`` is rejected;
 - pilot: Q′⁻¹ = Q⁻¹ + B with B the real Hessian of the OPL, same ``s_mm``.
+
+Inputs (I3 R2 L1-L3): the ``Propagator`` invariants hold (``check_inputs`` with the medium before the
+surface); the field's local z must be the incoming chief direction within ``FRAME_DIR_TOL`` (the rays
+leave along it, the output follows the chief); ``out_s_mm`` follows the a2 s rule (factory span with
+the off-vertex slack of ``inverse_aim.chief_hit_s``, at call time the field plane s).
 """
 
 from __future__ import annotations
@@ -41,6 +46,7 @@ from optray.contracts.wave_types import (
     A2_GRID,
     Field,
     JacobianSeed,
+    Medium,
     PilotState,
     PropResult,
     SurfaceOperator,
@@ -48,14 +54,17 @@ from optray.contracts.wave_types import (
 )
 from optray.contracts.zmx_types import PARAXIAL_FOCAL_PARM, LensSystem, Surface
 from optray.geometry.apertures import aperture_mask
-from optray.geometry.frames import surface_frames, vertex_s_mm
+from optray.geometry.basis import transport_basis
+from optray.geometry.frames import surface_frames
+from optray.wave.propagators._common import check_inputs
+from optray.wave.surface_op.inverse_aim import check_out_s, chief_hit_s
 
 __all__ = ["build_operator"]
 
 NEWTON_MAX_ITER = 30
 NEWTON_TOL_MM = 1e-13
 STENCIL_MM = 0.02  # outer step of the Richardson derivative stencil (inner is half)
-OUT_S_TOL_MM = 1e-6
+FRAME_DIR_TOL = 1e-9  # |field z − incoming chief direction| allowed (round-off of the frame and the trace)
 FLIP_Y = np.diag([1.0, -1.0])
 
 F64 = NDArray[np.float64]
@@ -72,25 +81,6 @@ def _sag_fn(kind: str):
 def _frame_axes(frame: Frame) -> tuple[F64, F64, F64, F64]:
     m = np.asarray(frame.matrix, dtype=np.float64)
     return m[:3, 0], m[:3, 1], m[:3, 2], m[:3, 3]
-
-
-def _transport_axes(x_in: F64, d_in: F64, d_out: F64, mirror: bool) -> tuple[F64, F64]:
-    """Transverse axes (x, y) of the output frame, right-handed with z = ``d_out``."""
-    if mirror:
-        normal = d_in - d_out
-        normal = normal / np.linalg.norm(normal)
-        x = x_in - 2.0 * (x_in @ normal) * normal
-    else:
-        axis = np.cross(d_in, d_out)
-        s, c = float(np.linalg.norm(axis)), float(d_in @ d_out)
-        if s < 1e-15:
-            x = x_in
-        else:
-            k = axis / s
-            x = x_in * c + np.cross(k, x_in) * s + k * (k @ x_in) * (1.0 - c)
-    x = x - (x @ d_out) * d_out
-    x = x / np.linalg.norm(x)
-    return x, np.cross(d_out, x)
 
 
 def _frame_from_axes(x: F64, y: F64, z: F64, origin: F64) -> Frame:
@@ -111,16 +101,22 @@ class _ThinOperator:
         self,
         surface: Surface,
         local_frame: Frame,
+        d_in: F64,
         d_out: F64,
+        n_in: float,
         n_out: float,
+        out_s_mm: float | None,
     ) -> None:
         self.surface_index = surface.index
         self._surface = surface
         self._sag = _sag_fn(surface.kind)
         m = np.asarray(local_frame.matrix, dtype=np.float64)
         self._rot, self._origin = m[:3, :3], m[:3, 3]
+        self._d_in = d_in
         self._d_out = d_out
+        self._n_in = n_in
         self._n_out = n_out
+        self._out_s_mm = out_s_mm
         self._inv_f = 0.0
         if surface.kind == "PARAXIAL":
             f = dict(surface.parm).get(PARAXIAL_FOCAL_PARM, math.inf)
@@ -167,7 +163,12 @@ class _ThinOperator:
     def __call__(self, field: Field, pilot: PilotState) -> PropResult:
         if field.representation == "pupil_dc":
             raise ValueError("thin operator needs a spatial field, not pupil_dc")
+        check_inputs(field, pilot, 0.0, Medium(self._n_in, None))
+        if self._out_s_mm is not None:
+            check_out_s([field.s_mm], self._out_s_mm)
         ex, ey, ez, o = _frame_axes(field.frame)
+        if np.max(np.abs(ez - self._d_in)) > FRAME_DIR_TOL:
+            raise ValueError(f"thin operator {self.surface_index}: field z {ez} is not the chief ray {self._d_in}")
         axes = (ex, ey, ez, o)
         mirror = self._surface.is_mirror
         n_in = field.n
@@ -196,7 +197,7 @@ class _ThinOperator:
         u = u * np.exp(1j * phase) * mask
 
         q_out = np.linalg.inv(np.linalg.inv(pilot.Q) + hess)
-        x_out, y_out = _transport_axes(ex, ez, self._d_out, mirror)
+        x_out, y_out = transport_basis(np.stack([ex, ey]), ez, self._d_out, mirror)
         frame_out = _frame_from_axes(x_out, y_out, self._d_out, o)
         if mirror:
             u = _flip_y(u)
@@ -235,21 +236,30 @@ def build_operator(
     """``SurfaceOperatorFactory`` of the a1 thin element (single surface only).
 
     ``n_rays`` and ``jacobian_seed`` belong to the ray operator and are ignored. ``out_s_mm`` must
-    be the surface's own unfolded s (the span of a zero-thickness element), else ``ValueError``.
+    be the surface's own unfolded s (the span of a zero-thickness element; the a2 s rule, module
+    docstring), else ``ValueError`` here or at call time.
     """
     if end_surface_index is not None and end_surface_index != surface_index:
         raise ValueError("thin operator is single-surface; element mode needs the ray operator")
     if not 0 <= surface_index < len(system.surfaces):
         raise ValueError(f"surface_index {surface_index} outside 0..{len(system.surfaces) - 1}")
-    if out_s_mm is not None and abs(out_s_mm - vertex_s_mm(system)[surface_index]) > OUT_S_TOL_MM:
-        raise ValueError(f"out_s_mm {out_s_mm} is outside the traversed span of surface {surface_index}")
     row = surface_index - chief.start_surface + 1
     if not 1 <= row < chief.dir.shape[0]:
         raise ValueError(f"chief ray does not cover surface {surface_index}")
     if not bool(chief.valid[0]):
         raise ValueError(f"chief ray failed before surface {surface_index}")
-    d_out = np.asarray(chief.dir[row, 0], dtype=np.float64)
-    n_out = float(glass.indices(system, wl_um)[surface_index])
-    local_frame = surface_frames(system)[surface_index]
-    return _ThinOperator(system.surfaces[surface_index], local_frame, d_out / np.linalg.norm(d_out), n_out)
+    if out_s_mm is not None:
+        s, slack = chief_hit_s(system, chief, surface_index, surface_index)
+        check_out_s(s, out_s_mm, slack)
+    d_in, d_out = (np.asarray(chief.dir[r, 0], dtype=np.float64) for r in (row - 1, row))
+    media = glass.indices(system, wl_um)
+    return _ThinOperator(
+        system.surfaces[surface_index],
+        surface_frames(system)[surface_index],
+        d_in / np.linalg.norm(d_in),
+        d_out / np.linalg.norm(d_out),
+        float(media[max(surface_index - 1, 0)]),
+        float(media[surface_index]),
+        out_s_mm,
+    )
 
