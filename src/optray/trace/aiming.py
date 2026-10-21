@@ -14,8 +14,8 @@ The chief ray is the ray from the object point that hits the STOP surface's loca
   angles), and the unknown is the launch position on the global plane ``z = 0`` (the SURF 1
   pre-SCBD vertex plane, D19).
 
-The residual is the traced hit on the stop, in the stop's local x, y. It is solved by damped Newton
-with a forward-difference Jacobian (one batched ``trace`` call per iteration). Aiming is geometric:
+The residual is the traced hit on the stop minus ``target_local``, in the stop's local x, y. It is solved by
+damped Newton with a forward-difference Jacobian (one batched ``trace`` call per iteration). Aiming is geometric:
 it traces a copy of the system without apertures (R2 M3, lead option 1), so an aperture before (or
 at) the stop that vignettes the chief ray does not stop aiming; the caller's trace of the returned ray
 reports ``VIGNETTED`` with the surface in ``fail_surface``. Failure raises ``ValueError`` with the
@@ -62,8 +62,13 @@ def aim_chief_ray(
     obj_point_mm: tuple[float, float, float],
     wl_um: float,
     glass: GlassProvider,
+    *,
+    target_local: tuple[float, float] = (0.0, 0.0),
 ) -> RayBundle:
     """AimChiefRayFn: one ray (N = 1) from ``obj_point_mm`` through the stop centre.
+
+    ``target_local`` (contract v1.7) is the aim point in the stop's local x, y (default: the vertex); pass the
+    stop aperture's decentre for an aperture that is not centred on the vertex.
 
     Raises ``ValueError`` when the stop has no finite frame, a field angle is outside (−90, 90) deg,
     no ray reaches the stop, the Jacobian is singular, or the residual does not fall below ``AIM_TOL_MM``.
@@ -75,6 +80,9 @@ def aim_chief_ray(
     if not np.all(np.isfinite(m)):
         raise ValueError(f"cannot aim a chief ray: stop surface {stop} lies after an infinite gap")
     rot, origin = m[:3, :3], m[:3, 3]
+    target = np.asarray(target_local, dtype=np.float64)
+    if target.shape != (2,) or not np.all(np.isfinite(target)):
+        raise ValueError(f"target_local must be two finite numbers (x, y), got {target_local!r}")
     obj = np.asarray(obj_point_mm, dtype=np.float64)
     if obj.shape != (3,) or not np.all(np.isfinite(obj[:2])):
         raise ValueError(f"obj_point_mm must be three numbers (x, y, z), got {obj_point_mm!r}")
@@ -119,7 +127,7 @@ def aim_chief_ray(
         starts, dirs = zip(*(launch(u) for u in us), strict=True)
         res = trace(free, RayBundle(np.array(starts), np.array(dirs), wl_um, surface_index=0), glass)
         hit = res.pos[stop]  # row k is surface k when start_surface = 1
-        local = (hit - origin) @ rot[:, :2]
+        local = (hit - origin) @ rot[:, :2] - target
         reasons = [RayFailure(int(r)) for r in res.fail_reason]
         return local, reasons
 
