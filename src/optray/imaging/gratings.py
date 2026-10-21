@@ -10,6 +10,7 @@ from optray.contracts.source_imaging_types import GratingProfile, Mask
 
 N_SAMPLES_MIN = 256  # samples across the window (AC-15 N_x)
 SAMPLES_PER_PERIOD_MIN = 8
+N_PERIODS_MAX = 512  # n = 8k <= 4096 samples per side (134 MB float64 mask); AC-15 uses k <= 90
 
 
 def grating_mask(freq_lpmm: float, n_periods: int, profile: GratingProfile) -> Mask:
@@ -22,8 +23,8 @@ def grating_mask(freq_lpmm: float, n_periods: int, profile: GratingProfile) -> M
     """
     if not (math.isfinite(freq_lpmm) and freq_lpmm > 0):
         raise ValueError(f"freq_lpmm must be positive and finite, got {freq_lpmm}")
-    if int(n_periods) != n_periods or n_periods < 1:
-        raise ValueError(f"n_periods must be a positive integer, got {n_periods}")
+    if int(n_periods) != n_periods or not 1 <= n_periods <= N_PERIODS_MAX:
+        raise ValueError(f"n_periods must be an integer in [1, {N_PERIODS_MAX}], got {n_periods}")
     if profile not in ("sin_amp", "sin_int"):
         raise ValueError(f"unknown grating profile {profile!r}")
     k = int(n_periods)

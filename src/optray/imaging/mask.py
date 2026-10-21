@@ -29,7 +29,8 @@ def _intensity(image: Image.Image) -> np.ndarray:
 def load_mask(path: Path, width_mm: float) -> Mask:
     """Load an 8/16-bit grayscale or RGB image as ``t = sqrt(I / I_max)`` (I_max = brightest pixel).
 
-    Shape ``(ny, nx)`` follows the file; ``dx_mm = dy_mm = width_mm / nx`` (square pixels).
+    The alpha channel of RGBA / LA / PA images is dropped, not composited: transparent pixels keep their
+    stored colour. Shape ``(ny, nx)`` follows the file; ``dx_mm = dy_mm = width_mm / nx`` (square pixels).
     """
     path = Path(path)
     if not width_mm > 0.0:

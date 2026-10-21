@@ -62,7 +62,7 @@ def usaf_layout(groups: tuple[int, ...] | range, margin_mm: float = 0.0) -> tupl
                 )
             )
             y += 5.0 * w + 2.0 * w
-        height = max(height, y - margin_mm)
+        height = max(height, y - 2.0 * w - margin_mm)  # y carries one trailing inter-element gap
         x += 12.0 * w1 + 4.0 * w1  # group width + inter-group gap
     width = x - 4.0 * (1.0 / (2.0 * usaf_frequency(glist[-1], 1))) - margin_mm
     return elements, width + 2.0 * margin_mm, height + 2.0 * margin_mm

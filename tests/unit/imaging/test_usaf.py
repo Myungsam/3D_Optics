@@ -90,3 +90,11 @@ def test_invalid_args():
         usaf_mask([2], 0.0)
     with pytest.raises(ValueError):
         usaf_layout([])
+
+
+def test_layout_canvas_has_no_trailing_gap():
+    els, w, h = usaf_layout([2, 3], margin_mm=0.0)
+    assert h == pytest.approx(max(el.vertical[3] for el in els))
+    assert w == pytest.approx(max(el.horizontal[1] for el in els))
+    els, w, h = usaf_layout([2], margin_mm=0.1)
+    assert h == pytest.approx(max(el.vertical[3] for el in els) + 0.1)

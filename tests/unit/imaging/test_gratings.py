@@ -53,3 +53,11 @@ def test_period_matches_frequency():
 def test_invalid_inputs_raise(args):
     with pytest.raises(ValueError):
         grating_mask(*args)
+
+
+def test_period_count_is_capped_so_the_mask_stays_bounded():
+    from optray.imaging import gratings
+
+    assert gratings.N_PERIODS_MAX * gratings.SAMPLES_PER_PERIOD_MIN <= 8192
+    with pytest.raises(ValueError, match="n_periods"):
+        grating_mask(5.0, gratings.N_PERIODS_MAX + 1, "sin_amp")
