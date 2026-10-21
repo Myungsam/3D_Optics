@@ -96,3 +96,18 @@ def test_n_bk7_nd_round_trip():
     catalog = GlassCatalog(lambda: records, [])
     nd = catalog.index(catalog.resolve("N-BK7"), 0.5875618)
     assert nd == pytest.approx(1.5168, abs=2e-4)
+
+
+def test_committed_glass_db_is_fresh_and_backs_the_default_provider():
+    """The committed DB equals a rebuild, and default_glass_provider reads it with the supplement step intact."""
+    import subprocess
+    import sys
+
+    from optray.glass.catalog import default_glass_provider
+
+    proc = subprocess.run(
+        [sys.executable, str(repo_root() / "scripts" / "build_glass_db.py"), "--check"], capture_output=True, text=True
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    res = default_glass_provider().resolve("ECO550", gcat=("LIGHTPATH",))
+    assert res.step.name == "SUPPLEMENT"

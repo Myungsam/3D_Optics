@@ -300,24 +300,33 @@ class GlassCatalog:
         return tuple(out)
 
 
+def _record(path: Path, row: object) -> GlassRecord:
+    if not isinstance(row, dict) or not isinstance(row.get("record"), dict):
+        raise ValueError(f"{path}: 항목은 {{'record': ..., 'provenance': ...}} 형태여야 한다")
+    d = row["record"]
+    return GlassRecord(
+        **{
+            **d,
+            "coefficients": tuple(d["coefficients"]),
+            "wl_range_um": tuple(d["wl_range_um"]),
+            "tabulated": tuple(tuple(p) for p in d.get("tabulated", ())),
+        }
+    )
+
+
 def _load_records(parts_dir: Path) -> list[GlassRecord]:
     records: list[GlassRecord] = []
     for path in sorted(parts_dir.glob("*.json")):
-        for row in json.loads(path.read_text(encoding="utf-8")):
-            if not isinstance(row, dict) or not isinstance(row.get("record"), dict):
-                raise ValueError(f"{path}: 항목은 {{'record': ..., 'provenance': ...}} 형태여야 한다")
-            d = row["record"]
-            records.append(
-                GlassRecord(
-                    **{
-                        **d,
-                        "coefficients": tuple(d["coefficients"]),
-                        "wl_range_um": tuple(d["wl_range_um"]),
-                        "tabulated": tuple(tuple(p) for p in d.get("tabulated", ())),
-                    }
-                )
-            )
+        records.extend(_record(path, row) for row in json.loads(path.read_text(encoding="utf-8")))
     return records
+
+
+def _load_glass_db(path: Path) -> tuple[list[GlassRecord], list[GlassRecord]]:
+    """``glass_db.json`` (scripts/build_glass_db.py) split into (catalog records, supplement records)."""
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    records = [_record(path, r) for r in rows if r.get("origin", "parts") == "parts"]
+    supplement = [_record(path, r) for r in rows if r.get("origin") == "supplement"]
+    return records, supplement
 
 
 def _load_supplement(root: Path) -> list[GlassRecord]:
@@ -342,7 +351,10 @@ def _load_supplement(root: Path) -> list[GlassRecord]:
 
 
 def default_glass_provider(data_dir: Path | None = None) -> GlassProvider:
-    """Provider over ``data/glass/parts/*.json`` and ``data/glass/aliases.toml``."""
+    """Provider over ``data/glass/glass_db.json`` (the built DB) and ``data/glass/aliases.toml``.
+
+    Without ``glass_db.json`` (e.g. a hand-made test directory) it reads ``parts/*.json`` and
+    ``supplement.yaml`` directly; ``build_glass_db.py --check`` keeps the two sources identical."""
     from optray.config import repo_root
 
     root = data_dir if data_dir is not None else repo_root() / "data" / "glass"
@@ -352,4 +364,8 @@ def default_glass_provider(data_dir: Path | None = None) -> GlassProvider:
         data = tomllib.loads(alias_file.read_text(encoding="utf-8"))
         for row in data.get("alias", ()):
             aliases.append(AliasEntry(**row))
+    db = root / "glass_db.json"
+    if db.exists():
+        records, supplement = _load_glass_db(db)
+        return GlassCatalog(lambda: records, aliases, supplement=supplement)
     return GlassCatalog(lambda: _load_records(root / "parts"), aliases, supplement=_load_supplement(root))

@@ -31,7 +31,7 @@ def load_parts(glass_dir: Path) -> list[dict]:
         for row in json.loads(path.read_text(encoding="utf-8")):
             if not isinstance(row, dict) or "record" not in row or "provenance" not in row:
                 raise ValueError(f"{path}: 항목은 {{'record', 'provenance'}} 형태여야 한다")
-            rows.append(row)
+            rows.append({**row, "origin": "parts"})
     return rows
 
 
@@ -46,6 +46,8 @@ def load_supplement(glass_dir: Path) -> list[dict]:
         source = e.get("source", {})
         rows.append(
             {
+                # origin keeps the catalog's resolution step: supplement rows resolve at the SUPPLEMENT step
+                "origin": "supplement",
                 "record": {
                     "name": e["name"],
                     "catalog": e["catalog"],
