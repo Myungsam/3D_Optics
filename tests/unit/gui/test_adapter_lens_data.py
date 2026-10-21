@@ -163,3 +163,115 @@ def test_e1_matrices_determinants_and_system_product():
     total = mats["system"]
     assert np.linalg.det(total) == pytest.approx(1.0, rel=1e-12)
     assert total[1, 0] == pytest.approx(-1.0 / view.paraxial.cardinal_y.efl_mm, rel=1e-12)
+
+
+# --- image at infinity, afocal and anamorphic systems (I2 R4 M4, L1-L3) ----------------------------------
+
+_FOCAL_OFFSET_FINITE_MM = 1e-3  # object this far from F still has a finite (if distant) image
+
+
+def _front_focal_object_mm() -> float:
+    """Object distance from SURF 1 that puts the object on F (air in object space: F = H − EFL)."""
+    card = build_lens_data(_la1131(), _Glass(), _WL).paraxial.cardinal_y
+    return card.efl_mm - card.h_s_mm
+
+
+@pytest.mark.parametrize("offset_mm", [0.0, 1e-9], ids=["at_F", "1e-9_from_F"])
+def test_object_at_front_focal_point_images_at_infinity(offset_mm):
+    view = build_lens_data(_la1131(object_mm=_front_focal_object_mm() + offset_mm), _Glass(), _WL)
+    p = view.paraxial
+    assert p.image_s_mm == math.inf
+    assert math.isnan(p.magnification)
+    assert any("image at infinity" in w and "front focal point" in w for w in view.warnings)
+
+
+def test_object_near_front_focal_point_keeps_a_finite_image():
+    view = build_lens_data(_la1131(object_mm=_front_focal_object_mm() + _FOCAL_OFFSET_FINITE_MM), _Glass(), _WL)
+    assert math.isfinite(view.paraxial.image_s_mm) and math.isfinite(view.paraxial.magnification)
+    assert view.warnings == ()
+
+
+def _plate():
+    return build_system(
+        [
+            make_surface(0, thickness=math.inf),
+            make_surface(1, thickness=5.0, glass_name="N-BK7", semi_diameter=10.0),
+            make_surface(2, thickness=20.0),
+            make_surface(3),
+        ]
+    )
+
+
+def _flat_fold_mirror():
+    return build_system(
+        [
+            make_surface(0, thickness=math.inf),
+            make_surface(1, thickness=-50.0, is_mirror=True, glass_name=None),
+            make_surface(2),
+        ]
+    )
+
+
+@pytest.mark.parametrize("system", [_plate(), _flat_fold_mirror()], ids=["plate", "flat_fold_mirror"])
+def test_afocal_system_with_object_at_infinity_warns_instead_of_silent_nan(system):
+    view = build_lens_data(system, _Glass(), _WL)
+    p = view.paraxial
+    assert math.isinf(p.cardinal_x.efl_mm) and math.isinf(p.cardinal_y.efl_mm)
+    assert p.image_s_mm == math.inf
+    assert math.isnan(p.magnification)
+    assert any("afocal" in w and "x/y" in w for w in view.warnings)
+    assert any("image at infinity" in w and "afocal" in w for w in view.warnings)
+
+
+def test_afocal_system_with_finite_object_has_a_finite_image():
+    plate = _plate()
+    system = build_system([make_surface(0, thickness=100.0), *plate.surfaces[1:]])
+    view = build_lens_data(system, _Glass(), _WL)
+    assert math.isfinite(view.paraxial.image_s_mm)
+    assert view.paraxial.magnification == pytest.approx(1.0)
+    assert not any("image at infinity" in w for w in view.warnings)
+    assert any("afocal" in w for w in view.warnings)
+
+
+def test_cylinder_notes_the_y_only_table_and_the_afocal_x_axis():
+    """TOROIDAL with a flat x (rotation) radius: the table and e1 matrices are y-axis only (the
+    contract has one radius column), so the view says so; x is afocal, y has a finite image."""
+    system = build_system(
+        [
+            make_surface(0, thickness=math.inf),
+            make_surface(1, "TOROIDAL", curv=_C1, thickness=_T, glass_name="N-BK7", semi_diameter=12.7),
+            make_surface(2, thickness=_DISZ2),
+            make_surface(3),
+        ]
+    )
+    view = build_lens_data(system, _Glass(), _WL)
+    p = view.paraxial
+    assert math.isinf(p.cardinal_x.efl_mm) and math.isfinite(p.cardinal_y.efl_mm)
+    assert math.isfinite(p.image_s_mm)
+    assert any("afocal" in w and "x axis" in w for w in view.warnings)
+    assert any("anamorphic" in w and "y axis" in w for w in view.warnings)
+
+
+@pytest.mark.parametrize("exc", [ZeroDivisionError("0"), np.linalg.LinAlgError("singular")])
+def test_numeric_failures_in_paraxial_become_a_warning(monkeypatch, exc):
+    from optray.gui.adapters import lens_data_real as mod
+
+    def boom(*args, **kwargs):
+        raise exc
+
+    monkeypatch.setattr(mod, "cardinal_points", boom)
+    view = build_lens_data(_la1131(), _Glass(), _WL)
+    assert math.isnan(view.paraxial.cardinal_y.efl_mm) and math.isnan(view.paraxial.image_s_mm)
+    assert view.element_matrices_e1 == ()
+    assert any("paraxial data unavailable" in w for w in view.warnings)
+
+
+def test_programming_errors_in_paraxial_still_raise(monkeypatch):
+    from optray.gui.adapters import lens_data_real as mod
+
+    def boom(*args, **kwargs):
+        raise TypeError("bug")
+
+    monkeypatch.setattr(mod, "cardinal_points", boom)
+    with pytest.raises(TypeError):
+        build_lens_data(_la1131(), _Glass(), _WL)

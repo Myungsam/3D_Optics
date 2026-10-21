@@ -9,9 +9,11 @@ import numpy as np
 import pytest
 
 from optray.contracts.engine_api import CANCEL_DEADLINE_S, HEARTBEAT_S, ProgressUpdate
+from optray.engine import scheduler as sch
 from optray.engine.scheduler import LANE_FFT_WORKERS, LANE_THREADS, JobContext, Scheduler
 
 _WAIT = 10.0  # generous condition timeout; never a pass criterion
+_SHORT_SHUTDOWN_S = 0.2  # shutdown timeout for the uncooperative-job test (well under _WAIT)
 
 
 class Sink:
@@ -340,3 +342,274 @@ def test_shutdown_cancels_live_jobs_and_rejects_new_ones():
     with pytest.raises(RuntimeError):
         s.submit("led", 2, lambda ctx: None, sink)
     s.shutdown()  # idempotent
+
+
+# --- re-entrant and blocking sinks (I2 R4 H1) ----------------------------------------------------------
+
+
+def test_sink_can_submit_from_its_own_done_update(sched):
+    """Chain the next job on done: the sink re-enters submit for the same kind."""
+    first, chained = Sink(), Sink()
+
+    def chain(upd: ProgressUpdate) -> None:
+        first(upd)
+        if upd.done:
+            sched.submit("led", 2, lambda ctx: ctx.report(1.0), chained)
+
+    job = sched.submit("led", 1, lambda ctx: ctx.report(0.5), chain)
+    assert job.finished.wait(_WAIT)
+    assert chained.done.wait(_WAIT)
+    assert not chained.updates()[-1].cancelled
+    ups = first.updates()
+    assert sum(u.done for u in ups) == 1 and not ups[-1].cancelled
+
+
+def test_sink_can_cancel_its_own_job(sched):
+    """A sink cancels its job on a progress update: the cancelled done follows that update and
+    nothing follows the done, although the job keeps reporting."""
+    sink = Sink()
+    cancelled = threading.Event()
+    reported_after_cancel = threading.Event()
+
+    def cancel_on_first(upd: ProgressUpdate) -> None:
+        sink(upd)
+        if upd.image is not None and not cancelled.is_set():
+            assert sched.cancel(kind="mask") == 1
+            cancelled.set()
+
+    def fn(ctx: JobContext) -> None:
+        ctx.report(0.2, image=np.zeros((1, 1)))
+        assert cancelled.wait(_WAIT)
+        ctx.report(0.6, image=np.zeros((1, 1)))  # dropped
+        reported_after_cancel.set()
+
+    job = sched.submit("mask", 3, fn, cancel_on_first)
+    assert job.finished.wait(_WAIT)
+    assert reported_after_cancel.wait(_WAIT)
+    ups = sink.updates()
+    assert ups[0].image is not None and ups[0].progress == 0.2
+    assert ups[-1].done and ups[-1].cancelled
+    assert sum(u.done for u in ups) == 1
+    assert all(u.progress < 0.6 for u in ups)
+
+
+def test_blocking_sink_does_not_stall_other_jobs_or_cancel(sched):
+    """Job A's sink blocks; job B's heartbeats keep flowing and cancelling A returns at once."""
+    a_sink, b_sink = Sink(), Sink()
+    a_blocked, a_unblock = threading.Event(), threading.Event()
+    b_started, b_release, a_release = threading.Event(), threading.Event(), threading.Event()
+
+    def blocking(upd: ProgressUpdate) -> None:
+        a_sink(upd)
+        if upd.image is not None:
+            a_blocked.set()
+            a_unblock.wait(_WAIT)
+
+    def a_fn(ctx: JobContext) -> None:
+        ctx.report(0.3, image=np.zeros((1, 1)))
+        a_release.wait(_WAIT)
+
+    try:
+        sched.submit("mask", 1, _blocker(b_started, b_release), b_sink)
+        assert b_started.wait(_WAIT)
+        sched.submit("led", 1, a_fn, blocking)
+        assert a_blocked.wait(_WAIT)
+        n_beats = sum(1 for u in b_sink.updates() if u.image is None)
+        assert b_sink.wait_count(n_beats + 4, lambda u: u.image is None and not u.done)
+
+        returned = threading.Event()
+        canceller = threading.Thread(target=lambda: (sched.cancel(kind="led"), returned.set()), daemon=True)
+        canceller.start()
+        assert returned.wait(CANCEL_DEADLINE_S)
+    finally:
+        a_unblock.set()
+        a_release.set()
+        b_release.set()
+    assert a_sink.done.wait(_WAIT)
+    ups = a_sink.updates()
+    assert ups[-1].done and ups[-1].cancelled and sum(u.done for u in ups) == 1
+    assert b_sink.done.wait(_WAIT)
+
+
+# --- failing jobs (I2 R4 M1, L5) ---------------------------------------------------------------------
+
+
+def test_raising_job_reports_an_error_terminal_update(sched):
+    sink = Sink()
+
+    def fn(ctx: JobContext) -> None:
+        ctx.report(0.4, n_done=2, n_total=5, image=np.ones((2, 2)), dx_mm=0.1, dy_mm=0.1, is_preview=True)
+        raise RuntimeError("fft blew up")
+
+    job = sched.submit("led", 6, fn, sink)
+    assert job.finished.wait(_WAIT)
+    ups = sink.updates()
+    last = ups[-1]
+    assert last.done and not last.cancelled
+    assert sch.is_error(last)
+    assert last.message.startswith(sch.ERROR_PREFIX) and "RuntimeError: fft blew up" in last.message
+    assert last.progress == 0.4 and (last.n_done, last.n_total) == (2, 5)  # not forced to 1
+    assert last.image is None  # the partial image is not passed off as final
+    assert sum(u.done for u in ups) == 1
+    assert not any(sch.is_error(u) for u in ups[:-1])
+
+
+def test_success_and_cancel_are_not_errors(sched):
+    ok, cancelled = Sink(), Sink()
+    started, release = threading.Event(), threading.Event()
+    sched.submit("led", 1, lambda ctx: ctx.report(1.0), ok)
+    sched.submit("mask", 1, _blocker(started, release), cancelled)
+    assert ok.done.wait(_WAIT) and started.wait(_WAIT)
+    sched.cancel(kind="mask")
+    assert cancelled.done.wait(CANCEL_DEADLINE_S)
+    release.set()
+    assert not any(sch.is_error(u) for u in ok.updates() + cancelled.updates())
+
+
+def test_base_exception_in_job_still_terminates(sched):
+    sink = Sink()
+
+    def fn(ctx: JobContext) -> None:
+        ctx.report(0.5)
+        raise KeyboardInterrupt
+
+    job = sched.submit("mask", 1, fn, sink)
+    assert job.finished.wait(_WAIT)
+    last = sink.updates()[-1]
+    assert last.done and sch.is_error(last) and "KeyboardInterrupt" in last.message
+    # the lane is free again
+    after = Sink()
+    sched.submit("led", 2, lambda ctx: ctx.report(1.0), after)
+    assert after.done.wait(_WAIT)
+
+
+# --- bounded shutdown (I2 R4 M2) ---------------------------------------------------------------------
+
+
+def test_shutdown_waits_for_a_cooperative_job_to_return():
+    s = Scheduler()
+    sink = Sink()
+    started, returned = threading.Event(), threading.Event()
+
+    def fn(ctx: JobContext) -> None:
+        started.set()
+        while not ctx.token.is_cancelled():
+            threading.Event().wait(0.005)
+        returned.set()
+
+    s.submit("led", 1, fn, sink)
+    assert started.wait(_WAIT)
+    s.shutdown(wait=True)
+    assert returned.is_set()
+    assert sink.updates()[-1].cancelled
+
+
+def test_shutdown_abandons_an_uncooperative_job_with_a_warning(caplog):
+    s = Scheduler()
+    sink = Sink()
+    started, release = threading.Event(), threading.Event()
+
+    def stubborn(ctx: JobContext) -> None:  # never polls its token
+        started.set()
+        release.wait(_WAIT)
+
+    s.submit("mask", 9, stubborn, sink)
+    assert started.wait(_WAIT)
+    returned = threading.Event()
+    closer = threading.Thread(target=lambda: (s.shutdown(wait=True, timeout=_SHORT_SHUTDOWN_S), returned.set()))
+    try:
+        with caplog.at_level("WARNING", logger=sch.__name__):
+            closer.start()
+            assert returned.wait(_WAIT)  # bounded: the stubborn job is still running
+            assert not release.is_set()
+        assert sink.updates()[-1].cancelled
+        assert any("abandon" in r.getMessage() and "mask" in r.getMessage() for r in caplog.records)
+    finally:
+        release.set()
+        closer.join(_WAIT)
+
+
+def test_default_shutdown_timeout_covers_the_cancel_deadline():
+    assert sch.SHUTDOWN_TIMEOUT_S >= CANCEL_DEADLINE_S
+
+
+# --- checkpoint policy (I2 R4 M3) --------------------------------------------------------------------
+
+
+def _held_interactive(started: threading.Event, release: threading.Event):
+    def fn(ctx: JobContext) -> None:
+        started.set()
+        while not release.wait(0.005):
+            if ctx.token.is_cancelled():
+                return
+
+    return fn
+
+
+def test_checkpoint_holds_while_an_interactive_job_is_queued(sched, monkeypatch):
+    """Between two back-to-back interactive jobs nothing runs on the interactive lane for a moment;
+    the queued second job must still hold the background checkpoint. The gap is widened on purpose."""
+    bg = Sink()
+    i1_started, i1_release = threading.Event(), threading.Event()
+    i2_started, i2_release = threading.Event(), threading.Event()
+    at_checkpoint, passed = threading.Event(), threading.Event()
+    original_pump = sched._pump
+    widened = threading.Event()
+
+    def widened_pump() -> None:
+        on_worker = threading.current_thread().name.startswith("optray-engine")
+        if i1_release.is_set() and on_worker and not widened.is_set():
+            widened.set()
+            passed.wait(10 * HEARTBEAT_S)  # gap: I1 has finished, I2 is still queued
+        original_pump()
+
+    monkeypatch.setattr(sched, "_pump", widened_pump)
+
+    def bg_fn(ctx: JobContext) -> None:
+        at_checkpoint.set()
+        ctx.checkpoint()
+        passed.set()
+
+    sched.submit("cache", 1, _held_interactive(i1_started, i1_release), Sink(), lane="interactive")
+    assert i1_started.wait(_WAIT)
+    sched.submit("mask", 1, _held_interactive(i2_started, i2_release), Sink(), lane="interactive")  # queued
+    sched.submit("led", 1, bg_fn, bg)
+    assert at_checkpoint.wait(_WAIT)
+    i1_release.set()
+    assert i2_started.wait(_WAIT)
+    assert widened.is_set()
+    assert not passed.wait(5 * HEARTBEAT_S)
+    i2_release.set()
+    assert passed.wait(_WAIT)
+    assert bg.done.wait(_WAIT)
+
+
+def test_background_progresses_after_a_bounded_number_of_interactive_jobs(sched):
+    """A continuous interactive burst (z-cursor drag: each job supersedes the last) holds a background
+    checkpoint for at most BG_MAX_YIELD_JOBS interactive starts."""
+    bg = Sink()
+    at_checkpoint, passed = threading.Event(), threading.Event()
+    release = threading.Event()
+
+    def bg_fn(ctx: JobContext) -> None:
+        at_checkpoint.set()
+        ctx.checkpoint()
+        passed.set()
+        release.wait(_WAIT)
+
+    started = threading.Event()
+    sched.submit("cache", 0, _held_interactive(started, release), Sink(), lane="interactive")
+    assert started.wait(_WAIT)
+    sched.submit("led", 0, bg_fn, bg)
+    assert at_checkpoint.wait(_WAIT)
+    try:
+        for gen in range(1, sch.BG_MAX_YIELD_JOBS + 1):
+            assert not passed.is_set()
+            started = threading.Event()
+            sched.submit("cache", gen, _held_interactive(started, release), Sink(), lane="interactive")
+            assert started.wait(_WAIT)
+        # interactive work is still running, yet the background job got past its checkpoint
+        assert passed.wait(_WAIT)
+    finally:
+        release.set()
+    assert bg.done.wait(_WAIT)

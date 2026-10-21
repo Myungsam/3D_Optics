@@ -210,6 +210,36 @@ def test_sphere_exact_input_on_a_fresnel_route(ds):
     assert _power(res.field) / _power(field) == pytest.approx(1.0, abs=TOL_POWER)
 
 
+TO_FRESNEL_N = 1.5  # medium index, so n/R differs from 1/R
+TO_FRESNEL_HALF_MM = 2.0  # half-window: quadratic phase ~10³ rad, quartic excess < 1 rad at R = 40 mm
+TO_FRESNEL_GRID = 64
+RESIDUAL_ABS_SLACK_RAD = 1e-5  # complex64 storage of the residual on top of the quartic bound
+
+
+@pytest.mark.parametrize("ref_r", [(-40.0, -40.0), (-40.0, math.inf), (25.0, 60.0)], ids=["stig", "cyl", "astig"])
+def test_to_fresnel_reference_is_n_over_r(ref_r):
+    """V3 LOW: ``_to_fresnel`` gives ``Re(ref_Q⁻¹) = diag(n/R_x, n/R_y)`` (0 for a flat axis), and for a
+    pure sphere the residual is only the quartic excess ``k0·n·r⁴/(8|R|³)``, not a doubled quadratic."""
+    from optray.wave.propagators.pop4 import _to_fresnel
+
+    wl = GAUSS_WL_UM
+    k0 = 2.0 * math.pi / (wl * 1e-3)
+    dx = 2.0 * TO_FRESNEL_HALF_MM / TO_FRESNEL_GRID
+    x, y = _coords((TO_FRESNEL_GRID, TO_FRESNEL_GRID), dx, dx)
+    u = np.ones((TO_FRESNEL_GRID, TO_FRESNEL_GRID), dtype=FIELD_DTYPE)  # pure sphere: envelope 1
+    field = Field(u, dx, dx, wl, TO_FRESNEL_N, 0.0, "sphere_exact", None, ref_r, IDENTITY_FRAME)
+    pilot = pilot_from_waist((0.05, 0.05), (40.0, 40.0), 0.0, TO_FRESNEL_N, wl, IDENTITY_FRAME)
+
+    out = _to_fresnel(field, pilot)
+    assert out.representation == "sphere_quad"
+    expected = np.diag([0.0 if math.isinf(r) else TO_FRESNEL_N / r for r in ref_r])
+    np.testing.assert_allclose(np.linalg.inv(out.ref_Q).real, expected, rtol=1e-12, atol=1e-15)
+    if ref_r[0] == ref_r[1]:
+        r_max = math.hypot(float(np.max(np.abs(x))), float(np.max(np.abs(y))))
+        quartic = k0 * TO_FRESNEL_N * r_max**4 / (8.0 * abs(ref_r[0]) ** 3)
+        assert float(np.max(np.abs(np.angle(out.u)))) <= quartic + RESIDUAL_ABS_SLACK_RAD
+
+
 # --- 2. AC-10 free-space energy conservation through pop4 ---------------------------------------------
 
 
