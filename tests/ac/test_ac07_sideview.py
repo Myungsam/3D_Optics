@@ -12,6 +12,7 @@ hit on surface k, so ``ray_paths.shape[1] == len(system.surfaces)``.
 
 Constants: tests/data/ac_constants.toml [ac07]. The sag oracle below is independent of the code under test.
 """
+
 from __future__ import annotations
 
 import importlib
