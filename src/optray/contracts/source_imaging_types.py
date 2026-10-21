@@ -9,6 +9,9 @@ A source replaces the ZMX object surface (SURF 0); ZMX object distance and
 wavelength are only initial values (AC-22, D12). Sources are frozen and
 hashable so they can key caches. Units: mm, µm, rad. Positions along the axis
 use the unfolded s of D19 (0 at the SURF 1 vertex, negative upstream).
+v1.3: sources propagate along the global +z axis through the SURF 1 vertex (the frame arriving at
+SURF 1 is the identity); a COORDBRK or SCBD at SURF 1 tilts or decenters the following surfaces,
+not the source (CCR fix-ac-numerics 1, AC-11 tilt variant).
 GSM modes, LED patches and Abbe points are summed as intensities (F-asm-2).
 """
 
