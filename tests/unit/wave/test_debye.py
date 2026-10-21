@@ -15,10 +15,10 @@ from optray.contracts.wave_types import (
     Propagator,
     pilot_from_waist,
 )
+from optray.wave.pilot import debye_criterion_rad as _criterion
 from optray.wave.propagators.debye import (
     DebyeFocus,
     debye,
-    debye_criterion_rad,
     energy_jacobian,
     focal_field,
     reference_sphere_phase,
@@ -31,6 +31,12 @@ AC08, AC09, AC10 = AC["ac08"], AC["ac09"], AC["ac10"]
 PHYS, SLOW = AC09["physics"], AC09["slow_aperture"]
 TOL_POWER = AC10["tol_rel_power"]
 AIR = Medium(1.0, None)
+FORMULA_REL = 1e-12  # float round-off of the shared criterion (pilot.debye_criterion_rad)
+
+
+def debye_criterion_rad(k, a, z):
+    """k·a⁴/(8|z|³) through the shared pilot.debye_criterion_rad, in air with k = 2π/λ."""
+    return _criterion(1.0, 2.0 * math.pi / k * 1e3, a, z)
 
 
 def _coords(n, dx):
@@ -93,7 +99,7 @@ def test_debye_criterion_formula_and_threshold():
     k = 2.0 * math.pi / (PHYS["lambda_um"] * 1e-3)
     a = PHYS["exit_semidiameter_mm"]
     z = a * math.sqrt(1.0 - PHYS["sin_u_prime"] ** 2) / PHYS["sin_u_prime"]
-    assert debye_criterion_rad(k, a, z) == pytest.approx(k * a**4 / (8.0 * z**3), rel=1e-15)
+    assert debye_criterion_rad(k, a, z) == pytest.approx(k * a**4 / (8.0 * z**3), rel=FORMULA_REL)
     assert debye_criterion_rad(k, a, -z) == debye_criterion_rad(k, a, z)
     # AL100200G filled to ENPD 85 -> Debye (plan ≈ 637 rad); slow 10 mm aperture and the
     # MPD124 OAP stay on the Fresnel path.
@@ -276,6 +282,33 @@ def test_matches_angular_spectrum_reference(sign):
     assert x[iy, ix] == pytest.approx(xc, abs=2 * dx)
     overlap = np.vdot(ref[w], got[w]) / math.sqrt(np.vdot(ref[w], ref[w]).real * np.vdot(got[w], got[w]).real)
     assert 1.0 - overlap.real < TOL_POWER  # magnitude and phase (a wrong ±i prefactor gives 1)
+    assert np.vdot(got[w], got[w]).real / np.vdot(ref[w], ref[w]).real == pytest.approx(1.0, rel=TOL_POWER)
+
+
+DEFOCUS_MM = 0.5  # NA 0.025: defocus phase k·Δz·NA²/2 ≈ 2 rad at the rim, the field is far from real
+PUPIL_SG_ORDER = 16  # super-Gaussian rim: a hard disk adds edge-diffraction terms Debye drops (1.3 % at 0.5 mm)
+
+
+@pytest.mark.parametrize("dz", [-DEFOCUS_MM, DEFOCUS_MM])
+@pytest.mark.parametrize("sign", [-1.0, 1.0])
+def test_defocused_field_matches_angular_spectrum_reference(sign, dz):
+    """Complex field at ds = −R ± 0.5 mm against plain ASM of the full plane field. An aberration-free
+    focus has |U(Δz)| = |U(−Δz)|, so only the complex comparison off focus pins the sign of the
+    defocus factor exp(−i·k·(γ − 1)·Δz) (review V5)."""
+    wl, a, n, dx = 0.5, 0.5, 1024, 0.002
+    R = sign * 20.0
+    k = 2.0 * math.pi / (wl * 1e-3)
+    x, y = _coords(n, dx)
+    residual = np.exp(-((np.hypot(x, y) / a) ** PUPIL_SG_ORDER)).astype(np.complex128)
+    full = residual * np.exp(1j * reference_sphere_phase(x, y, R, k, 1.0))
+    ds = -R + dz
+    ref = _asm_reference(full, dx, wl, ds)
+
+    out = DebyeFocus(dx_out_mm=dx)(_field(residual, dx, wl, R=R), _pilot(a, wl), ds, AIR).field
+    got = out.u.astype(np.complex128)
+    w = (np.abs(x) < 0.2) & (np.abs(y) < 0.2)
+    overlap = np.vdot(ref[w], got[w]) / math.sqrt(np.vdot(ref[w], ref[w]).real * np.vdot(got[w], got[w]).real)
+    assert 1.0 - overlap.real < TOL_POWER
     assert np.vdot(got[w], got[w]).real / np.vdot(ref[w], ref[w]).real == pytest.approx(1.0, rel=TOL_POWER)
 
 

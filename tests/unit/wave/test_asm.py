@@ -22,6 +22,7 @@ from optray.contracts.wave_types import (
     Propagator,
     pilot_from_waist,
 )
+from optray.wave.pilot import pop_case
 from optray.wave.propagators.asm import (
     AngularSpectrum,
     asm,
@@ -329,3 +330,18 @@ def test_perf_asm_step_512(pad):
     p95 = float(np.percentile(times, 95))
     print(f"ASM 512² pad={pad} workers=6: median {np.median(times) * 1e3:.1f} ms, p95 {p95 * 1e3:.1f} ms")
     assert p95 <= 0.04  # plan §2.3(c): one transform per z change <= 40 ms
+
+
+def test_pop_case_carries_the_pilot_to_the_end_plane():
+    """Twisted astigmatism: the waists seen from the end plane differ from those at the start, so the
+    end-plane decision must use the pilot carried there (as pilot.is_in does), not the start waists."""
+    c, s = math.cos(0.3), math.sin(0.3)
+    rot = np.array([[c, -s], [s, c]])
+    q_inv = rot @ np.diag([1.0 / 30.0, -1.0 / 80.0]) @ rot.T + 1j * np.diag([-1.0 / 5.0, -1.0 / 20.0])
+    pilot = PilotState(np.linalg.inv(q_inv), 0.0, 1.0, WL_UM, IDENTITY_FRAME)
+    ds = 5.0
+    want = pop_case(pilot, ds)
+    assert want == "in_out"
+    res = asm(_field(_gaussian(0.0, w0=0.05, n=64, dx=0.01), dx=0.01), pilot, ds, Medium(1.0, None))
+    assert res.pop_case == want
+    assert get_args(PopCase)[int(res.diagnostics["pop_case"])] == want

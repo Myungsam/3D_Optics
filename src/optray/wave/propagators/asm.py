@@ -8,6 +8,9 @@ Sign and carrier follow ``contracts.wave_types`` (D18 Siegman, F-asm-2): ``Field
 envelope, so the kernel is ``H_env = exp(+i·2π·ds·(n/λ0 − √((n/λ0)² − f²)))``, written as
 ``2π·ds·f²/(n/λ0 + √(…))`` to avoid cancellation. Evanescent components (``f ≥ n/λ0``) are
 removed.
+
+ASM covers only the POP ``in→in`` case; any other case gets a ``pop_case_mismatch`` warning
+(``_common.make_result``), as does a power change beyond ``ENERGY_LOSS_WARN_REL`` (``energy_loss``).
 """
 
 from __future__ import annotations
@@ -16,24 +19,19 @@ import dataclasses
 import functools
 import math
 from dataclasses import dataclass
-from typing import get_args
 
 import numpy as np
 import scipy.fft as sfft
 
-from optray.contracts.optics_types import Frame
 from optray.contracts.wave_types import (
     FIELD_DTYPE,
-    INDEX_MATCH_TOL,
     Field,
     GridSpec,
     Medium,
     PilotState,
-    PopCase,
     PropResult,
 )
-
-PLANE_MATCH_TOL_MM = 1e-9  # field and pilot must sit on the same plane
+from optray.wave.propagators._common import check_inputs, make_result
 
 
 def band_limit(n_pad: int, d_mm: float, wl_m_mm: float, ds_mm: float) -> float:
@@ -83,21 +81,6 @@ def transfer_function(
     return h, ux, uy
 
 
-def _translate(frame: Frame, ds: float) -> Frame:
-    """Move the frame origin (column 3) by ``ds`` along its local z axis (column 2)."""
-    return Frame(tuple((*row[:3], row[3] + ds * row[2]) for row in frame.matrix))
-
-
-def _pop_case(pilot: PilotState, s_start: float, s_end: float) -> float:
-    """Index into ``PopCase``; a plane is ``in`` only if both axes are within zR (D8)."""
-
-    def side(s: float) -> str:
-        inside = all(abs(s - sw) <= zr for sw, zr in zip(pilot.s_waist_mm, pilot.zR_mm, strict=True))
-        return "in" if inside else "out"
-
-    return float(get_args(PopCase).index(f"{side(s_start)}_{side(s_end)}"))
-
-
 @dataclass(frozen=True)
 class AngularSpectrum:
     """``Propagator`` for one plane → plane segment.
@@ -113,12 +96,7 @@ class AngularSpectrum:
     def __call__(self, field: Field, pilot: PilotState, ds: float, medium: Medium) -> PropResult:
         if field.representation != "plane":
             raise ValueError(f"ASM needs a 'plane' field, got {field.representation!r}")
-        if abs(field.n - medium.n) > INDEX_MATCH_TOL:
-            raise ValueError(f"field index {field.n} does not match medium index {medium.n}")
-        if abs(pilot.n - medium.n) > INDEX_MATCH_TOL:
-            raise ValueError(f"pilot index {pilot.n} does not match medium index {medium.n}")
-        if abs(pilot.s_mm - field.s_mm) > PLANE_MATCH_TOL_MM:
-            raise ValueError(f"pilot plane s = {pilot.s_mm} differs from field plane s = {field.s_mm}")
+        check_inputs(field, pilot, ds, medium)
 
         u = field.u
         pad = self.grid.pad
@@ -149,24 +127,23 @@ class AngularSpectrum:
         p_in = float(np.vdot(u, u).real)
         p_out = float(np.vdot(out, out).real)
         s_end = field.s_mm + ds
-        new_field = dataclasses.replace(field, u=out, n=medium.n, s_mm=s_end, frame=_translate(field.frame, ds))
+        new_field = dataclasses.replace(field, u=out, n=medium.n, s_mm=s_end, frame=field.frame.translated_along_z(ds))
         new_pilot = PilotState(
             Q=pilot.Q + (ds / medium.n) * np.eye(2),
             s_mm=pilot.s_mm + ds,
             n=medium.n,
             wl0_um=pilot.wl0_um,
-            frame=_translate(pilot.frame, ds),
+            frame=pilot.frame.translated_along_z(ds),
         )
         diagnostics = {
             "energy_ratio": p_out / p_in if p_in > 0.0 else 1.0,
-            "pop_case": _pop_case(pilot, field.s_mm, s_end),
             "band_limit_fx_per_mm": ux,
             "band_limit_fy_per_mm": uy,
             "nyquist_fx_per_mm": 0.5 / field.dx,
             "nyquist_fy_per_mm": 0.5 / field.dy,
             "pad": float(pad),
         }
-        return PropResult(new_field, new_pilot, diagnostics=diagnostics)
+        return make_result(new_field, new_pilot, pilot, ds, diagnostics, covers=("in_in",))
 
 
 asm = AngularSpectrum()

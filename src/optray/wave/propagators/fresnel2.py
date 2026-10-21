@@ -1,8 +1,9 @@
 """Two-step (scaled) Fresnel propagator, plan §2.3(b) ``out→out`` case (A4).
 
-sphere → waist → sphere: the segment ``s1 → s2`` is split at the pilot waist plane ``s_m``
-(the mean of the two principal waists for an astigmatic pilot), which may lie outside the
-segment (virtual waist, e.g. when the beam does not pass a focus). Each step is one Fresnel
+sphere → waist → sphere: the segment ``s1 → s2`` is split at the pilot waist plane
+``s_m = pilot.waist_plane_s_mm`` (the canonical cached plane; for an astigmatic pilot the
+zR⁻²-weighted mean of the principal waists), which may lie outside the segment (virtual waist,
+e.g. when the beam does not pass a focus). Each step is one Fresnel
 transform evaluated as a scaled DFT (Bluestein chirp-z), so the waist and output grids are
 free: by default ``dx`` follows the pilot beam radius (same pixels per beam radius as the
 input); ``dx_out_mm`` / ``dx_waist_mm`` override it.
@@ -31,11 +32,9 @@ import numpy as np
 import scipy.fft as sfft
 from numpy.typing import NDArray
 
-from optray.contracts.optics_types import Frame
 from optray.contracts.wave_types import (
     FIELD_DTYPE,
     FRESNEL_VALIDITY_MAX_RAD,
-    INDEX_MATCH_TOL,
     NYQUIST_GRADIENT_LIMIT,
     Field,
     Medium,
@@ -44,8 +43,9 @@ from optray.contracts.wave_types import (
     PropResult,
     WaveWarning,
 )
+from optray.wave.pilot import fresnel_eps_rad, waist_plane_s_mm
+from optray.wave.propagators._common import check_inputs, make_result
 
-S_MATCH_TOL_MM = 1e-9  # field.s_mm and pilot.s_mm must agree
 STEP_SKIP_MM = 1e-6  # a step shorter than this is the identity (plane already at the waist)
 
 
@@ -100,13 +100,6 @@ def _rms_radius(u: NDArray, dx: float, dy: float) -> float:
     sx = float((ix * (x[0] - xc) ** 2).sum() / p)
     sy = float((iy * (y[:, 0] - yc) ** 2).sum() / p)
     return 2.0 * math.sqrt(max(sx, sy))
-
-
-def _translate(frame: Frame, ds: float) -> Frame:
-    rows = [list(r) for r in frame.matrix]
-    for i in range(3):
-        rows[i][3] += ds * rows[i][2]
-    return Frame(tuple(tuple(r) for r in rows))  # type: ignore[arg-type]
 
 
 def _nyquist_ratio(
@@ -165,21 +158,14 @@ class TwoStepFresnel:
     def __call__(self, field: Field, pilot: PilotState, ds: float, medium: Medium) -> PropResult:
         if field.representation not in ("plane", "sphere_quad"):
             raise ValueError(f"fresnel2 needs a 'plane' or 'sphere_quad' field, got {field.representation!r}")
-        if abs(field.n - medium.n) > INDEX_MATCH_TOL or abs(pilot.n - medium.n) > INDEX_MATCH_TOL:
-            raise ValueError(f"field index {field.n} / pilot index {pilot.n} do not match medium index {medium.n}")
-        if abs(pilot.s_mm - field.s_mm) > S_MATCH_TOL_MM:
-            raise ValueError(f"pilot plane s = {pilot.s_mm} mm is not the field plane s = {field.s_mm} mm")
-        if abs(pilot.wl0_um - field.wl0_um) > 1e-12 * field.wl0_um:
-            raise ValueError(f"pilot wavelength {pilot.wl0_um} µm differs from field wavelength {field.wl0_um} µm")
-        if not math.isfinite(ds):
-            raise ValueError(f"ds must be finite, got {ds!r}")
+        check_inputs(field, pilot, ds, medium)
         if ds == 0.0:
-            return PropResult(dataclasses.replace(field), dataclasses.replace(pilot))
+            return make_result(dataclasses.replace(field), dataclasses.replace(pilot), pilot, ds, {"energy_ratio": 1.0})
 
         n, wl0_mm = medium.n, field.wl0_mm
         k0 = 2.0 * math.pi / wl0_mm
         s1, s2 = field.s_mm, field.s_mm + ds
-        s_m = 0.5 * sum(pilot.s_waist_mm)
+        s_m = waist_plane_s_mm(pilot)
         if abs(s_m - s1) < STEP_SKIP_MM:
             s_m = s1
         elif abs(s2 - s_m) < STEP_SKIP_MM:
@@ -206,7 +192,7 @@ class TwoStepFresnel:
             c_eff = np.linalg.inv(q1).real + (n / d1) * np.eye(2)
             nyq = max(nyq, _nyquist_ratio(u.shape, field.dx, field.dy, c_eff, k0, alpha, u.shape))
             th = math.atan(2.0 * _rms_radius(u, field.dx, field.dy) / abs(d1))
-            theta, eps_f = max(theta, th), max(eps_f, k0 * n * abs(d1) * math.sin(th) ** 4 / 8.0)
+            theta, eps_f = max(theta, th), max(eps_f, fresnel_eps_rad(n, field.wl0_um, d1, th))
 
         if d2 == 0.0:
             x, y = _coords(u.shape, dxw, dyw)
@@ -220,7 +206,7 @@ class TwoStepFresnel:
             c_eff = np.linalg.inv(qm).real + (n / d2) * np.eye(2)
             nyq = max(nyq, _nyquist_ratio(u.shape, dxw, dyw, c_eff, k0, alpha, u.shape))
             th = math.atan(2.0 * _rms_radius(u2, dx2, dy2) / abs(d2))
-            theta, eps_f = max(theta, th), max(eps_f, k0 * n * abs(d2) * math.sin(th) ** 4 / 8.0)
+            theta, eps_f = max(theta, th), max(eps_f, fresnel_eps_rad(n, field.wl0_um, d2, th))
 
         u64 = u.astype(np.complex128)
         p_in = float(np.vdot(u64, u64).real) * field.dx * field.dy
@@ -237,13 +223,13 @@ class TwoStepFresnel:
 
         waist = Field(
             u=u_w.astype(FIELD_DTYPE), dx=dxw, dy=dyw, wl0_um=field.wl0_um, n=n, s_mm=s_m,
-            representation="plane", ref_Q=None, ref_R=None, frame=_translate(field.frame, d1),
+            representation="plane", ref_Q=None, ref_R=None, frame=field.frame.translated_along_z(d1),
         )
         out = Field(
             u=u2.astype(FIELD_DTYPE), dx=dx2, dy=dy2, wl0_um=field.wl0_um, n=n, s_mm=s2,
-            representation="sphere_quad", ref_Q=q2, ref_R=None, frame=_translate(field.frame, ds),
+            representation="sphere_quad", ref_Q=q2, ref_R=None, frame=field.frame.translated_along_z(ds),
         )
-        new_pilot = PilotState(q2, s2, n, pilot.wl0_um, _translate(pilot.frame, ds))
+        new_pilot = PilotState(q2, s2, n, pilot.wl0_um, pilot.frame.translated_along_z(ds))
         diagnostics = {
             "energy_ratio": energy_ratio,
             "nyquist_ratio": nyq,
@@ -251,7 +237,7 @@ class TwoStepFresnel:
             "eps_F_rad": eps_f,
             "route": float(get_args(OutRoute).index("fresnel")),
         }
-        return PropResult(out, new_pilot, extras={"waist": waist}, diagnostics=diagnostics, warnings=tuple(warnings))
+        return make_result(out, new_pilot, pilot, ds, diagnostics, warnings, extras={"waist": waist})
 
 
 fresnel2 = TwoStepFresnel()

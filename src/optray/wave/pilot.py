@@ -8,7 +8,15 @@ This module owns only:
   pilot axes satisfy ``|s − s_waist_i| ≤ zR_i`` (D8);
 - the route of each POP case, including the RC-1 Fresnel-validity switch
   (``ε_F = k_m·|Δs|·sin⁴θ_max/8 > FRESNEL_VALIDITY_MAX_RAD`` -> no Fresnel);
+- the RC-1 criteria :func:`fresnel_eps_rad` and :func:`debye_criterion_rad`, used by every propagator;
 - the waist-cache helpers (which waist plane a segment caches, near-caustic check).
+
+θ_max: the route decision uses the ``theta_max_rad`` the caller passes (W4 recomputes it from the a2
+rays, so it covers the whole traced aperture). The ``theta_max_rad`` / ``eps_F_rad`` that each
+propagator reports is its own field-based estimate and is diagnostic only: fresnel1 takes the ray at
+``EDGE_RAY_W·w`` of the pilot, fresnel2 the 2σ radius of the sampled field, concentric the residual
+support against the reference sphere, debye the pupil support NA. They may differ from each other
+and from W4's value.
 
 ``s_waist_mm``, ``zR_mm``, ``axes_angle_rad`` and ``pilot_from_waist`` are contract
 (``optray.contracts.wave_types``, D8) and are not re-implemented here.
@@ -37,7 +45,11 @@ from optray.contracts.wave_types import (
 
 StepKind = Literal["asm", "fresnel", "concentric", "debye", "element_a2"]
 """One leg of a segment route: ``asm`` plane→plane BL-ASM, ``fresnel`` a single Fresnel leg to or
-from the waist plane, or one of the non-Fresnel ``OutRoute`` values covering the whole segment."""
+from the waist plane, or a leg of one of the non-Fresnel ``OutRoute`` values."""
+
+POP_BOUNDARY_TOL_REL = 1e-9
+"""``is_in`` accepts ``|s − s_waist| ≤ zR·(1 + tol)``, so a route leg that ends on the Rayleigh
+boundary (computed from Q) stays ``in`` despite round-off when the pilot is carried to that plane."""
 
 
 @dataclass(frozen=True)
@@ -55,7 +67,19 @@ class SegmentRoute:
     - Fresnel-valid ``out`` cases go through the pilot waist plane ``waist_s_mm``:
       ``in_out`` = asm s0→w, fresnel w→s1; ``out_in`` = fresnel s0→w, asm w→s1;
       ``out_out`` = fresnel s0→w, fresnel w→s1 (also when the waist is virtual, outside the span).
-    - Fresnel-invalid ``out`` cases use one ``concentric`` / ``debye`` / ``element_a2`` step s0→s1.
+    - Fresnel-invalid ``out`` cases never put a reference centre (a pilot waist) inside one
+      ``concentric`` / ``element_a2`` leg (review R5). The segment is cut at the ASM region of
+      :func:`asm_region_s_mm` (``|s − s_waist| ≤ zR`` for a stigmatic pilot): out legs outside it use
+      the out route and end on its boundary, the part inside uses ``asm``. Through a focus:
+      concentric s0→w−zR, asm w−zR→w+zR, concentric w+zR→s1. A segment that stays on one side
+      outside the region is a single out leg.
+    - ``debye`` (``debye_rad > DEBYE_THRESHOLD_RAD``) is the converging final leg into focus: when the
+      segment starts outside the region and moves toward it, one Debye step covers the converging
+      leg and the region (s0 → the far boundary, or s1 if that comes first); a diverging leg past the
+      focus is concentric. A segment without a converging leg ignores ``debye_rad``.
+
+    Steps chain end to end: ``steps[0].s_from_mm == s0``, ``steps[-1].s_to_mm == s0 + ds`` and each
+    ``s_to_mm`` is the next ``s_from_mm``.
 
     ``waist_s_mm`` is always set: it is the plane the field cache stores for this segment,
     even when the route does not visit it. ``diagnostics`` encodes ``pop_case`` and ``route`` as
@@ -71,15 +95,10 @@ class SegmentRoute:
     warnings: tuple[WaveWarning, ...]
 
 
-def _advance_frame(frame: Frame, ds: float) -> Frame:
-    """Move the origin (column 3) by ``ds`` along local z (column 2) (F-asm-4)."""
-    return Frame(tuple((r[0], r[1], r[2], r[3] + ds * r[2]) for r in frame.matrix))  # type: ignore[arg-type]
-
-
 def propagate(pilot: PilotState, ds: float) -> PilotState:
     """Free-space pilot over ``ds`` mm in the pilot's medium: ``Q + (ds/n)·I``, ``s_mm + ds``."""
     q = pilot.Q + (ds / pilot.n) * np.eye(2)
-    return replace(pilot, Q=q, s_mm=pilot.s_mm + ds, frame=_advance_frame(pilot.frame, ds))
+    return replace(pilot, Q=q, s_mm=pilot.s_mm + ds, frame=pilot.frame.translated_along_z(ds))
 
 
 def apply_abcd(pilot: PilotState, m: ArrayLike, n_out: float, frame: Frame | None = None) -> PilotState:
@@ -102,10 +121,11 @@ def is_in(pilot: PilotState, s_mm: float | None = None) -> bool:
     """POP ``in`` at plane ``s_mm`` (default ``pilot.s_mm``): both axes ``|s − s_waist_i| ≤ zR_i``.
 
     The pilot is first carried to ``s_mm`` in its medium, so twisted-astigmatic axes are
-    evaluated at that plane.
+    evaluated at that plane. The boundary carries ``POP_BOUNDARY_TOL_REL``.
     """
     p = pilot if s_mm is None else propagate(pilot, s_mm - pilot.s_mm)
-    return all(abs(p.s_mm - sw) <= zr for sw, zr in zip(p.s_waist_mm, p.zR_mm, strict=True))
+    slack = 1.0 + POP_BOUNDARY_TOL_REL
+    return all(abs(p.s_mm - sw) <= zr * slack for sw, zr in zip(p.s_waist_mm, p.zR_mm, strict=True))
 
 
 def pop_case(pilot: PilotState, ds: float) -> PopCase:
@@ -170,7 +190,10 @@ def segment_route(
         return SegmentRoute(case, None, (RouteStep("asm", s0, s1),), w, None, diagnostics, ())
 
     eps = fresnel_eps_rad(pilot.n, pilot.wl0_um, ds, theta_max_rad)
+    lo, hi = asm_region_s_mm(pilot)
     route = out_route(eps, debye_rad, residual_nyquist_ok)
+    if route == "debye" and not ((ds > 0.0 and s0 < lo) or (ds < 0.0 and s0 > hi)):
+        route = out_route(eps, None, residual_nyquist_ok)  # no converging leg into the focus
     diagnostics["eps_F_rad"] = eps
     diagnostics["route"] = float(get_args(OutRoute).index(route))
     warnings: tuple[WaveWarning, ...] = ()
@@ -179,7 +202,7 @@ def segment_route(
         second: StepKind = "asm" if case == "out_in" else "fresnel"
         steps = (RouteStep(first, s0, w), RouteStep(second, w, s1))
     else:
-        steps = (RouteStep(route, s0, s1),)
+        steps = _split_at_region(route, s0, s1, lo, hi, residual_nyquist_ok)
         warnings = (
             (
                 "fresnel_invalid",
@@ -187,6 +210,38 @@ def segment_route(
             ),
         )
     return SegmentRoute(case, route, steps, w, eps, diagnostics, warnings)
+
+
+def asm_region_s_mm(pilot: PilotState) -> tuple[float, float]:
+    """``(lo, hi)``: the planes a Fresnel-invalid route crosses with ASM instead of an out leg.
+
+    Stigmatic: ``s_waist ∓ zR``, exactly the POP ``in`` region (D8). Astigmatic: all axis waists,
+    padded on each side by the tighter (smallest) Rayleigh range ``zR_t``:
+    ``[min_i s_waist_i − zR_t, max_i s_waist_i + zR_t]``. It contains the POP ``in`` region (both axes
+    in), and every out leg outside it ends at least ``zR_t`` from every axis waist, so the concentric
+    radii ``R_i = s − s_waist_i`` keep their sign and never reach 0 on any axis. The price: an ASM leg
+    between separated astigmatic waists can be POP ``out`` on one axis, which ASM reports as
+    ``pop_case_mismatch``.
+    """
+    sw, zr_t = pilot.s_waist_mm, min(pilot.zR_mm)
+    return min(sw) - zr_t, max(sw) + zr_t
+
+
+def _split_at_region(
+    route: OutRoute, s0: float, s1: float, lo: float, hi: float, residual_nyquist_ok: bool
+) -> tuple[RouteStep, ...]:
+    """Legs of a Fresnel-invalid segment cut at the ASM region ``[lo, hi]`` (see :class:`SegmentRoute`)."""
+    sign = 1.0 if s1 >= s0 else -1.0
+    cuts = sorted((b for b in (lo, hi) if min(s0, s1) < b < max(s0, s1)), key=lambda b: sign * b)
+    planes = [s0, *cuts, s1]
+    out_kind: StepKind = "concentric" if residual_nyquist_ok else "element_a2"
+    legs = [
+        RouteStep("asm" if lo <= 0.5 * (a + b) <= hi else out_kind, a, b)
+        for a, b in zip(planes, planes[1:], strict=False)
+    ]
+    if route == "debye":  # the first leg converges onto the region: one Debye step covers both
+        legs = [RouteStep("debye", s0, legs[min(1, len(legs) - 1)].s_to_mm), *legs[2:]]
+    return tuple(legs)
 
 
 # --- waist cache ------------------------------------------------------------------------

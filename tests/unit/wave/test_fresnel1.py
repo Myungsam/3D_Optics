@@ -339,3 +339,26 @@ def test_does_not_modify_input():
     np.testing.assert_array_equal(f.u, before)
     np.testing.assert_array_equal(p.Q, q_before)
     assert f.dx == d and f.s_mm == 0.0
+
+
+NYQ_W0, NYQ_SW, NYQ_N, NYQ_D, NYQ_DS = 0.01, -20.0, 256, 0.0045, 40.0  # diverging beam, R ≈ 20 mm at s = 0
+
+
+def test_nyquist_includes_the_plane_input_phase():
+    """A plane field carries its own curvature (here R ≈ 20 mm), which adds to the kernel chirp
+    ``n/ds``: each alone is sampled (ratio < 1 at the window edge), their sum is not."""
+    pilot = _pilot(w0=NYQ_W0, s_waist=NYQ_SW)
+    z = 0.0 - NYQ_SW
+    k = _k()
+    zr = k * NYQ_W0**2 / 2
+    x, y = _grid(NYQ_N, NYQ_D)
+    q = z + 1j * zr
+    u = (1j * zr / q) * np.exp(-1j * k * (x**2 + y**2) / (2 * q))
+    edge = (NYQ_N // 2) * NYQ_D
+    limit = math.pi / 2
+    radius = z + zr**2 / z
+    assert k * edge / radius * NYQ_D / limit < 1.0  # the field alone is sampled
+    assert k * edge / NYQ_DS * NYQ_D / limit < 1.0  # the kernel alone is sampled
+    res = fresnel1(_field(u, NYQ_D), pilot, NYQ_DS, AIR)
+    assert res.diagnostics["nyquist_ratio"] > 1.0
+    assert "nyquist" in [c for c, _ in res.warnings]

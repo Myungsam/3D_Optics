@@ -2,7 +2,7 @@
 
 Used near the focus of a converging ``out`` segment, where the exact-sphere residual
 k·a⁴/(8z³) rules out a single Fresnel step. The trigger (``DEBYE_THRESHOLD_RAD``) is the
-pipeline's decision; this module exposes the criterion as :func:`debye_criterion_rad`.
+pipeline's decision (``pilot.segment_route``); the criterion is :func:`optray.wave.pilot.debye_criterion_rad`.
 
 Steps (input ``sphere_exact`` field on a plane, reference sphere of signed radius R):
 
@@ -45,10 +45,8 @@ import scipy.fft as sfft
 from numpy.typing import NDArray
 from scipy.interpolate import RegularGridInterpolator
 
-from optray.contracts.optics_types import Frame
 from optray.contracts.wave_types import (
     FIELD_DTYPE,
-    INDEX_MATCH_TOL,
     NYQUIST_GRADIENT_LIMIT,
     Field,
     Medium,
@@ -57,6 +55,8 @@ from optray.contracts.wave_types import (
     PropResult,
     WaveWarning,
 )
+from optray.wave.pilot import debye_criterion_rad
+from optray.wave.propagators._common import check_inputs, make_result
 
 AIRY_R1_COEF = 3.8317059702075125 / (2.0 * math.pi)  # r1 = AIRY_R1_COEF·λ_m/sin u′
 PX_PER_R1_DEFAULT = 8.5  # AC-9(1) asks for ≥ 8 px per r1; margin for the sampled-support NA and rim-weighted pupils
@@ -64,11 +64,6 @@ SUPPORT_REL_AMPLITUDE = 1e-4  # |u| above this fraction of max|u| counts as pupi
 REF_R_ISOTROPY_TOL = 1e-9  # relative |Rx − Ry| accepted as one sphere
 NA_SCALAR_LIMIT = 0.5
 ROUTE_DEBYE = float(get_args(OutRoute).index("debye"))
-
-
-def debye_criterion_rad(k_per_mm: float, a_mm: float, z_mm: float) -> float:
-    """Exact-sphere vs paraboloid residual ``k·a⁴/(8·|z|³)`` (rad); k is the medium wavenumber."""
-    return k_per_mm * a_mm**4 / (8.0 * abs(z_mm) ** 3)
 
 
 def reference_sphere_phase(
@@ -197,12 +192,6 @@ def focal_field(
     return u, dxo, dyo
 
 
-def _shift_frame(frame: Frame, ds: float) -> Frame:
-    m = np.array(frame.matrix, np.float64)
-    m[:3, 3] += ds * m[:3, 2]
-    return Frame(tuple(tuple(float(v) for v in row) for row in m))
-
-
 def _nyquist_ratio(p: NDArray[np.complex128]) -> float:
     """max |Δ arg P| per sample over the support, divided by ``NYQUIST_GRADIENT_LIMIT``."""
     amp = np.abs(p)
@@ -255,8 +244,7 @@ class DebyeFocus:
         return to_pupil_dc(field, d_alpha, d_beta, method=self.method)
 
     def __call__(self, field: Field, pilot: PilotState, ds: float, medium: Medium) -> PropResult:
-        if abs(field.n - medium.n) > INDEX_MATCH_TOL:
-            raise ValueError(f"field index {field.n} does not match medium index {medium.n}")
+        check_inputs(field, pilot, ds, medium)
         if field.representation == "sphere_exact":
             pupil = self.pupil(field)
             u_in = np.asarray(field.u, np.complex128)
@@ -275,7 +263,6 @@ class DebyeFocus:
             p_in = float(np.vdot(pu, pu).real) * pupil.dx * pupil.dy
         uo = u.astype(np.complex128)
         p_out = float(np.vdot(uo, uo).real) * dxo * dyo
-        k = 2.0 * math.pi * medium.n / field.wl0_mm
         na = pupil_na(pupil)
         nyq = _nyquist_ratio(_defocused(pupil, dz))
 
@@ -295,26 +282,24 @@ class DebyeFocus:
             representation="plane",
             ref_Q=None,
             ref_R=None,
-            frame=_shift_frame(field.frame, ds),
+            frame=field.frame.translated_along_z(ds),
         )
         new_pilot = dataclasses.replace(
             pilot,
             Q=np.asarray(pilot.Q, np.complex128) + (ds / medium.n) * np.eye(2),
             s_mm=pilot.s_mm + ds,
             n=medium.n,
-            frame=_shift_frame(pilot.frame, ds),
+            frame=pilot.frame.translated_along_z(ds),
         )
         a_plane = abs(R) * na / math.sqrt(max(1.0 - na * na, 1e-300))
         diagnostics = {
             "energy_ratio": p_out / p_in if p_in > 0.0 else 1.0,
             "theta_max_rad": math.asin(min(na, 1.0)),
-            "debye_criterion_rad": debye_criterion_rad(k, a_plane, R),
+            "debye_criterion_rad": debye_criterion_rad(medium.n, field.wl0_um, a_plane, R),
             "nyquist_ratio": nyq,
             "route": ROUTE_DEBYE,
         }
-        return PropResult(
-            new_field, new_pilot, extras={"pupil": pupil}, diagnostics=diagnostics, warnings=tuple(warnings)
-        )
+        return make_result(new_field, new_pilot, pilot, ds, diagnostics, warnings, extras={"pupil": pupil})
 
 
 debye = DebyeFocus()

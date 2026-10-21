@@ -105,6 +105,19 @@ def _steps(route):
     return [(st.kind, st.s_from_mm, st.s_to_mm) for st in route.steps]
 
 
+STEP_ABS_MM = 1e-9  # leg boundaries are computed from Q; this only absorbs float round-off
+
+
+def _assert_steps(route, want):
+    """Kinds equal, planes equal within STEP_ABS_MM, and the legs chain end to end exactly."""
+    got = _steps(route)
+    assert [k for k, _, _ in got] == [k for k, _, _ in want]
+    for (_, a0, a1), (_, b0, b1) in zip(got, want, strict=True):
+        assert a0 == pytest.approx(b0, abs=STEP_ABS_MM) and a1 == pytest.approx(b1, abs=STEP_ABS_MM)
+    for a, b in zip(route.steps, route.steps[1:], strict=False):
+        assert a.s_to_mm == b.s_from_mm
+
+
 def test_route_in_in():
     p = _pilot(w0=(0.5, 0.5), s=-20.0)  # zR ≈ 1241 mm
     r = segment_route(p, 50.0, theta_max_rad=0.3)  # large θ is irrelevant for in_in
@@ -221,11 +234,13 @@ def _theta_for_eps(eps, n, ds):
 
 def test_segment_route_concentric_when_fresnel_invalid():
     p = _pilot(s=-100.0, n=1.5)
+    zr = _zr(0.05, 1.5)
     th = _theta_for_eps(17.0, 1.5, 200.0)
     r = segment_route(p, 200.0, th)
     assert r.case == "out_out" and r.out_route == "concentric"
     assert r.eps_F_rad == pytest.approx(17.0, rel=1e-9)
-    assert _steps(r) == [("concentric", -100.0, 100.0)]
+    # Through the focus: concentric legs stop at the Rayleigh boundary, ASM crosses the waist (R5 HIGH).
+    _assert_steps(r, [("concentric", -100.0, -zr), ("asm", -zr, zr), ("concentric", zr, 100.0)])
     assert r.diagnostics["route"] == get_args(OutRoute).index("concentric")
     assert r.diagnostics["eps_F_rad"] == pytest.approx(17.0, rel=1e-9)
     assert [code for code, _ in r.warnings] == ["fresnel_invalid"]
@@ -243,12 +258,115 @@ def test_segment_route_element_a2_and_debye():
     p = _pilot(s=-100.0)
     th = _theta_for_eps(5.0, 1.0, 200.0)
     r = segment_route(p, 200.0, th, residual_nyquist_ok=False)
-    assert r.out_route == "element_a2" and _steps(r) == [("element_a2", -100.0, 100.0)]
+    zr = _zr(0.05)
+    assert r.out_route == "element_a2"
+    _assert_steps(r, [("element_a2", -100.0, -zr), ("asm", -zr, zr), ("element_a2", zr, 100.0)])
     r = segment_route(p, 100.0, SMALL_THETA, debye_rad=637.0)
     assert r.case == "out_in" and r.out_route == "debye"
     assert _steps(r) == [("debye", -100.0, 0.0)]
     assert r.diagnostics["debye_criterion_rad"] == 637.0
     assert r.diagnostics["route"] == get_args(OutRoute).index("debye")
+
+
+# --- Fresnel-invalid routes never cross a reference centre (R5 HIGH) ----------------------------
+
+R5_Q = complex(-2.0, 6.34)  # review R5: waist 2 mm ahead of the start plane, zR = 6.34 mm
+R5_DS = 20.0
+R5_THETA = 0.3  # ε_F ≫ 0.5 rad -> concentric
+BIG_THETA = 0.5  # any segment below is Fresnel-invalid
+BOUNDARY_REL = 1e-12  # relative float slack on |s − s_waist| = zR at a leg end
+
+
+def _q_pilot(q, s=0.0, n=1.0):
+    return PilotState(q * np.eye(2), s, n, WL_UM, IDENTITY_FRAME)
+
+
+def _assert_out_legs_keep_their_side(p, r):
+    """Every non-ASM leg (except Debye) keeps R_i = s − s_waist_i of one sign on every axis and ends at
+    least zR_t (the tighter axis) from every waist, so the concentric transfer never reaches a centre."""
+    zr_t = min(p.zR_mm)
+    for st in r.steps:
+        if st.kind in ("asm", "debye"):
+            continue
+        for sw in p.s_waist_mm:
+            r0, r1 = st.s_from_mm - sw, st.s_to_mm - sw
+            assert r0 * r1 > 0.0
+            assert min(abs(r0), abs(r1)) >= zr_t * (1.0 - BOUNDARY_REL)
+
+
+def test_r5_in_out_through_waist_splits_at_rayleigh_boundary():
+    """Review R5: Q = (−2 + 6.34i)·I, ds = 20, θ = 0.3 was one concentric step across the centre."""
+    p = _q_pilot(R5_Q)
+    sw, zr = p.s_waist_mm[0], p.zR_mm[0]
+    assert (sw, zr) == pytest.approx((2.0, 6.34))
+    r = segment_route(p, R5_DS, R5_THETA)
+    assert r.case == "in_out" and r.out_route == "concentric"
+    _assert_steps(r, [("asm", 0.0, sw + zr), ("concentric", sw + zr, R5_DS)])
+    _assert_out_legs_keep_their_side(p, r)
+    assert [code for code, _ in r.warnings] == ["fresnel_invalid"]
+
+
+def test_fresnel_invalid_out_in_and_reverse():
+    zr = _zr(0.05)
+    r = segment_route(_pilot(s=-100.0), 105.0, BIG_THETA)
+    assert r.case == "out_in"
+    _assert_steps(r, [("concentric", -100.0, -zr), ("asm", -zr, 5.0)])
+    back = segment_route(_pilot(s=100.0), -200.0, BIG_THETA)
+    assert back.case == "out_out"
+    _assert_steps(back, [("concentric", 100.0, zr), ("asm", zr, -zr), ("concentric", -zr, -100.0)])
+    _assert_out_legs_keep_their_side(_pilot(), back)
+
+
+def test_fresnel_invalid_out_out_same_side_is_one_concentric_step():
+    p = _pilot(s=20.0)  # waist at 0, segment [20, 70] diverging away from it
+    r = segment_route(p, 50.0, BIG_THETA)
+    _assert_steps(r, [("concentric", 20.0, 70.0)])
+    conv = segment_route(_pilot(s=-90.0), 50.0, BIG_THETA)  # converging, stops before the waist region
+    _assert_steps(conv, [("concentric", -90.0, -40.0)])
+
+
+def test_debye_leg_ends_past_the_focus_region_then_concentric():
+    zr = _zr(0.05)
+    r = segment_route(_pilot(s=-100.0), 200.0, BIG_THETA, debye_rad=637.0)
+    assert r.out_route == "debye"
+    _assert_steps(r, [("debye", -100.0, zr), ("concentric", zr, 100.0)])
+    _assert_out_legs_keep_their_side(_pilot(), r)
+
+
+def test_debye_needs_a_converging_leg():
+    """A segment that only moves away from the waist has no focus to reach: Debye falls back."""
+    r = segment_route(_pilot(s=20.0), 50.0, BIG_THETA, debye_rad=637.0)
+    assert r.out_route == "concentric"
+    _assert_steps(r, [("concentric", 20.0, 70.0)])
+    r = segment_route(_pilot(s=20.0), 50.0, SMALL_THETA, debye_rad=637.0)
+    assert r.out_route == "fresnel"  # Fresnel-valid table, unchanged
+    assert [k for k, _, _ in _steps(r)] == ["fresnel", "fresnel"]
+
+
+def test_astigmatic_asm_region_spans_both_waists_padded_by_tighter_zr():
+    p = _pilot(w0=(0.05, 0.3), sw=(10.0, -40.0), s=-200.0)
+    zr_t = min(p.zR_mm)
+    assert zr_t == pytest.approx(_zr(0.05))
+    r = segment_route(p, 400.0, BIG_THETA)
+    _assert_steps(r, [("concentric", -200.0, -40.0 - zr_t), ("asm", -40.0 - zr_t, 10.0 + zr_t), ("concentric", 10.0 + zr_t, 200.0)])
+    _assert_out_legs_keep_their_side(p, r)
+
+
+@pytest.mark.parametrize("s0", [-300.0, -100.0, -12.0, -5.0, 0.0, 7.0, 15.0, 120.0])
+@pytest.mark.parametrize("ds", [-400.0, -150.0, -20.0, 3.0, 20.0, 150.0, 400.0])
+@pytest.mark.parametrize("debye_rad", [None, 637.0])
+def test_fresnel_invalid_routes_chain_and_never_cross_a_centre(s0, ds, debye_rad):
+    p = _pilot(s=s0)
+    r = segment_route(p, ds, BIG_THETA, debye_rad=debye_rad)
+    assert r.steps[0].s_from_mm == s0 and r.steps[-1].s_to_mm == s0 + ds
+    for a, b in zip(r.steps, r.steps[1:], strict=False):
+        assert a.s_to_mm == b.s_from_mm
+        assert a.kind != b.kind
+    assert all((st.s_to_mm - st.s_from_mm) * ds > 0.0 for st in r.steps)
+    _assert_out_legs_keep_their_side(p, r)
+    for st in r.steps:
+        if st.kind == "asm":
+            assert is_in(p, st.s_from_mm) and is_in(p, st.s_to_mm)
 
 
 def test_in_in_ignores_out_route_inputs():
