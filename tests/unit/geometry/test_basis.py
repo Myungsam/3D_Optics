@@ -11,7 +11,7 @@ import pytest
 from optray.contracts import zmx_types as zt
 from optray.contracts.optics_types import Frame, RayBundle
 from optray.contracts.wave_types import Field, pilot_from_waist
-from optray.geometry.basis import min_rotation, transport_basis
+from optray.geometry.basis import initial_basis, min_rotation, transport_basis
 from optray.paraxial.parabasal import tangent_bases
 from optray.trace.tracer import trace
 from optray.wave.surface_op import inverse_aim, thin
@@ -78,6 +78,19 @@ def test_oblique_mirror_reflects_x():
     out = transport_basis(basis, d, d2, True)
     _assert_right_handed(out, d2)
     np.testing.assert_allclose(out[0], basis[0] - 2.0 * (basis[0] @ normal) * normal, rtol=0, atol=BASIS_TOL)
+
+
+@pytest.mark.parametrize("d", [(0.0, 0.0, 1.0), (0.2, -0.1, 1.0), (1e-7, 0.0, -1.0), (0.0, 0.0, -1.0)])
+def test_initial_basis_is_right_handed_including_near_minus_z(d):
+    """Start basis: global axes on axis, the minimal rotation otherwise, Gram–Schmidt near −z and the
+    half turn about x on −z (fix-i3-paraxial behaviour, now shared)."""
+    d = _unit(d)
+    b = initial_basis(d)
+    _assert_right_handed(b, d)
+    if d[2] == 1.0:
+        np.testing.assert_allclose(b, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], rtol=0, atol=BASIS_TOL)
+    if d[2] == -1.0:
+        np.testing.assert_allclose(b, [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0]], rtol=0, atol=BASIS_TOL)
 
 
 def test_degenerate_directions_raise():

@@ -80,8 +80,9 @@ Diagnostics and warnings
   (chain rule with ∂x_in/∂x_out). Above 1 -> ``nyquist``.
 - ``theta_max_rad``: the steepest output ray over nodes lit above ``LIT_REL``.
 
-The default ray grid is ``DEFAULT_N_RAYS`` = 64 per axis (lead decision, I3 R2 M2; the contract's
-``A2_GRID`` = 128 stays available through ``n_rays``).
+Ray grid by tier (lead decision, I3 R2 M2): without ``n_rays`` each call uses
+:func:`n_rays_for_grid` of the field grid, ``PREVIEW_N_RAYS`` = 64 up to the 256² preview and
+``FULL_N_RAYS`` = ``A2_GRID`` = 128 above it (512² full). An explicit ``n_rays`` overrides the tier.
 """
 
 from __future__ import annotations
@@ -98,12 +99,14 @@ from optray.contracts.glass_types import GlassProvider
 from optray.contracts.optics_types import PARABASAL_EPS, Frame, RayBundle, RayFailure, TraceResult
 from optray.contracts.wave_types import (
     A2_FD_STEP_MM,
+    A2_GRID,
     A2_NEWTON_MAX_ITER,
     A2_NEWTON_TOL_MM,
     A2_SPLINE_ORDER,
     APERTURE_SUPERSAMPLE,
     ENERGY_LOSS_WARN_REL,
     FIELD_DTYPE,
+    GRID_N_PREVIEW,
     NYQUIST_GRADIENT_LIMIT,
     DiagnosticKey,
     Field,
@@ -138,9 +141,11 @@ UNIT_TOL = 1e-9
 """A reference direction with α² + β² ≥ 1 (no forward ray) leaves a hole."""
 CONTINUATION_PASSES = 3
 """Newton restarts (each ≤ ``A2_NEWTON_MAX_ITER`` updates) of unconverged nodes from their nearest converged node."""
-DEFAULT_N_RAYS = 64
-"""Default ray grid per axis (lead decision, I3 R2 M2): ≤ 6e-6 waves vs an independent oracle on AL100200G S1
-and about a third of the 128-ray time; pass ``n_rays=A2_GRID`` (128) for the full grid."""
+PREVIEW_N_RAYS = 64
+"""Ray grid per axis of the preview tier (fields up to ``GRID_N_PREVIEW``²): ≤ 6e-6 waves vs an independent
+oracle on LA1131, 45-089 and AL100200G S1 at about a third of the 128-ray time (I3 R2 M2)."""
+FULL_N_RAYS = A2_GRID
+"""Ray grid per axis of the full tier (``GRID_N_DEFAULT``² and above): ≤ 3e-7 waves, 0.4-0.75 s per element at 512²."""
 BLOCKED_POWER_REL = 1e-6
 """Output power below this fraction of the input (apertures included) warns that the beam is blocked."""
 EDGE_SNAP_PX = 1e-6
@@ -292,7 +297,7 @@ class InverseAimOperator:
         *,
         end_surface_index: int,
         out_s_mm: float | None,
-        n_rays: int,
+        n_rays: int | None,
         jacobian_seed: JacobianSeed | None,
         chief_blocked_at: int | None = None,
         pinned: bool = False,
@@ -302,7 +307,7 @@ class InverseAimOperator:
         self.out_s_mm = out_s_mm
         self._last = last_surface_index  # last surface the rays cross before the output plane
         self._wl_um = wl_um
-        self._n_rays = n_rays
+        self._n_rays = n_rays  # None: by the field's grid tier at call time
         self._seed = jacobian_seed
         self._chief_blocked_at = chief_blocked_at  # surface whose aperture blocks the factory's chief ray
         self._pinned = pinned  # ``_last`` was picked by the call-time s rule of a parent operator
@@ -517,9 +522,10 @@ class InverseAimOperator:
         ny, nx = field.u.shape
         px = (np.arange(nx) - nx // 2) * field.dx
         py = (np.arange(ny) - ny // 2) * field.dy
-        direct = self._n_rays >= max(nx, ny)
-        gx = px if direct else np.linspace(px[0], px[-1], self._n_rays)
-        gy = py if direct else np.linspace(py[0], py[-1], self._n_rays)
+        n_rays = n_rays_for_grid(max(nx, ny)) if self._n_rays is None else self._n_rays
+        direct = n_rays >= max(nx, ny)
+        gx = px if direct else np.linspace(px[0], px[-1], n_rays)
+        gy = py if direct else np.linspace(py[0], py[-1], n_rays)
         tx, ty = np.meshgrid(gx, gy)
         target = np.stack([tx.ravel(), ty.ravel()], axis=1)
 
@@ -641,6 +647,12 @@ class _Sampler:
         return map_coordinates(self._re, coords, **kw) + 1j * map_coordinates(self._im, coords, **kw)
 
 
+def n_rays_for_grid(n_grid: int) -> int:
+    """Ray grid per axis for a field of ``n_grid`` pixels per axis: ``PREVIEW_N_RAYS`` up to
+    ``GRID_N_PREVIEW``, else ``FULL_N_RAYS``."""
+    return PREVIEW_N_RAYS if n_grid <= GRID_N_PREVIEW else FULL_N_RAYS
+
+
 def _snap_edges(c: F64, n: int) -> F64:
     """Pixel coordinates within ``EDGE_SNAP_PX`` outside ``[0, n − 1]`` moved onto the edge sample
     (``map_coordinates`` with ``mode="constant"`` returns 0 just past the last sample)."""
@@ -696,7 +708,7 @@ def build_operator(
     *,
     end_surface_index: int | None = None,
     out_s_mm: float | None = None,
-    n_rays: int = DEFAULT_N_RAYS,
+    n_rays: int | None = None,
     jacobian_seed: JacobianSeed | None = None,
 ) -> InverseAimOperator:
     """``SurfaceOperatorFactory`` (D14) for the a2 inverse-aimed ray-OPD map (module docstring).
@@ -705,12 +717,13 @@ def build_operator(
     ``n_rays < MIN_RAYS``, a ``chief`` that does not cover the traversed surfaces, or an ``out_s_mm``
     outside the traversed span (factory-time s rule, :func:`chief_hit_s`; the call re-checks it with the
     field's own s). A chief blocked by an aperture of the span is re-traced without apertures and
-    accepted; the calls warn ``energy_loss``."""
+    accepted; the calls warn ``energy_loss``. ``n_rays=None`` picks the ray grid per call by the field's
+    grid tier (:func:`n_rays_for_grid`)."""
     count = len(system.surfaces)
     end = surface_index if end_surface_index is None else end_surface_index
     if not 1 <= surface_index <= end < count:
         raise ValueError(f"surface span {surface_index}..{end} outside 1..{count - 1}")
-    if n_rays < MIN_RAYS:
+    if n_rays is not None and n_rays < MIN_RAYS:
         raise ValueError(f"n_rays must be >= {MIN_RAYS}, got {n_rays}")
     first_row, end_row = surface_index - chief.start_surface + 1, end - chief.start_surface + 1
     blocked = None

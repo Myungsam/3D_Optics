@@ -7,8 +7,8 @@ basis vector and ``n`` the **positive** medium index of ``glass.indices`` (the t
 carries the fold, so no signed index is needed). A gap of chief-ray length L in index n is then
 ``[[I, (L/n)·I], [0, I]]`` (not returned).
 
-Transverse basis transport (plan M3b), rows ``(e_x, e_y)`` of a (2, 3) array, always right-handed
-(``e_x × e_y = d``):
+Transverse basis transport (plan M3b; shared ``geometry/basis.py``), rows ``(e_x, e_y)`` of a (2, 3)
+array, always right-handed (``e_x × e_y = d``):
 
 - start: the minimal rotation taking global +z to the first chief direction, applied to the global
   x and y axes (an on-axis chief keeps the global axes);
@@ -42,29 +42,14 @@ from numpy.typing import NDArray
 from optray.contracts.glass_types import GlassProvider
 from optray.contracts.optics_types import PARABASAL_EPS, RayBundle, RayFailure, TraceResult
 from optray.contracts.zmx_types import LensSystem
-from optray.geometry.basis import min_rotation, transport_basis
+from optray.geometry.basis import initial_basis as _initial_basis
+from optray.geometry.basis import transport_basis
 from optray.trace.tracer import trace
 
 F64 = NDArray[np.float64]
 
-_Z = np.array([0.0, 0.0, 1.0])
-_GLOBAL_XY = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
-HALF_TURN_TOL = 1e-12
-"""``1 + d·z`` at or below this takes the half-turn start basis."""
 _RICHARDSON_SCALES = (1.0, 0.5)
 """Central differences at ``eps`` and ``eps/2``, combined as ``(4·M(eps/2) − M(eps))/3``."""
-
-
-def _initial_basis(d: F64) -> F64:
-    """Start basis for unit ``d``. Near −z the Rodrigues term divides by ``1 + d·z``, so the x row is
-    re-orthogonalised against ``d`` (Gram–Schmidt) and ``e_y = d × e_x`` keeps the pair orthonormal."""
-    if 1.0 + float(d @ _Z) <= HALF_TURN_TOL:  # travelling −z: half turn about x
-        ex = np.array([1.0, 0.0, 0.0])
-    else:
-        ex = min_rotation(_GLOBAL_XY, _Z, d)[0]
-    ex = ex - float(ex @ d) * d
-    ex /= np.linalg.norm(ex)
-    return np.stack([ex, np.cross(d, ex)])
 
 
 def _chief_rows(chief: TraceResult) -> tuple[F64, F64]:
