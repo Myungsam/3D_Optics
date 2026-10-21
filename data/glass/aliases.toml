@@ -1,0 +1,313 @@
+# ZMX GLAS 이름 -> refractiveindex.info DB 경로 매핑 (resolution step 3 exact alias, step 6 suffix rule).
+# 스키마: contracts.glass_types.AliasEntry 와 1:1.
+#   name           ZMX GLAS 이름(대소문자 구분) 또는 wildcard 패턴
+#   target_db_path database/data 기준 상대 경로(.yml 포함). wildcard 행은 "{base}" = 접미사를 뗀 기본 유리 이름을
+#                  카탈로그에서 다시 해석하라는 뜻이다.
+#   match_type     "alias"(같은 재료, 다른 이름) | "proxy"(가까운 재료로 대체 -> GUI 배지와 보고서 경고)
+#   provenance     근거 한 줄
+#   wildcard       true면 name 은 glob 패턴(접미사 규칙, step 6). 정확 일치(step 3, 4)가 모두 실패한 뒤에만 시도한다.
+#   molded         true면 몰드 유리 경고를 붙인다.
+#
+# A9: 이 파일의 정확 이름(wildcard=false)은 카탈로그의 정확 이름과 같아서는 안 된다(대소문자 구분 비교).
+#   이미 카탈로그 정확 이름인 K3(hikari), F4(cdgm, lzos), SF5, BAF11 등은 여기에 넣지 않는다.
+#   K3/F4 가 둘 이상의 제조사에 있으면 ZMX GCAT 목록 순서로 고르는 것은 카탈로그의 일이다
+#   (K3: GCAT "SCHOTT LIGHTPATH" -> hikari K3 하나뿐, F4: GCAT "CDGM SCHOTT-ROHS | SCHOTT" -> cdgm F4 우선).
+#   BAF2 도 카탈로그 정확 이름(crystran/optical/BAF2.yml 결정, cdgm/optical/BAF2.yml 유리)이라 alias 하지 않는다.
+#   GCAT 에 INFRARED 가 있는 파일은 crystran 을 고르는 것이 카탈로그의 일이다.
+#   주의: 카탈로그 정확 일치는 대소문자를 구분해야 한다. CAF2/QUARTZ-E 는 DB 파일명(CaF2, BaF2, quartz-e)과
+#   대소문자만 다르며, 대소문자 무시 비교를 하면 이 alias 가 가려진다.
+#
+# [[missing]]: 어떤 경로로도 해석하지 않는 이름. supplement.yaml(OQ-3) 담당이다. MIRROR 와 ___BLANK 는 특수 이름이라 목록에 없다.
+
+# ---- 무기 결정, 용융 실리카 ------------------------------------------------
+[[alias]]
+name = "F_SILICA"
+target_db_path = "main/SiO2/nk/Malitson.yml"
+match_type = "alias"
+provenance = "Fused silica, Malitson 1965 (formula 1, 0.21-6.7 um). F_SILICA 는 Zemax 용융 실리카 이름."
+wildcard = false
+
+[[alias]]
+name = "SILICA"
+target_db_path = "main/SiO2/nk/Malitson.yml"
+match_type = "proxy"
+provenance = "Corning SILICA 계열 용융 실리카. 등급 미상이라 Malitson 으로 대체."
+wildcard = false
+
+[[alias]]
+name = "INFRASIL"
+target_db_path = "main/SiO2/nk/Malitson.yml"
+match_type = "proxy"
+provenance = "Heraeus Infrasil 은 용융 실리카. 전용 항목이 없어 Malitson 으로 대체."
+wildcard = false
+
+[[alias]]
+name = "C79-80"
+target_db_path = "main/SiO2/nk/Malitson.yml"
+match_type = "proxy"
+provenance = "Corning 7980 용융 실리카. 전용 항목이 없어 Malitson 으로 대체."
+wildcard = false
+
+[[alias]]
+name = "CAF2"
+target_db_path = "main/CaF2/nk/Malitson.yml"
+match_type = "alias"
+provenance = "CaF2, Malitson 1963 (formula 1, 0.23-9.7 um)."
+wildcard = false
+
+[[alias]]
+name = "ZNSE"
+target_db_path = "main/ZnSe/nk/Connolly.yml"
+match_type = "alias"
+provenance = "ZnSe, Connolly 1981 (formula 1, 0.54-18.2 um). 가시광부터 LWIR 까지 한 항목으로 덮는다."
+wildcard = false
+
+[[alias]]
+name = "ZNS_IR"
+target_db_path = "main/ZnS/nk/Debenham.yml"
+match_type = "alias"
+provenance = "ZnS, Debenham 1984 (formula 4, 0.405-13 um). IR 등급 ZnS."
+wildcard = false
+
+[[alias]]
+name = "GERMANIUM"
+target_db_path = "main/Ge/nk/Li-293K.yml"
+match_type = "alias"
+provenance = "Ge, Li 1980 293 K (tabulated n, J. Phys. Chem. Ref. Data 9, 561)."
+wildcard = false
+
+[[alias]]
+name = "SILICON"
+target_db_path = "main/Si/nk/Li-293K.yml"
+match_type = "alias"
+provenance = "Si, Li 1980 293 K (tabulated n, J. Phys. Chem. Ref. Data 9, 561)."
+wildcard = false
+
+# ---- 복굴절: 정상광(o) 굴절률만 쓰고 호출 쪽이 경고를 붙인다 (OQ-6) -------------
+[[alias]]
+name = "QUARTZ"
+target_db_path = "specs/crystran/optical/quartz-o.yml"
+match_type = "alias"
+provenance = "결정 석영 정상광(o), Crystran 핸드북 (tabulated n). 복굴절: o 만 사용."
+wildcard = false
+
+[[alias]]
+name = "QUARTZ-E"
+target_db_path = "specs/crystran/optical/quartz-o.yml"
+match_type = "alias"
+provenance = "의도적으로 o 광선(quartz-o)을 가리킨다. 이상광(quartz-e)은 무시한다(OQ-6, 편광은 Non-goal). 경고 필수."
+wildcard = false
+
+[[alias]]
+name = "MGF2"
+target_db_path = "main/MgF2/nk/Dodge-o.yml"
+match_type = "alias"
+provenance = "MgF2 정상광, Dodge 1984 (formula 1, 0.2-7.0 um). 복굴절: o 만 사용."
+wildcard = false
+
+[[alias]]
+name = "SAPPHIRE"
+target_db_path = "main/Al2O3/nk/Malitson-o.yml"
+match_type = "alias"
+provenance = "사파이어 정상광, Malitson 1962 (formula 1, 0.20-5.0 um). 복굴절: o 만 사용."
+wildcard = false
+
+# ---- 구 Schott 이름, 기타 이름 ---------------------------------------------
+[[alias]]
+name = "BK7"
+target_db_path = "specs/schott/optical/N-BK7.yml"
+match_type = "alias"
+provenance = "BK7 은 N-BK7 의 구 이름. glass/optical/BK7 은 tabulated 단일 출처(Lane)라 Schott N-BK7 (formula 2)을 택했다."
+wildcard = false
+
+[[alias]]
+name = "BAFN10"
+target_db_path = "specs/schott/optical/N-BAF10.yml"
+match_type = "alias"
+provenance = "Schott 구 이름 BAFN10 = N-BAF10."
+wildcard = false
+
+[[alias]]
+name = "LAKN22"
+target_db_path = "specs/schott/optical/N-LAK22.yml"
+match_type = "alias"
+provenance = "Schott 구 이름 LAKN22 = N-LAK22."
+wildcard = false
+
+[[alias]]
+name = "SSKN8"
+target_db_path = "specs/schott/optical/N-SSK8.yml"
+match_type = "alias"
+provenance = "Schott 구 이름 SSKN8 = N-SSK8."
+wildcard = false
+
+[[alias]]
+name = "SK11"
+target_db_path = "specs/schott/optical/N-SK11.yml"
+match_type = "alias"
+provenance = "Schott 구 이름 SK11 = N-SK11."
+wildcard = false
+
+[[alias]]
+name = "BD2"
+target_db_path = "specs/lightpath/infrared/BD-2.yml"
+match_type = "alias"
+provenance = "LightPath BD-2 (Zemax 이름은 하이픈 없는 BD2)."
+wildcard = false
+
+[[alias]]
+name = "ACRYLIC"
+target_db_path = "organic/(C5H8O2)n - poly(methyl methacrylate)/nk/Szczurowski.yml"
+match_type = "alias"
+provenance = "PMMA, Szczurowski 2015 (formula 2, 0.4047-1.083 um)."
+wildcard = false
+
+[[alias]]
+name = "NOA61"
+target_db_path = "other/optical adhesives/NOA-61/nk/Norland.yml"
+match_type = "alias"
+provenance = "Norland NOA 61 광학 접착제, Norland 데이터시트 (formula 5, 0.45-1.55 um)."
+wildcard = false
+
+# ---- 몰드 유리: 기본 유리로 대체 (proxy, molded) -----------------------------
+[[alias]]
+name = "D-ZK3M"
+target_db_path = "specs/cdgm/optical/D-ZK3.yml"
+match_type = "proxy"
+provenance = "몰드용 D-ZK3M 은 CDGM D-ZK3 기본 유리로 대체."
+wildcard = false
+molded = true
+
+[[alias]]
+name = "D-ZLAF52LA_M"
+target_db_path = "specs/cdgm/optical/D-ZLAF52LA.yml"
+match_type = "proxy"
+provenance = "몰드용 D-ZLAF52LA_M 은 CDGM D-ZLAF52LA 기본 유리로 대체."
+wildcard = false
+molded = true
+
+[[alias]]
+name = "D-ZLAF52LAM"
+target_db_path = "specs/cdgm/optical/D-ZLAF52LA.yml"
+match_type = "proxy"
+provenance = "몰드용 D-ZLAF52LAM 은 CDGM D-ZLAF52LA 기본 유리로 대체."
+wildcard = false
+molded = true
+
+[[alias]]
+name = "H-LAK54_MOLD"
+target_db_path = "specs/cdgm/optical/H-LAK54.yml"
+match_type = "proxy"
+provenance = "몰드용 H-LAK54_MOLD 는 CDGM H-LAK54 기본 유리로 대체."
+wildcard = false
+molded = true
+
+[[alias]]
+name = "D-LAK6M"
+target_db_path = "specs/cdgm/optical/D-LAK6.yml"
+match_type = "proxy"
+provenance = "몰드용 D-LAK6M 은 CDGM D-LAK6 기본 유리로 대체."
+wildcard = false
+molded = true
+
+[[alias]]
+name = "D-LAK6_MOLD"
+target_db_path = "specs/cdgm/optical/D-LAK6.yml"
+match_type = "proxy"
+provenance = "몰드용 D-LAK6_MOLD 는 CDGM D-LAK6 기본 유리로 대체."
+wildcard = false
+molded = true
+
+[[alias]]
+name = "D-K59_MOLD"
+target_db_path = "specs/cdgm/optical/D-K59.yml"
+match_type = "proxy"
+provenance = "몰드용 D-K59_MOLD 는 CDGM D-K59 기본 유리로 대체."
+wildcard = false
+molded = true
+
+[[alias]]
+name = "H-ZLAF52_MOLD"
+target_db_path = "specs/cdgm/optical/H-ZLAF52.yml"
+match_type = "proxy"
+provenance = "몰드용 H-ZLAF52_MOLD 는 CDGM H-ZLAF52 기본 유리로 대체."
+wildcard = false
+molded = true
+
+[[alias]]
+name = "S-NPH1_MOLD"
+target_db_path = "specs/ohara/optical/S-NPH1.yml"
+match_type = "proxy"
+provenance = "몰드용 S-NPH1_MOLD 는 Ohara S-NPH1 기본 유리로 대체."
+wildcard = false
+molded = true
+
+[[alias]]
+name = "SF57_MOLD"
+target_db_path = "specs/schott/optical/SF57.yml"
+match_type = "proxy"
+provenance = "몰드용 SF57_MOLD 는 Schott SF57 기본 유리로 대체."
+wildcard = false
+molded = true
+
+# ---- 접미사 규칙 (step 6): 정확 alias, 카탈로그, supplement 가 모두 실패한 뒤에만 --------
+[[alias]]
+name = "*_MOLD"
+target_db_path = "{base}"
+match_type = "proxy"
+provenance = "접미사 _MOLD 를 떼 기본 유리 이름을 카탈로그에서 해석한다."
+wildcard = true
+molded = true
+
+[[alias]]
+name = "*_M"
+target_db_path = "{base}"
+match_type = "proxy"
+provenance = "접미사 _M 을 떼 기본 유리 이름을 카탈로그에서 해석한다."
+wildcard = true
+molded = true
+
+[[alias]]
+name = "D-*M"
+target_db_path = "{base}"
+match_type = "proxy"
+provenance = "CDGM 몰드 접미사 M(D-ZK3M 형)을 떼 기본 유리 이름을 카탈로그에서 해석한다."
+wildcard = true
+molded = true
+
+# ---- 미해결 이름: alias 하지 않는다 (supplement.yaml / OQ-3) -----------------------
+[[missing]]
+name = "ECO550"
+reason = "LightPath ECO550 전용 항목이 DB 에 없다"
+
+[[missing]]
+name = "ECO550_E"
+reason = "LightPath ECO550 계열, DB 에 없다"
+
+[[missing]]
+name = "ECO550M"
+reason = "LightPath ECO550 계열, DB 에 없다"
+
+[[missing]]
+name = "SLW-1.8"
+reason = "DB 에 없다"
+
+[[missing]]
+name = "BAFN11"
+reason = "Hoya BAF11 proxy 후보이나 supplement 가 결정한다"
+
+[[missing]]
+name = "SK5"
+reason = "Schott 구 SK5, DB 에 없다 (N-SK5 와 다른 유리)"
+
+[[missing]]
+name = "VIG06"
+reason = "DB 에 없다. GLAS 줄 nd 2.7947 은 모델 유리 fallback 대상"
+
+[[missing]]
+name = "PTFE"
+reason = "DB 에 광학 항목이 없다"
+
+[[missing]]
+name = "FD10"
+reason = "Hoya FD10, DB 에 없다"
