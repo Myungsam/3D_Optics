@@ -15,7 +15,9 @@ Constants: tests/data/ac_constants.toml [ac07]. The sag oracle below is independ
 from __future__ import annotations
 
 import importlib
+import json
 import math
+import re
 import tomllib
 from pathlib import Path
 
@@ -160,6 +162,137 @@ def test_unfolded_system_display_coordinates_equal_global_coordinates(plane, col
     v = sv.ray_valid
     assert np.max(np.abs(sv.ray_sh[v, :, 0] - sv.ray_paths[v, :, 2])) <= TOL_SAG
     assert np.max(np.abs(sv.ray_sh[v, :, 1] - sv.ray_paths[v, :, col])) <= TOL_SAG
+
+
+# --- (1b) independent 2-D vector-Snell oracle of the meridional fan --------------------------------
+
+SINGLETS = ["LA1131", "AL100200G"]  # plano-convex singlets, N-BK7, infinite object, front surface = stop
+FAN_FILL = 0.8  # fan radius / entrance-pupil radius of the side view (documented in side_view_real.FAN_FILL)
+TOL_ORACLE_MM = 1e-6  # observed worst 1.2e-7 mm (fixture vs provider Sellmeier, finite-difference normal); a wrong tracer is off by >= 1e-3
+
+
+def _fixture_text(name: str) -> str:
+    raw = (_TESTS / "data" / "zmx" / f"{name}.zmx").read_bytes()
+    text = raw.decode("utf-16") if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else raw.decode("ascii", "replace")
+    return text.replace("\r\n", "\n")
+
+
+def _primary_index(text: str) -> str:
+    return re.search(r"^PWAV (\d+)", text, re.M).group(1)
+
+
+def _fixture_lens(name: str) -> dict:
+    """Front surface (CURV, CONI, even-asphere PARM), thickness, back gap and ENPD, read from the fixture text."""
+    text = _fixture_text(name)
+    blocks = {int(m.group(1)): m.group(2) for m in re.finditer(r"SURF (\d+)\n(.*?)(?=\nSURF |\nBLNK)", text, re.S)}
+
+    def num(surf: int, key: str, default: float = 0.0) -> float:
+        m = re.search(rf"^\s*{key} (\S+)", blocks[surf], re.M)
+        return float(m.group(1)) if m else default
+
+    parm = {int(m.group(1)): float(m.group(2)) for m in re.finditer(r"^\s*PARM (\d+) (\S+)", blocks[1], re.M)}
+    return {
+        "curv": num(1, "CURV"),
+        "conic": num(1, "CONI"),
+        "parm": parm,
+        "thickness": num(1, "DISZ"),
+        "back": num(2, "DISZ"),
+        "enpd": float(re.search(r"^ENPD (\S+)", text, re.M).group(1)),
+        "wl": float(re.search(rf"^WAVM {_primary_index(text)} (\S+)", text, re.M).group(1)),
+    }
+
+
+def _nbk7(wl_um: float) -> float:
+    records = json.loads((_TESTS / "data" / "glass_fixture.json").read_text(encoding="utf-8"))
+    c = next(r["record"]["coefficients"] for r in records if r["record"]["name"] == "N-BK7")
+    lam2 = wl_um * wl_um
+    return math.sqrt(1.0 + c[0] + sum(c[i] * lam2 / (lam2 - c[i + 1]) for i in range(1, len(c) - 1, 2)))
+
+
+def _front_sag(g: dict, y: float) -> float:
+    r2 = y * y
+    z = g["curv"] * r2 / (1.0 + math.sqrt(1.0 - (1.0 + g["conic"]) * g["curv"] ** 2 * r2))
+    return z + sum(coef * r2**i for i, coef in g["parm"].items() if 1 <= i <= 8)
+
+
+def _snell2(d, normal, n1, n2):
+    cos_i = -(d[0] * normal[0] + d[1] * normal[1])
+    r = n1 / n2
+    a = r * cos_i - math.sqrt(1.0 - r * r * (1.0 - cos_i * cos_i))
+    return (r * d[0] + a * normal[0], r * d[1] + a * normal[1])
+
+
+def _oracle_ray(g: dict, y0: float, z0: float) -> list[tuple[float, float]]:
+    """(y, z) hits on the front surface, the plane back face and the image plane for a ray parallel to the axis."""
+    n = _nbk7(g["wl"])
+    d = (0.0, 1.0)  # (dy, dz)
+    lo, hi = 0.0, 1.0e3  # parameter along the ray; the front surface is the first sag crossing
+    y, z = y0, z0
+
+    def f(t: float) -> float:
+        return (z + t * d[1]) - _front_sag(g, y + t * d[0])
+
+    for _ in range(200):  # bisection on the sign change of z - sag(y)
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if f(mid) < 0.0 else (lo, mid)
+    t = 0.5 * (lo + hi)
+    q1 = (y + t * d[0], z + t * d[1])
+    eps = 1e-6
+    slope = (_front_sag(g, q1[0] + eps) - _front_sag(g, q1[0] - eps)) / (2.0 * eps)
+    nrm = (slope, -1.0)
+    norm = math.hypot(*nrm)
+    nrm = (nrm[0] / norm, nrm[1] / norm)  # points toward -z: against the incoming ray
+    d2 = _snell2(d, nrm, 1.0, n)
+    z_back = g["thickness"]
+    t = (z_back - q1[1]) / d2[1]
+    q2 = (q1[0] + t * d2[0], z_back)
+    d3 = _snell2(d2, (0.0, -1.0), n, 1.0)
+    z_img = z_back + g["back"]
+    t = (z_img - z_back) / d3[1]
+    q3 = (q2[0] + t * d3[0], z_img)
+    return [q1, q2, q3]
+
+
+@pytest.mark.parametrize("name", SINGLETS)
+def test_meridional_fan_matches_independent_2d_snell_trace_and_is_all_valid(name):
+    sess, system = _session(name)
+    n_rays = 11
+    sv = sess.side_view(n_rays=n_rays, fan="meridional")
+    g = _fixture_lens(name)
+    assert sv.ray_valid.all(), "every ray of the stop-filling fan passes the singlet"
+    radius = FAN_FILL * g["enpd"] / 2.0
+    for r, y_start in enumerate(np.linspace(-1.0, 1.0, n_rays) * radius):
+        assert abs(sv.ray_paths[r, 0, 1] - y_start) <= TOL_ORACLE_MM  # fan heights
+        assert abs(sv.ray_paths[r, 0, 0]) <= TOL_ORACLE_MM  # meridional: x = 0
+        for k, (qy, qz) in enumerate(_oracle_ray(g, float(sv.ray_paths[r, 0, 1]), float(sv.ray_paths[r, 0, 2])), 1):
+            assert abs(sv.ray_paths[r, k, 1] - qy) <= TOL_ORACLE_MM, (r, k)
+            assert abs(sv.ray_paths[r, k, 2] - qz) <= TOL_ORACLE_MM, (r, k)
+    chief = n_rays // 2
+    assert np.abs(sv.ray_paths[chief, :, :2]).max() <= TOL_ORACLE_MM  # the on-axis ray stays on the axis
+    assert (np.diff(sv.ray_sh[:, :, 0], axis=1) > 0.0).all()  # display s increases along every ray
+    outer = sv.ray_paths[0, 2, 1]  # height on the back face
+    assert outer * sv.ray_paths[0, 0, 1] > 0.0 and abs(outer) < abs(sv.ray_paths[0, 0, 1])  # refracted toward the axis
+
+
+# --- (1c) input validation -----------------------------------------------------------------------
+
+
+def test_even_meridional_n_rays_is_rejected():
+    sess, _ = _session("LA1131")
+    with pytest.raises(ValueError, match="odd n_rays"):
+        sess.side_view(n_rays=10)
+
+
+def test_unknown_fan_is_rejected():
+    sess, _ = _session("LA1131")
+    with pytest.raises(ValueError, match="fan"):
+        sess.side_view(n_rays=11, fan="spiral")
+
+
+def test_ninety_degree_field_is_a_value_error_not_nan():
+    sess, _ = _session("LA1131")
+    with pytest.raises(ValueError):
+        sess.side_view(n_rays=3, fields=((0.0, 90.0),))
 
 
 # --- (2) frames and unfolded s ------------------------------------------------------------------

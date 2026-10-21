@@ -82,6 +82,8 @@ def test_time_passes_min_of_passes(monkeypatch: pytest.MonkeyPatch) -> None:
     res = br.time_passes(lambda: None, repeats=4, passes=3)
     assert [s.p95 for s in res.passes] == pytest.approx([1.0, 0.1, 0.5])
     assert res.min_p95 == pytest.approx(0.1)
+    assert res.median_p95 == pytest.approx(0.5)
+    assert res.max_p95 == pytest.approx(1.0)
     assert res.best.p50 == pytest.approx(0.1)
     with pytest.raises(ValueError):
         br.time_passes(lambda: None, repeats=1, passes=0)
@@ -113,7 +115,7 @@ def test_fake_provider_satisfies_protocol_and_is_driven() -> None:
     assert p.rebuilt == [16]
     assert len(p.queried) == 1 + 3 + 3  # warmup + two passes
     assert all(0.0 <= s <= 10.0 for s in p.queried)
-    assert m.name == "section" and m.limit_s == br.SECTION_P95_LIMIT_S
+    assert m.name == "section" and m.limit_s is None  # no render: the section + setImage gate does not apply
 
 
 def test_render_hook_receives_provider_image() -> None:
@@ -121,7 +123,7 @@ def test_render_hook_receives_provider_image() -> None:
     shapes = []
     m = br.measure_section(p, n=8, repeats=2, passes=1, warmup=0, render=lambda img: shapes.append(img.shape))
     assert shapes == [(8, 8)] * 2
-    assert m.name == "section_render"
+    assert m.name == "section_render" and m.limit_s == br.SECTION_P95_LIMIT_S
 
 
 def test_rebuild_hooks_use_gate_sizes() -> None:
@@ -130,7 +132,16 @@ def test_rebuild_hooks_use_gate_sizes() -> None:
     metrics = br.run(args, provider=p)
     assert [m.name for m in metrics] == ["section", "rebuild_256", "rebuild_512"]
     assert 256 in p.rebuilt and 512 in p.rebuilt
-    assert [m.limit_s for m in metrics] == [0.15, 0.2, 1.0]
+    assert [m.limit_s for m in metrics] == [None, 0.2, 1.0]
+    assert not any(m.stand_in for m in metrics)
+
+
+def test_stand_in_provider_flags_every_metric() -> None:
+    p = FakeProvider()
+    p.stand_in = True  # type: ignore[attr-defined]
+    args = br.parse_args(["--repeats", "1", "--passes", "1", "--warmup", "0", "--n", "16"])
+    assert all(m.stand_in for m in br.run(args, provider=p))
+    assert br.GaussianAsmProvider.stand_in is True
 
 
 def test_metric_ok_follows_limit() -> None:
@@ -139,6 +150,13 @@ def test_metric_ok_follows_limit() -> None:
     assert br.Metric("m", 8, 1, fast, 0.15).ok
     assert not br.Metric("m", 8, 1, slow, 0.15).ok
     assert br.Metric("m", 8, 1, slow, None).ok
+
+
+def test_gate_uses_median_of_pass_p95_not_the_best_pass() -> None:
+    # p95 per pass: 0.05 (lucky), 0.30, 0.31 -> min passes the 0.15 limit, the median does not
+    res = br.PassesResult((br.Stats(5, 0.01, 0.05, 0.06), br.Stats(5, 0.2, 0.30, 0.31), br.Stats(5, 0.2, 0.31, 0.32)))
+    assert res.min_p95 <= 0.15 < res.median_p95
+    assert not br.Metric("section_render", 8, 5, res, 0.15).ok
 
 
 def test_main_enforce_exit_code(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -157,6 +175,8 @@ def test_csv_output(tmp_path: Path) -> None:
     row = dict(zip(br.CSV_FIELDS, lines[1].split(","), strict=True))
     assert row["metric"] == "section" and row["n"] == "512" and row["ok"] == "True"
     assert float(row["min_p95_s"]) == pytest.approx(0.02)
+    assert float(row["median_p95_s"]) == pytest.approx(0.02) and float(row["max_p95_s"]) == pytest.approx(0.02)
+    assert row["stand_in"] == "False"
 
 
 def test_provider_registry_default() -> None:
