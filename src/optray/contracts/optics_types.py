@@ -1,21 +1,34 @@
-"""Geometry, ray tracing and paraxial contract (contract v0).
+"""Geometry, ray tracing and paraxial contract (contract v1).
 
 Implements the plan §3.1 blocks ``geometry/frames.py``, ``geometry/apertures.py``,
 ``trace/tracer.py``, ``trace/aiming.py``, ``paraxial (M3a)`` and
-``paraxial/parabasal.py (M3b)``, with decision (e) (reduced ``[y, nθ]`` ABCD
-convention, e2) and the M3b perturbation defaults.
+``paraxial/parabasal.py (M3b)``, decision (e) (reduced ABCD convention, e2),
+the M3b perturbation defaults, and I0 decisions D1, D11, D18, D19, D20,
+F-geom-1/5/6 and F-asm-7.
 
 The free functions are implemented in their own modules (§3 RC-2); here they
-are fixed as callable Protocols (``*Fn``) so lanes and the snapshot test can
-check signatures.
+are fixed as callable Protocols (``*Fn``), located via
+``engine_api.ENTRYPOINTS``.
 
 Conventions
 -----------
-- Global coordinates are right-handed, mm; the unfolded optical axis starts as +z.
-- Arrays: ray positions/directions are ``(..., 3)`` float64 in global coordinates;
+- Units: mm for lengths, µm for wavelengths, rad unless a name says ``_deg``.
+- Global coordinates are right-handed; the unfolded optical axis starts as +z.
+  Ray positions/directions are ``(..., 3)`` float64 in global coordinates;
   directions are unit vectors.
-- 2×2 ABCD and 4×4 parabasal matrices use reduced coordinates ``[y, nθ]``
-  (``[x, y, n·u_x, n·u_y]`` for 4×4), det = 1; reflection uses n′ = −n.
+- Phase sign (D18, Siegman): time factor exp(+iωt), propagation exp(−ikz).
+  Every phase in the program is ``phase = −k0·OPL`` (OPL in mm, k0 = 2π/λ0).
+- s origin (D19): ``s = 0`` at the SURF 1 vertex, measured along the unfolded
+  chief-ray path; negative s is upstream.
+- Clipping (D20): only ``Surface.apertures`` clip rays (``RayFailure.VIGNETTED``);
+  ``semi_diameter`` never does.
+- Matrices: 2×2 ABCD and 4×4 parabasal matrices are in reduced form, ``[y, n·u]``
+  and ``[x, y, n·u_x, n·u_y]``, det = 1, reflection n′ = −n. Free space is
+  ``B = (d/n)·I``. The unreduced Mondal e1 form exists only as 2×2 in
+  ``paraxial/mondal.py`` (F-asm-7).
+- Frames: a :class:`Frame` is a rigid local→global transform. Surface vertex
+  frames come from ``surface_frames``; a field/pilot frame has its origin on the
+  chief ray at the plane's s and its local z along the chief ray.
 """
 
 from __future__ import annotations
@@ -42,14 +55,16 @@ AxisName = Literal["x", "y"]
 PARABASAL_EPS: tuple[float, float] = (1e-3, 1e-5)
 """M3b central-difference perturbation: (position mm, direction rad)."""
 
+INTERSECT_TOL_MM = 1e-12
+"""Newton stop: residual |sag − z| along the ray (F-geom-5)."""
+INTERSECT_MAX_ITER = 30
+
 
 @dataclass(frozen=True)
 class Frame:
     """Rigid local frame as a 4×4 homogeneous local→global matrix (row-major tuples, hashable).
 
     Columns 0–2 are the local x, y, z axes in global coordinates; column 3 is the origin.
-    Used for surface vertex frames (``surface_frames``) and for the chief-ray intersection
-    frame of a ``Field``/``PilotState`` (origin = intersection, z = chief-ray direction).
     Planes in different frames are never summed (§2.3(b) A5).
     """
 
@@ -68,10 +83,10 @@ IDENTITY_FRAME = Frame(
 
 class RayFailure(IntEnum):
     OK = 0
-    MISSED = 1  # no intersection with the surface
+    MISSED = 1  # no real root, or the hit falls outside the sag domain (NaN sag)
     TIR = 2
-    VIGNETTED = 3  # blocked by an aperture/obscuration
-    NO_CONVERGENCE = 4  # intersection Newton did not reach 1e-12 mm
+    VIGNETTED = 3  # blocked by an explicit aperture/obscuration (D20); fail_surface says which
+    NO_CONVERGENCE = 4  # intersection Newton did not reach INTERSECT_TOL_MM
 
 
 @dataclass(eq=False)
@@ -85,8 +100,14 @@ class RayBundle:
 
 @dataclass(eq=False)
 class TraceResult:
-    """Row 0 is the input bundle; row k (k ≥ 1) is the intersection with surface
-    ``start_surface + k − 1``. Rows after a ray's failure are NaN."""
+    """Trace output (D11).
+
+    Row 0 is the input bundle; row k (k ≥ 1) is surface ``start_surface + k − 1``, so
+    ``n`` = number of surfaces from ``start_surface`` to the last surface inclusive. Every
+    surface gets a row, COORDBRK included (where the ray crosses that surface's local
+    z = 0 plane, no refraction). ``opl`` accumulates from row 0. Rows after a ray's
+    failure are NaN.
+    """
 
     pos: NDArray[np.float64]  # (n+1, N, 3)
     dir: NDArray[np.float64]  # (n+1, N, 3), direction after refraction/reflection
@@ -100,7 +121,7 @@ class TraceResult:
 
 @dataclass(frozen=True)
 class Cardinal:
-    """Cardinal data; principal planes are in global unfolded path coordinate s (mm)."""
+    """Cardinal data; principal planes are in unfolded path coordinate s (mm, D19)."""
 
     efl_mm: float  # −1/C (e2)
     bfl_mm: float  # −n_img·A/C
@@ -118,6 +139,26 @@ ElementMatrix = tuple[str, NDArray[np.float64], float]
 # --- Free-function signatures --------------------------------------------------
 
 
+class SagFn(Protocol):
+    """``geometry/sag/<kind>.sag`` (F-geom-1): ``(z, ∂z/∂x, ∂z/∂y)`` at local ``x``, ``y`` (mm,
+    broadcastable arrays), NaN outside the sag domain. PARAXIAL and COORDBRK use the plane
+    ``z = 0``. Intersection is the tracer's generic Newton, seeded by the sphere/plane solution."""
+
+    def __call__(
+        self, surface: Surface, x: NDArray[np.float64], y: NDArray[np.float64]
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]: ...
+
+
+class ParaxialElementFn(Protocol):
+    """``optics/paraxial_element`` ray map for PARAXIAL (D1): in the surface local frame,
+    ``n·t′ = n·t − h/f`` with t = (dx/dz, dy/dz), h = (x, y); returns renormalised directions.
+    ``pos_local``/``dir_local`` are (N, 3); ``n`` is the (air) index on both sides."""
+
+    def __call__(
+        self, surface: Surface, pos_local: NDArray[np.float64], dir_local: NDArray[np.float64], n: float
+    ) -> NDArray[np.float64]: ...
+
+
 class SurfaceFramesFn(Protocol):
     """``geometry/frames.surface_frames``: global vertex frame per surface (COORDBRK, SCBD before,
     SCAD after; the post-SCBD restore rule is fixed by the F13/F15 oracle)."""
@@ -126,8 +167,9 @@ class SurfaceFramesFn(Protocol):
 
 
 class ApertureMaskFn(Protocol):
-    """``geometry/apertures.aperture_mask``: anti-aliased transmission in [0, 1] sampled at local
-    coordinates ``x``, ``y`` (mm, broadcastable) with pixel pitch ``dx``, ``dy``."""
+    """``geometry/apertures.aperture_mask``: anti-aliased transmission in [0, 1] of
+    ``surface.apertures`` (D20) sampled at local ``x``, ``y`` (mm, broadcastable) with pixel
+    pitch ``dx``, ``dy``. No apertures -> all ones."""
 
     def __call__(
         self,
@@ -141,8 +183,8 @@ class ApertureMaskFn(Protocol):
 
 
 class TraceFn(Protocol):
-    """``trace/tracer.trace``: real 3D trace (Newton intersection 1e-12 mm, vector Snell, reflection,
-    TIR, apertures)."""
+    """``trace/tracer.trace``: real 3D trace (generic Newton intersection, vector Snell,
+    reflection, TIR, apertures only per D20)."""
 
     def __call__(
         self, system: LensSystem, rays: RayBundle, glass: GlassProvider, *, start_surface: int = 1
@@ -163,6 +205,9 @@ class AimChiefRayFn(Protocol):
 
 
 class ElementMatricesFn(Protocol):
+    """``paraxial/reduced.element_matrices`` (e2). ``paraxial/mondal.element_matrices_e1`` has the
+    same signature and returns the unreduced Mondal form for display."""
+
     def __call__(
         self, system: LensSystem, wl_um: float, glass: GlassProvider, axis: AxisName
     ) -> list[ElementMatrix]: ...
@@ -183,8 +228,13 @@ class ConjugateFn(Protocol):
 
 
 class ParabasalMatricesFn(Protocol):
-    """``paraxial/parabasal.parabasal_matrices``: per-surface 4×4 reduced matrices around the chief
-    ray by central differences (8 rays), ``eps = (mm, rad)``."""
+    """``paraxial/parabasal.parabasal_matrices``: central differences (8 rays), ``eps = (mm, rad)``.
+
+    Returns one **refraction-only** reduced 4×4 per traced surface, mapping the input tangent
+    plane to the output tangent plane at the chief-ray intersection; entry j is surface
+    ``chief.start_surface + j``. Gaps are ``[[I, (L/n)·I], [0, I]]`` with L the chief-ray
+    segment length (not returned). ``JacobianSeed(i)`` returns entry ``i − start_surface``.
+    """
 
     def __call__(
         self,
@@ -197,6 +247,6 @@ class ParabasalMatricesFn(Protocol):
 
 
 class PropagateQFn(Protocol):
-    """``Q′ = (A Q + B)(C Q + D)⁻¹`` with 2×2 blocks of the 4×4 ``M4``."""
+    """``Q′ = (A Q + B)(C Q + D)⁻¹`` with 2×2 blocks of the 4×4 ``M4`` (Q reduced, see wave_types)."""
 
     def __call__(self, Q: NDArray[np.complex128], M4: NDArray[np.float64]) -> NDArray[np.complex128]: ...

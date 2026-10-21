@@ -1,20 +1,44 @@
-"""Wave-propagation contract (contract v0).
+"""Wave-propagation contract (contract v1).
 
 Implements plan §3.1 ``optray/contracts/wave_types.py`` (RC-2), the ``wave`` and
-``wave/metrics.py`` blocks, and the parameters of §2.3(a) (a2 inverse-aimed
-surface operator, a3 hybrid selection, a1 oracle), §2.3(b) (POP 4 cases,
-Fresnel validity check RC-1, concentric transfer, Debye step, Nyquist watch)
-and §2.3(c) (field cache).
+``wave/metrics.py`` blocks, the parameters of §2.3(a) (a2 inverse-aimed surface
+operator, a3 hybrid selection, a1 oracle), §2.3(b) (POP 4 cases, Fresnel
+validity check RC-1, concentric transfer, Debye step, Nyquist watch) and
+§2.3(c) (field cache), with I0 decisions C4, C5, D8–D10, D14, D18, D19 and
+F-asm-1..14.
 
-Conventions
------------
-- ``Field.u`` is complex64 with shape ``(ny, nx)``, indexed ``u[iy, ix]``; the
-  optical axis (frame origin) is at pixel ``(ny // 2, nx // 2)``.
-- ``Field.u`` is the *residual* field relative to the reference named by
-  ``representation``; the full field is ``u · exp(i·φ_ref)``.
-- Pilot ``Q`` is the 2×2 complex beam-parameter matrix in reduced form
-  (q̂ = q/n, e2), so the Gaussian phase is ``exp(−i k0/2 · rᵀ Q⁻¹ r)`` and
-  ``Q′ = (AQ + B)(CQ + D)⁻¹`` with the 4×4 parabasal blocks.
+Sign convention (D18 revision 2, Siegman)
+-----------------------------------------
+- Time factor exp(+iωt), propagation exp(−ikz). Every phase is ``phase = −k0·OPL``;
+  the pipeline converts OPL to phase only through this rule.
+- ASM: full-field transfer ``H = exp(−i·k_z·Δs)``, ``k_z = √((k0·n)² − kx² − ky²)``;
+  evanescent components are removed (band-limited). Because the on-axis carrier
+  ``exp(−i·k0·n·Δs)`` is not stored, the envelope kernel is
+  ``H_env = exp(−i·(k_z − k0·n)·Δs) = exp(+i·2π·Δs·(n/λ0 − √((n/λ0)² − f²)))``.
+- Gaussian beam: ``U ∝ exp(−i·k0/2 · rᵀ Q⁻¹ r)``. Physical q = (s − s_waist) + i·zR and
+  Q = q/n, so Im Q ≻ 0; at the waist ``Q = i·zR/n``; free space ``Q′ = Q + d/n``; scalar
+  ``Q⁻¹ = n/R − i·λ0/(π·w²)``.
+- Exact sphere reference: ``φ_ref = −k0·n·sgn(R)·(√(r² + R²) − |R|)``; R > 0 diverges
+  (centre upstream at ``s_mm − R``), R < 0 converges.
+- Thin element (a1 oracle): ``exp(+i·k0·(n′ − n)·sag)``. PARAXIAL: ``exp(+i·k0·r²/(2f))``.
+
+Carrier and coherent sums (F-asm-2)
+-----------------------------------
+``Field.u`` is the envelope. The full field is
+``u · exp(i·φ_ref(representation)) · exp(−i·k0·OPL_chief)``; the chief-ray carrier is
+never stored. Fields may be added coherently only if they share frame, ``s_mm``,
+representation/reference, grid and chief path (same source point); anything else is
+summed as intensity (GSM modes, LED patches and Abbe points are intensity sums).
+
+Units, grid and frames
+----------------------
+- mm for lengths, µm for wavelengths (``wl0_mm``/``k0_per_mm`` properties convert).
+- ``Field.u`` is complex64 with shape ``(ny, nx)``, indexed ``u[iy, ix]``; the chief ray
+  (frame origin) is at pixel ``(ny // 2, nx // 2)``.
+- ``s`` is the unfolded chief-ray path coordinate, 0 at the SURF 1 vertex (D19).
+- ``frame`` (Field and PilotState): origin on the chief ray at ``s_mm``, local z along the
+  chief ray. A propagator moves the origin by ``ds`` along local z (column 2) and sets
+  ``s_mm += ds`` (F-asm-4).
 """
 
 from __future__ import annotations
@@ -33,17 +57,46 @@ from optray.contracts.zmx_types import LensSystem
 
 Representation = Literal["plane", "sphere_exact", "sphere_quad", "pupil_dc"]
 """Reference the residual field is taken against:
-``plane`` (none), ``sphere_exact`` (exact sphere, radii ``ref_R``), ``sphere_quad``
+``plane`` (none), ``sphere_exact`` (exact sphere, signed radii ``ref_R``), ``sphere_quad``
 (quadratic phase from ``ref_Q``), ``pupil_dc`` (pupil P(α, β) on a direction-cosine grid)."""
 
 SurfaceModel = Literal["ray", "hybrid", "thin"]
 """``ray`` = a2 inverse-aimed operator (main path), ``hybrid`` = a3 measured choice, ``thin`` = a1 oracle."""
 
 PopCase = Literal["in_in", "in_out", "out_in", "out_out"]
-"""POP case from the distance to the pilot waist: ``|s − s_waist| ≤ z_R`` is ``in``."""
+"""POP case: a plane is ``in`` only if both pilot axes satisfy |s − s_waist_i| ≤ zR_i (D8)."""
 
 OutRoute = Literal["fresnel", "concentric", "element_a2", "debye"]
 """Route of an ``out`` segment after the RC-1 Fresnel validity check."""
+
+DiagnosticKey = Literal[
+    "theta_max_rad",
+    "eps_F_rad",
+    "debye_criterion_rad",
+    "nyquist_ratio",
+    "energy_ratio",
+    "newton_max_residual_mm",
+    "n_holes",
+    "pop_case",
+    "route",
+]
+"""Keys of ``PropResult.diagnostics`` (F-asm-10). Values are float; ``pop_case`` and ``route``
+are indices into ``get_args(PopCase)`` / ``get_args(OutRoute)``."""
+
+WarningCode = Literal[
+    "near_caustic",
+    "nyquist",
+    "na_gt_0p5",
+    "fresnel_invalid",
+    "grid_promoted",
+    "proxy_glass",
+    "molded_glass",
+    "birefringent_o_only",
+    "model_glass",
+    "s_clamped",
+]
+WaveWarning = tuple[WarningCode, str]
+"""(code, Korean display text) (F-asm-10)."""
 
 FIELD_DTYPE = np.complex64
 
@@ -63,12 +116,27 @@ FRESNEL_VALIDITY_MAX_RAD = 0.5  # ε_F = k_m·Δs·sin⁴θ_max/8 above this -> 
 DEBYE_THRESHOLD_RAD = 0.5  # k·a⁴/(8z³) above this in the last converging segment -> Debye
 NYQUIST_GRADIENT_LIMIT = math.pi / 2  # max|∇(φ_res + φ_tilt)|·dx must stay below this
 ISO11146_WINDOW = 3.0
+INDEX_MATCH_TOL = 1e-12  # |field.n − medium.n| allowed by propagators (F-asm-3)
+ISOTROPY_TOL = 1e-12  # PilotState.axes_angle_rad isotropy test (D8)
+
+
+def _positive(name: str, value: float) -> None:
+    if not (math.isfinite(value) and value > 0.0):
+        raise ValueError(f"{name} must be finite and > 0, got {value!r}")
+
+
+def _readonly_q(q: object, name: str) -> NDArray[np.complex128]:
+    arr = np.array(q, dtype=np.complex128)
+    if arr.shape != (2, 2):
+        raise ValueError(f"{name} must have shape (2, 2), got {arr.shape}")
+    arr.flags.writeable = False
+    return arr
 
 
 @dataclass(frozen=True)
 class Medium:
     n: float
-    glass_name: str | None
+    glass_name: str | None  # feeds warnings only
 
 
 @dataclass(frozen=True)
@@ -79,30 +147,150 @@ class GridSpec:
     auto_promote: bool = True  # double N on Nyquist violation up to n_max (off for AC-18)
     dx_mm: float | None = None  # None = chosen from the pilot
     dy_mm: float | None = None
+    pad: Literal[1, 2] = 2
+    """FFT zero padding: 2 = linear convolution (default everywhere); 1 only for periodic masks
+    (AC-15) or when the caller asserts the support is within N/2 (F-asm-9)."""
 
 
-@dataclass(eq=False)
+@dataclass(frozen=True, eq=False)
 class Field:
+    """Sampled envelope on one plane; frozen and identity-hashed, arrays read-only (F-asm-11).
+
+    ``__post_init__`` raises ``ValueError`` unless ``u`` is 2-D complex64, ``dx``, ``dy``,
+    ``wl0_um``, ``n`` are finite and > 0, and the references match ``representation``:
+    ``plane`` -> both None; ``sphere_quad`` -> ``ref_Q`` (2, 2), ``ref_R`` None;
+    ``sphere_exact``/``pupil_dc`` -> ``ref_R`` set, ``ref_Q`` None. ``u`` (not copied) and
+    ``ref_Q`` are made read-only; propagators copy before modifying.
+
+    - ``sphere_quad``: ``φ_ref = −(k0/2)·rᵀ Re(ref_Q⁻¹) r`` (D10).
+    - ``sphere_exact``: ``φ_ref`` per D18 with the signed radii ``ref_R``.
+    - ``pupil_dc`` (D9): ``u`` sampled on the (α, β) direction-cosine grid, ``dx``/``dy`` are
+      dα/dβ (dimensionless), the centre pixel is the chief-ray direction, ``ref_R`` is the
+      signed radius of the sphere P was sampled on (focus at ``s_mm − ref_R``), ``n`` is the
+      image-space index.
+    """
+
     u: NDArray[np.complex64]
     dx: float  # mm, or dα for pupil_dc
     dy: float
     wl0_um: float  # vacuum wavelength
     n: float  # medium index
-    s_mm: float  # unfolded chief-ray path coordinate
+    s_mm: float  # unfolded chief-ray path coordinate (D19)
     representation: Representation
-    ref_Q: NDArray[np.complex128] | None  # 2×2, for sphere_quad
-    ref_R: tuple[float, float] | None  # exact sphere radii (x, y), for sphere_exact / pupil_dc focus sphere
-    frame: Frame  # chief-ray intersection frame (origin = intersection, z = chief-ray direction)
+    ref_Q: NDArray[np.complex128] | None  # 2×2 reduced Q, for sphere_quad
+    ref_R: tuple[float, float] | None  # signed sphere radii (x, y), for sphere_exact / pupil_dc
+    frame: Frame  # origin on the chief ray at s_mm, local z along the chief ray
+
+    def __post_init__(self) -> None:
+        u = self.u
+        if not isinstance(u, np.ndarray) or u.ndim != 2 or u.dtype != FIELD_DTYPE:
+            raise ValueError("Field.u must be a 2-D complex64 ndarray")
+        for name in ("dx", "dy", "wl0_um", "n"):
+            _positive(name, getattr(self, name))
+        rep = self.representation
+        if rep == "plane":
+            if self.ref_Q is not None or self.ref_R is not None:
+                raise ValueError("plane field must have ref_Q and ref_R None")
+        elif rep == "sphere_quad":
+            if self.ref_Q is None or self.ref_R is not None:
+                raise ValueError("sphere_quad field needs ref_Q and ref_R None")
+            object.__setattr__(self, "ref_Q", _readonly_q(self.ref_Q, "ref_Q"))
+        elif rep in ("sphere_exact", "pupil_dc"):
+            if self.ref_R is None or self.ref_Q is not None:
+                raise ValueError(f"{rep} field needs ref_R and ref_Q None")
+        else:
+            raise ValueError(f"unknown representation {rep!r}")
+        u.flags.writeable = False
+
+    @property
+    def wl0_mm(self) -> float:
+        return self.wl0_um * 1e-3
+
+    @property
+    def k0_per_mm(self) -> float:
+        return 2.0 * math.pi / self.wl0_mm
 
 
 @dataclass(frozen=True, eq=False)
 class PilotState:
-    """Frozen but identity-hashed: ``Q`` is an ndarray."""
+    """Pilot Gaussian at plane ``s_mm`` (D8, F-asm-5/6/13); frozen, identity-hashed.
 
-    Q: NDArray[np.complex128]  # 2×2 reduced complex beam-parameter matrix
-    s_waist_mm: float
-    zR_mm: tuple[float, float]
+    ``Q`` is the 2×2 reduced complex beam-parameter matrix Q = q/n (D10), stored as a read-only
+    complex128 copy. ``s_waist_mm``, ``zR_mm`` and ``axes_angle_rad`` are derived from Q, so
+    they cannot disagree with it; with twisted astigmatism they are approximate and are used
+    only for the POP case choice.
+    """
+
+    Q: NDArray[np.complex128]
+    s_mm: float
+    n: float  # medium index at s_mm
+    wl0_um: float
     frame: Frame
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "Q", _readonly_q(self.Q, "Q"))
+        _positive("n", self.n)
+        _positive("wl0_um", self.wl0_um)
+
+    @property
+    def wl0_mm(self) -> float:
+        return self.wl0_um * 1e-3
+
+    @property
+    def k0_per_mm(self) -> float:
+        return 2.0 * math.pi / self.wl0_mm
+
+    @property
+    def axes_angle_rad(self) -> float:
+        """θ in (−π/4, π/4] diagonalising Re(Q⁻¹); Im(Q⁻¹) if Re is isotropic; else 0."""
+        q_inv = np.linalg.inv(self.Q)
+        for m in (q_inv.real, q_inv.imag):
+            a, d = float(m[0, 0]), float(m[1, 1])
+            b = 0.5 * float(m[0, 1] + m[1, 0])
+            tol = ISOTROPY_TOL * max(1.0, abs(a), abs(d))
+            if abs(a - d) > tol or abs(b) > tol:
+                theta = 0.5 * math.atan2(2.0 * b, a - d)
+                if theta > math.pi / 4:
+                    theta -= math.pi / 2
+                elif theta <= -math.pi / 4:
+                    theta += math.pi / 2
+                return theta
+        return 0.0
+
+    def _axis_q(self) -> tuple[complex, complex]:
+        """Physical q per principal axis: ``n·(R(θ)ᵀ Q R(θ))[i, i]``."""
+        c, s = math.cos(self.axes_angle_rad), math.sin(self.axes_angle_rad)
+        r = np.array([[c, -s], [s, c]])
+        q_rot = r.T @ self.Q @ r
+        return complex(self.n * q_rot[0, 0]), complex(self.n * q_rot[1, 1])
+
+    @property
+    def s_waist_mm(self) -> tuple[float, float]:
+        qx, qy = self._axis_q()
+        return (self.s_mm - qx.real, self.s_mm - qy.real)
+
+    @property
+    def zR_mm(self) -> tuple[float, float]:
+        """Physical Rayleigh ranges (Im Q = zR/n)."""
+        qx, qy = self._axis_q()
+        return (qx.imag, qy.imag)
+
+
+def pilot_from_waist(
+    w0_mm: tuple[float, float],
+    s_waist_mm: tuple[float, float],
+    s_mm: float,
+    n: float,
+    wl0_um: float,
+    frame: Frame,
+) -> PilotState:
+    """``Q = diag((s_mm − s_waist_i)/n + i·zR_i/n)`` with ``zR_i = π·w0_i²·n/λ0`` (D8)."""
+    wl0_mm = wl0_um * 1e-3
+    diag = [
+        (s_mm - sw) / n + 1j * (math.pi * w0 * w0 * n / wl0_mm) / n
+        for w0, sw in zip(w0_mm, s_waist_mm, strict=True)
+    ]
+    return PilotState(np.diag(diag).astype(np.complex128), s_mm, n, wl0_um, frame)
 
 
 @dataclass(eq=False)
@@ -110,14 +298,24 @@ class PropResult:
     field: Field
     pilot: PilotState
     extras: Mapping[str, Field] = field(default_factory=dict)  # e.g. extras["waist"] for the cache
-    diagnostics: Mapping[str, float] = field(default_factory=dict)  # e.g. "theta_max_rad", "eps_F_rad"
-    warnings: tuple[str, ...] = ()  # e.g. near-caustic, Nyquist badge
+    diagnostics: Mapping[DiagnosticKey, float] = field(default_factory=dict)
+    warnings: tuple[WaveWarning, ...] = ()
 
 
 @runtime_checkable
 class Propagator(Protocol):
     """One propagation segment of length ``ds`` (mm) in ``medium``
-    (``wave/propagators/{asm,fresnel1,fresnel2,debye,concentric,pop4}.py``)."""
+    (``wave/propagators/{asm,fresnel1,fresnel2,debye,concentric,pop4}.py``).
+
+    - ``ds`` may be negative (out→in, virtual waists); ``ds = 0`` returns an equivalent new
+      Field. Output ``s_mm = s_mm + ds`` for field and pilot (F-asm-12).
+    - The frame origin moves by ``ds`` along local z for field and pilot (F-asm-4).
+    - Invariant ``|field.n − medium.n| ≤ INDEX_MATCH_TOL``, else ``ValueError``; outputs carry
+      ``medium.n`` (F-asm-3).
+    - Options are bound at construction (class instance or ``functools.partial``); FFTs use
+      ``workers=None`` and the scheduler sets ``scipy.fft.set_workers``; no threads (F-asm-8).
+    - Carrier and coherent-sum rule: see the module docstring (F-asm-2).
+    """
 
     def __call__(self, field: Field, pilot: PilotState, ds: float, medium: Medium) -> PropResult: ...
 
@@ -128,13 +326,14 @@ class CancelToken(Protocol):
 
 
 JacobianSeed = Callable[[int], NDArray[np.float64]]
-"""Surface index -> 4×4 parabasal block used as the initial Newton Jacobian (W4 wires M3b in)."""
+"""Surface index i -> 4×4 parabasal block, entry ``i − chief.start_surface`` of
+``parabasal_matrices`` (W4 wires M3b in)."""
 
 
 @runtime_checkable
 class SurfaceOperator(Protocol):
     """Maps a field on the input tangent plane (through the chief-ray/surface intersection,
-    normal to the incoming chief ray) to the output tangent plane (normal to the outgoing one)."""
+    normal to the incoming chief ray) to the output plane (see the factory)."""
 
     surface_index: int
     model: Literal["ray", "thin"]
@@ -143,11 +342,16 @@ class SurfaceOperator(Protocol):
 
 
 class SurfaceOperatorFactory(Protocol):
-    """``wave/surface_op/{inverse_aim,thin,hybrid}.py`` builders.
+    """``wave/surface_op/{inverse_aim,thin,hybrid}.py`` builders (D14).
 
-    ``end_surface_index`` selects element mode (S1 input plane to S2 output plane, RC-1
-    alternative 2); ``out_s_mm`` stops at an intermediate plane inside the element.
-    Without ``jacobian_seed`` the operator seeds itself by finite differences (RC-3).
+    - ``surface_index`` is the first surface traversed; the input plane is its input tangent
+      plane.
+    - ``end_surface_index=None`` is a single surface; otherwise element mode (RC-1 alternative
+      2), inclusive, ending at the output tangent plane of the end surface.
+    - ``out_s_mm`` replaces the output plane by the plane normal to the chief ray at unfolded
+      ``s = out_s_mm``; outside the traversed span -> ``ValueError``.
+    - The result's ``field.s_mm`` is the output plane; ``chief`` must cover every traversed surface.
+    - Without ``jacobian_seed`` the operator seeds itself by finite differences (RC-3).
     """
 
     def __call__(

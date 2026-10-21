@@ -1,15 +1,26 @@
-"""Engine/session API used by the GUI (contract v0).
+"""Engine/session API used by the GUI, lens index and entry points (contract v1).
 
 Implements plan §4A.3 ``SessionProtocol`` (the GUI talks only to this; W0-mock's
 ``MockSession`` and W4's ``engine/session.py`` implement it), §2.3(c) realtime
 strategy (one-transform z queries, preview-then-full cache rebuild, generation
-ids, cancel tokens, progressive LED/mask accumulation), and the GUI-facing
-results of AC-7, 11, 12, 18, 19, 20, 22 and 23.
+ids, cancel tokens, progressive LED/mask accumulation), the GUI-facing results
+of AC-7, 11, 12, 18, 19, 20, 22 and 23, and I0 decisions D12, D19, F-gui-1..14,
+F-mock-3..7, F-asm-10 and V6.5/V6.6.
+
+Units: mm, µm. The display axis is the unfolded chief-ray coordinate s (D19:
+0 at the SURF 1 vertex, negative upstream); ``h`` is the transverse coordinate
+in the chief-ray frame.
 
 Threading: session methods are called from the GUI thread and return quickly;
 heavy work runs on ``engine/scheduler.py``'s executor. Callbacks are invoked on
-worker threads; GUI adapters re-emit them as Qt signals. Only the newest
-generation is computed; results of older generations are dropped.
+worker threads; GUI adapters re-emit them as Qt signals.
+
+Generations (F-mock-6/7): every setter and ``rebuild_cache`` bumps the
+generation, returns the new one and cancels all background jobs of older
+generations. ``start_led_section``/``start_mask_imaging`` return the current
+generation without bumping it; a new LED job cancels only the previous LED job
+and a new mask job only the previous mask job. ``cancel(None)`` cancels
+everything. Results carry their generation; the GUI drops older ones.
 """
 
 from __future__ import annotations
@@ -17,6 +28,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import Literal, Protocol, runtime_checkable
 
 import numpy as np
@@ -25,16 +37,27 @@ from numpy.typing import NDArray
 from optray.contracts.glass_types import GlassProvider, MatchType
 from optray.contracts.optics_types import Cardinal, Frame
 from optray.contracts.source_imaging_types import ABBE_POINTS_DEFAULT, Mask, Source
-from optray.contracts.wave_types import GridSpec, SurfaceModel, WavePipeline
+from optray.contracts.wave_types import (
+    GridSpec,
+    SurfaceModel,
+    WavePipeline,
+    WaveWarning,
+)
 from optray.contracts.zmx_types import LensSystem, LoadResult, SurfaceKind
 
 Generation = int
 
 CacheState = Literal["idle", "building_preview", "preview_ready", "building_full", "ready", "failed", "cancelled"]
 ProgressKind = Literal["cache", "led", "mask"]
+SectionTier = Literal["auto", "preview", "full"]
+SideViewPlane = Literal["yz", "xz"]
+FanKind = Literal["meridional", "full"]
 
 HEARTBEAT_S = 0.020  # progressive updates are emitted at least this often (AC-19 max gap ≤ 100 ms)
 CANCEL_DEADLINE_S = 1.0  # AC-19
+OUTLINE_SAMPLES = 65  # points per SurfaceOutline (odd, includes the axis) (F-gui-10)
+ENVELOPE_MIN_SAMPLES = 512  # BeamEnvelope grid size lower bound (F-gui-5)
+S_CLAMPED_WARNING = "s 범위 밖: 경계로 고정"  # WarningCode "s_clamped" (F-gui-14)
 
 
 @dataclass(frozen=True)
@@ -76,11 +99,11 @@ class SourceDefaults:
 
 @dataclass(frozen=True)
 class ParaxialSummary:
-    wl_um: float
+    wl_um: float  # the source's centre wavelength (wl_um or spectrum.center_um) (D12)
     cardinal_x: Cardinal
     cardinal_y: Cardinal
     object_distance_mm: float  # from SURF 1 vertex (V1)
-    image_s_mm: float  # paraxial image position on the unfolded axis (via H, H′)
+    image_s_mm: float  # paraxial image position s (via H, H′)
     magnification: float
 
 
@@ -88,34 +111,72 @@ class ParaxialSummary:
 class SectionResult:
     """Wave and ideal (ABCD/Gaussian q) sections at the same s, on the same grid (AC-11)."""
 
-    s_mm: float
+    s_mm: float  # after clamping to s_range() (F-gui-14)
     generation: Generation
     wave: NDArray[np.float64]  # intensity (ny, nx)
     ideal: NDArray[np.float64]  # ideal intensity, same grid
     medium_mask: NDArray[np.bool_]
+    """(ny, nx); True where the pixel is inside glass at this s, i.e. between an element's two
+    sag surfaces at that plane; all False in air (F-mock-4)."""
     dx_mm: float
     dy_mm: float
     frame: Frame
     radius_wave_mm: tuple[float, float]  # ISO 11146 (x, y)
     radius_ideal_mm: tuple[float, float]
-    is_preview: bool
-    warnings: tuple[str, ...] = ()  # proxy glass, near-caustic, Nyquist, NA > 0.5 badges
+    is_preview: bool  # tier actually returned
+    warnings: tuple[WaveWarning, ...] = ()  # proxy glass, near-caustic, Nyquist, NA > 0.5, s_clamped
+
+
+@dataclass(frozen=True, eq=False)
+class BeamEnvelope:
+    """Ideal Gaussian/ABCD beam radius w(s) on a dense grid (≥ ENVELOPE_MIN_SAMPLES) (F-gui-5)."""
+
+    s_mm: NDArray[np.float64]
+    w_x_mm: NDArray[np.float64]
+    w_y_mm: NDArray[np.float64]
 
 
 @dataclass(eq=False)
 class SurfaceOutline:
+    """Sag profile over [−sd, +sd] in the display plane (OUTLINE_SAMPLES points); not assumed
+    symmetric (OAPs, decentres). Rims come from ``SideViewData.element_polygons``."""
+
     index: int
-    points: NDArray[np.float64]  # (M, 3) global, sag profile in the meridional plane
+    points: NDArray[np.float64]  # (M, 3) global
+    points_sh: NDArray[np.float64]  # (M, 2) display (s, h)
+    semi_diameter_mm: float
 
 
 @dataclass(eq=False)
 class SideViewData:
+    """Side view in the chosen plane (F-gui-1..13, F-mock-3).
+
+    - Rays start at the source plane: LED/point source ``s = −distance_mm``; laser
+      ``s = min(waist_s_mm, −10)``; plane wave or object at infinity
+      ``s = min(−0.2·vertex_s_mm[-1], −10)`` (F-gui-7). They end at the last surface (image
+      plane); no extension row. If the image DISZ is 0 the last two rows coincide.
+    - ``vertex_s_mm[0] = −DISZ(SURF 0)`` (may be −inf; consumers skip non-finite values);
+      ``vertex_s_mm[k ≥ 1] = Σ|DISZ|`` from SURF 1 (D19).
+    - ``s_range`` equals ``SessionProtocol.s_range()``: [ray start s, last-surface s].
+    - Clipping: ``ray_fail_reason == RayFailure.VIGNETTED`` plus ``ray_fail_surface`` (F-gui-9).
+    - Segments are straight in both the global and the (s, h) representation.
+    """
+
     outlines: tuple[SurfaceOutline, ...]
     vertex_frames: tuple[Frame, ...]  # surface_frames() result
-    vertex_s_mm: tuple[float, ...]  # unfolded path coordinate of each vertex (Σ|DISZ|)
+    vertex_s_mm: tuple[float, ...]
     ray_paths: NDArray[np.float64]  # (K, n+1, 3) global polylines, NaN after failure
+    ray_sh: NDArray[np.float64]  # (K, n+1, 2) display (s, h)
     ray_valid: NDArray[np.bool_]  # (K,)
+    ray_field: NDArray[np.int64]  # (K,) index into the requested fields
+    ray_fail_surface: NDArray[np.int64]  # (K,), −1 = ok
+    ray_fail_reason: NDArray[np.int8]  # (K,), RayFailure values
+    gap_media: tuple[str | None, ...]  # len n_surf; medium after surface i (D4 for mirrors)
+    element_polygons: tuple[NDArray[np.float64], ...]  # closed (M, 2) (s, h) per glass element, rims included
+    envelope: BeamEnvelope | None  # None for LED
     s_range: tuple[float, float]
+    generation: Generation
+    plane: SideViewPlane = "yz"
 
 
 @dataclass(frozen=True)
@@ -125,7 +186,7 @@ class LensDataRow:
     radius_mm: float  # math.inf for flat
     thickness_mm: float
     glass: str | None
-    match_type: MatchType | None
+    match_type: MatchType | None  # None for air and mirrors (D4)
     n_primary: float | None
     semi_diameter_mm: float
     conic: float
@@ -138,6 +199,34 @@ class LensDataView:
     paraxial: ParaxialSummary
     element_matrices_e1: tuple[tuple[str, NDArray[np.float64]], ...]  # Mondal [y, θ] form for display
     warnings: tuple[str, ...] = ()
+
+
+# --- Lens index (V6.5) -------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ManifestEntry:
+    vendor: str  # "thorlabs" | "edmundoptics"
+    part: str
+    category: str
+    zmx_path: Path  # absolute, under OPTRAY_DATA_ROOT
+
+
+@runtime_checkable
+class LensIndex(Protocol):
+    """``archive/manifest`` index over both vendor manifests; duplicate ZMX paths are dropped
+    (6,503 rows -> 6,500 entries). ``search`` ≤ 50 ms (AC-20)."""
+
+    def search(self, term: str, limit: int = 50) -> list[ManifestEntry]: ...
+
+
+class OpenLensIndexFn(Protocol):
+    """``archive/manifest.open_lens_index``: build the index from ``data_root``'s manifest CSVs."""
+
+    def __call__(self, data_root: Path) -> LensIndex: ...
+
+
+# --- Pipeline and session ---------------------------------------------------------
 
 
 class WavePipelineFactory(Protocol):
@@ -156,7 +245,13 @@ class WavePipelineFactory(Protocol):
 @runtime_checkable
 class SessionProtocol(Protocol):
     """Everything the GUI calls. Setters bump and return the generation and schedule a cache
-    rebuild (256² preview ≤ 0.2 s, then 512² ≤ 1.0 s)."""
+    rebuild (256² preview ≤ 0.2 s, then 512² ≤ 1.0 s); see the module docstring for generations.
+
+    Object distance vs source (D12): last write wins. ``set_object_distance(d)`` stores d and,
+    for an LED or point source, replaces its ``distance_mm``; ``set_source`` with an LED or
+    point source sets the session distance to ``source.distance_mm``. Laser and plane-wave
+    sources keep their own position; for them the distance only drives ``paraxial()``.
+    """
 
     @property
     def system(self) -> LensSystem | None: ...
@@ -187,17 +282,36 @@ class SessionProtocol(Protocol):
 
     def set_surface_model(self, model: SurfaceModel) -> Generation: ...
 
-    def rebuild_cache(self, on_status: CacheCallback | None = None) -> Generation: ...
+    def rebuild_cache(self, on_status: CacheCallback | None = None) -> Generation:
+        """Bump the generation and rebuild (F-mock-6)."""
+        ...
 
     def cache_status(self) -> CacheStatus: ...
 
-    def s_range(self) -> tuple[float, float]: ...
-
-    def section_at(self, s_mm: float) -> SectionResult:
-        """Laser path: one transform from the cache (p95 ≤ 0.2 s incl. render, AC-18/23)."""
+    def s_range(self) -> tuple[float, float]:
+        """Authoritative s range (F-gui-8)."""
         ...
 
-    def side_view(self, n_rays: int = 11) -> SideViewData: ...
+    def section_at(self, s_mm: float, *, tier: SectionTier = "auto") -> SectionResult:
+        """Laser path: one transform from the cache (p95 ≤ 0.2 s incl. render, AC-18/23).
+
+        s outside ``s_range()`` is clamped, the clamped ``s_mm`` is returned with the warning
+        ``("s_clamped", S_CLAMPED_WARNING)`` (F-gui-14). ``auto`` returns the best tier
+        available; ``full`` before it exists returns the preview with ``is_preview=True`` (F-mock-5).
+        """
+        ...
+
+    def side_view(
+        self,
+        n_rays: int = 11,
+        *,
+        fields: tuple[tuple[float, float], ...] = ((0.0, 0.0),),
+        fan: FanKind = "meridional",
+        plane: SideViewPlane = "yz",
+    ) -> SideViewData:
+        """``fields`` are object-plane (x, y) in mm for a finite object, field angles in degrees
+        for an object at infinity; the wavelength is the source's (F-gui-12)."""
+        ...
 
     def lens_data(self) -> LensDataView: ...
 
@@ -223,3 +337,67 @@ class SessionProtocol(Protocol):
         ...
 
     def close(self) -> None: ...
+
+
+# --- Entry points (V6.6) ---------------------------------------------------------
+
+_SAG_KINDS = ("STANDARD", "EVENASPH", "ODDASPHE", "TOROIDAL")
+
+ENTRYPOINTS: MappingProxyType[str, str] = MappingProxyType(
+    {
+        # ZMX
+        "load_zmx": "optray.zmx.load:load_zmx",
+        "zmx.parse_header": "optray.zmx.parser:parse_header",
+        "zmx.parse_common": "optray.zmx.parser:parse_common",
+        **{f"zmx.surface.{k}": f"optray.zmx.surfaces.{k.lower()}:parse" for k in _SAG_KINDS},
+        "zmx.parse_decenters": "optray.zmx.surfaces.coordbrk_scbd:parse_decenters",
+        "zmx.coordbrk_decenter": "optray.zmx.surfaces.coordbrk_scbd:coordbrk_decenter",
+        # glass
+        "default_glass_provider": "optray.glass.catalog:default_glass_provider",
+        "index_formula": "optray.glass.formulas:refractive_index",
+        "model_glass": "optray.glass.model_glass:model_glass",
+        # geometry and tracing
+        **{f"sag.{k}": f"optray.geometry.sag.{k.lower()}:sag" for k in _SAG_KINDS},
+        "sag.COORDBRK": "optray.geometry.sag.standard:plane_sag",
+        "sag.PARAXIAL": "optray.geometry.sag.standard:plane_sag",
+        "surface_frames": "optray.geometry.frames:surface_frames",
+        "aperture_mask": "optray.geometry.apertures:aperture_mask",
+        "trace": "optray.trace.tracer:trace",
+        "aim_chief_ray": "optray.trace.aiming:aim_chief_ray",
+        "paraxial_element": "optray.optics.paraxial_element:paraxial_ray_map",
+        # paraxial
+        "element_matrices": "optray.paraxial.reduced:element_matrices",
+        "element_matrices_e1": "optray.paraxial.mondal:element_matrices_e1",
+        "cardinal_points": "optray.paraxial.cardinal:cardinal_points",
+        "conjugate": "optray.paraxial.cardinal:conjugate",
+        "parabasal_matrices": "optray.paraxial.parabasal:parabasal_matrices",
+        "propagate_Q": "optray.paraxial.parabasal:propagate_Q",
+        # wave
+        **{
+            f"propagator.{p}": f"optray.wave.propagators.{p}:{p}"
+            for p in ("asm", "fresnel1", "fresnel2", "debye", "concentric", "pop4")
+        },
+        "surface_op.ray": "optray.wave.surface_op.inverse_aim:build_operator",
+        "surface_op.thin": "optray.wave.surface_op.thin:build_operator",
+        "surface_op.hybrid": "optray.wave.surface_op.hybrid:build_operator",
+        "second_moment_radius": "optray.wave.metrics:second_moment_radius",
+        "wave_pipeline": "optray.wave.pipeline:WavePipeline",
+        # sources and imaging
+        "gsm_modes": "optray.sources.laser:gsm_modes",
+        "led_section": "optray.sources.led_section:led_section",
+        "image_mask": "optray.imaging.imager:image_mask",
+        "grating_mask": "optray.imaging.gratings:grating_mask",
+        "load_mask": "optray.imaging.mask:load_mask",
+        # engine and archive
+        "session": "optray.engine.session:Session",
+        "lens_index": "optray.archive.manifest:open_lens_index",
+    }
+)
+"""``"module:attribute"`` for every contract Fn/factory (V6.6); test-first lanes resolve
+implementations only through these names.
+
+- ``propagator.*`` names a module-level ``Propagator`` instance with default options.
+- ``surface_op.*`` names a ``SurfaceOperatorFactory``; ``wave_pipeline`` a
+  ``WavePipelineFactory``; ``session`` a zero-argument ``SessionProtocol`` constructor;
+  ``lens_index`` an ``OpenLensIndexFn``.
+- ``sag.*`` names a ``SagFn``; ``zmx.*`` the parser stage Fns of ``zmx_types``."""

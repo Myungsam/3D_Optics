@@ -1,19 +1,22 @@
-"""Light source and mask-imaging contract (contract v0).
+"""Light source and mask-imaging contract (contract v1).
 
 Implements plan §3.1 ``sources`` and ``imaging`` blocks, M5 (GSM modes A7/R6,
 LED isoplanatic convolution with the 2×2 ``J_eff`` of RC-5), M6 (Abbe
 source-point sum, direct/Köhler illumination), §2.3(b) pilot initialisation
-for non-Gaussian inputs, and AC-12/13/15/17.
+for non-Gaussian inputs, AC-12/13/15/17, and I0 decisions D12, D19, F-asm-2/9.
 
 A source replaces the ZMX object surface (SURF 0); ZMX object distance and
-wavelength are only initial values (AC-22). Sources are frozen and hashable so
-they can key caches.
+wavelength are only initial values (AC-22, D12). Sources are frozen and
+hashable so they can key caches. Units: mm, µm, rad. Positions along the axis
+use the unfolded s of D19 (0 at the SURF 1 vertex, negative upstream).
+GSM modes, LED patches and Abbe points are summed as intensities (F-asm-2).
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal, Protocol, runtime_checkable
 
 import numpy as np
@@ -48,7 +51,7 @@ class Spectrum:
 class LaserSource:
     wl_um: float
     w0_mm: tuple[float, float]  # (x, y) 1/e² waist radius
-    waist_s_mm: float  # waist position on the unfolded axis (negative = before SURF 1)
+    waist_s_mm: float  # waist position s (D19; negative = before the SURF 1 vertex)
     m2: tuple[float, float]  # (x, y) beam quality; (1, 1) = single mode
 
 
@@ -58,7 +61,7 @@ class LedSource:
     spectrum: Spectrum
     pattern: EmissionPattern
     pattern_param: float  # lambertian: m in cos^m θ; gaussian: 1/e² half-angle divergence θ (rad)
-    distance_mm: float  # emitter to SURF 1 vertex
+    distance_mm: float  # emitter to SURF 1 vertex (emitter at s = −distance_mm); synced with the session (D12)
     illumination: Illumination = "direct"
     f_condenser_mm: float | None = None  # required when illumination == "kohler"
 
@@ -77,11 +80,20 @@ class PointSource:
 
     wl_um: float
     xy_mm: tuple[float, float]  # transverse position in the object plane
-    distance_mm: float  # object plane to SURF 1 vertex
+    distance_mm: float  # object plane to SURF 1 vertex; synced with the session (D12)
     na: float
 
 
 Source = LaserSource | LedSource | PlaneWaveSource | PointSource
+
+
+@dataclass(frozen=True)
+class SourcePreset:
+    """Named source for ``sources/presets`` and the GUI source panel (e.g. CARBIDE CB3-120W)."""
+
+    name: str
+    source: Source
+    provenance: str  # file path / datasheet the values come from
 
 
 @dataclass(frozen=True)
@@ -112,7 +124,7 @@ class Mask:
     t: NDArray[np.complex64] | NDArray[np.float64]
     dx_mm: float  # physical width / nx
     dy_mm: float
-    periodic: bool = False  # periodic boundary (gratings, AC-15)
+    periodic: bool = False  # periodic boundary (gratings, AC-15); allows GridSpec.pad = 1 (F-asm-9)
     name: str = ""
 
 
@@ -173,6 +185,13 @@ class ImageMaskFn(Protocol):
         grid: GridSpec,
         cancel: CancelToken | None,
     ) -> Iterator[ProgressiveAccumulator]: ...
+
+
+class LoadMaskFn(Protocol):
+    """``imaging/mask.load_mask``: 8/16-bit or RGB image -> amplitude ``t = √(I/I_max)``, shape
+    preserved, ``dx_mm = dy_mm = width_mm / nx`` (AC-17)."""
+
+    def __call__(self, path: Path, width_mm: float) -> Mask: ...
 
 
 class GratingMaskFn(Protocol):
