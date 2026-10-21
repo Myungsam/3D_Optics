@@ -92,3 +92,19 @@ def test_extraordinary_records_only_by_explicit_name(prov, records, aliases):
         assert Path(a.get("target_db_path", "x.yml")).stem.lower() not in {
             Path(r.db_path).stem.lower() for r in extra.values()
         }, a["name"]
+
+
+def test_eco550_resolves_via_supplement(prov):
+    res = prov.resolve("ECO550")
+    assert res.record is not None
+    assert res.step.name in ("SUPPLEMENT", "CATALOG_EXACT")
+    assert prov.index(res, LAMBDA_D) == pytest.approx(1.603, abs=1e-3)
+
+
+def test_unresolved_supplement_entries_are_not_records(prov):
+    assert prov.resolve("ECO550_E").record is None or prov.resolve("ECO550_E").match_type != "exact"
+
+
+def test_baf2_gcat_infrared_picks_crystran(prov):
+    assert prov.resolve("BAF2", gcat=("INFRARED",)).record.catalog == "CRYSTRAN"
+    assert prov.resolve("BAF2", gcat=("CDGM",)).record.catalog == "CDGM"

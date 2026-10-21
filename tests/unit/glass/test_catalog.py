@@ -320,3 +320,39 @@ def test_default_glass_provider_rejects_bare_record(tmp_path):
     prov = default_glass_provider(tmp_path)
     with pytest.raises(ValueError, match="bare.json"):
         prov.resolve("N-BK7")
+
+
+def _gcat_catalog():
+    from optray.glass.catalog import GlassCatalog
+
+    return GlassCatalog(
+        lambda: [
+            rec("BAF2", "CDGM", db_path="specs/cdgm/optical/BAF2.yml"),
+            rec("BAF2", "CRYSTRAN", db_path="specs/crystran/optical/BAF2.yml"),
+            rec("BAF2", "MAIN", db_path="main/BaF2/nk/Malitson.yml"),
+            rec("F4", "SCHOTT", db_path="specs/schott/optical/F4.yml"),
+            rec("F4", "CDGM", db_path="specs/cdgm/optical/F4.yml"),
+            rec("F4", "LZOS", db_path="specs/lzos/optical/F4.yml"),
+            rec("ZNS", "OTHER", db_path="specs/other/ZNS.yml"),
+            rec("ZNS", "SCHOTT", db_path="specs/schott/ZNS.yml"),
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "gcat", "catalog"),
+    [
+        ("BAF2", ("INFRARED",), "CRYSTRAN"),
+        ("BAF2", ("CDGM",), "CDGM"),
+        ("BAF2", ("MISC",), "MAIN"),
+        ("BAF2", (), "MAIN"),  # fallback prefers MAIN over the alphabetical first (CDGM)
+        ("BAF2", ("UNKNOWN",), "MAIN"),
+        ("F4", ("CDGM", "SCHOTT-ROHS"), "CDGM"),
+        ("F4", ("SCHOTT-ROHS", "CDGM"), "SCHOTT"),
+        ("F4", ("SCHOTT_2000",), "SCHOTT"),
+        ("F4", ("SCHOTT-FOO", "LZOS"), "SCHOTT"),
+        ("ZNS", ("MISC",), "OTHER"),
+    ],
+)
+def test_gcat_token_map(name, gcat, catalog):
+    assert _gcat_catalog().resolve(name, gcat=gcat).record.catalog == catalog

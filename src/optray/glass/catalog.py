@@ -13,6 +13,8 @@ from collections.abc import Callable, Iterable, Sequence
 from fnmatch import fnmatchcase
 from pathlib import Path
 
+import yaml
+
 from optray.contracts.glass_types import (
     AliasEntry,
     GlassProvider,
@@ -37,6 +39,27 @@ EXTRAORDINARY_IGNORED_WARNING = "이상광 무시"
 PROXY_WARNING = "대체 재료(proxy): {name} → {target}"
 MOLDED_WARNING = "몰딩 유리를 기본 유리로 대체: {name} → {target}"
 MODEL_WARNING = "모델 유리: {name} (nd={nd:g}, vd={vd:g})"
+
+
+# ZMX GCAT token -> record catalogs searched for it, in order. Tokens absent from the map
+# (and not SCHOTT-*) keep exact equality with ``GlassRecord.catalog``.
+GCAT_CATALOGS: dict[str, tuple[str, ...]] = {
+    "INFRARED": ("CRYSTRAN", "MAIN"),
+    "MISC": ("MAIN", "OTHER", "GLASS"),
+    "SCHOTT_2000": ("SCHOTT",),
+}
+# When no GCAT token matches, MAIN (crystals, fused silica) wins over the alphabetical first catalog.
+FALLBACK_CATALOG = "MAIN"
+
+
+def _gcat_catalogs(token: str) -> tuple[str, ...]:
+    key = _key(token)
+    mapped = GCAT_CATALOGS.get(key)
+    if mapped is not None:
+        return mapped
+    if key.startswith("SCHOTT-"):  # SCHOTT-ROHS and other Schott variants
+        return ("SCHOTT",)
+    return (key,)
 
 
 def _key(name: str) -> str:
@@ -80,14 +103,15 @@ class GlassCatalog:
         return self._by_name
 
     def _pick(self, records: Sequence[GlassRecord], gcat: Sequence[str]) -> GlassRecord | None:
-        """GCAT order first, then the remaining catalogs sorted for determinism."""
+        """GCAT order first (via GCAT_CATALOGS); otherwise MAIN, then catalogs sorted for determinism."""
         if not records:
             return None
-        for cat in gcat:
-            for rec in records:
-                if _key(rec.catalog) == _key(cat):
-                    return rec
-        return min(records, key=lambda r: (_key(r.catalog), r.db_path))
+        for token in gcat:
+            for cat in _gcat_catalogs(token):
+                for rec in records:
+                    if _key(rec.catalog) == cat:
+                        return rec
+        return min(records, key=lambda r: (_key(r.catalog) != FALLBACK_CATALOG, _key(r.catalog), r.db_path))
 
     def _by_db_path(self, db_path: str) -> GlassRecord | None:
         self._load()
@@ -281,6 +305,27 @@ def _load_records(parts_dir: Path) -> list[GlassRecord]:
     return records
 
 
+def _load_supplement(root: Path) -> list[GlassRecord]:
+    """Resolved ``entries`` of ``supplement.yaml``; ``unresolved`` rows are skipped."""
+    path = root / "supplement.yaml"
+    if not path.exists():
+        return []
+    doc = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return [
+        GlassRecord(
+            name=e["name"],
+            catalog=e["catalog"],
+            db_path=e["db_path"],
+            formula=e["formula"],
+            coefficients=tuple(float(c) for c in e["coefficients"]),
+            wl_range_um=(float(e["wl_range_um"][0]), float(e["wl_range_um"][1])),
+            tabulated=tuple((float(w), float(n)) for w, n in e.get("tabulated", ())),
+            birefringent=bool(e.get("birefringent", False)),
+        )
+        for e in doc.get("entries", ())
+    ]
+
+
 def default_glass_provider(data_dir: Path | None = None) -> GlassProvider:
     """Provider over ``data/glass/parts/*.json`` and ``data/glass/aliases.toml``."""
     from optray.config import repo_root
@@ -292,4 +337,4 @@ def default_glass_provider(data_dir: Path | None = None) -> GlassProvider:
         data = tomllib.loads(alias_file.read_text(encoding="utf-8"))
         for row in data.get("alias", ()):
             aliases.append(AliasEntry(**row))
-    return GlassCatalog(lambda: _load_records(root / "parts"), aliases)
+    return GlassCatalog(lambda: _load_records(root / "parts"), aliases, supplement=_load_supplement(root))
