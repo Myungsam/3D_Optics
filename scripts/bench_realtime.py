@@ -3,8 +3,14 @@
     uv run python scripts/bench_realtime.py --headless-render --lens LA1131 --n 512
 
 Measures (1) one z-cursor update = ``provider.section(s)`` + pyqtgraph ``ImageItem.setImage`` render
-(offscreen) and (2) the cache rebuild at 256² and 512². Gate (plan M4 exit): section p95 <= 0.15 s,
-rebuild 256² <= 0.2 s, rebuild 512² <= 1.0 s. Each metric is run in several passes; the gate is the
+(offscreen) and (2) the cache rebuild. Gate (plan M4 exit): section p95 <= 0.15 s,
+rebuild 256² <= 0.2 s, rebuild 512² <= 1.0 s.
+
+Rebuild clocks (A11, ac_constants [perf].rebuild_clock): providers with ``rebuild_clocks(n)`` (``session``) time ONE
+512² rebuild after ``set_source`` on a ready session; ``rebuild_256`` = setter call -> first CacheStatus in
+{preview_ready, building_full, ready} of that generation, ``rebuild_512`` = setter call -> ready (cumulative).
+Other providers keep the old per-size ``rebuild(n)`` timing. ``session-default-beam`` (w0 = ENPD/2) is an info
+provider: its rows carry no limit. ``--lens`` is repeatable; the CSV has ``lens``, ``provider`` and ``idle_pct``. Each metric is run in several passes; the gate is the
 median over the passes of the per-pass p95 (the max and the minimum, the noise-rejected best case,
 are reported too). The section gate (section + setImage) applies only with ``--headless-render``;
 without it ``section`` is reported but not gated. ``--enforce`` (exit 1 on a missed gate) is opt-in.
@@ -55,7 +61,11 @@ CSV_FIELDS = (
     "ok",
     "stand_in",
     "provider",
+    "idle_pct",
 )
+PREVIEW_N = 256
+PREVIEW_STATES = ("preview_ready", "building_full", "ready")  # [perf].rebuild_clock
+REBUILD_TIMEOUT_S = 120.0
 
 
 # --- timing harness ---------------------------------------------------------------------------
@@ -129,6 +139,38 @@ def time_passes(fn: Callable[[], object], repeats: int, passes: int = 3, warmup:
         raise ValueError("passes must be >= 1")
     stats = [summarize(time_calls(fn, repeats, warmup if i == 0 else 0)) for i in range(passes)]
     return PassesResult(tuple(stats))
+
+
+def time_rebuild_clocks(
+    set_source: Callable[[], int],
+    cache_status: Callable[[], object],
+    *,
+    clock: Callable[[], float] = time.perf_counter,
+    sleep: Callable[[float], None] = time.sleep,
+    poll_s: float = 0.0005,
+    timeout_s: float = REBUILD_TIMEOUT_S,
+) -> tuple[float, float]:
+    """(preview_s, full_s) of one rebuild, both from the setter call (``[perf].rebuild_clock``).
+
+    Statuses of older generations are ignored, so a rebuild is never timed as instantaneous. A session that
+    builds once (preview_n == n) reaches ``ready`` first: preview == full."""
+    t0 = clock()
+    gen = set_source()
+    t_preview: float | None = None
+    while True:
+        st = cache_status()
+        now = clock() - t0
+        if st.generation >= gen:  # type: ignore[attr-defined]
+            state = st.state  # type: ignore[attr-defined]
+            if state in ("failed", "cancelled"):
+                raise RuntimeError(f"cache build {state}: {st.message}")  # type: ignore[attr-defined]
+            if t_preview is None and state in PREVIEW_STATES:
+                t_preview = now
+            if state == "ready":
+                return (now if t_preview is None else t_preview), now
+        if now > timeout_s:
+            raise TimeoutError(f"cache not ready after {timeout_s:g} s")
+        sleep(poll_s)
 
 
 # --- section provider -------------------------------------------------------------------------
@@ -293,13 +335,27 @@ class SessionProvider:
     """The GUI path: ``Session.section_at`` (session overhead, |u|^2, ideal, medium mask, moments).
 
     One cursor move costs two calls (section view and profile view each ask for the section), so
-    ``section`` makes two. Works with or without a per-generation result cache in the session."""
+    ``section`` makes two. Works with or without a per-generation result cache in the session.
+    The beam is the A11 reference laser (M2 = 1, w0 = 1 mm, waist at s = -50 mm) unless ``default_beam``
+    keeps the session default (w0 = ENPD/2). ``clock``/``sleep`` are injectable for the unit tests."""
 
     stand_in = False
+    info_only = False
     CALLS_PER_MOVE = 2
     READY_TIMEOUT_S = 120.0
+    W0_MM = 1.0
+    WAIST_S_MM = -50.0
+    W0_SCALES = (0.8, 1.2)  # alternated per rebuild so every setter really changes the source
 
-    def __init__(self, lens: str | Path, factory: Callable[[], object] | None = None) -> None:
+    def __init__(
+        self,
+        lens: str | Path,
+        factory: Callable[[], object] | None = None,
+        *,
+        default_beam: bool = False,
+        clock: Callable[[], float] = time.perf_counter,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
         if factory is None:
             import importlib
 
@@ -307,26 +363,57 @@ class SessionProvider:
 
             module, attr = ENTRYPOINTS["session"].split(":")
             factory = getattr(importlib.import_module(module), attr)
+        self._clock = clock
+        self._sleep = sleep
         self._session = factory()  # type: ignore[misc]
         res = self._session.open_lens(resolve_lens(str(lens)))  # type: ignore[attr-defined]
         if not res.ok:
             raise ValueError(f"cannot load {lens!r}: {res.message}")
+        self._base = self._session.source  # type: ignore[attr-defined]
+        if not default_beam:
+            self._base = dataclasses.replace(
+                self._base, w0_mm=(self.W0_MM, self.W0_MM), waist_s_mm=self.WAIST_S_MM, m2=(1.0, 1.0)
+            )
+            self._session.set_source(self._base)  # type: ignore[attr-defined]
+        self._flips = 0
+        self._ready_n = 0
 
-    def rebuild(self, n: int) -> None:
-        from optray.contracts.wave_types import GRID_N_PREVIEW, GridSpec
-
+    def _wait_ready(self, gen: int) -> None:
         ses = self._session
-        gen = ses.set_grid(GridSpec(n=n, preview_n=min(GRID_N_PREVIEW, n), auto_promote=False))  # type: ignore[attr-defined]
-        deadline = time.perf_counter() + self.READY_TIMEOUT_S
+        t0 = self._clock()
         while True:
             st = ses.cache_status()  # type: ignore[attr-defined]
             if st.generation >= gen and st.state == "ready":
                 return
             if st.generation >= gen and st.state in ("failed", "cancelled"):
                 raise RuntimeError(f"cache build {st.state}: {st.message}")
-            if time.perf_counter() > deadline:
+            if self._clock() - t0 > self.READY_TIMEOUT_S:
                 raise TimeoutError(f"cache not ready after {self.READY_TIMEOUT_S} s ({st.state})")
-            time.sleep(0.0005)
+            self._sleep(0.0005)
+
+    def rebuild(self, n: int) -> None:
+        from optray.contracts.wave_types import GridSpec
+
+        gen = self._session.set_grid(GridSpec(n=n, preview_n=min(PREVIEW_N, n), auto_promote=False))  # type: ignore[attr-defined]
+        self._wait_ready(gen)
+        self._ready_n = n
+
+    def rebuild_clocks(self, n: int) -> tuple[float, float]:
+        """(preview_s, full_s) of one ``n``x``n`` rebuild after ``set_source`` on a ready session."""
+        if self._ready_n != n:
+            self.rebuild(n)
+        scale = self.W0_SCALES[self._flips % len(self.W0_SCALES)]
+        self._flips += 1
+        w0 = self._base.w0_mm  # type: ignore[attr-defined]
+        src = dataclasses.replace(self._base, w0_mm=(w0[0] * scale, w0[1] * scale))
+        ses = self._session
+        return time_rebuild_clocks(
+            lambda: ses.set_source(src),  # type: ignore[attr-defined]
+            ses.cache_status,  # type: ignore[attr-defined]
+            clock=self._clock,
+            sleep=self._sleep,
+            timeout_s=self.READY_TIMEOUT_S,
+        )
 
     def s_range(self) -> tuple[float, float]:
         return self._session.s_range()  # type: ignore[attr-defined]
@@ -348,10 +435,20 @@ class SessionProvider:
             close()
 
 
+class DefaultBeamSessionProvider(SessionProvider):
+    """Info rows for the session default beam (w0 = ENPD/2): never gated (A11)."""
+
+    info_only = True
+
+    def __init__(self, lens: str | Path, factory: Callable[[], object] | None = None) -> None:
+        super().__init__(lens, factory, default_beam=True)
+
+
 PROVIDERS: dict[str, Callable[[str], SectionProvider]] = {
     "gaussian-asm": GaussianAsmProvider,
     "field-cache": FieldCacheProvider,
     "session": SessionProvider,
+    "session-default-beam": DefaultBeamSessionProvider,
 }
 
 
@@ -390,6 +487,7 @@ class Metric:
     limit_s: float | None
     stand_in: bool = False
     provider: str = ""
+    lens: str = ""
 
     @property
     def ok(self) -> bool:
@@ -473,7 +571,43 @@ def measure_rebuild(
     return Metric(f"rebuild_{n}", n, repeats, result, REBUILD_LIMITS_S.get(n), stand_in)
 
 
-def write_csv(path: Path, lens: str, metrics: Sequence[Metric], passes: int) -> None:
+def measure_rebuild_clocks(
+    provider: SectionProvider, n: int, repeats: int, passes: int, warmup: int, stand_in: bool = False
+) -> list[Metric]:
+    """``rebuild_256`` (preview clock) and ``rebuild_<n>`` (full clock) from the same rebuilds.
+
+    A grid with ``n <= PREVIEW_N`` builds once, so only the full clock is reported."""
+    if repeats < 1 or passes < 1 or warmup < 0:
+        raise ValueError("repeats and passes must be >= 1 and warmup >= 0")
+    clocks = provider.rebuild_clocks  # type: ignore[attr-defined]
+    provider.rebuild(n)
+    for _ in range(warmup):
+        clocks(n)
+    previews, fulls = [], []
+    for _ in range(passes):
+        samples = [clocks(n) for _ in range(repeats)]
+        previews.append(summarize([p for p, _ in samples]))
+        fulls.append(summarize([f for _, f in samples]))
+
+    def metric(size: int, stats: list[Stats]) -> Metric:
+        return Metric(f"rebuild_{size}", size, repeats, PassesResult(tuple(stats)), REBUILD_LIMITS_S.get(size), stand_in)
+
+    out = [metric(n, fulls)]
+    return out if n <= PREVIEW_N else [metric(PREVIEW_N, previews), *out]
+
+
+def measure_idle_pct(cpu_percent: Callable[..., float] | None = None) -> float:
+    """CPU idle percentage over 1 s for the CSV (``nan`` without psutil); the drain checks idleness itself."""
+    if cpu_percent is None:
+        try:
+            import psutil
+        except ImportError:
+            return float("nan")
+        cpu_percent = psutil.cpu_percent
+    return 100.0 - float(cpu_percent(interval=1.0))
+
+
+def write_csv(path: Path, metrics: Sequence[Metric], passes: int, idle_pct: float = float("nan")) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8", newline="") as fh:
         w = csv.writer(fh)
@@ -481,9 +615,9 @@ def write_csv(path: Path, lens: str, metrics: Sequence[Metric], passes: int) -> 
         for m in metrics:
             b = m.result.best
             w.writerow(
-                [m.name, lens, m.n, m.repeats, passes, f"{b.p50:.6f}", f"{b.p95:.6f}", f"{b.max:.6f}",
+                [m.name, m.lens, m.n, m.repeats, passes, f"{b.p50:.6f}", f"{b.p95:.6f}", f"{b.max:.6f}",
                  f"{m.result.median_p95:.6f}", f"{m.result.max_p95:.6f}", f"{m.result.min_p95:.6f}",
-                 "" if m.limit_s is None else m.limit_s, m.ok, m.stand_in, m.provider]
+                 "" if m.limit_s is None else m.limit_s, m.ok, m.stand_in, m.provider, f"{idle_pct:.2f}"]
             )  # fmt: skip
 
 
@@ -492,7 +626,7 @@ def write_csv(path: Path, lens: str, metrics: Sequence[Metric], passes: int) -> 
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Real-time section benchmark (A11).")
-    p.add_argument("--lens", default="LA1131", help="lens name or .zmx path")
+    p.add_argument("--lens", action="append", help="lens name or .zmx path; repeatable (default LA1131)")
     p.add_argument("--n", type=int, default=512, help="section grid size N (N x N)")
     p.add_argument("--repeats", type=int, default=30)
     p.add_argument("--sweeps", type=int, default=2, help="17-z sweeps per pass for the sweep17 metric")
@@ -511,34 +645,42 @@ def build_parser() -> argparse.ArgumentParser:
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     args = build_parser().parse_args(argv)
+    args.lens = args.lens or ["LA1131"]
     if args.n < 8 or args.repeats < 1 or args.passes < 1 or args.warmup < 0 or args.sweeps < 1:
         raise SystemExit("--n >= 8, --repeats >= 1, --passes >= 1, --warmup >= 0, --sweeps >= 1 required")
     return args
 
 
-def run_provider(args: argparse.Namespace, provider: SectionProvider, label: str) -> list[Metric]:
+def run_provider(args: argparse.Namespace, provider: SectionProvider, label: str, lens: str = "") -> list[Metric]:
     render = OffscreenRenderer().render if args.headless_render else None
     stand_in = bool(getattr(provider, "stand_in", False))
     metrics = [measure_section(provider, args.n, args.repeats, args.passes, args.warmup, render, stand_in)]
     metrics.append(measure_sweep(provider, args.n, args.sweeps, args.passes, args.warmup, render, stand_in))
-    metrics += [
-        measure_rebuild(provider, n, args.repeats, args.passes, args.warmup, stand_in) for n in sorted(REBUILD_LIMITS_S)
-    ]
-    return [dataclasses.replace(m, provider=label) for m in metrics]
+    if hasattr(provider, "rebuild_clocks"):
+        metrics += measure_rebuild_clocks(provider, args.n, args.repeats, args.passes, args.warmup, stand_in)
+    else:
+        metrics += [
+            measure_rebuild(provider, n, args.repeats, args.passes, args.warmup, stand_in)
+            for n in sorted(REBUILD_LIMITS_S)
+        ]
+    if getattr(provider, "info_only", False):
+        metrics = [dataclasses.replace(m, limit_s=None) for m in metrics]
+    return [dataclasses.replace(m, provider=label, lens=lens) for m in metrics]
 
 
 def run(args: argparse.Namespace, provider: SectionProvider | None = None) -> list[Metric]:
     if provider is not None:
         return run_provider(args, provider, type(provider).__name__)
     metrics: list[Metric] = []
-    for name in args.provider:
-        prov = PROVIDERS[name](args.lens)
-        try:
-            metrics += run_provider(args, prov, name)
-        finally:
-            close = getattr(prov, "close", None)
-            if close is not None:
-                close()
+    for lens in args.lens:
+        for name in args.provider:
+            prov = PROVIDERS[name](lens)
+            try:
+                metrics += run_provider(args, prov, name, lens)
+            finally:
+                close = getattr(prov, "close", None)
+                if close is not None:
+                    close()
     return metrics
 
 
@@ -555,11 +697,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         lim = "  (not gated)" if m.limit_s is None else f"  limit {m.limit_s:.3f}  {'PASS' if m.ok else 'FAIL'}"
         tag = "  [stand-in provider: lower bound, not the M4 verdict]" if m.stand_in else ""
         print(
-            f"{m.provider:12s} {m.name:16s} n={m.n:4d} p50 {b.p50:.4f}  p95 {b.p95:.4f}  max {b.max:.4f}"
+            f"{m.provider:20s} {m.lens:10s} {m.name:16s} n={m.n:4d} p50 {b.p50:.4f}  p95 {b.p95:.4f}  max {b.max:.4f}"
             f"  p95 median {m.result.median_p95:.4f} max {m.result.max_p95:.4f} min {m.result.min_p95:.4f}{lim}{tag}"
         )
     if args.out is not None:
-        write_csv(args.out, args.lens, metrics, args.passes)
+        write_csv(args.out, metrics, args.passes, measure_idle_pct())
     return 1 if args.enforce and enforce_failed(metrics) else 0
 
 
