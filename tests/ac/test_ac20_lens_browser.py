@@ -129,7 +129,12 @@ def _make_browser(index, session):
     return QtWidgets, app, panel
 
 
-def _search_and_open(QtWidgets, app, panel, term):
+def _search_and_open(QtWidgets, app, panel, index, term) -> ManifestEntry:
+    """Search, activate the first result, and return the index entry that item stands for.
+
+    The item must show the part number of exactly one entry among ``index.search(term)``; that entry
+    is what the session is then expected to have opened (MED-4).
+    """
     edit = panel.findChild(QtWidgets.QLineEdit)
     results = panel.findChild(QtWidgets.QListWidget)
     assert edit is not None and results is not None
@@ -139,9 +144,16 @@ def _search_and_open(QtWidgets, app, panel, term):
         app.processEvents()
     assert results.count() > 0, f"no search result shown for {term!r}"
     item = results.item(0)
+    shown = [e for e in index.search(term, limit=_ALL) if e.part.lower() in item.text().lower()]
+    assert shown, f"activated item {item.text()!r} matches no index entry for {term!r}"
     results.setCurrentItem(item)
     results.itemActivated.emit(item)
     app.processEvents()
+    return shown[0]
+
+
+def _same_file(a, b) -> bool:
+    return Path(a).resolve() == Path(b).resolve()
 
 
 @pytest.mark.ac("AC-20")
@@ -152,10 +164,10 @@ def test_browser_search_select_opens_lens_into_session(index, term):
     session: SessionProtocol = _resolve("session")()
     try:
         QtWidgets, app, panel = _make_browser(index, session)
-        gen0 = session.generation
-        _search_and_open(QtWidgets, app, panel, term)
-        assert session.generation > gen0
+        expected = _search_and_open(QtWidgets, app, panel, index, term)
+        # open_lens does not promise a generation bump (engine_api), so identity is checked instead
         assert session.system is not None
+        assert _same_file(session.system.source_path, expected.zmx_path)
     finally:
         session.close()
 
@@ -168,7 +180,8 @@ def test_browser_open_makes_side_view_drawable(index, term):
     session = _resolve("session")()
     try:
         QtWidgets, app, panel = _make_browser(index, session)
-        _search_and_open(QtWidgets, app, panel, term)
+        expected = _search_and_open(QtWidgets, app, panel, index, term)
+        assert _same_file(session.system.source_path, expected.zmx_path)
         data = session.side_view()
         assert len(data.outlines) >= 2
         assert data.ray_valid.any()

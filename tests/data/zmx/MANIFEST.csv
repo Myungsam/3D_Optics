@@ -29,3 +29,4 @@ enc_ascii_crlf.zmx,synthetic,synthetic,enc_ascii_crlf,ascii-crlf,AC-3;encoding s
 enc_ascii_lf.zmx,synthetic,synthetic,enc_ascii_lf,ascii-lf,AC-3;encoding set: ASCII + LF,33d2abea4cf098c424c6cb771512d8192b398598718129877f35f36dac6445af,1453
 enc_utf8bom_crlf.zmx,synthetic,synthetic,enc_utf8bom_crlf,utf-8-bom,AC-3;encoding set: UTF-8 BOM + CRLF,a3c4ff41143d7fdd89f718789c62a1c24489744af272e8a3ae1c56c497072102,1540
 enc_utf16le_bom.zmx,synthetic,synthetic,enc_utf16le_bom,utf-16le-bom,AC-3;encoding set: UTF-16 LE BOM + CRLF (same lens as enc_ascii_crlf),776f64b97aa96ef51ac5d643bee9bdfce029c3ad1024bcd03ef6f7b1ca73ef04,3076
+unknown_kw_zero.zmx,synthetic,synthetic,unknown_kw_zero,ascii-crlf,AC-2(6);unknown surface keyword FOOO with all-zero values at SURF 2 -> loads ok (contrast with reject_unknown_keyword),5819430fa689a224d2970b38f1441cbdc9a11722b0a0218ec0c483b30e3a7d79,1544

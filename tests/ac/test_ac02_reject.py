@@ -178,6 +178,14 @@ def test_unknown_keyword_with_nonzero_value_rejected():
     _assert_rejected(result, RejectReason.UNSUPPORTED_KEYWORD, _CASES["unknown_keyword_message"])
 
 
+def test_unknown_keyword_with_all_zero_values_loads_ok():
+    # Zemax writes default-valued keywords; only a non-zero unknown keyword is a reject (plan l.778 case 6)
+    result = _load(_fixture("unknown_kw_zero.zmx"))
+    assert result.ok is True, result.message
+    assert result.system is not None
+    assert result.reason is None
+
+
 # --- (7) SCBD flags ---------------------------------------------------------------
 
 
