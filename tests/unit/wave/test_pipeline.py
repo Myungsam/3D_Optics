@@ -13,7 +13,15 @@ import pytest
 from optray.contracts.engine_api import ENTRYPOINTS
 from optray.contracts.optics_types import IDENTITY_FRAME, Frame
 from optray.contracts.source_imaging_types import LaserSource, LedSource, PlaneWaveSource, PointSource, Spectrum
-from optray.contracts.wave_types import Field, FieldCache, GridSpec, PropResult, pilot_from_waist
+from optray.contracts.wave_types import (
+    Field,
+    FieldCache,
+    GridSpec,
+    InputFieldPipeline,
+    InputPlane,
+    PropResult,
+    pilot_from_waist,
+)
 from optray.contracts.wave_types import WavePipeline as WavePipelineProtocol
 from optray.contracts.zmx_types import Aperture, build_system, make_surface, paraxial_surface
 from optray.geometry.frames import surface_frames, vertex_s_mm
@@ -813,3 +821,146 @@ def test_surface_warnings_apply_from_their_surface_on(la1131, glass):
     assert not set(blocked) & set(cache.warnings_at(-5.0))
     assert not set(blocked) & set(cache.warnings_at(2.67))
     assert set(blocked) <= set(cache.warnings_at(5.34)) and set(blocked) <= set(cache.warnings_at(30.0))
+
+
+# --- W5 P1: input_field (contract v1.9 C1) -----------------------------------------------------------------
+
+
+def _plane_coords(plane):
+    ny, nx = plane.shape
+    return (np.arange(nx) - nx // 2)[None, :] * plane.dx_mm, (np.arange(ny) - ny // 2)[:, None] * plane.dy_mm
+
+
+def _disc_input(plane, a, wl_um=WL_UM):
+    """The plane-wave source field rebuilt from the public plane query (anti-aliased disc, waist pilot)."""
+    u = pl._disc(a, plane.shape, plane.dx_mm, plane.dy_mm)
+    field = Field(u, plane.dx_mm, plane.dy_mm, wl_um, plane.n, plane.s_mm, "plane", None, None, plane.frame)
+    pilot = pilot_from_waist((a, a), (plane.s_mm, plane.s_mm), plane.s_mm, plane.n, wl_um, plane.frame)
+    return field, pilot
+
+
+@pytest.mark.parametrize("preview", [True, False])
+def test_input_plane_is_the_source_plane_of_the_build(la1131, glass, preview):
+    source = PlaneWaveSource(WL_UM, 8.0)
+    pipe = pl.WavePipeline(la1131, glass, source, GRID)
+    assert isinstance(pipe, InputFieldPipeline)
+    plane = pipe.input_plane(preview=preview)
+    assert isinstance(plane, InputPlane)
+    cache = pipe.build_cache(preview=preview)
+    s0 = cache.s_range()[0]
+    assert plane.s_mm == s0
+    assert plane.shape == ((GRID.preview_n,) * 2 if preview else (GRID.n,) * 2)
+    assert plane.n == 1.0 and plane.dx_mm == pytest.approx(2.0 * pl.DISC_WINDOW_MARGIN * 4.0 / plane.shape[1])
+    np.testing.assert_allclose(np.asarray(plane.frame.matrix), np.asarray(cache.at(s0).frame.matrix), atol=FRAME_TOL)
+
+
+@pytest.mark.parametrize("model", ["ray", "thin"])
+def test_input_field_equal_to_the_source_field_reproduces_the_cache(la1131, glass, model):
+    """C1: the plane-wave source field passed back as input_field (rebuilt from the plane query) gives the
+    same cache, bit for bit, at every plane (source side, in the glass, after the lens, at the image)."""
+    source = PlaneWaveSource(WL_UM, 8.0)
+    plain = _cache(la1131, glass, source, model)
+    plane = pl.WavePipeline(la1131, glass, source, GRID, model).input_plane()
+    given = _cache(la1131, glass, source, model, input_field=_disc_input(plane, 4.0))
+    assert given.s_range() == plain.s_range()
+    for s in (plane.s_mm, -3.0, 0.0, 2.67, 5.34, 30.0, plain.s_range()[1]):
+        a, b = plain.at(s), given.at(s)
+        np.testing.assert_array_equal(b.u, a.u)
+        assert (b.dx, b.dy, b.representation, b.frame) == (a.dx, a.dy, a.representation, a.frame), s
+        np.testing.assert_array_equal(given.ideal_at(s), plain.ideal_at(s))
+    assert given.warnings == plain.warnings
+
+
+def test_point_source_input_field_enters_on_the_first_operator_plane(la1131, glass):
+    """C1 for a PointSource: the plane is the first operator's input tangent plane (the exact sphere about the
+    point); the same sphere passed back reproduces every section from that plane on, bit for bit, and planes
+    before it have no field (the input says nothing about them)."""
+    source = PointSource(WL_UM, (0.0, 0.0), 40.0, 0.05)
+    plain = _cache(la1131, glass, source, "thin", preview=True)
+    plane = pl.WavePipeline(la1131, glass, source, GRID, "thin").input_plane(preview=True)
+    assert plane.s_mm == 0.0
+    a = 40.0 * math.tan(math.asin(0.05))
+    u = pl._disc(a, plane.shape, plane.dx_mm, plane.dy_mm)
+    field = Field(u, plane.dx_mm, plane.dy_mm, WL_UM, 1.0, 0.0, "sphere_exact", None, (40.0, 40.0), plane.frame)
+    q = 1.0 / (1.0 / 40.0 - 1j * WL_UM * 1e-3 / (math.pi * a * a))
+    pilot = pl.PilotState(np.eye(2) * q, 0.0, 1.0, WL_UM, plane.frame)
+    given = _cache(la1131, glass, source, "thin", preview=True, input_field=(field, pilot))
+    assert given.s_range() == (0.0, plain.s_range()[1])
+    for s in (0.0, 2.67, 5.34, 30.0):
+        np.testing.assert_array_equal(given.at(s).u, plain.at(s).u)
+    with pytest.raises(ValueError, match="behind"):
+        given.at(-1.0)
+
+
+def test_laser_input_field_matches_the_analytic_source_leg(la1131, glass):
+    """C1 for a laser: the TEM00 field passed back is walked to the lens by pop4 instead of the analytic leg;
+    the sections agree with the source-built cache within the numerics (power, radius)."""
+    source = _laser(1.0)
+    plain = _cache(la1131, glass, source)
+    plane = pl.WavePipeline(la1131, glass, source, GRID).input_plane()
+    x, y = _plane_coords(plane)
+    pilot = pilot_from_waist((1.0, 1.0), (0.0, 0.0), plane.s_mm, 1.0, WL_UM, plane.frame)
+    q_inv = 1.0 / complex(pilot.Q[0, 0])
+    u = np.exp(-0.5j * pilot.k0_per_mm * (x * x + y * y) * q_inv).astype(np.complex64)
+    field = Field(u, plane.dx_mm, plane.dy_mm, WL_UM, 1.0, plane.s_mm, "plane", None, None, plane.frame)
+    given = _cache(la1131, glass, source, input_field=(field, pilot))
+    for s in (-5.0, 2.67, 30.0, 46.3):
+        assert _power(given.at(s)) == pytest.approx(_power(plain.at(s)), rel=POWER_TOL_REL), s
+        assert second_moment_radius(given.at(s))[0] == pytest.approx(
+            second_moment_radius(plain.at(s))[0], rel=FOCUS_TOL_REL
+        ), s
+
+
+def test_hg01_input_focuses_through_a_paraxial_lens_as_the_analytic_mode(glass):
+    """C1: an HG01 mode (waist w = 1 mm on the source plane) through an f = 100 mm PARAXIAL lens is the HG01 of
+    the same q at the focus: x radius w', y radius √3·w' (D4σ of HG_n is w√(2n+1)), node on y = 0, and the
+    intensity profile equals |HG01(q')|² (the Gouy phase drops out of a single mode)."""
+    f_mm, w = 100.0, 1.0
+    system = _paraxial(f_mm, 2.0 * f_mm)
+    source = _laser(w, -10.0)
+    plane = pl.WavePipeline(system, glass, source, GRID).input_plane()
+    assert plane.s_mm == -10.0
+    x, y = _plane_coords(plane)
+    pilot = pilot_from_waist((w, w), (-10.0, -10.0), -10.0, 1.0, WL_UM, plane.frame)
+    u = (y / w * np.exp(-(x * x + y * y) / (w * w))).astype(np.complex64)
+    field = Field(u, plane.dx_mm, plane.dy_mm, WL_UM, 1.0, -10.0, "plane", None, None, plane.frame)
+    cache = _cache(system, glass, source, input_field=(field, pilot))
+    big_q, n = _q_focus(complex(10.0, math.pi * w * w / (WL_UM * 1e-3)), [(1.0 / f_mm, 0.0, 1.0)], 1.0)
+    s_w, w0, _ = _waist_from_reduced(big_q, n, 0.0)
+    focus = cache.at(s_w)
+    rx, ry = second_moment_radius(focus)
+    assert rx == pytest.approx(w0, rel=FOCUS_TOL_REL)
+    assert ry == pytest.approx(math.sqrt(3.0) * w0, rel=FOCUS_TOL_REL)
+    ny, nx = focus.u.shape
+    xx, yy = np.meshgrid((np.arange(nx) - nx // 2) * focus.dx, (np.arange(ny) - ny // 2) * focus.dy)
+    oracle = yy * yy * np.exp(-2.0 * (xx * xx + yy * yy) / (w0 * w0))
+    got = np.abs(focus.u.astype(np.complex128)) ** 2
+    oracle *= got.sum() / oracle.sum()
+    assert np.abs(got - oracle).sum() / got.sum() < FOCUS_TOL_REL
+    assert got[ny // 2].max() < 1e-3 * got.max()  # the node stays on y = 0
+    assert _power(focus) == pytest.approx(_power(field), rel=POWER_TOL_REL)
+
+
+@pytest.mark.parametrize("defect", ["shape", "pitch", "s", "frame", "wavelength", "pilot", "tier"])
+def test_input_field_off_the_plane_is_rejected(la1131, glass, defect):
+    source = PlaneWaveSource(WL_UM, 8.0)
+    plane = pl.WavePipeline(la1131, glass, source, GRID).input_plane()
+    field, pilot = _disc_input(plane, 4.0)
+    given = {
+        "shape": (dataclasses.replace(field, u=np.zeros((64, 64), np.complex64)), pilot),
+        "pitch": (dataclasses.replace(field, dx=2.0 * field.dx), pilot),
+        "s": (dataclasses.replace(field, s_mm=field.s_mm + 1.0), dataclasses.replace(pilot, s_mm=pilot.s_mm + 1.0)),
+        "frame": (dataclasses.replace(field, frame=field.frame.translated_along_z(1.0)), pilot),
+        "wavelength": (dataclasses.replace(field, wl0_um=0.5), dataclasses.replace(pilot, wl0_um=0.5)),
+        "pilot": (field, dataclasses.replace(pilot, s_mm=pilot.s_mm + 1.0)),
+        "tier": (field, pilot),  # built for the full tier, used for the preview
+    }[defect]
+    with pytest.raises(ValueError, match="input_field"):
+        _cache(la1131, glass, source, preview=defect == "tier", input_field=given)
+
+
+def test_led_sources_are_rejected_with_an_input_field(la1131, glass):
+    plane = pl.WavePipeline(la1131, glass, PlaneWaveSource(WL_UM, 8.0), GRID).input_plane()
+    led = LedSource((1.0, 1.0), Spectrum(0.53, 0.03), "lambertian", 1.0, 50.0)
+    with pytest.raises(ValueError, match="LED"):
+        pl.WavePipeline(la1131, glass, led, GRID, input_field=_disc_input(plane, 4.0))
