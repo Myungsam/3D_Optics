@@ -1,12 +1,12 @@
 [project]
 name = "optray"
 version = "0.1.0"
-description = "Add your description here"
+description = "Zemax zmx lens ray and wave optics beam-profile simulator"
 readme = "README.md"
 authors = [
     { email = "watqdt@gmail.com" }
 ]
-requires-python = ">=3.12"
+requires-python = "==3.12.*"
 dependencies = [
     "numpy>=2.5.4",
     "pillow>=13.0.0",
@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [project.scripts]
-optray = "optray:main"
+optray = "optray.gui.app:main"
 
 [build-system]
 requires = ["uv_build>=0.11.20,<0.12.0"]
@@ -29,4 +29,17 @@ dev = [
     "pypdf>=6.21.1",
     "pytest>=9.1.1",
     "pytest-xdist>=3.8.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src", "."]
+addopts = "-m 'not wip and not archive and not perf'"
+markers = [
+    "ac: acceptance criteria test (tests/ac)",
+    "wip: test-first AC not yet released; excluded by default",
+    "slow: long-running test (e.g. AC-15 cutoff)",
+    "archive: full-archive batch test; requires --archive",
+    "perf: performance measurement; requires --perf and an idle machine",
+    "gui: needs PySide6; run with QT_QPA_PLATFORM=offscreen",
 ]
