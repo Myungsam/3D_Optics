@@ -250,3 +250,56 @@ def test_preview_caps_the_mode_count_and_cancel_is_honoured():
 
     with pytest.raises(CancelledError):
         pipe.build_cache(cancel=_Cancelled())  # type: ignore[arg-type]
+
+
+# --- real wave_pipeline, C1 part (mode 0 through input_field); replay needs P2 ---------------------------
+
+REAL_GRID = GridSpec(n=128, preview_n=64, n_max=512)
+
+
+@pytest.fixture(scope="module")
+def la1131():
+    from pathlib import Path
+
+    from optray.zmx.load import load_zmx  # noqa: PLC0415
+
+    result = load_zmx(Path(__file__).resolve().parents[2] / "data" / "zmx" / "LA1131.zmx")
+    assert result.ok, result.message
+    return result.system
+
+
+@pytest.fixture(scope="module")
+def glass():
+    from optray.glass.catalog import default_glass_provider  # noqa: PLC0415
+
+    return default_glass_provider()
+
+
+def test_real_input_plane_does_not_depend_on_input_field(la1131, glass):
+    from optray.wave.pipeline import WavePipeline  # noqa: PLC0415
+
+    laser = LaserSource(WL_UM, (1.0, 1.0), -20.0, (1.0, 1.0))
+    plain = WavePipeline(la1131, glass, laser, REAL_GRID).input_plane()
+    pipe_in = GsmPipeline(la1131, glass, replace(laser, m2=(1.2, 1.2)), REAL_GRID)
+    cache = pipe_in.build_cache()
+    fld = cache.base.at(plain.s_mm)  # the mode-0 build accepted the field on this plane
+    wide = WavePipeline(la1131, glass, replace(laser, w0_mm=(1.0 * math.sqrt(1.2),) * 2), REAL_GRID)
+    with_field = WavePipeline(
+        la1131,
+        glass,
+        replace(laser, w0_mm=(1.0 * math.sqrt(1.2),) * 2),
+        REAL_GRID,
+        input_field=(cache.field0, cache.pilot0),
+    )
+    assert with_field.input_plane() == wide.input_plane()
+    assert fld.u.shape == wide.input_plane().shape
+
+
+def test_real_mode0_is_the_basis_beam_with_input_power(la1131, glass):
+    laser = LaserSource(WL_UM, (1.0, 1.0), -20.0, (1.2, 1.2))
+    cache = GsmPipeline(la1131, glass, laser, REAL_GRID).build_cache()
+    f_in = cache.field0
+    p_in = _power(f_in)
+    assert second_moment_radius(f_in)[0] == pytest.approx(1.0 / math.sqrt(1.2), rel=0.02)
+    for s in (-5.0, 30.0):
+        assert _power(cache.base.at(s)) == pytest.approx(p_in, rel=0.02)

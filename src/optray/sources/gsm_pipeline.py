@@ -187,6 +187,7 @@ class GsmCache:
         m2: tuple[float, float],
     ) -> None:
         self.base = base
+        self.field0, self.pilot0 = field0, pilot
         self.modes = modes
         self.m2 = m2
         self.is_preview = base.is_preview
