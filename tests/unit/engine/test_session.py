@@ -53,13 +53,16 @@ WAIT_S = 10.0
 class _FakeCache:
     """Gaussian of radius ``w(s) = w0·(1 + |s|/100)`` on an n×n grid of pitch 8·w/n (FieldCache)."""
 
-    def __init__(self, source, grid: GridSpec, preview: bool, s_range: tuple[float, float], calls: list) -> None:
+    def __init__(
+        self, source, grid: GridSpec, preview: bool, s_range: tuple[float, float], calls: list, warnings: list
+    ) -> None:
         self.is_preview = preview
         self._n = grid.preview_n if preview else grid.n
         self._w0 = source.w0_mm[0] if isinstance(source, LaserSource) else 1.0
         self._wl = getattr(source, "wl_um", WL)
         self._range = s_range
         self.calls = calls
+        self._warnings = warnings
 
     def _w(self, s_mm: float) -> float:
         return self._w0 * (1.0 + abs(s_mm) / 100.0)
@@ -85,6 +88,11 @@ class _FakeCache:
         self.calls.append(("medium_mask", s_mm))
         return np.zeros((self._n, self._n), dtype=np.bool_)
 
+    def warnings_at(self, s_mm: float) -> list:
+        self.calls.append(("warnings_at", s_mm))
+        near_focus = [("near_caustic", "focus")] if abs(s_mm - 100.0) < 1.0 else []
+        return [*self._warnings, *near_focus]
+
     def s_range(self) -> tuple[float, float]:
         return self._range
 
@@ -107,7 +115,7 @@ class _FakePipeline:
         if f.error is not None:
             raise f.error
         rng = f.s_range or (-1e3, vertex_s_mm(self.system)[-1])
-        return _FakeCache(self.source, self.grid, preview, rng, f.calls)
+        return _FakeCache(self.source, self.grid, preview, rng, f.calls, f.warnings)
 
 
 class _FakeFactory:
@@ -125,6 +133,7 @@ class _FakeFactory:
         self.error: Exception | None = None
         self.s_range: tuple[float, float] | None = None
         self.cancelled_builds = 0
+        self.warnings: list = []
 
     def __call__(self, system, glass, source, grid, surface_model="ray") -> WavePipeline:
         p = _FakePipeline(self, system, glass, source, grid, surface_model)
@@ -233,6 +242,29 @@ def test_failed_open_lens_keeps_state_and_generation(sess):
     res = sess.open_lens(ZMX / "no_such_lens.zmx")
     assert not res.ok
     assert sess.generation == gen and sess.system is system
+
+
+def test_stale_generation_is_never_submitted(sess, monkeypatch):
+    sess.set_system(_thin_lens())
+    _wait_state(sess, ("ready",), sess.generation)
+    submitted: list[int] = []
+    monkeypatch.setattr(sess._scheduler, "submit", lambda kind, generation, *a, **kw: submitted.append(generation))
+    old = sess.set_source(_laser())
+    new = sess.set_source(_laser(w0=2.0))
+    assert submitted == [old, new]
+    status = sess.cache_status()
+    sess._schedule(old, None)  # a setter that lost the race schedules after the newer one was submitted
+    assert submitted == [old, new]
+    assert sess.cache_status() is status  # nor does it overwrite the newer generation's status
+    with sess._cond:  # two newer generations bumped, none scheduled yet: older ones must not go out
+        mid = sess._bump_locked()
+        newest = sess._bump_locked()
+    sess._schedule(new, None)
+    sess._schedule(mid, None)
+    assert submitted == [old, new]
+    sess._schedule(newest, None)
+    sess._schedule(newest, None)  # the same generation once only
+    assert submitted == [old, new, newest]
 
 
 def test_concurrent_setters_submit_only_increasing_generations(sess, monkeypatch):
@@ -532,6 +564,18 @@ def test_section_at_clamps_to_s_range_with_warning(lens_sess):
     assert res.s_mm == hi and ("s_clamped", S_CLAMPED_WARNING) in res.warnings
     res = lens_sess.section_at(lo - 1e3)
     assert res.s_mm == lo and ("s_clamped", S_CLAMPED_WARNING) in res.warnings
+
+
+def test_section_at_appends_cache_warnings_after_s_clamped_without_duplicates(lens_sess, fake):
+    proxy = ("proxy_glass", "proxy")
+    fake.warnings[:] = [proxy, ("s_clamped", S_CLAMPED_WARNING), proxy]
+    hi = lens_sess.s_range()[1]
+    res = lens_sess.section_at(hi + 1.0)
+    assert res.warnings == (("s_clamped", S_CLAMPED_WARNING), proxy)
+    assert ("warnings_at", hi) in fake.calls  # asked at the clamped s
+    fake.warnings[:] = [proxy, proxy]
+    res = lens_sess.section_at(100.0)
+    assert res.warnings == (proxy, ("near_caustic", "focus"))  # in range: only the cache's, deduplicated
 
 
 def test_section_at_also_clamps_to_the_cache_range(sess, fake):
