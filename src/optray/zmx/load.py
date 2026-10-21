@@ -25,6 +25,7 @@ from pathlib import Path
 from optray.contracts.glass_types import GlassProvider, GlassRangeError
 from optray.contracts.zmx_types import (
     AIR_MEDIUM_NAME,
+    BLANK_GLASS,
     GLAS_PICKUP_MISMATCH_WARNING,
     MIRROR_GLASS,
     PARM_IGNORED_WARNING,
@@ -196,17 +197,21 @@ def _glass_pickups(blocks: tuple[SurfaceBlock, ...], surfaces: dict[int, Surface
     written = {i: _medium_name(surfaces[i]) for i in picks}
     for i, (_, line) in picks.items():
         seen, j = {i}, picks[i][0]
-        while j in picks:
+        # follow pickups, and step back over a COORDBRK source: a COORDBRK keeps the medium before it
+        while j in picks or (surfaces[j].kind == "COORDBRK" and j - 1 in surfaces):
+            j = picks[j][0] if j in picks else j - 1
             if j in seen:
                 raise _reject(RejectReason.MALFORMED, i, line=line)
             seen.add(j)
-            j = picks[j][0]
         src = surfaces[j]
         surfaces[i] = dataclasses.replace(
             surfaces[i], glass_name=src.glass_name, is_mirror=src.is_mirror, model_glass=src.model_glass
         )
-        if written[i].upper() != _medium_name(src).upper():
-            out.append(GLAS_PICKUP_MISMATCH_WARNING.format(surf=i, stored=written[i], computed=_medium_name(src)))
+        computed = _medium_name(src)
+        # Zemax writes ___BLANK for a pickup of air: that is agreement, not a mismatch
+        blank_air = written[i].upper() == BLANK_GLASS and computed == AIR_MEDIUM
+        if written[i].upper() != computed.upper() and not blank_air:
+            out.append(GLAS_PICKUP_MISMATCH_WARNING.format(surf=i, stored=written[i], computed=computed))
     return out
 
 

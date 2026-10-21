@@ -477,10 +477,20 @@ def test_glas_pickup_of_air_is_air_without_model_glass(kor_tmp_path, glass):
     assert result.ok, result.message
     assert _medium(result.system.surfaces[3]) == (None, None, False)
     assert not [w for w in result.warnings if w.startswith("모델 유리")]
-    assert [w for w in result.warnings if w.startswith("픽업")] == [
-        load_module.GLAS_PICKUP_MISMATCH_WARNING.format(surf=3, stored="___BLANK", computed=load_module.AIR_MEDIUM)
-    ]
+    # Zemax writes ___BLANK for a pickup of air: agreement, so no mismatch warning (I2 R1 re-review N2)
+    assert not [w for w in result.warnings if w.startswith("픽업")]
     assert [c[0] for c in glass.calls] == ["N-BK7"]  # the air pickup is never resolved
+
+
+def test_glas_pickup_from_a_coordbrk_takes_the_medium_before_it(kor_tmp_path, glass):
+    # SURF 3 N-BK7, SURF 4 COORDBRK (keeps N-BK7), SURF 5 picks up SURF 4 -> N-BK7 (I2 R1 re-review N1)
+    lens = _pickup_lens("N-BK7 0 0", "", "___BLANK 2 4").replace(
+        "SURF 4\n  DISZ 4\n  GLAS \n", "SURF 4\n  TYPE COORDBRK\n  DISZ 4\n"
+    )
+    result = load_zmx(_write(kor_tmp_path, _text(lens)), glass=glass)
+    assert result.ok, result.message
+    assert result.system.surfaces[4].kind == "COORDBRK"
+    assert _medium(result.system.surfaces[5]) == ("N-BK7", None, False)
 
 
 def test_glas_pickup_of_same_glass_takes_source_medium_without_warning(kor_tmp_path, glass):
@@ -557,7 +567,7 @@ def test_anamorphic_prism_pair_dummy_pickups_are_air(data_root, part):
     assert system.surfaces[4].glass_name == system.surfaces[12].glass_name == "N-KZFS8"
     n = _default_provider().indices(system, system.wavelengths_um[system.primary_wl_index])
     assert (n[8], n[16], n[18]) == (1.0, 1.0, 1.0)
-    assert not [w for w in result.warnings if w.startswith("모델 유리")]
+    assert not [w for w in result.warnings if w.startswith(("모델 유리", "픽업"))]
 
 
 @pytest.mark.parametrize("part", ["F810APC-405", "F810FC-405", "F810SMA-405"])
