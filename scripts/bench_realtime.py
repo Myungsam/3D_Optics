@@ -11,9 +11,12 @@ without it ``section`` is reported but not gated. ``--enforce`` (exit 1 on a mis
 
 The section source is a :class:`SectionProvider`. W3 ships a stand-in (ASM propagation of a Gaussian
 on N², no lens, no interpolation: its numbers are a lower bound and a PASS is not the M4 verdict;
-output rows are flagged ``stand_in``); ``--provider field-cache`` times the real
-``ENTRYPOINTS['wave_pipeline']`` -> ``FieldCache.at`` path (not flagged). ``sweep17`` times whole
-17-position z-cursor sweeps from the first to the last surface (M4 exit l.514).
+output rows are flagged ``stand_in``); ``--provider`` defaults to
+``field-cache`` (the real ``ENTRYPOINTS['wave_pipeline']`` -> ``FieldCache.at`` path, plan l.514);
+``session`` times ``Session.section_at`` as the GUI calls it (two calls per cursor move) and several
+providers can be given (``--provider field-cache session``). ``sweep17`` times whole 17-position
+z-cursor sweeps from the first to the last surface including the midpoint of every glass gap (the
+slow in-glass queries). ``--enforce`` also fails when a gated metric comes from a stand-in provider.
 Never run under pytest ``--perf``; the unit tests only cover the harness math and the CLI.
 """
 
@@ -21,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import dataclasses
 import math
 import os
 import sys
@@ -50,6 +54,7 @@ CSV_FIELDS = (
     "limit_s",
     "ok",
     "stand_in",
+    "provider",
 )
 
 
@@ -271,6 +276,12 @@ class FieldCacheProvider:
             raise RuntimeError("rebuild() first")
         return self._cache.s_range()
 
+    def sweep_s(self) -> np.ndarray:
+        """First to last surface plus every glass-gap midpoint, within the cache range."""
+        first, last, mids = surface_sweep_s(self._system)
+        lo, hi = self.s_range()
+        return sweep_positions(max(first, lo), min(last, hi), mids)
+
     def section(self, s_mm: float) -> np.ndarray:
         if self._cache is None:
             raise RuntimeError("rebuild() first")
@@ -278,9 +289,69 @@ class FieldCacheProvider:
         return u.real.astype(np.float32) ** 2 + u.imag.astype(np.float32) ** 2
 
 
+class SessionProvider:
+    """The GUI path: ``Session.section_at`` (session overhead, |u|^2, ideal, medium mask, moments).
+
+    One cursor move costs two calls (section view and profile view each ask for the section), so
+    ``section`` makes two. Works with or without a per-generation result cache in the session."""
+
+    stand_in = False
+    CALLS_PER_MOVE = 2
+    READY_TIMEOUT_S = 120.0
+
+    def __init__(self, lens: str | Path, factory: Callable[[], object] | None = None) -> None:
+        if factory is None:
+            import importlib
+
+            from optray.contracts.engine_api import ENTRYPOINTS
+
+            module, attr = ENTRYPOINTS["session"].split(":")
+            factory = getattr(importlib.import_module(module), attr)
+        self._session = factory()  # type: ignore[misc]
+        res = self._session.open_lens(resolve_lens(str(lens)))  # type: ignore[attr-defined]
+        if not res.ok:
+            raise ValueError(f"cannot load {lens!r}: {res.message}")
+
+    def rebuild(self, n: int) -> None:
+        from optray.contracts.wave_types import GRID_N_PREVIEW, GridSpec
+
+        ses = self._session
+        gen = ses.set_grid(GridSpec(n=n, preview_n=min(GRID_N_PREVIEW, n), auto_promote=False))  # type: ignore[attr-defined]
+        deadline = time.perf_counter() + self.READY_TIMEOUT_S
+        while True:
+            st = ses.cache_status()  # type: ignore[attr-defined]
+            if st.generation >= gen and st.state == "ready":
+                return
+            if st.generation >= gen and st.state in ("failed", "cancelled"):
+                raise RuntimeError(f"cache build {st.state}: {st.message}")
+            if time.perf_counter() > deadline:
+                raise TimeoutError(f"cache not ready after {self.READY_TIMEOUT_S} s ({st.state})")
+            time.sleep(0.0005)
+
+    def s_range(self) -> tuple[float, float]:
+        return self._session.s_range()  # type: ignore[attr-defined]
+
+    def sweep_s(self) -> np.ndarray:
+        first, last, mids = surface_sweep_s(self._session.system)  # type: ignore[attr-defined]
+        lo, hi = self.s_range()
+        return sweep_positions(max(first, lo), min(last, hi), mids)
+
+    def section(self, s_mm: float) -> np.ndarray:
+        res = None
+        for _ in range(self.CALLS_PER_MOVE):
+            res = self._session.section_at(float(s_mm))  # type: ignore[attr-defined]
+        return np.asarray(res.wave, dtype=np.float32)  # type: ignore[union-attr]
+
+    def close(self) -> None:
+        close = getattr(self._session, "close", None)
+        if close is not None:
+            close()
+
+
 PROVIDERS: dict[str, Callable[[str], SectionProvider]] = {
     "gaussian-asm": GaussianAsmProvider,
     "field-cache": FieldCacheProvider,
+    "session": SessionProvider,
 }
 
 
@@ -318,15 +389,40 @@ class Metric:
     result: PassesResult
     limit_s: float | None
     stand_in: bool = False
+    provider: str = ""
 
     @property
     def ok(self) -> bool:
         return self.limit_s is None or self.result.median_p95 <= self.limit_s
 
 
-def sweep_positions(lo: float, hi: float) -> np.ndarray:
-    """The 17 z-cursor positions, evenly from ``lo`` to ``hi`` inclusive."""
-    return np.linspace(lo, hi, SWEEP_POINTS)
+def sweep_positions(lo: float, hi: float, extra: Sequence[float] = ()) -> np.ndarray:
+    """The 17 z-cursor positions: ``extra`` (clipped to [lo, hi]) plus an even fill of [lo, hi]
+    including both ends, sorted."""
+    ex = [min(max(float(e), lo), hi) for e in extra][: SWEEP_POINTS - 2]
+    return np.sort(np.concatenate([np.linspace(lo, hi, SWEEP_POINTS - len(ex)), ex]))
+
+
+def surface_sweep_s(system: object) -> tuple[float, float, list[float]]:
+    """(first surface s, last surface s, midpoint s of every glass gap) of a ``LensSystem``."""
+    from optray.geometry.frames import vertex_s_mm
+
+    vs = vertex_s_mm(system)  # type: ignore[arg-type]
+    surfaces = system.surfaces  # type: ignore[attr-defined]
+    mids = [
+        0.5 * (vs[k] + vs[k + 1])
+        for k in range(1, len(surfaces) - 1)
+        if (surfaces[k].glass_name is not None or surfaces[k].model_glass is not None)
+        and math.isfinite(vs[k])
+        and math.isfinite(vs[k + 1])
+    ]
+    return vs[1], vs[-1], mids
+
+
+def _sweep_of(provider: SectionProvider) -> np.ndarray:
+    """Providers that know the lens give ``sweep_s()``; others sweep their whole ``s_range``."""
+    fn = getattr(provider, "sweep_s", None)
+    return fn() if fn is not None else sweep_positions(*provider.s_range())
 
 
 def measure_section(
@@ -339,7 +435,7 @@ def measure_section(
     stand_in: bool = False,
 ) -> Metric:
     provider.rebuild(n)
-    zs = sweep_positions(*provider.s_range())
+    zs = _sweep_of(provider)
     state = {"i": 0}
 
     def step() -> None:
@@ -387,7 +483,7 @@ def write_csv(path: Path, lens: str, metrics: Sequence[Metric], passes: int) -> 
             w.writerow(
                 [m.name, lens, m.n, m.repeats, passes, f"{b.p50:.6f}", f"{b.p95:.6f}", f"{b.max:.6f}",
                  f"{m.result.median_p95:.6f}", f"{m.result.max_p95:.6f}", f"{m.result.min_p95:.6f}",
-                 "" if m.limit_s is None else m.limit_s, m.ok, m.stand_in]
+                 "" if m.limit_s is None else m.limit_s, m.ok, m.stand_in, m.provider]
             )  # fmt: skip
 
 
@@ -407,7 +503,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="include offscreen ImageItem.setImage in the timing (required for the section gate)",
     )
-    p.add_argument("--provider", choices=sorted(PROVIDERS), default="gaussian-asm")
+    p.add_argument("--provider", nargs="+", choices=sorted(PROVIDERS), default=["field-cache"])
     p.add_argument("--out", type=Path, default=None, help="CSV output path")
     p.add_argument("--enforce", action="store_true", help="exit 1 when a gate is missed")
     return p
@@ -420,8 +516,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     return args
 
 
-def run(args: argparse.Namespace, provider: SectionProvider | None = None) -> list[Metric]:
-    provider = provider if provider is not None else PROVIDERS[args.provider](args.lens)
+def run_provider(args: argparse.Namespace, provider: SectionProvider, label: str) -> list[Metric]:
     render = OffscreenRenderer().render if args.headless_render else None
     stand_in = bool(getattr(provider, "stand_in", False))
     metrics = [measure_section(provider, args.n, args.repeats, args.passes, args.warmup, render, stand_in)]
@@ -429,7 +524,27 @@ def run(args: argparse.Namespace, provider: SectionProvider | None = None) -> li
     metrics += [
         measure_rebuild(provider, n, args.repeats, args.passes, args.warmup, stand_in) for n in sorted(REBUILD_LIMITS_S)
     ]
+    return [dataclasses.replace(m, provider=label) for m in metrics]
+
+
+def run(args: argparse.Namespace, provider: SectionProvider | None = None) -> list[Metric]:
+    if provider is not None:
+        return run_provider(args, provider, type(provider).__name__)
+    metrics: list[Metric] = []
+    for name in args.provider:
+        prov = PROVIDERS[name](args.lens)
+        try:
+            metrics += run_provider(args, prov, name)
+        finally:
+            close = getattr(prov, "close", None)
+            if close is not None:
+                close()
     return metrics
+
+
+def enforce_failed(metrics: Sequence[Metric]) -> bool:
+    """A gated metric missed its limit, or was measured on a stand-in (a stand-in PASS proves nothing)."""
+    return any((not m.ok) or (m.limit_s is not None and m.stand_in) for m in metrics)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -440,12 +555,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         lim = "  (not gated)" if m.limit_s is None else f"  limit {m.limit_s:.3f}  {'PASS' if m.ok else 'FAIL'}"
         tag = "  [stand-in provider: lower bound, not the M4 verdict]" if m.stand_in else ""
         print(
-            f"{m.name:16s} n={m.n:4d} p50 {b.p50:.4f}  p95 {b.p95:.4f}  max {b.max:.4f}"
+            f"{m.provider:12s} {m.name:16s} n={m.n:4d} p50 {b.p50:.4f}  p95 {b.p95:.4f}  max {b.max:.4f}"
             f"  p95 median {m.result.median_p95:.4f} max {m.result.max_p95:.4f} min {m.result.min_p95:.4f}{lim}{tag}"
         )
     if args.out is not None:
         write_csv(args.out, args.lens, metrics, args.passes)
-    return 0 if (all(m.ok for m in metrics) or not args.enforce) else 1
+    return 1 if args.enforce and enforce_failed(metrics) else 0
 
 
 if __name__ == "__main__":
