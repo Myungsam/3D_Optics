@@ -1,15 +1,27 @@
 """BL-ASM propagator (wave/propagators/asm.py) against analytic Gaussian beams (AC-10)."""
 
+import dataclasses
 import math
 import time
 import tomllib
 from pathlib import Path
+from typing import get_args
 
 import numpy as np
 import pytest
+import scipy.fft
 
-from optray.contracts.optics_types import IDENTITY_FRAME
-from optray.contracts.wave_types import Field, Medium, PilotState, Propagator
+from optray.contracts.optics_types import IDENTITY_FRAME, Frame
+from optray.contracts.wave_types import (
+    DiagnosticKey,
+    Field,
+    GridSpec,
+    Medium,
+    PilotState,
+    PopCase,
+    Propagator,
+    pilot_from_waist,
+)
 from optray.wave.propagators.asm import (
     AngularSpectrum,
     asm,
@@ -39,16 +51,31 @@ def _gaussian(z_mm, n_med=1.0, w0=W0_MM, wl_um=WL_UM, n=N_GRID, dx=DX_MM):
     return (1j * zr / q) * np.exp(-1j * k * (x**2 + y**2) / (2 * q))
 
 
-def _field(u, n_med=1.0, s_mm=0.0, dx=DX_MM):
+def _field(u, n_med=1.0, s_mm=0.0, dx=DX_MM, frame=IDENTITY_FRAME):
     return Field(
         u=u.astype(np.complex64), dx=dx, dy=dx, wl0_um=WL_UM, n=n_med, s_mm=s_mm,
-        representation="plane", ref_Q=None, ref_R=None, frame=IDENTITY_FRAME,
+        representation="plane", ref_Q=None, ref_R=None, frame=frame,
     )
 
 
-def _pilot(n_med=1.0, w0=W0_MM):
-    zr = math.pi * w0**2 * n_med / (WL_UM * 1e-3)  # physical z_R in the medium
-    return PilotState(Q=(1j * zr / n_med) * np.eye(2, dtype=np.complex128), s_waist_mm=0.0, zR_mm=(zr, zr), frame=IDENTITY_FRAME)
+def _pilot(n_med=1.0, w0=W0_MM, frame=IDENTITY_FRAME):
+    return pilot_from_waist((w0, w0), (0.0, 0.0), 0.0, n_med, WL_UM, frame)
+
+
+def _asm(pad=2, limit=True):
+    return AngularSpectrum(grid=GridSpec(pad=pad), limit=limit)
+
+
+def _tilted_frame(angle_rad=0.3, origin=(1.0, 2.0, 3.0)):
+    c, s = math.cos(angle_rad), math.sin(angle_rad)
+    return Frame(
+        (
+            (c, 0.0, s, origin[0]),
+            (0.0, 1.0, 0.0, origin[1]),
+            (-s, 0.0, c, origin[2]),
+            (0.0, 0.0, 0.0, 1.0),
+        )
+    )
 
 
 def _d4sigma_x(f):
@@ -70,19 +97,24 @@ def test_satisfies_propagator_protocol():
     assert isinstance(asm, Propagator)
 
 
+def test_default_pad_comes_from_gridspec():
+    assert asm.grid.pad == GridSpec().pad == 2
+
+
 @pytest.mark.parametrize("ds", AC10["free_space_distances_mm"])
 @pytest.mark.parametrize("pad", [1, 2])
 def test_free_space_gaussian_matches_analytic(ds, pad):
-    res = AngularSpectrum(pad=pad)(_field(_gaussian(0.0)), _pilot(), ds, Medium(1.0, None))
+    res = _asm(pad)(_field(_gaussian(0.0)), _pilot(), ds, Medium(1.0, None))
     ref = _gaussian(ds)
     err = np.abs(res.field.u - ref).max() / np.abs(ref).max()
     assert err < 1e-4
     assert _d4sigma_x(res.field) == pytest.approx(_w_analytic(ds), rel=1e-4)
     assert res.field.u.dtype == np.complex64
-    assert res.field.s_mm == ds
+    assert res.field.s_mm == ds and res.pilot.s_mm == ds
     assert (res.field.dx, res.field.dy) == (DX_MM, DX_MM)
-    assert res.field.frame is IDENTITY_FRAME and res.field.representation == "plane"
+    assert res.field.representation == "plane"
     assert res.warnings == ()
+    assert set(res.diagnostics) <= set(get_args(DiagnosticKey))
 
 
 @pytest.mark.parametrize("ds", AC10["free_space_distances_mm"])
@@ -109,29 +141,73 @@ def test_pilot_reduced_q_update():
     pilot = _pilot(n_med)
     res = asm(_field(_gaussian(0.0, n_med), n_med), pilot, 300.0, Medium(n_med, None))
     np.testing.assert_allclose(res.pilot.Q, pilot.Q + (300.0 / n_med) * np.eye(2))
-    assert res.pilot.s_waist_mm == pilot.s_waist_mm and res.pilot.zR_mm == pilot.zR_mm
-    assert res.pilot.frame is pilot.frame
+    assert res.pilot.s_mm == 300.0 and res.pilot.n == n_med and res.pilot.wl0_um == WL_UM
+    np.testing.assert_allclose(res.pilot.s_waist_mm, pilot.s_waist_mm, atol=1e-9)
+    np.testing.assert_allclose(res.pilot.zR_mm, pilot.zR_mm, rtol=1e-12)
     # Reduced Q reproduces the propagated field's curvature: exp(-i k0/2 r²/Q̂).
-    k0 = 2 * math.pi / (WL_UM * 1e-3)
     x, y = _grid()
-    q_hat = res.pilot.Q[0, 0]
-    pilot_u = np.exp(-1j * k0 * (x**2 + y**2) / (2 * q_hat))
+    pilot_u = np.exp(-1j * res.pilot.k0_per_mm * (x**2 + y**2) / (2 * res.pilot.Q[0, 0]))
     ratio = res.field.u / pilot_u  # only the constant Gouy/amplitude factor remains
     core = (x**2 + y**2) < (2 * W0_MM) ** 2
     assert np.ptp(np.angle(ratio[core])) < 1e-4
     assert np.ptp(np.abs(ratio[core])) < 1e-4
 
 
+@pytest.mark.parametrize("ds", [250.0, -40.0])
+def test_frames_translate_along_local_z(ds):
+    frame = _tilted_frame()
+    res = asm(_field(_gaussian(0.0), frame=frame), _pilot(frame=frame), ds, Medium(1.0, None))
+    m0 = np.array(frame.matrix)
+    for out in (res.field.frame, res.pilot.frame):
+        m1 = np.array(out.matrix)
+        np.testing.assert_array_equal(m1[:, :3], m0[:, :3])
+        np.testing.assert_allclose(m1[:3, 3], m0[:3, 3] + ds * m0[:3, 2], rtol=1e-15)
+        assert m1[3].tolist() == [0.0, 0.0, 0.0, 1.0]
+
+
+def test_zero_ds_returns_equivalent_new_field():
+    f = _field(_gaussian(0.0), s_mm=5.0)
+    p = pilot_from_waist((W0_MM, W0_MM), (0.0, 0.0), 5.0, 1.0, WL_UM, IDENTITY_FRAME)
+    res = asm(f, p, 0.0, Medium(1.0, None))
+    assert res.field is not f and res.pilot is not p
+    np.testing.assert_array_equal(res.field.u, f.u)
+    assert res.field.s_mm == 5.0 and res.field.frame == f.frame
+    np.testing.assert_array_equal(res.pilot.Q, p.Q)
+
+
 def test_back_propagation_recovers_field():
-    # Off-axis, tilted, astigmatic content well inside the band limit.
+    # Off-axis, tilted content well inside the band limit.
     x, y = _grid()
     u0 = _gaussian(0.0) * np.exp(1j * 2 * math.pi * 3.0 * x) + 0.5 * np.exp(-((x - 1.5) ** 2 + (y + 1) ** 2) / 0.3**2)
     f0 = _field(u0)
     fwd = asm(f0, _pilot(), 500.0, Medium(1.0, None))
     back = asm(fwd.field, fwd.pilot, -500.0, Medium(1.0, None))
     assert np.abs(back.field.u - f0.u).max() / np.abs(f0.u).max() < 1e-5
-    assert back.field.s_mm == 0.0
+    assert back.field.s_mm == 0.0 and back.field.frame == IDENTITY_FRAME
     np.testing.assert_allclose(back.pilot.Q, _pilot().Q, atol=1e-12)
+
+
+def test_paraxial_lens_focuses_downstream():
+    """D18: PARAXIAL exp(+i k0 r²/(2f)) followed by ASM converges at +f (Gaussian-corrected)."""
+    f_mm, w_mm, n, dx = 100.0, 0.4, 512, 0.005
+    x, y = _grid(n, dx)
+    k0 = 2 * math.pi / (WL_UM * 1e-3)
+    u0 = np.exp(-(x**2 + y**2) / w_mm**2) * np.exp(1j * k0 * (x**2 + y**2) / (2 * f_mm))
+    p_in = pilot_from_waist((w_mm, w_mm), (0.0, 0.0), 0.0, 1.0, WL_UM, IDENTITY_FRAME)
+    p_lens = PilotState(np.linalg.inv(np.linalg.inv(p_in.Q) - np.eye(2) / f_mm), 0.0, 1.0, WL_UM, IDENTITY_FRAME)
+    zr_in = p_in.zR_mm[0]
+    s_focus = f_mm / (1 + (f_mm / zr_in) ** 2)  # 98.44 mm
+    w_focus = WL_UM * 1e-3 * f_mm / (math.pi * w_mm) / math.sqrt(1 + (f_mm / zr_in) ** 2)
+    assert p_lens.s_waist_mm == pytest.approx((s_focus, s_focus), abs=1e-9)
+
+    f0 = _field(u0, dx=dx)
+    s_scan = np.arange(90.0, 110.01, 0.5)
+    radii = [_d4sigma_x(asm(f0, p_lens, s, Medium(1.0, None)).field) for s in s_scan]
+    assert s_scan[int(np.argmin(radii))] == pytest.approx(s_focus, abs=0.5)
+    assert min(radii) == pytest.approx(w_focus, rel=0.02)
+    # Opposite lens sign diverges: the beam at +f is larger than at the lens.
+    p_div = PilotState(np.linalg.inv(np.linalg.inv(p_in.Q) + np.eye(2) / f_mm), 0.0, 1.0, WL_UM, IDENTITY_FRAME)
+    assert _d4sigma_x(asm(_field(np.conj(u0), dx=dx), p_div, f_mm, Medium(1.0, None)).field) > w_mm
 
 
 def test_band_limit_formula():
@@ -142,8 +218,6 @@ def test_band_limit_formula():
     assert band_limit(2 * N_GRID, DX_MM, wl, 1000.0) == pytest.approx(expected, rel=1e-12)
     assert band_limit(N_GRID, DX_MM, wl, 0.0) == pytest.approx(1 / wl)
     assert band_limit(N_GRID, DX_MM, wl, -1000.0) == band_limit(N_GRID, DX_MM, wl, 1000.0)
-    res = asm(_field(_gaussian(0.0)), _pilot(), 1000.0, Medium(1.0, None))
-    assert res.diagnostics["band_limit_fx_per_mm"] == pytest.approx(expected, rel=1e-12)
 
 
 def test_transfer_function_band_limit_mask():
@@ -163,7 +237,6 @@ def test_band_limit_passes_tilt_below_limit():
     u0 = np.exp(-(x**2 + y**2) / W0_MM**2) * np.exp(1j * 2 * math.pi * 3.0 * x)
     res = asm(_field(u0), _pilot(), 1000.0, Medium(1.0, None))
     assert res.diagnostics["energy_ratio"] == pytest.approx(1.0, abs=1e-5)
-    assert res.warnings == ()
 
 
 def test_band_limit_removes_wraparound():
@@ -171,49 +244,66 @@ def test_band_limit_removes_wraparound():
     # 5.12 mm half-window; without the limit it wraps back in (aliasing), with it it is removed.
     x, y = _grid()
     u0 = np.exp(-(x**2 + y**2) / W0_MM**2) * np.exp(1j * 2 * math.pi * 10.0 * x)
-    unlimited = AngularSpectrum(pad=1, limit=False)(_field(u0), _pilot(), 1000.0, Medium(1.0, None))
+    assert band_limit(N_GRID, DX_MM, WL_UM * 1e-3, 1000.0) == pytest.approx(8.09, abs=0.01)
+    unlimited = _asm(pad=1, limit=False)(_field(u0), _pilot(), 1000.0, Medium(1.0, None))
     assert unlimited.diagnostics["energy_ratio"] > 0.99
-    limited = AngularSpectrum(pad=1)(_field(u0), _pilot(), 1000.0, Medium(1.0, None))
-    assert limited.diagnostics["band_limit_fx_per_mm"] == pytest.approx(8.09, abs=0.01)
+    limited = _asm(pad=1)(_field(u0), _pilot(), 1000.0, Medium(1.0, None))
     assert limited.diagnostics["energy_ratio"] < 1e-6
-    assert any(w.startswith("asm_energy_loss") for w in limited.warnings)
 
 
-def test_evanescent_components_decay():
+def test_evanescent_components_removed():
     dx = 2e-4  # 0.2 µm: Nyquist 2500/mm > 1/λ = 1580/mm
     n = 64
     x, _ = _grid(n, dx)
     u0 = np.exp(1j * 2 * math.pi * (24 / (n * dx)) * x)  # 1875 cycles/mm on an FFT bin, evanescent
-    f0 = Field(u=u0.astype(np.complex64), dx=dx, dy=dx, wl0_um=WL_UM, n=1.0, s_mm=0.0,
-               representation="plane", ref_Q=None, ref_R=None, frame=IDENTITY_FRAME)
     for ds in (2e-3, -2e-3):
-        res = AngularSpectrum(pad=1, limit=False)(f0, _pilot(), ds, Medium(1.0, None))
+        res = _asm(pad=1, limit=False)(_field(u0, dx=dx), _pilot(), ds, Medium(1.0, None))
         assert np.isfinite(res.field.u).all()
-        assert res.diagnostics["energy_ratio"] < 1e-6
+        assert res.diagnostics["energy_ratio"] < 1e-10
 
 
-@pytest.mark.parametrize("rep", ["sphere_exact", "sphere_quad", "pupil_dc"])
-def test_rejects_non_plane(rep):
-    f = _field(_gaussian(0.0))
-    f.representation = rep
+@pytest.mark.parametrize(
+    "ds, w0_y, case",
+    [(100.0, W0_MM, "in_in"), (6000.0, W0_MM, "in_out"), (100.0, 0.1, "in_out")],
+)
+def test_pop_case_needs_both_axes_in(ds, w0_y, case):
+    # z_R = 4965 mm for w0 = 1 mm; w0_y = 0.1 mm gives z_R,y = 49.6 mm, so +100 mm is out (D8).
+    pilot = pilot_from_waist((W0_MM, w0_y), (0.0, 0.0), 0.0, 1.0, WL_UM, IDENTITY_FRAME)
+    res = asm(_field(_gaussian(0.0)), pilot, ds, Medium(1.0, None))
+    assert get_args(PopCase)[int(res.diagnostics["pop_case"])] == case
+
+
+@pytest.mark.parametrize(
+    "rep, ref_Q, ref_R",
+    [
+        ("sphere_exact", None, (100.0, 100.0)),
+        ("sphere_quad", 100.0 * np.eye(2, dtype=np.complex128), None),
+        ("pupil_dc", None, (-50.0, -50.0)),
+    ],
+)
+def test_rejects_non_plane(rep, ref_Q, ref_R):
+    f = dataclasses.replace(_field(_gaussian(0.0)), representation=rep, ref_Q=ref_Q, ref_R=ref_R)
     with pytest.raises(ValueError, match="plane"):
         asm(f, _pilot(), 10.0, Medium(1.0, None))
 
 
 def test_rejects_index_mismatch():
-    with pytest.raises(ValueError, match="index"):
-        asm(_field(_gaussian(0.0), n_med=1.0), _pilot(), 10.0, Medium(1.5, None))
+    with pytest.raises(ValueError, match="field index"):
+        asm(_field(_gaussian(0.0), n_med=1.0), _pilot(), 10.0, Medium(1.0 + 1e-9, None))
+    with pytest.raises(ValueError, match="pilot index"):
+        asm(_field(_gaussian(0.0), n_med=1.5), _pilot(1.0), 10.0, Medium(1.5, None))
 
 
-def test_warns_outside_rayleigh_range():
-    res = asm(_field(_gaussian(0.0)), _pilot(), 6000.0, Medium(1.0, None))  # z_R ≈ 4965 mm
-    assert any(w.startswith("asm_out_of_rayleigh") for w in res.warnings)
+def test_rejects_pilot_on_other_plane():
+    p = pilot_from_waist((W0_MM, W0_MM), (0.0, 0.0), 1.0, 1.0, WL_UM, IDENTITY_FRAME)
+    with pytest.raises(ValueError, match="plane"):
+        asm(_field(_gaussian(0.0)), p, 10.0, Medium(1.0, None))
 
 
 def test_does_not_modify_input():
     f = _field(_gaussian(0.0))
     before = f.u.copy()
-    AngularSpectrum(pad=1)(f, _pilot(), 100.0, Medium(1.0, None))
+    _asm(pad=1)(f, _pilot(), 100.0, Medium(1.0, None))
     asm(f, _pilot(), 100.0, Medium(1.0, None))
     np.testing.assert_array_equal(f.u, before)
 
@@ -221,14 +311,15 @@ def test_does_not_modify_input():
 @pytest.mark.perf
 @pytest.mark.parametrize("pad", [1, 2])
 def test_perf_asm_step_512(pad):
-    prop = AngularSpectrum(pad=pad, workers=6)
+    prop = _asm(pad)
     f, p, m = _field(_gaussian(0.0)), _pilot(), Medium(1.0, None)
     prop(f, p, 100.0, m)
     times = []
-    for _ in range(30):
-        t0 = time.perf_counter()
-        prop(f, p, 100.0, m)
-        times.append(time.perf_counter() - t0)
+    with scipy.fft.set_workers(6):  # interactive lane (plan §2.3(c), F-asm-8)
+        for i in range(30):
+            t0 = time.perf_counter()
+            prop(f, p, 100.0 + i, m)
+            times.append(time.perf_counter() - t0)
     p95 = float(np.percentile(times, 95))
     print(f"ASM 512² pad={pad} workers=6: median {np.median(times) * 1e3:.1f} ms, p95 {p95 * 1e3:.1f} ms")
     assert p95 <= 0.04  # plan §2.3(c): one transform per z change <= 40 ms
