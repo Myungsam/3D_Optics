@@ -1,0 +1,157 @@
+"""progressive_real: fake accumulator iterators through the real scheduler (condition waits only)."""
+
+from __future__ import annotations
+
+import threading
+
+import numpy as np
+import pytest
+
+from optray.contracts.engine_api import ProgressUpdate
+from optray.contracts.source_imaging_types import ProgressiveAccumulator
+from optray.engine.scheduler import ERROR_PREFIX, Scheduler
+from optray.gui.adapters.progressive_real import PREVIEW_SHARE, progressive_job
+from optray.imaging.accumulate import IntensityAccumulator
+
+_WAIT = 10.0
+
+
+class Sink:
+    def __init__(self) -> None:
+        self.updates: list[ProgressUpdate] = []
+        self.done = threading.Event()
+
+    def __call__(self, upd: ProgressUpdate) -> None:
+        self.updates.append(upd)
+        if upd.done:
+            self.done.set()
+
+
+@pytest.fixture
+def sched():
+    s = Scheduler()
+    yield s
+    s.shutdown()
+
+
+def tiers(preview_n: int, full_n: int, shape=(4, 4)):
+    """Preview tier then full tier, one accumulator object per tier, yielded after every add."""
+    for n, is_preview in ((preview_n, True), (full_n, False)):
+        acc = IntensityAccumulator(n, 0.5, 0.25, is_preview=is_preview)
+        for k in range(n):
+            acc.add(np.full(shape, float(k + 1)))
+            yield acc
+
+
+def run(sched, make_iter, kind="led"):
+    sink = Sink()
+    sched.submit(kind, 1, progressive_job(make_iter), sink)
+    assert sink.done.wait(_WAIT)
+    return sink.updates
+
+
+def test_preview_first_progress_monotonic_one_terminal(sched):
+    ups = run(sched, lambda tok: tiers(2, 4))
+    real = [u for u in ups if u.image is not None and not u.done]
+    assert real[0].is_preview and real[-1].is_preview is False
+    assert [u.is_preview for u in real] == [True, True, False, False, False, False]
+    prog = [u.progress for u in ups]
+    assert prog == sorted(prog)
+    assert real[1].progress == pytest.approx(PREVIEW_SHARE)
+    assert real[2].progress > PREVIEW_SHARE
+    terminals = [u for u in ups if u.done]
+    assert len(terminals) == 1 and ups[-1] is terminals[0]
+    assert terminals[0].progress == 1.0 and not terminals[0].cancelled and not terminals[0].failed
+    assert (real[0].dx_mm, real[0].dy_mm) == (0.5, 0.25)
+    assert terminals[0].image is not None and terminals[0].is_preview is False
+
+
+def test_kind_and_generation_tagged(sched):
+    ups = run(sched, lambda tok: tiers(1, 1), kind="mask")
+    assert {(u.kind, u.generation) for u in ups} == {("mask", 1)}
+
+
+def test_cancel_stops_within_a_batch_and_one_cancelled_terminal(sched):
+    started = threading.Event()
+    produced = []
+    gate = threading.Event()
+
+    def endless(tok):
+        acc = IntensityAccumulator(10_000)
+        while True:
+            acc.add(np.ones((2, 2)))
+            produced.append(acc.n_done)
+            started.set()
+            if not gate.wait(0.001) and tok.is_cancelled():
+                return
+            yield acc
+
+    sink = Sink()
+    job = sched.submit("mask", 1, progressive_job(endless), sink)
+    assert started.wait(_WAIT)
+    sched.cancel(kind="mask")
+    assert sink.done.wait(_WAIT) and job.finished.wait(_WAIT)
+    n_at_cancel = len(produced)
+    gate.set()
+    ups = sink.updates
+    assert ups[-1].done and ups[-1].cancelled and sum(u.done for u in ups) == 1
+    assert len(produced) <= n_at_cancel + 2  # at most the in-flight batch after cancel
+
+
+def test_iterator_error_gives_failed_terminal(sched):
+    def bad(tok):
+        acc = IntensityAccumulator(3, is_preview=True)
+        acc.add(np.ones((2, 2)))
+        yield acc
+        raise RuntimeError("boom")
+
+    ups = run(sched, bad)
+    last = ups[-1]
+    assert last.done and last.failed and not last.cancelled and last.image is None
+    assert last.message == ERROR_PREFIX + "RuntimeError: boom"
+    assert sum(u.done for u in ups) == 1
+
+
+def test_empty_iterator_is_done(sched):
+    ups = run(sched, lambda tok: iter(()))
+    assert len(ups) == 1 and ups[0].done and not ups[0].failed and ups[0].progress == 1.0
+
+
+def test_token_is_passed_to_the_factory(sched):
+    seen = []
+
+    def make(tok):
+        seen.append(tok)
+        return iter(())
+
+    run(sched, make)
+    assert seen and callable(seen[0].is_cancelled)
+
+
+def test_protocol_only_accumulator(sched):
+    class Plain:
+        n_done = 0
+        n_total = 2
+        is_preview = False
+
+        def add(self, intensity, weight=1.0):
+            self.n_done += 1
+
+        def image(self):
+            return np.ones((2, 2))
+
+        @property
+        def progress(self):
+            return self.n_done / self.n_total
+
+    assert isinstance(Plain(), ProgressiveAccumulator)
+
+    def make(tok):
+        acc = Plain()
+        for _ in range(2):
+            acc.add(None)
+            yield acc
+
+    ups = run(sched, make)
+    imgs = [u for u in ups if u.image is not None and not u.done]
+    assert [u.n_done for u in imgs] == [1, 2] and ups[-1].done
