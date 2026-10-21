@@ -1,16 +1,22 @@
 """F15 diagnostic: Zemax auto DIAM (``semi_diameter_auto``) against our traced marginal ray height.
 
 Over every manifest ZMX that loads ok, has an object at infinity and only on-axis field points,
-trace a ring of rays parallel to the global z axis (the marginal rays) of radius ENPD/2, or the widest ring
-the apertures pass, and compare the largest radial height on each auto-DIAM surface (in that surface's
-local frame) with its DIAM value.
+trace the two edge-of-pupil rays Px = 0, Py = +/-1 (parallel to the global z axis, radius ENPD/2 about the
+on-axis chief) and compare the largest radial height on each auto-DIAM surface (in that surface's local
+frame) with its DIAM value. Zemax stores the +/-y marginal height, not a full-ring maximum: a cylinder
+lens has no power in x, so its ring maximum is the unfocused x extent. A 360-ray ring of the same radius
+is traced alongside and its maximum is written as the extra column ``ring_mm``.
+If the explicit apertures clip the pupil (VIGNETTED), the radius shrinks to the widest pupil they pass and
+``ring_radius_mm`` records it; any other ray failure (missed, TIR, no convergence), at any wavelength,
+excludes the file.
 Reports the fraction within ``WITHIN_REL`` (target >= 95 %, not an AC) to ``semidiameter_report.csv``
 (default ``%LOCALAPPDATA%/optray/batch``), one row per compared surface, and prints a summary.
 Files are taken from the manifest CSVs only (no folder scans).
 
 A DIAM of exactly 0 means Zemax stored no value (many Edmund files): not compared.
-Columns: part, vendor, path, surf, kind, auto_diam_mm, traced_mm, ratio, within.
-Excluded files (rejected, off-axis or several fields, finite object, no ENPD, ray ring blocked, error)
+Columns: part, vendor, path, surf, kind, auto_diam_mm, traced_mm, ratio, within, ring_mm, ring_radius_mm,
+clipped (``ring_radius_mm`` is the pupil radius used; ``clipped`` when it is below ENPD/2).
+Excluded files (rejected, off-axis or several fields, finite object, no ENPD, pupil blocked, ray failure, error)
 are counted by reason in the summary and carry no rows.
 """
 
@@ -29,7 +35,8 @@ from pathlib import Path
 import numpy as np
 
 REPORT_NAME = "semidiameter_report.csv"
-COLUMNS = ["part", "vendor", "path", "surf", "kind", "auto_diam_mm", "traced_mm", "ratio", "within"]
+COLUMNS = ["part", "vendor", "path", "surf", "kind", "auto_diam_mm", "traced_mm", "ratio", "within",
+           "ring_mm", "ring_radius_mm", "clipped"]
 _CONST = tomllib.loads(
     (Path(__file__).resolve().parents[1] / "tests" / "data" / "ac_constants.toml").read_text(encoding="utf-8")
 )["decisions"]["scbd_semantics"]
@@ -39,8 +46,8 @@ ABS_FLOOR_MM = 1e-6
 """Absolute agreement counted as a match (auto DIAM of a perfectly focused image is ~1e-14 mm)."""
 TARGET_FRACTION = _CONST["semidiameter_diag_target_fraction"]
 RING_RAYS = 360
-MIN_VALID_FRACTION = 0.9
-"""A ring with fewer surviving rays at another wavelength is vignetted by explicit apertures: file excluded."""
+FAN_Y_ROWS = slice(RING_RAYS, RING_RAYS + 2)
+"""Rows of the traced bundle holding the Py = +/-1 marginal rays (after the ring)."""
 BISECT_FLOOR = 1e-3
 BISECT_ITER = 16
 """A clipped ENPD ring shrinks (relative floor, iterations) to the widest ring the apertures pass."""
@@ -82,61 +89,81 @@ def summarize(rows: Iterable[dict], excluded: Iterable[str]) -> dict:
     }
 
 
-def _ring(radius: float) -> tuple[np.ndarray, np.ndarray]:
+class PupilExcluded(Exception):
+    """A pupil trace failed for a reason other than an explicit aperture; ``str`` is the exclusion reason."""
+
+
+def _pupil(radius: float) -> tuple[np.ndarray, np.ndarray]:
+    """Ring of RING_RAYS rays at ``radius`` followed by the Py = +/-1 rays (0, +/-radius), all along +z."""
     t = np.linspace(0.0, 2.0 * math.pi, RING_RAYS, endpoint=False)
-    pos = np.stack([radius * np.cos(t), radius * np.sin(t), np.zeros_like(t)], axis=1)
-    return pos, np.tile([0.0, 0.0, 1.0], (RING_RAYS, 1))
+    ring = np.stack([radius * np.cos(t), radius * np.sin(t), np.zeros_like(t)], axis=1)
+    fan = np.array([[0.0, radius, 0.0], [0.0, -radius, 0.0]])
+    pos = np.concatenate([ring, fan])
+    return pos, np.tile([0.0, 0.0, 1.0], (len(pos), 1))
+
+
+def _trace_pupil(system, glass, radius: float, wl_um: float):
+    """Trace the pupil bundle; ``None`` when an explicit aperture blocks a ray, else the TraceResult.
+    Raises PupilExcluded for any other failure (a shrunk pupil would not cure a missed or TIR ray)."""
+    from optray.contracts.optics_types import RayBundle, RayFailure
+    from optray.trace.tracer import trace
+
+    pos, dirs = _pupil(radius)
+    res = trace(system, RayBundle(pos, dirs, wl_um), glass)
+    reasons = {RayFailure(int(r)) for r in res.fail_reason[~res.valid]}
+    if reasons - {RayFailure.VIGNETTED}:
+        raise PupilExcluded("ray failure (missed/TIR)")
+    return None if reasons else res
 
 
 def marginal_radius(system, glass) -> float | None:
-    """Largest ring radius <= ENPD/2 whose rays all survive the explicit apertures (primary wavelength),
-    by bisection when the ENPD ring itself is clipped; None if even the smallest ring is blocked."""
-    from optray.contracts.optics_types import RayBundle
-    from optray.trace.tracer import trace
-
+    """Largest pupil radius <= ENPD/2 whose rays all survive the explicit apertures (primary wavelength),
+    by bisection when the ENPD pupil itself is clipped; None if even the smallest pupil is blocked."""
     wl_um = system.wavelengths_um[system.primary_wl_index]
-
-    def passes(radius: float) -> bool:
-        pos, dirs = _ring(radius)
-        return bool(trace(system, RayBundle(pos, dirs, wl_um), glass).valid.all())
-
     hi = system.enpd_mm / 2.0
-    if passes(hi):
+    if _trace_pupil(system, glass, hi, wl_um) is not None:
         return hi
     lo = hi * BISECT_FLOOR
-    if not passes(lo):
+    if _trace_pupil(system, glass, lo, wl_um) is None:
         return None
     for _ in range(BISECT_ITER):
         mid = 0.5 * (lo + hi)
-        lo, hi = (mid, hi) if passes(mid) else (lo, mid)
+        if _trace_pupil(system, glass, mid, wl_um) is not None:
+            lo = mid
+        else:
+            hi = mid
     return lo
 
 
-def marginal_heights(system, glass) -> dict[int, float] | None:
-    """Surface index -> largest radial ray height (local frame) of the marginal ring over all active
-    wavelengths (Zemax takes the maximum over them), or None if the ring is blocked."""
-    from optray.contracts.optics_types import RayBundle
+def marginal_heights(system, glass) -> tuple[dict[int, tuple[float, float]], float] | None:
+    """(surface index -> (fan_mm, ring_mm), pupil radius), or None if the pupil is blocked.
+
+    ``fan_mm`` is the largest local radial height of the Py = +/-1 rays and ``ring_mm`` that of the full
+    ring, each maximised over all active wavelengths (Zemax takes the maximum over them). A ray that
+    fails at any wavelength excludes the file (PupilExcluded; a vignetted one reads "pupil vignetted").
+    """
     from optray.geometry.frames import surface_frames
-    from optray.trace.tracer import trace
 
     radius = marginal_radius(system, glass)
     if radius is None:
         return None
-    pos, dirs = _ring(radius)
     frames = surface_frames(system)
-    heights: dict[int, float] = {}
+    heights: dict[int, tuple[float, float]] = {}
     for wl_um in system.wavelengths_um:
-        res = trace(system, RayBundle(pos, dirs, wl_um), glass)
-        if res.valid.sum() < MIN_VALID_FRACTION * RING_RAYS:
-            return None
+        res = _trace_pupil(system, glass, radius, wl_um)
+        if res is None:
+            raise PupilExcluded("pupil vignetted at another wavelength")
         for k in range(1, len(system.surfaces)):
             m = np.array(frames[k].matrix)
             hit = res.pos[k]
             if not np.all(np.isfinite(m)) or not np.any(np.isfinite(hit[:, 0])):
                 continue
             local = (hit - m[:3, 3]) @ m[:3, :2]
-            heights[k] = max(heights.get(k, 0.0), float(np.nanmax(np.hypot(local[:, 0], local[:, 1]))))
-    return heights
+            radial = np.hypot(local[:, 0], local[:, 1])
+            fan, ring = float(np.nanmax(radial[FAN_Y_ROWS])), float(np.nanmax(radial[:RING_RAYS]))
+            old_fan, old_ring = heights.get(k, (0.0, 0.0))
+            heights[k] = (max(old_fan, fan), max(old_ring, ring))
+    return heights, radius
 
 
 def evaluate_file(task: tuple[str, str, Path]) -> tuple[list[dict], str | None]:
@@ -157,21 +184,26 @@ def evaluate_file(task: tuple[str, str, Path]) -> tuple[list[dict], str | None]:
             return [], "finite object"
         if not system.enpd_mm or system.enpd_mm <= 0.0:
             return [], "no ENPD"
-        heights = marginal_heights(system, _default_glass())
+        found = marginal_heights(system, _default_glass())
+    except PupilExcluded as exc:
+        return [], str(exc)
     except Exception as exc:  # noqa: BLE001 - one bad file must not stop a 6,000-file batch
         return [], f"error: {type(exc).__name__}"
-    if heights is None:
-        return [], "ring vignetted"
+    if found is None:
+        return [], "pupil vignetted"
+    heights, radius = found
+    clipped = radius < system.enpd_mm / 2.0
     rows = []
     for s in system.surfaces[1:]:
         if not s.semi_diameter_auto or s.semi_diameter <= 0.0 or s.kind == "COORDBRK" or s.index not in heights:
             continue
-        traced = heights[s.index]
+        traced, ring = heights[s.index]
         rows.append({
             "part": part, "vendor": vendor, "path": str(path), "surf": s.index, "kind": s.kind,
             "auto_diam_mm": s.semi_diameter, "traced_mm": traced,
             "ratio": traced / s.semi_diameter,
             "within": within_tolerance(s.semi_diameter, traced),
+            "ring_mm": ring, "ring_radius_mm": radius, "clipped": clipped,
         })
     return rows, None
 

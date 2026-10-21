@@ -39,6 +39,13 @@ RING_RAYS = 360
 PUPIL_FILL = 0.9
 """Fraction of the OAP clear radius filled by the pupil grid."""
 PUPIL_STEPS = 21
+DECENTER_ABS_TOL_MM = 1e-4
+"""The loaded SCBD decenter vs the constant (-35.92102): the constant has 5 decimals."""
+MPD_DIAM_REL_TOL = 5e-3
+"""The constant is the rounded 1.97e-14; the loaded 1.9658e-14 differs by 2e-3 (``abs=0``: no hidden floor)."""
+TILT_ABS_TOL_DEG = 1e-9
+PS_DIAM_REL_TOL = 1e-5
+"""The loaded 12.43162 vs the constant 12.4316 (rounded to 4 decimals)."""
 
 
 @pytest.fixture
@@ -105,13 +112,13 @@ def test_default_rule_is_keep():
 
 def test_loaded_data_matches_the_oracle_premises(data_root):
     mpd = _load(data_root, "MPD124-M01")
-    assert mpd.surfaces[2].before.dy == pytest.approx(C["mpd124_scbd_decenter_mm"], abs=1e-4)
-    assert mpd.surfaces[4].semi_diameter == pytest.approx(C["mpd124_surf4_auto_diam_mm"], rel=1e-9)
+    assert mpd.surfaces[2].before.dy == pytest.approx(C["mpd124_scbd_decenter_mm"], abs=DECENTER_ABS_TOL_MM)
+    assert mpd.surfaces[4].semi_diameter == pytest.approx(C["mpd124_surf4_auto_diam_mm"], rel=MPD_DIAM_REL_TOL, abs=0)
     assert mpd.surfaces[4].semi_diameter_auto
     ps = _load(data_root, "PS810-A")
-    assert ps.surfaces[3].before.tx_deg == pytest.approx(C["ps810_tilt_deg"], abs=1e-9)
-    assert ps.surfaces[4].before.tx_deg == pytest.approx(-C["ps810_tilt_deg"], abs=1e-9)
-    assert ps.surfaces[4].semi_diameter == pytest.approx(C["ps810_surf4_auto_diam_mm"], rel=1e-5)
+    assert ps.surfaces[3].before.tx_deg == pytest.approx(C["ps810_tilt_deg"], abs=TILT_ABS_TOL_DEG)
+    assert ps.surfaces[4].before.tx_deg == pytest.approx(-C["ps810_tilt_deg"], abs=TILT_ABS_TOL_DEG)
+    assert ps.surfaces[4].semi_diameter == pytest.approx(C["ps810_surf4_auto_diam_mm"], rel=PS_DIAM_REL_TOL)
     assert ps.surfaces[4].semi_diameter_auto
 
 
@@ -141,3 +148,16 @@ def test_restore_fails_ps810(data_root, rule):
     system = _load(data_root, "PS810-A")
     height = _ps810_surf4_max_height_mm(system, default_glass_provider(), rule)
     assert not _ps810_within(height), f"PS810-A would match its auto DIAM under {rule} ({height:.5f} mm)"
+
+
+def test_default_rule_focuses_mpd124(data_root):
+    """No rule is passed or patched anywhere: the shipped default (``keep``) must reach the same result."""
+    system = _load(data_root, "MPD124-M01")
+    rms = _mpd124_rms_spot_mm(system, default_glass_provider(), DEFAULT_SCBD_AFTER)
+    assert rms <= C["max_mpd124_rms_spot_mm"], f"MPD124-M01 RMS spot {rms:.3e} mm under the default rule"
+
+
+def test_default_rule_reproduces_ps810_auto_diam(data_root):
+    system = _load(data_root, "PS810-A")
+    height = _ps810_surf4_max_height_mm(system, default_glass_provider(), DEFAULT_SCBD_AFTER)
+    assert _ps810_within(height), f"PS810-A SURF 4 max height {height:.5f} mm under the default rule"

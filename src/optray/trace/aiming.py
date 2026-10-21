@@ -131,11 +131,16 @@ def aim_chief_ray(
         reasons = [RayFailure(int(r)) for r in res.fail_reason]
         return local, reasons
 
-    u = np.zeros(2)
+    # seed Newton at the requested stop point: the aim point is exact for a flat path
+    shift = rot[:, :2] @ target
+    u = shift[:2].copy() if math.isinf(system.surfaces[0].thickness) else np.array([shift @ e1, shift @ e2])
     local, reasons = residual(u[None, :])
     r = local[0]
     if not np.all(np.isfinite(r)):
-        raise ValueError(f"no ray from the object point reaches the stop centre: initial ray {reasons[0].name}")
+        raise ValueError(
+            f"no ray from the object point reaches the stop point target_local={tuple(float(t) for t in target)}: "
+            f"initial ray {reasons[0].name}"
+        )
 
     for _ in range(AIM_MAX_ITER):
         if float(np.hypot(*r)) <= AIM_TOL_MM:

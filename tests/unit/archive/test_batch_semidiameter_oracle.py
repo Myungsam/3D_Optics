@@ -12,13 +12,17 @@ from types import SimpleNamespace
 import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
+RATIO_ABS = 1e-6  # LA1131: the traced image-surface height equals the stored DIAM to a millionth
+CYLINDER_PART = "LJ1095L1-A"  # Thorlabs cylinder lens (TOROIDAL): no power in x, auto DIAM = +/-y marginal
+DIAM_DECIMALS = 4  # the stored DIAM has 13 digits; the R1 review checked 4 decimals
 sys.path.insert(0, str(ROOT / "scripts"))
 tool = importlib.import_module("batch_semidiameter_oracle")
 
 
 def _row(part, within, vendor="thorlabs", surf=3):
     return {"part": part, "vendor": vendor, "path": f"{part}.zmx", "surf": surf, "kind": "STANDARD",
-            "auto_diam_mm": 1.0, "traced_mm": 1.0, "ratio": 1.0, "within": within}
+            "auto_diam_mm": 1.0, "traced_mm": 1.0, "ratio": 1.0, "within": within,
+            "ring_mm": 1.0, "ring_radius_mm": 1.0, "clipped": False}
 
 
 def test_within_tolerance_is_relative_with_an_absolute_floor():
@@ -86,9 +90,59 @@ def test_evaluate_file_on_a_fixture_lens_matches_its_auto_diam():
     assert reason is None
     assert [r["surf"] for r in rows] == [3]  # only the image surface has an auto DIAM
     assert rows[0]["within"]
-    assert rows[0]["ratio"] == pytest.approx(1.0, abs=1e-6)
+    assert rows[0]["ratio"] == pytest.approx(1.0, abs=RATIO_ABS)
 
 
 def test_evaluate_file_excludes_with_a_reason():
     zmx = ROOT / "tests" / "data" / "zmx"
     assert tool.evaluate_file(("t", "x", zmx / "reject_empty.zmx")) == ([], "load rejected")
+
+
+def test_cylinder_lens_auto_diam_is_the_y_marginal_height_not_the_ring_maximum(data_root):
+    from optray.archive.manifest import open_lens_index
+
+    entry = next(e for e in open_lens_index(data_root).search(CYLINDER_PART, limit=5) if e.part == CYLINDER_PART)
+    rows, reason = tool.evaluate_file((entry.vendor, entry.part, entry.zmx_path))
+    assert reason is None
+    image = rows[-1]
+    assert image["traced_mm"] == pytest.approx(image["auto_diam_mm"], abs=10.0**-DIAM_DECIMALS)
+    assert image["within"]
+    # the full ring picks up the unfocused x extent of the line focus (the old metric)
+    assert image["ring_mm"] > 5.0 * image["auto_diam_mm"]
+    assert not image["clipped"]
+    assert image["ring_radius_mm"] > 0.0
+
+
+def _stub_trace(monkeypatch, reasons_by_radius):
+    """Replace the pupil trace: ``reasons_by_radius(radius)`` -> the RayFailure of the first ray (OK = all pass)."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from optray.contracts.optics_types import RayFailure
+
+    def fake(system, bundle, glass, **_):
+        n = len(bundle.pos)
+        reason = reasons_by_radius(float(np.max(np.abs(bundle.pos))))
+        fail = np.zeros(n, dtype=int)
+        fail[0] = int(reason)
+        return SimpleNamespace(valid=fail == int(RayFailure.OK), fail_reason=fail)
+
+    import optray.trace.tracer as tracer
+
+    monkeypatch.setattr(tracer, "trace", fake)
+
+
+def test_pupil_shrinks_only_on_vignetting(monkeypatch):
+    from types import SimpleNamespace
+
+    from optray.contracts.optics_types import RayFailure
+
+    system = SimpleNamespace(enpd_mm=10.0, wavelengths_um=(0.55,), primary_wl_index=0)
+    _stub_trace(monkeypatch, lambda r: RayFailure.VIGNETTED if r > 3.0 else RayFailure.OK)
+    assert tool.marginal_radius(system, None) == pytest.approx(3.0, rel=1e-3)
+    _stub_trace(monkeypatch, lambda r: RayFailure.TIR if r > 3.0 else RayFailure.OK)
+    with pytest.raises(tool.PupilExcluded, match="missed/TIR"):
+        tool.marginal_radius(system, None)
+    _stub_trace(monkeypatch, lambda r: RayFailure.VIGNETTED)
+    assert tool.marginal_radius(system, None) is None

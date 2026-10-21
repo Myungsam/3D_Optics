@@ -26,8 +26,9 @@ with apertures removed (parabasal optics is local; D20 clipping is the field's b
 and new direction are carried along the ray to the output tangent plane. The 8-ray difference at
 ``eps`` is Richardson-extrapolated with a second set at ``eps/2`` (16 rays, one trace): the true
 surface map has third-order terms (e.g. ``x′ = x + c·k·x³/2`` at a sphere, k = (n′ − n)·c/n′) that
-leave an O((c·eps)²) error, 2.4e-8 in det on 45-089 S1 (R = 4.1 mm) — above the 1e-8 symplectic
-gate. The extrapolated error is O(eps⁴) (≤ 1e-12 on the fixtures; CCR parabasal).
+leave an O((c·eps)²) error, 2.4e-8 in the symplectic norm ‖MᵀJM − J‖ on 45-089 S1 (R = 4.1 mm) —
+above the 1e-8 gate. The extrapolated error is O(eps⁴): symplectic norm ≤ 1e-11 on the fixtures (3.1e-12 at worst; CCR
+parabasal).
 """
 
 from __future__ import annotations
@@ -47,6 +48,8 @@ F64 = NDArray[np.float64]
 
 _Z = np.array([0.0, 0.0, 1.0])
 _GLOBAL_XY = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+HALF_TURN_TOL = 1e-12
+"""``1 + d·z`` at or below this takes the half-turn start basis."""
 _RICHARDSON_SCALES = (1.0, 0.5)
 """Central differences at ``eps`` and ``eps/2``, combined as ``(4·M(eps/2) − M(eps))/3``."""
 
@@ -60,9 +63,15 @@ def _min_rotation(basis: F64, d: F64, d2: F64) -> F64:
 
 
 def _initial_basis(d: F64) -> F64:
-    if 1.0 + float(d @ _Z) <= 1e-12:  # travelling −z: half turn about x
-        return np.array([[1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])
-    return _min_rotation(_GLOBAL_XY, _Z, d)
+    """Start basis for unit ``d``. Near −z the Rodrigues term divides by ``1 + d·z``, so the x row is
+    re-orthogonalised against ``d`` (Gram–Schmidt) and ``e_y = d × e_x`` keeps the pair orthonormal."""
+    if 1.0 + float(d @ _Z) <= HALF_TURN_TOL:  # travelling −z: half turn about x
+        ex = np.array([1.0, 0.0, 0.0])
+    else:
+        ex = _min_rotation(_GLOBAL_XY, _Z, d)[0]
+    ex = ex - float(ex @ d) * d
+    ex /= np.linalg.norm(ex)
+    return np.stack([ex, np.cross(d, ex)])
 
 
 def _reflected_basis(basis: F64, d: F64, d2: F64) -> F64:
@@ -121,6 +130,9 @@ def parabasal_matrices(
     pos, dirs = _chief_rows(chief)
     media = glass.indices(system, wl_um)
     free = replace(system, surfaces=tuple(replace(s, apertures=()) for s in system.surfaces))
+    # one-surface-deep sub-system per entry: row 1 of the trace is surface k, later surfaces are not needed
+    first = chief.start_surface
+    free_to = {k: replace(free, surfaces=free.surfaces[: k + 1]) for k in range(first, first + len(pos) - 1)}
     out: list[F64] = []
     for j, (b_in, b_out) in enumerate(tangent_bases(system, chief)):
         k = chief.start_surface + j
@@ -134,7 +146,7 @@ def parabasal_matrices(
             cos_dir = math.sqrt(1.0 - (h * d_dir) ** 2)
             starts_dir += [np.tile(d_in, (4, 1))] + [cos_dir * d_in + np.outer(signs, d_dir * b) for b in b_in]
         rays = RayBundle(np.concatenate(starts), np.concatenate(starts_dir), wl_um, surface_index=k)
-        res = trace(free, rays, glass, start_surface=k)
+        res = trace(free_to[k], rays, glass, start_surface=k)
         hit, d2 = res.pos[1], res.dir[1]
         if not np.all(np.isfinite(d2)):
             reason = RayFailure(int(res.fail_reason[~np.isfinite(d2).all(axis=1)][0])).name

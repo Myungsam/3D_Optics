@@ -29,7 +29,8 @@ def sag(surface: Surface, x: F64, y: F64) -> tuple[F64, F64, F64]:
         z = c * s / (1.0 + q)
         # dz/d(r²) = c / (2 q): algebraically equal to the product-rule form, no cancellation.
         dz = c / (2.0 * q)
-    return z, 2.0 * x * dz, 2.0 * y * dz
+        # 0 * inf (a missed ray on the axis plane at q = 0) is NaN by design; keep it quiet.
+        return z, 2.0 * x * dz, 2.0 * y * dz
 
 
 def plane_sag(surface: Surface, x: F64, y: F64) -> tuple[F64, F64, F64]:
