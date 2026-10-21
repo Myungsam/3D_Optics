@@ -623,3 +623,116 @@ def test_capped_preview_focus_is_reported(glass):
     """I4 R1 L2: when the tier cap stops the Fresnel-focus padding the section says it is undersampled."""
     cache = _cache(_paraxial(100.0, 100.0, aperture=5.0), glass, PlaneWaveSource(WL_UM, 10.0), preview=True)
     assert any(code == "nyquist" and "초점" in text for code, text in cache.warnings_at(100.0))
+
+
+# --- I4 V1 test-adequacy additions ------------------------------------------------------------------------
+
+
+def _q_focus(q_at_lens: complex, powers_and_gaps, n_glass: float):
+    """Reduced-q oracle (D10): ``powers_and_gaps`` is [(P, d, n_after)] applied in order (1/Q' = 1/Q − P,
+    Q' = Q + d/n); returns (Q after the list, n) with Q = q/n."""
+    big_q, n = q_at_lens, 1.0
+    for p, d, n_after in powers_and_gaps:
+        big_q = 1.0 / (1.0 / big_q - p)
+        n = n_after
+        big_q = big_q + d / n
+    return big_q, n
+
+
+def _waist_from_reduced(big_q: complex, n: float, s_mm: float) -> tuple[float, float, float]:
+    """(s of the waist, w0, zR) of a reduced Q at plane s in index n."""
+    q = big_q * n  # physical q = (s − s_waist) + i·zR
+    zr = q.imag
+    return s_mm - q.real, math.sqrt(WL_UM * 1e-3 * zr / (math.pi * n)), zr
+
+
+@pytest.mark.parametrize("model", ["thin", "ray"])
+def test_diverging_beam_into_a_paraxial_lens_focuses_at_the_q_oracle(glass, model):
+    """V1-1: a laser 40 mm past its waist (inside zR = 49.6 mm, so a curved ``plane`` field) is re-referenced to
+    ``sphere_quad`` before the f = 30 mm PARAXIAL lens; the focus must be the q oracle's (33.5 mm, w0 0.083 mm).
+    A flipped re-referencing phase doubles the 1/R ≈ 1/101 mm⁻¹ incoming curvature and moves the focus."""
+    w0, f_mm = 0.1, 30.0
+    zr0 = math.pi * w0 * w0 / (WL_UM * 1e-3)
+    big_q, n = _q_focus(complex(40.0, zr0), [(1.0 / f_mm, 0.0, 1.0)], 1.0)
+    s_w, w0_out, zr = _waist_from_reduced(big_q, n, 0.0)
+    cache = _cache(_paraxial(f_mm, s_w + 3.0 * zr), glass, _laser(w0, -40.0), model)
+    assert second_moment_radius(cache.at(s_w))[0] == pytest.approx(w0_out, rel=FOCUS_TOL_REL)
+    for d in (-zr, zr):
+        assert second_moment_radius(cache.at(s_w + d))[0] == pytest.approx(math.sqrt(2.0) * w0_out, rel=FOCUS_TOL_REL)
+
+
+def test_diverging_beam_through_a_thin_model_singlet_focuses_at_the_q_oracle(la1131, glass):
+    """V1-1 for a1: the same diverging beam through LA1131 (thin model, a1 per surface) against a reduced-q trace
+    of the sphere, the glass and the plano face; n from the glass provider at the beam's wavelength."""
+    w0 = 0.1
+    zr0 = math.pi * w0 * w0 / (WL_UM * 1e-3)
+    n_glass = glass.indices(la1131, WL_UM)[1]
+    r1, t = 1.0 / la1131.surfaces[1].curv, la1131.surfaces[1].thickness
+    big_q, n = _q_focus(complex(40.0, zr0), [((n_glass - 1.0) / r1, t, n_glass), (0.0, 0.0, 1.0)], 1.0)
+    s_w, w0_out, _ = _waist_from_reduced(big_q, n, t)
+    system = dataclasses.replace(
+        la1131,
+        surfaces=(
+            *la1131.surfaces[:2],
+            dataclasses.replace(la1131.surfaces[2], thickness=s_w + 20.0 - t),
+            la1131.surfaces[3],
+        ),
+    )
+    cache = _cache(system, glass, _laser(w0, -40.0), "thin")
+    radii = [second_moment_radius(cache.at(s_w + d))[0] for d in (-2.0, 0.0, 2.0)]
+    assert radii[1] == pytest.approx(w0_out, rel=FOCUS_TOL_REL)
+    assert radii[1] < min(radii[0], radii[2])
+
+
+def test_grid_of_a_multi_element_system_does_not_depend_on_apertures(glass):
+    """V1-2 / R1 M2: a two-element system with apertures on both elements and an iris shares every grid (N, pitch,
+    window) with the same system without apertures (AC-10). The sizing rules (source, envelope, Fresnel focus)
+    never read apertures; the Nyquist and energy reroutes react to the computed field (a hard-edged clipped beam
+    may need a finer or wider grid), so they are off here (``auto_promote=False``)."""
+    lens = {"glass_name": "N-BK7", "model_glass": None}
+    ap = (Aperture("circ", 0.0, 5.0, 5.0, 0.0, 0.0, False),)
+    iris = (Aperture("circ", 0.0, 4.0, 4.0, 0.0, 0.0, False),)
+    surfaces = [
+        make_surface(0, thickness=math.inf),
+        make_surface(1, curv=1.0 / 100.0, thickness=4.0, semi_diameter=12.0, apertures=ap, **lens),
+        make_surface(2, thickness=10.0, semi_diameter=12.0, apertures=ap),
+        make_surface(3, thickness=10.0, apertures=iris),
+        make_surface(4, curv=1.0 / 60.0, thickness=4.0, semi_diameter=12.0, apertures=ap, **lens),
+        make_surface(5, thickness=60.0, semi_diameter=12.0, apertures=ap),
+        make_surface(6),
+    ]
+    clipped = build_system(surfaces, wavelengths_um=(WL_UM,))
+    bare = build_system([dataclasses.replace(s, apertures=()) for s in surfaces], wavelengths_um=(WL_UM,))
+    grid = dataclasses.replace(GRID, auto_promote=False)
+    for preview in (True, False):
+        a = _cache(clipped, glass, _laser(3.0), grid=grid, preview=preview)
+        b = _cache(bare, glass, _laser(3.0), grid=grid, preview=preview)
+        for s in (-10.0, 0.0, 2.0, 4.0, 9.0, 14.0, 16.0, 18.0, 25.0, 50.0, 78.0):
+            fa, fb = a.at(s), b.at(s)
+            window_a = (fa.u.shape[1] * fa.dx, fa.u.shape[0] * fa.dy)
+            window_b = (fb.u.shape[1] * fb.dx, fb.u.shape[0] * fb.dy)
+            assert fa.u.shape == fb.u.shape, (preview, s)
+            np.testing.assert_allclose([fa.dx, fa.dy, *window_a], [fb.dx, fb.dy, *window_b], rtol=1e-12)
+        assert _power(a.at(78.0)) < 0.99 * _power(b.at(78.0))  # the apertures do clip
+
+
+def test_decentred_element_labels_its_off_vertex_hits_by_the_local_z(la1131, glass):
+    """V1-3: LA1131 decentred by 2 mm (COORDBRK) is hit 2 mm off its vertex: the S1 label is the vertex s plus
+    the sag there (not the vertex s alone), the field sits on the traced hit, and the exit label is the
+    plano face's vertex s."""
+    cb = make_surface(1, "COORDBRK", parm=((1, 0.0), (2, 2.0), (3, 0.0), (4, 0.0), (5, 0.0), (6, 0.0)))
+    rest = [dataclasses.replace(s, index=s.index + 1) for s in la1131.surfaces[1:]]
+    system = build_system([la1131.surfaces[0], cb, *rest], wavelengths_um=la1131.wavelengths_um)
+    build = pl._Build(pl.WavePipeline(system, glass, _laser(0.5), GRID), None, True)
+    cache = build.run()
+    radius = 1.0 / la1131.surfaces[1].curv
+    sag = radius - math.sqrt(radius**2 - 2.0**2)
+    vs = vertex_s_mm(system)
+    assert build.labels[2] == pytest.approx(vs[2] + sag, abs=1e-9)
+    assert build.labels[2] - vs[2] > 0.07  # a vertex-only label would be off by the 77 µm sag
+    after = cache.at(build.labels[2])
+    np.testing.assert_allclose(np.asarray(after.frame.matrix)[:3, 3], build.chief.pos[2, 0], atol=FRAME_TOL)
+    assert after.n > 1.5
+    np.testing.assert_allclose(
+        np.asarray(cache.at(build.labels[3]).frame.matrix)[:3, 3], build.chief.pos[3, 0], atol=FRAME_TOL
+    )
