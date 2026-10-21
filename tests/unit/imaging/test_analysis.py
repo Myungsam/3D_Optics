@@ -62,17 +62,17 @@ def test_diffraction_mtf_endpoints_and_monotonic():
     assert np.all(np.diff(an.diffraction_mtf(v)) <= 0)
 
 
-def test_fit_incoherent_cutoff_recovers_truth_from_noisy_data():
+def test_mtf_cutoff_fit_recovers_truth_from_noisy_data():
     fc = 41.3
     nu = np.linspace(2, 36, 17)
     rng = np.random.default_rng(1)
     t = an.diffraction_mtf(nu / fc) + rng.normal(0, 1e-3, nu.size)
-    assert an.fit_incoherent_cutoff(nu, t, 40.0) == pytest.approx(fc, rel=5e-3)
+    assert an.mtf_cutoff_fit(nu, t, 40.0) == pytest.approx(fc, rel=5e-3)
 
 
-def test_fit_incoherent_cutoff_rejects_bad_shapes():
+def test_mtf_cutoff_fit_rejects_bad_shapes():
     with pytest.raises(ValueError):
-        an.fit_incoherent_cutoff([1.0, 2.0], [1.0], 40.0)
+        an.mtf_cutoff_fit([1.0, 2.0], [1.0], 40.0)
 
 
 def test_coherent_cutoff_bracket():
@@ -165,3 +165,13 @@ def test_field_centroid_uses_field_pitch():
     assert cx == pytest.approx(0.05, abs=1e-5)
     assert cy == pytest.approx(-0.06, abs=1e-5)
 
+
+
+def test_contrast_dispatch():
+    img = _grating(64, 5, 0.37)
+    assert an.contrast([1.0, 3.0]) == pytest.approx(0.5)
+    assert an.contrast(img, method="harmonic", k=5) == pytest.approx(0.37, abs=1e-12)
+    with pytest.raises(ValueError):
+        an.contrast(img, method="harmonic")
+    with pytest.raises(ValueError):
+        an.contrast(img, method="rms")

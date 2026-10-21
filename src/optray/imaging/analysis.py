@@ -18,9 +18,10 @@ from optray.contracts.wave_types import Field
 
 __all__ = [
     "coherent_cutoff_bracket",
+    "contrast",
     "diffraction_mtf",
     "field_centroid",
-    "fit_incoherent_cutoff",
+    "mtf_cutoff_fit",
     "harmonic_contrast",
     "magnification",
     "mask_intensity",
@@ -72,6 +73,21 @@ def harmonic_contrast(img: ArrayLike, k: int, axis: int = 1) -> float:
     return float(2.0 * abs(spec[k]) / dc)
 
 
+def contrast(data: ArrayLike, *, method: str = "michelson", k: int | None = None, axis: int = 1) -> float:
+    """Contrast of an intensity profile or image.
+
+    ``method="michelson"``: ``(max - min) / (max + min)`` over ``data``.
+    ``method="harmonic"``: fundamental-harmonic contrast of ``k`` periods along ``axis`` (needs ``k``).
+    """
+    if method == "michelson":
+        return michelson_contrast(data)
+    if method == "harmonic":
+        if k is None:
+            raise ValueError("harmonic contrast needs k")
+        return harmonic_contrast(data, k, axis)
+    raise ValueError(f"unknown contrast method {method!r}")
+
+
 def transfer_value(img: ArrayLike, k: int, contrast_normalizer: float, axis: int = 1) -> float:
     """Weak-object transfer ``T(nu)``: harmonic contrast over the object's modulation depth."""
     if contrast_normalizer <= 0.0:
@@ -85,7 +101,7 @@ def diffraction_mtf(v: ArrayLike) -> NDArray[np.float64]:
     return (2.0 / np.pi) * (np.arccos(a) - a * np.sqrt(1.0 - a * a))
 
 
-def fit_incoherent_cutoff(
+def mtf_cutoff_fit(
     nu: ArrayLike, transfer: ArrayLike, f_c_guess: float, span: tuple[float, float] = (0.5, 1.5)
 ) -> float:
     """Least-squares ``f_c`` of ``diffraction_mtf(nu / f_c)`` to measured ``T(nu)``.
