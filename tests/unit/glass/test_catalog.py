@@ -201,6 +201,13 @@ def test_step3_alias_may_target_a_supplement_record():
     assert (r.step, r.match_type, r.record) == (ResolutionStep.EXACT_ALIAS, "proxy", SUPPLEMENT[0])
     assert r.warnings == ("대체 재료(proxy): ECO550_E → ECO550",)
     assert cat.resolve("supplement/ECO550").match_type == "missing"  # db_path is not a name
+    # by_name is unchanged: the supplement record is still found by name at step 5, not step 4
+    assert cat.resolve("ECO550").step == ResolutionStep.SUPPLEMENT
+    assert cat.resolve("N-BK7").step == ResolutionStep.CATALOG_EXACT
+    # a catalog record keeps its db_path slot (setdefault): parts records win a path clash
+    clash = rec("ECO550", "SUPPLEMENT", 9.0, db_path=RECORDS[0].db_path)
+    cat = GlassCatalog(lambda: RECORDS, [AliasEntry("X1", RECORDS[0].db_path, "alias", "p", False)], supplement=[clash])
+    assert cat.resolve("X1").record == RECORDS[0]
 
 
 def test_step6_suffix_mold_to_base():
