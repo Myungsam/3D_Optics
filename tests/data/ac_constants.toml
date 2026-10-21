@@ -107,6 +107,8 @@ db_path_example = "database/data/specs/schott/optical/N-BK7.yml"
 range_error_glass = "N-BK7"
 range_error_lambda_um = 3.0
 nbk7_valid_range_um = [0.3, 2.5]           # message example, plan L244
+lambda_F_um = 0.4861327                    # Fraunhofer F (H-beta), Schott catalog definition; I0 lead resolution
+lambda_C_um = 0.6562725                    # Fraunhofer C (H-alpha), Schott catalog definition; I0 lead resolution
 
 [ac04.catalog_values]
 source = "plan L780: SCHOTT/OHARA manufacturer catalog values, hard-coded"
@@ -295,6 +297,8 @@ source = "plan L796 (AC-10), §2.3(b) L144, spec L92"
 tol_rel_power = 0.01
 free_space_distances_mm = [100.0, 1000.0]
 free_space_methods = ["ASM", "Fresnel", "pop_4case"]
+free_space_lambda_um = 0.6328              # I0 lead resolution of _open.ac10_free_space_beam
+free_space_w0_mm = 1.0                     # I0 lead resolution (same beam as AC-11)
 la1131_w_mm = 2.0
 clipped_w_mm = 8.0
 clip_loss_formula = "exp(-2 a^2 / w^2)"
@@ -691,7 +695,15 @@ tol_rms_waves_anamorphic = 0.05
 # Open items: ambiguous or inconsistent in the plan. Not guessed.
 # ---------------------------------------------------------------------------
 [_open]
-source = "W0-consts review of plan vs lead brief, 2026-10-21"
+source = "W0-consts review of plan vs lead brief, 2026-10-21; resolved by lead at I0 (see resolution keys)"
+resolution_ac15_parameter_set = "Plan row L801 is authoritative (NA 0.01, λ 0.5, f_c 20 lp/mm). The lead brief values were the planning-time numerics check; they remain only as [ac15.numerics_check]."
+resolution_ac12_beta_renorm_digits = "Keep β′ = 0.0929 as written; tests gate on M²_eff ±0.5%, not on β′ digits."
+resolution_ac01_denominator = "Stays provisional; fixed at gate I2 from resolution_report.csv. ___BLANK occurs in 4 files (PS875-A, PS879-A, PS883-A, 45-759) with nd 1.5/1.5597, not nd = 0."
+resolution_ac04_fc_wavelengths = "Added [ac04].lambda_F_um = 0.4861327 and lambda_C_um = 0.6562725 (Schott catalog F/C lines)."
+resolution_ac13_cross_check_1 = "Intended: the 256-point explicit sum is a valid reference for the coherent-limit case (few coherence cells at s = 0.05 mm). §10.4 #1 only removed it from the defocus/stop test."
+resolution_ac10_free_space_beam = "Added [ac10].free_space_lambda_um = 0.6328 and free_space_w0_mm = 1.0."
+resolution_ac16_rounding = "Tests compare against distortion_pct / distortion_um, never recompute from rounded heights."
+resolution_lambda_rounding = "Keep both: tests needing PWAV read it from the ZMX; 0.5876 is the PDF design wavelength label."
 
 [_open.ac15_parameter_set]
 source = "plan L801 vs team-lead brief"
