@@ -98,8 +98,13 @@ segments are extrapolated along the chief ray (free space continues; the session
 ``exp(k0·rᵀ Im(Q⁻¹) r)`` of the same plane (parabasal Q through the surfaces, ABCD in the gaps) on the
 same grid, normalised to the source power; ``medium_mask(s)`` marks the pixels between the two sag
 surfaces of a glass gap (inside their semi-diameters). A small LRU keeps the last queries, so
-``at``/``ideal_at``/``medium_mask`` of one s cost one evaluation. ``warnings`` holds the build warnings;
-:meth:`PipelineCache.warnings_at` adds the query's own.
+``at``/``ideal_at``/``medium_mask`` of one s cost one evaluation. ``warnings`` holds all build warnings;
+:meth:`PipelineCache.warnings_at` (CCR engine-session 1, contract v1.8) returns, as a list, the warnings that
+apply to the section at s: those of the source, of every operator and segment passed before the plane, the
+grid adaptations of its piece, and the call that produces the section (the element operator to the interior
+plane, or the pop4 call from the anchor, plus the call that made the waist anchor when it is used). A
+warning from a later part of the same segment (e.g. a Debye leg past the plane) is not included.
+``at(s)`` always returns a spatial field (never ``pupil_dc``).
 
 Cancel: :meth:`WavePipeline.build_cache` checks the token between operators and segments and raises
 ``concurrent.futures.CancelledError``.
@@ -295,6 +300,10 @@ class _Segment:
     origin_d: float = 0.0  # path offset of ``start`` (the segment length for a backward segment)
     waist: tuple[Field, PilotState] | None = None  # field on the pilot waist plane (path offset waist_d)
     waist_d: float = math.nan
+    prior: tuple[WaveWarning, ...] = ()  # warnings from the source up to ``start`` (warnings_at)
+    notes: tuple[WaveWarning, ...] = ()  # grid adaptations of this segment (apply to every plane in it)
+    end_warnings: tuple[WaveWarning, ...] = ()  # the build call over the whole segment (its end plane)
+    waist_warnings: tuple[WaveWarning, ...] = ()  # the call that produced the waist anchor
 
     def path(self, s: float) -> float:
         return 0.0 if self.hi <= self.lo else (s - self.lo) * self.length / (self.hi - self.lo)
@@ -310,6 +319,7 @@ class _Interior:
     start: tuple[Field, PilotState]
     build: Callable[[float], Callable[[Field, PilotState], PropResult]]
     a2_s: Callable[[float], float]
+    prior: tuple[WaveWarning, ...] = ()  # warnings up to the element input, its grid adaptations included
 
 
 Piece = _Segment | _Interior
@@ -368,8 +378,10 @@ class PipelineCache:
     def pilot_at(self, s_mm: float) -> PilotState:
         return self._query(s_mm)[1]
 
-    def warnings_at(self, s_mm: float) -> tuple[WaveWarning, ...]:
-        return tuple(dict.fromkeys((*self.warnings, *self._query(s_mm)[2])))
+    def warnings_at(self, s_mm: float) -> list[WaveWarning]:
+        """Operator and propagator warnings that apply to the section at ``s_mm``: those accumulated from the
+        source up to that plane (operators passed, grid adaptations, the free-segment call that reaches it)."""
+        return list(dict.fromkeys(self._query(s_mm)[2]))
 
     def ideal_at(self, s_mm: float) -> NDArray[np.float64]:
         field, pilot, _ = self._query(s_mm)
@@ -437,18 +449,20 @@ class PipelineCache:
         if isinstance(piece, _Interior):
             res = piece.build(piece.a2_s(s))(*piece.start)
             field, pilot = _relabel(res.field, res.pilot, s)
-            return field, pilot, res.warnings
+            return field, pilot, (*piece.prior, *res.warnings)
         if at_end:
-            return (*_relabel(*piece.end, s), ())
+            return (*_relabel(*piece.end, s), (*piece.prior, *piece.notes, *piece.end_warnings))
         d = piece.path(s)
         if abs(d - piece.origin_d) <= S_TOL_MM:
-            return (*_relabel(*piece.start, s), ())
+            return (*_relabel(*piece.start, s), piece.prior)
+        local: tuple[WaveWarning, ...] = piece.notes
         if piece.waist is not None and abs(d - piece.waist_d) < abs(d - piece.origin_d):
             res = piece.prop(*piece.waist, d - piece.waist_d, piece.medium)
+            local = (*local, *piece.waist_warnings)
         else:
             res = piece.prop(*piece.start, d - piece.origin_d, piece.medium)
         field, pilot = _relabel(res.field, res.pilot, s)
-        return field, pilot, res.warnings
+        return field, pilot, (*piece.prior, *local, *res.warnings)
 
 
 # --- pipeline -----------------------------------------------------------------------------------------
@@ -776,24 +790,28 @@ class _Build:
         field, pilot = start
         medium = Medium(float(self.media[k_after]), self._medium_name(k_after))
         prop = replace(self.pop4, **bind)  # type: ignore[type-var]
+        prior = tuple(self.warnings)
         if length <= 0.0:
-            return _Segment(lo, hi, 0.0, medium, prop, start, _relabel(field, pilot, hi))
+            return _Segment(lo, hi, 0.0, medium, prop, start, _relabel(field, pilot, hi), prior=prior)
         field = self._fit_fresnel_focus(field, pilot, length, bind)
         res = prop(field, pilot, length, medium)
+        notes: list[WaveWarning] = []
         while self._lost(res) and 2 * max(field.u.shape) <= self.cap:
             self._check_cancel()
             ratio = res.diagnostics["energy_ratio"]
             field = _pad_to(field, (2 * field.u.shape[0], 2 * field.u.shape[1]))
-            self.warnings.append(
+            notes.append(
                 ("grid_promoted", f"구간 {lo:.6g}→{hi:.6g} mm: P_out/P_in {ratio:.4f} → 창 확대 N {field.u.shape[1]}")
             )
             res = prop(field, pilot, length, medium)
-        self.warnings.extend(res.warnings)
+        self.warnings.extend((*notes, *res.warnings))
         diag = res.diagnostics
         if bind.get("theta_max_rad") is None and "theta_max_rad" in diag:
             bind = {**bind, "theta_max_rad": float(diag["theta_max_rad"])}
         prop = replace(self.pop4, **bind)  # type: ignore[type-var]
-        seg = _Segment(lo, hi, length, medium, prop, (field, pilot), _relabel(res.field, res.pilot, hi))
+        end = _relabel(res.field, res.pilot, hi)
+        seg = _Segment(lo, hi, length, medium, prop, (field, pilot), end, prior=prior, notes=tuple(notes))
+        seg.end_warnings = res.warnings
         self._waist(seg, res)
         return seg
 
@@ -812,9 +830,11 @@ class _Build:
         if extra is not None and abs(extra.s_mm - pilot.s_mm - d_w) <= S_TOL_MM * max(1.0, seg.length):
             w_pilot = propagate_pilot(pilot, extra.s_mm - pilot.s_mm)
             waist = (extra, w_pilot)
+            seg.waist_warnings = res.warnings  # the segment build made it (its legs past the waist included)
         else:
             out = seg.prop(field, pilot, d_w, seg.medium)
             waist = (out.field, out.pilot)
+            seg.waist_warnings = out.warnings
         seg.waist, seg.waist_d = waist, waist[0].s_mm - pilot.s_mm
         self.waists.append(seg.lo + seg.waist_d * (seg.hi - seg.lo) / seg.length)
 
@@ -867,9 +887,10 @@ class _Build:
             f_in, p_in = seg.end
             seed = (lambda i: mats[i - start_surface]) if self._seed_ok(f_in, op.first) else None
             res, used = self._apply(op, f_in, p_in, seed)
+            if op.end != op.first:  # element input: everything so far plus this element's grid adaptations
+                pieces.append(self._interior(op, (used, p_in), seed, tuple(self.warnings)))
             self.warnings.extend(res.warnings)
             if op.end != op.first:
-                pieces.append(self._interior(op, (used, p_in), seed))
                 self._near_caustic(op, p_in, mats)
             cur = _relabel(res.field, res.pilot, self.labels[op.end])
             cur_label, cur_station = self.labels[op.end], op.end
@@ -918,9 +939,17 @@ class _Build:
             pilot_out = PilotState(np.eye(2) / q_inv, field.s_mm + d, pilot.n, pilot.wl0_um, frame)
             return PropResult(replace(out, frame=frame), pilot_out)
 
-        return _Segment(s0, first.lo, length, first.medium, concentric, first.start, first.start, origin_d=length)
+        return _Segment(
+            s0, first.lo, length, first.medium, concentric, first.start, first.start, origin_d=length, prior=first.prior
+        )
 
-    def _interior(self, op: _Op, start: tuple[Field, PilotState], seed: Callable[[int], F64] | None) -> _Interior:
+    def _interior(
+        self,
+        op: _Op,
+        start: tuple[Field, PilotState],
+        seed: Callable[[int], F64] | None,
+        prior: tuple[WaveWarning, ...],
+    ) -> _Interior:
         first = op.first
 
         def a2_s(s: float) -> float:
@@ -932,7 +961,7 @@ class _Build:
         def build(out_s: float) -> Callable[[Field, PilotState], PropResult]:
             return self._operator(op, seed, out_s)
 
-        return _Interior(self.labels[first], self.labels[op.end], start, build, a2_s)
+        return _Interior(self.labels[first], self.labels[op.end], start, build, a2_s, prior)
 
     def _near_caustic(self, op: _Op, pilot: PilotState, mats: list[F64]) -> None:
         """near_caustic when the pilot waist falls inside the element (parabasal pilot in each glass gap)."""
