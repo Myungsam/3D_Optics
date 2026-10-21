@@ -110,7 +110,9 @@ WarningCode = Literal[
     "birefringent_o_only",
     "model_glass",
     "s_clamped",
-    "energy_loss",  # v1.2: |1 − energy_ratio| > [ac10].tol_rel_power (CCR c-wave-asm 1)
+    # v1.2: |1 − energy_ratio| > [ac10].tol_rel_power (CCR c-wave-asm 1); v1.7: also power lost by the
+    # numerics (map holes, window) or a blocked chief ray / beam in the a2 operator
+    "energy_loss",
     "pop_case_mismatch",  # v1.2: a propagator was called on a POP case it does not cover, e.g. ASM off in_in
 ]
 WaveWarning = tuple[WarningCode, str]
@@ -122,7 +124,9 @@ GRID_N_DEFAULT = 512
 GRID_N_PREVIEW = 256
 GRID_N_MAX = 2048
 
-A2_GRID = 128  # rays per axis traced by the inverse-aimed operator
+# full-tier rays per axis of the inverse-aimed operator; v1.7: implementations default to 64 (preview
+# tier, inverse_aim.DEFAULT_N_RAYS) and take n_rays=A2_GRID for the full tier
+A2_GRID = 128
 A2_NEWTON_MAX_ITER = 8
 A2_NEWTON_TOL_MM = 1e-9
 A2_FD_STEP_MM = 1e-4  # per-ray finite-difference Jacobian refresh
