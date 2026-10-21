@@ -101,10 +101,14 @@ def refractive_index(record: GlassRecord, wl_um):
         )
 
     if record.formula in _FORMULAS:
-        n = _FORMULAS[record.formula](np.asarray(record.coefficients, dtype=float), wl)
+        with np.errstate(all="ignore"):  # poles / negative n^2 are reported below with the glass name
+            n = _FORMULAS[record.formula](np.asarray(record.coefficients, dtype=float), wl)
     elif record.formula in ("tabulated n", "tabulated nk"):
         table = np.asarray(record.tabulated, dtype=float)
         n = np.interp(wl, table[:, 0], table[:, 1])
     else:
         raise ValueError(f"{record.name}: 지원하지 않는 분산식 {record.formula!r}")
+    if not np.isfinite(n).all():
+        bad = float(wl[~np.isfinite(n)].flat[0])
+        raise ValueError(f"{record.name}: 굴절률이 유한하지 않다 (wl={bad:g} um, {record.formula})")
     return float(n) if n.ndim == 0 else n
