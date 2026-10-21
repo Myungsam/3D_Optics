@@ -207,7 +207,11 @@ class GsmCache:
         for mode, field_in in zip(self.modes[1:], self._fields, strict=True):
             f = self.base.replay(field_in, s_mm)  # type: ignore[attr-defined]
             replay_warnings.extend(self.base.replay_warnings())  # type: ignore[attr-defined]
-            total += mode.weight * self._on_grid(f, f0)
+            if f.u.shape != f0.u.shape or not (
+                math.isclose(f.dx, f0.dx, rel_tol=1e-9) and math.isclose(f.dy, f0.dy, rel_tol=1e-9)
+            ):
+                raise ValueError(f"replay of mode ({mode.m}, {mode.n}) at s = {s_mm} mm is off mode 0's grid")
+            total += mode.weight * np.abs(f.u.astype(np.complex128)) ** 2
         out = dataclasses.replace(
             f0, u=np.sqrt(total).astype(FIELD_DTYPE), representation="plane", ref_Q=None, ref_R=None
         )
@@ -217,25 +221,6 @@ class GsmCache:
         while len(self._lru) > LRU_QUERIES:
             self._lru.popitem(last=False)
         return out, warnings
-
-    @staticmethod
-    def _on_grid(f: Field, ref: Field) -> F64:
-        """|f|² on ``ref``'s grid (identical grid: no resampling)."""
-        inten = np.abs(f.u.astype(np.complex128)) ** 2
-        same = (
-            f.u.shape == ref.u.shape
-            and math.isclose(f.dx, ref.dx, rel_tol=1e-9)
-            and math.isclose(f.dy, ref.dy, rel_tol=1e-9)
-        )
-        if same:
-            return inten
-        ny, nx = ref.u.shape
-        if ny != nx:
-            raise ValueError(f"mode grid {f.u.shape} differs from mode 0's non-square grid {ref.u.shape}")
-        target = GridSpec(n=nx, preview_n=nx, n_max=nx, dx_mm=ref.dx, dy_mm=ref.dy)
-        resample = cast(Callable[..., object], _resolve("resample_to_grid"))
-        out = resample(inten, target)
-        return np.asarray(out, dtype=np.float64)
 
     def at(self, s_mm: float) -> Field:
         return self._sum(s_mm)[0]
