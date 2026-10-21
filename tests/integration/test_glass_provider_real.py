@@ -1,0 +1,94 @@
+"""default_glass_provider() over the committed data/glass (parts + aliases.toml)."""
+
+import json
+import tomllib
+from collections import Counter
+from pathlib import Path
+
+import pytest
+
+from optray.glass.catalog import default_glass_provider
+
+GLASS_DIR = Path(__file__).parents[2] / "data" / "glass"
+EXPECTED_MATCH = {
+    "N-BK7": "exact",
+    "F_SILICA": "alias",
+    "C79-80": "proxy",
+    "CAF2": "alias",
+    "D-ZK3M": "proxy",
+    "N-SF6HT": "exact",
+    "BK7": "alias",
+    "N-BAF10": "exact",
+    "ZNSE": "alias",
+}
+LAMBDA_D = 0.5875618
+
+
+@pytest.fixture(scope="module")
+def prov():
+    return default_glass_provider(GLASS_DIR)
+
+
+@pytest.fixture(scope="module")
+def records(prov):
+    prov.resolve("N-BK7")  # force the lazy load
+    return [rec for recs in prov._by_name.values() for rec in recs]
+
+
+@pytest.fixture(scope="module")
+def aliases():
+    return tomllib.loads((GLASS_DIR / "aliases.toml").read_text(encoding="utf-8"))["alias"]
+
+
+def test_every_parts_file_has_wrapper_shape():
+    files = sorted((GLASS_DIR / "parts").glob("*.json"))
+    assert len(files) >= 7
+    for path in files:
+        rows = json.loads(path.read_text(encoding="utf-8"))
+        assert rows, path.name
+        for row in rows:
+            assert set(row) == {"record", "provenance"}, path.name
+            assert set(row["provenance"]) == {"db_commit", "db_path", "license"}, path.name
+
+
+def test_loads_and_has_no_duplicate_catalog_name(records):
+    assert len(records) > 1500
+    dups = [k for k, n in Counter((r.catalog, r.name) for r in records).items() if n > 1]
+    assert not dups, dups[:10]
+    assert len({r.db_path for r in records}) == len(records)
+
+
+@pytest.mark.parametrize("name", EXPECTED_MATCH)
+def test_top_zmx_names_resolve(prov, name):
+    res = prov.resolve(name)
+    assert res.record is not None, (name, res.match_type, res.provenance)
+    assert res.match_type == EXPECTED_MATCH[name], (name, res.match_type)
+    n = prov.index(res, LAMBDA_D)
+    assert 1.4 < n < 2.7, (name, n)
+
+
+def test_nbk7_index(prov):
+    assert prov.index(prov.resolve("N-BK7"), LAMBDA_D) == pytest.approx(1.5168, abs=1e-4)
+
+
+def test_alias_targets_exist(records, aliases):
+    paths = {r.db_path for r in records}
+    for a in aliases:
+        if a.get("wildcard") and "{base}" in a.get("target_db_path", ""):
+            continue
+        if a.get("target_db_path"):
+            assert a["target_db_path"] in paths, a["name"]
+
+
+def test_extraordinary_records_only_by_explicit_name(prov, records, aliases):
+    extra = {r.name.upper(): r for r in records if r.birefringent and r.name.lower().endswith("-e")}
+    assert extra
+    names = {r.name for r in records} | {a["name"] for a in aliases if not a.get("wildcard")}
+    for name in sorted(names):
+        res = prov.resolve(name)
+        if res.record is not None and res.record.name.upper() in extra:
+            assert name.upper() == res.record.name.upper(), (name, res.record.name)
+    for a in aliases:  # no alias may point at an -e record
+        assert Path(a.get("target_db_path", "x.yml")).stem.lower() not in {
+            Path(r.db_path).stem.lower() for r in extra.values()
+        }, a["name"]

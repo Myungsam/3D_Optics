@@ -7,6 +7,7 @@
 - 표 형식은 `wl_range_um` = (첫, 마지막) 표 파장, 외삽 없음. `tabulated nk`는 n 열만 남기고 k는 버린다.
 - 복굴절 재료는 o, e를 별도 레코드로 두고 둘 다 `birefringent=True` (소비자는 o광선 + 경고).
 - `name`은 DB 저자 이름을 붙인 "<재료>-<저자>", `catalog`는 "MAIN".
+출력 형식: 다른 parts 파일과 같은 [{"record": GlassRecord, "provenance": {db_commit, db_path, license}}] 목록.
 결정적 출력: 고정 순서, sort_keys 없이 필드 순서 고정, 줄바꿈 LF, UTF-8.
 
 사용: uv run python scripts/glassdb/crystals_main.py [--raw DIR] [--out FILE]
@@ -26,6 +27,7 @@ import yaml
 from optray.contracts.glass_types import GLASS_DB_COMMIT, GlassRecord
 
 CATALOG = "MAIN"
+LICENSE = "CC0-1.0"
 FORMULA_TYPES = tuple(f"formula {i}" for i in range(1, 10))
 USABLE_TYPES = (*FORMULA_TYPES, "tabulated n", "tabulated nk")
 
@@ -110,7 +112,18 @@ def convert(raw_db: Path, material: str, author: str, birefringent: bool, warnin
 def build(raw: Path) -> tuple[list[dict], list[str]]:
     warnings: list[str] = []
     records = [convert(raw / "database", *e, warnings) for e in ENTRIES]
-    return [dataclasses.asdict(r) for r in records], warnings
+    wrapped = [
+        {
+            "record": dataclasses.asdict(r),
+            "provenance": {
+                "db_commit": GLASS_DB_COMMIT,
+                "db_path": f"database/data/{r.db_path}",
+                "license": LICENSE,
+            },
+        }
+        for r in records
+    ]
+    return wrapped, warnings
 
 
 def render(records: list[dict]) -> str:

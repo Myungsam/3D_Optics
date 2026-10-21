@@ -264,7 +264,10 @@ class GlassCatalog:
 def _load_records(parts_dir: Path) -> list[GlassRecord]:
     records: list[GlassRecord] = []
     for path in sorted(parts_dir.glob("*.json")):
-        for d in json.loads(path.read_text(encoding="utf-8")):
+        for row in json.loads(path.read_text(encoding="utf-8")):
+            if not isinstance(row, dict) or not isinstance(row.get("record"), dict):
+                raise ValueError(f"{path}: 항목은 {{'record': ..., 'provenance': ...}} 형태여야 한다")
+            d = row["record"]
             records.append(
                 GlassRecord(
                     **{

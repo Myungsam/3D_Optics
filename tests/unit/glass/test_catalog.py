@@ -295,7 +295,7 @@ def test_default_glass_provider_reads_parts_and_aliases(tmp_path):
 
     (tmp_path / "parts").mkdir()
     (tmp_path / "parts" / "schott.json").write_text(
-        json.dumps([dataclasses.asdict(RECORDS[0])]), encoding="utf-8"
+        json.dumps([{"record": dataclasses.asdict(RECORDS[0]), "provenance": {}}]), encoding="utf-8"
     )
     (tmp_path / "aliases.toml").write_text(
         '[[alias]]\nname = "BK7"\ntarget_db_path = "specs/schott/optical/N-BK7.yml"\n'
@@ -305,3 +305,18 @@ def test_default_glass_provider_reads_parts_and_aliases(tmp_path):
     prov = default_glass_provider(tmp_path)
     assert prov.resolve("N-BK7").match_type == "exact"
     assert prov.resolve("BK7").match_type == "alias"
+
+
+def test_default_glass_provider_rejects_bare_record(tmp_path):
+    import dataclasses
+    import json
+
+    from optray.glass.catalog import default_glass_provider
+
+    (tmp_path / "parts").mkdir()
+    (tmp_path / "parts" / "bare.json").write_text(
+        json.dumps([dataclasses.asdict(RECORDS[0])]), encoding="utf-8"
+    )
+    prov = default_glass_provider(tmp_path)
+    with pytest.raises(ValueError, match="bare.json"):
+        prov.resolve("N-BK7")
