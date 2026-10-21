@@ -324,6 +324,10 @@ def test_nyquist_warning_reroutes_to_a_finer_grid(la1131, glass, monkeypatch):
     assert seen == [128, 256]
     assert cache.at(5.34).u.shape[0] == 256 and cache.at(5.34).dx == pytest.approx(cache.at(-10.0).dx / 2.0)
     assert any(code == "grid_promoted" for code, _ in cache.warnings)
+    promoted = [w for w in cache.warnings if w[0] == "grid_promoted"]
+    assert isinstance(cache.warnings_at(5.34), list)
+    assert set(promoted) <= set(cache.warnings_at(2.67)) and set(promoted) <= set(cache.warnings_at(30.0))
+    assert not set(promoted) & set(cache.warnings_at(-5.0))  # before the element: not its warning
     seen.clear()
     _cache(la1131, glass, _laser(), grid=GridSpec(n=128, n_max=512, auto_promote=False))
     assert seen == [128]
@@ -349,6 +353,9 @@ def test_energy_loss_in_a_segment_reroutes_to_a_wider_window(la1131, glass, monk
     assert widths[1] == 2 * widths[0]
     assert cache._pieces[-1].start[0].u.shape[0] == widths[1]
     assert any("창 확대" in text for _, text in cache.warnings)
+    assert any("창 확대" in text for _, text in cache.warnings_at(30.0))  # inside the rerouted segment
+    assert any("창 확대" in text for _, text in cache.warnings_at(cache.s_range()[1]))
+    assert not any("창 확대" in text for _, text in cache.warnings_at(3.0))  # upstream of it
 
 
 # --- field cache -----------------------------------------------------------------------------------------
@@ -426,7 +433,8 @@ def test_point_source_starts_as_an_exact_sphere_about_the_point(la1131, glass):
     assert _power(between) == pytest.approx(_power(before), rel=1e-6)
     # a hard-edged cone outgrows pop4's beam-following Fresnel grid after the lens: the loss is reported
     lost = _power(cache.at(20.0)) / _power(before) < 1.0 - pl.ENERGY_LOSS_WARN_REL
-    assert not lost or any(code == "energy_loss" for code, _ in cache.warnings)
+    assert not lost or any(code == "energy_loss" for code, _ in cache.warnings_at(20.0))
+    assert not any(code == "energy_loss" for code, _ in cache.warnings_at(-20.0))
 
 
 def test_aberrated_focus_keeps_power_and_a_linear_far_field(la1131, glass):
