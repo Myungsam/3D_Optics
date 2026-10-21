@@ -38,7 +38,9 @@ from optray.contracts.glass_types import GlassProvider, MatchType
 from optray.contracts.optics_types import Cardinal, Frame
 from optray.contracts.source_imaging_types import ABBE_POINTS_DEFAULT, Mask, Source
 from optray.contracts.wave_types import (
+    Field,
     GridSpec,
+    PilotState,
     SurfaceModel,
     WavePipeline,
     WaveWarning,
@@ -243,7 +245,18 @@ class OpenLensIndexFn(Protocol):
 
 
 class WavePipelineFactory(Protocol):
-    """Constructor signature of ``wave/pipeline.WavePipeline``."""
+    """Constructor signature of ``wave/pipeline.WavePipeline`` (and, v1.9 C6, of
+    ``sources/gsm_pipeline.GsmPipeline``).
+
+    v1.9 (C1, CCR w5-registry): ``input_field`` replaces the source-built field on the pipeline's
+    input plane (``InputFieldPipeline.input_plane``, at or before the first operator); ``source``
+    still fixes λ, the chief ray and the frame. Used by LED patches, GSM modes and the Abbe
+    imager. ``LedSource`` is still rejected.
+
+    v1.9 (C6): a ``GsmPipeline`` cache's ``at(s)`` is a real √I field (``plane``, phase dropped)
+    on mode 0's grid, the incoherent sum of the GSM modes; ``ideal_at`` is the M²-embedded
+    Gaussian. The session uses it when ``LaserSource.m2 != (1, 1)``.
+    """
 
     def __call__(
         self,
@@ -252,6 +265,8 @@ class WavePipelineFactory(Protocol):
         source: Source,
         grid: GridSpec,
         surface_model: SurfaceModel = "ray",
+        *,
+        input_field: tuple[Field, PilotState] | None = None,
     ) -> WavePipeline: ...
 
 
@@ -455,9 +470,12 @@ ENTRYPOINTS: MappingProxyType[str, str] = MappingProxyType(
         "surface_op.hybrid": "optray.wave.surface_op.hybrid:build_operator",
         "second_moment_radius": "optray.wave.metrics:second_moment_radius",
         "wave_pipeline": "optray.wave.pipeline:WavePipeline",
+        "resample_to_grid": "optray.wave.resample:resample_to_grid",  # v1.9 C3
         # sources and imaging
         "gsm_modes": "optray.sources.laser:gsm_modes",
+        "gsm_pipeline": "optray.sources.gsm_pipeline:GsmPipeline",  # v1.9 C6
         "led_section": "optray.sources.led_section:led_section",
+        "led_section_iter": "optray.sources.led_section:led_section_iter",  # v1.9 C5
         "image_mask": "optray.imaging.imager:image_mask",
         "grating_mask": "optray.imaging.gratings:grating_mask",
         "load_mask": "optray.imaging.mask:load_mask",

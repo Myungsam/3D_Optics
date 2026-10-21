@@ -178,8 +178,29 @@ class LedSectionFn(Protocol):
     ) -> NDArray[np.float64]: ...
 
 
+class LedSectionIterFn(Protocol):
+    """v1.9 (C5) ``sources/led_section.led_section_iter``: the progressive form of ``led_section``.
+    Yields the running accumulator after each (patch, λ) batch, preview first; ``cancel`` is
+    checked per batch. ``led_section`` returns the drained iterator's final image."""
+
+    def __call__(
+        self,
+        system: LensSystem,
+        glass: GlassProvider,
+        led: LedSource,
+        s_mm: float,
+        grid: GridSpec,
+        patches: tuple[int, int] = LED_PATCHES_DEFAULT,
+        *,
+        cancel: CancelToken | None = None,
+    ) -> Iterator[ProgressiveAccumulator]: ...
+
+
 class ImageMaskFn(Protocol):
-    """``imaging/imager.image_mask``: Abbe source-point sum; yields the accumulator per batch."""
+    """``imaging/imager.image_mask``: Abbe source-point sum; yields the accumulator per batch.
+
+    v1.9 (C4): ``n_points=None`` uses the full source lattice (1/L spacing within the σNA/λ disc,
+    AC-15); an int takes a stratified subset of that size (session, AC-19 = ``ABBE_POINTS_DEFAULT``)."""
 
     def __call__(
         self,
@@ -190,6 +211,8 @@ class ImageMaskFn(Protocol):
         out_s_mm: float,
         grid: GridSpec,
         cancel: CancelToken | None,
+        *,
+        n_points: int | None = None,
     ) -> Iterator[ProgressiveAccumulator]: ...
 
 
