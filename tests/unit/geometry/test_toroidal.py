@@ -21,7 +21,7 @@ ROT = tor(0.02, -0.5, ((1, 80.0), (2, 1e-6), (3, -2e-9)))
 ROT_NEG = tor(-0.02, 0.0, ((1, -60.0),))
 
 
-def fd(s, x, y, h=1e-6):
+def fd(s, x, y, h=1e-3):
     gx = (sag(s, x + h, y)[0] - sag(s, x - h, y)[0]) / (2 * h)
     gy = (sag(s, x, y + h)[0] - sag(s, x, y - h)[0]) / (2 * h)
     return gx, gy
