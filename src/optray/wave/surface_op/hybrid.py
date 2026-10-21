@@ -1,15 +1,21 @@
 """a3 hybrid surface operator (plan §2.3(a) a3; ``ENTRYPOINTS["surface_op.hybrid"]``).
 
 Chooses per surface between the fast a1 thin element and the a2 inverse-aimed ray map by measuring
-them against each other on a probe: the field is resampled to ``A3_PROBE_GRID``² (same extent, real
-amplitude, plane representation), both operators run on it, and the intensity-weighted RMS of the
-piston-free total-phase difference is compared with ``A3_RMS_THRESHOLD_WAVES``. At or below it a1 is
-used, above it a2. The probe depends on the beam, so the decision is taken at call time and cached per
-(grid, beam size, frame); ``model`` reports the last decision (``"ray"`` before the first call).
+them against each other on a probe: the field is resampled to ``A3_PROBE_GRID``² over the beam support
+(±``SUPPORT_SIGMA`` rms radii of the intensity, at most the window), keeping its representation,
+reference (``ref_Q`` / ``ref_R``) and residual phase, so the probe sees the same ray tilts as the call
+and does not depend on the grid tier or the window size. Both operators run on it, and the
+intensity-weighted RMS of the piston-free total-phase difference is compared with
+``A3_RMS_THRESHOLD_WAVES``: at or below it a1 is used, above it a2. The decision is taken at call time
+and cached per probe (amplitude, reference, frame); ``model`` reports the last decision (``"ray"``
+before the first call).
+
+In the pipeline a glass element is built in element mode, so there the hybrid is a2; a1 is chosen only
+for lone surfaces (mirrors in air). This follows the element-mode default (I4 R2 #4).
 
 a2 is used without a probe when a1 cannot stand in for it: element mode (a1 is single-surface), a
-chief ray that fails in the factory (N3: a1 rejects a vignetted chief, a2 re-traces it without
-apertures and accepts it), a chief a1 refuses for another reason, or a probe where a2 carries no power.
+chief ray vignetted inside the span (N3: a1 rejects it, a2 re-traces it without apertures and accepts
+it), a chief or a field a1 refuses (factory or call time), or a probe where a2 carries no power.
 
 Debug attributes (``PropResult`` has no key for them): ``selection`` (``"thin"``, ``"ray"`` or
 ``None`` before the first call), ``selection_reason`` and ``probe_rms_waves`` (``None`` when no probe
@@ -26,7 +32,7 @@ from numpy.typing import NDArray
 from scipy.ndimage import map_coordinates
 
 from optray.contracts.glass_types import GlassProvider
-from optray.contracts.optics_types import TraceResult
+from optray.contracts.optics_types import RayFailure, TraceResult
 from optray.contracts.wave_types import (
     A3_PROBE_GRID,
     A3_RMS_THRESHOLD_WAVES,
@@ -42,7 +48,8 @@ from optray.wave.surface_op import inverse_aim, thin
 
 __all__ = ["HybridOperator", "build_operator"]
 
-BEAM_KEY_DIGITS = 3  # significant digits of the intensity second moment in the decision cache key
+SUPPORT_SIGMA = 3.0  # probe half-width in rms radii (per axis) of the intensity
+MIN_SUPPORT_PX = 2.0  # probe half-width floor in input pixels
 
 F64 = NDArray[np.float64]
 
@@ -63,23 +70,35 @@ def _total(field: Field) -> NDArray[np.complex128]:
     return field.u.astype(np.complex128) * np.exp(1j * ref)
 
 
+def _support_half_width(field: Field) -> tuple[float, float]:
+    """Probe half-widths (mm) per axis: ``SUPPORT_SIGMA`` rms radii of the intensity, within the window."""
+    ny, nx = field.u.shape
+    inten = np.abs(field.u).astype(np.float64) ** 2
+    total = inten.sum()
+    x = (np.arange(nx) - nx // 2) * field.dx
+    y = (np.arange(ny) - ny // 2) * field.dy
+    if not total > 0.0:
+        return nx * field.dx / 2.0, ny * field.dy / 2.0
+    out = []
+    for coord, marginal, d, n in ((x, inten.sum(axis=0), field.dx, nx), (y, inten.sum(axis=1), field.dy, ny)):
+        mean = float((coord * marginal).sum() / total)
+        sigma = math.sqrt(float(((coord - mean) ** 2 * marginal).sum() / total))
+        out.append(min(max(SUPPORT_SIGMA * sigma + abs(mean), MIN_SUPPORT_PX * d), n * d / 2.0))
+    return out[0], out[1]
+
+
 def _probe_field(field: Field) -> Field:
-    """``field`` resampled to ``A3_PROBE_GRID``² over the same extent as a real-amplitude plane field."""
+    """``field`` resampled to ``A3_PROBE_GRID``² over its beam support, same representation and reference."""
     ny, nx = field.u.shape
     n = A3_PROBE_GRID
-    rows, cols = np.meshgrid(
-        (np.arange(n) - n // 2) * (ny / n) + ny // 2, (np.arange(n) - n // 2) * (nx / n) + nx // 2, indexing="ij"
-    )
-    amp = map_coordinates(np.abs(field.u).astype(np.float64), [rows, cols], order=1, mode="constant")
-    return replace(
-        field,
-        u=amp.astype(field.u.dtype),
-        dx=field.dx * nx / n,
-        dy=field.dy * ny / n,
-        representation="plane",
-        ref_Q=None,
-        ref_R=None,
-    )
+    hx, hy = _support_half_width(field)
+    dx, dy = 2.0 * hx / n, 2.0 * hy / n
+    rows = (np.arange(n) - n // 2) * dy / field.dy + ny // 2
+    cols = (np.arange(n) - n // 2) * dx / field.dx + nx // 2
+    rows, cols = np.meshgrid(rows, cols, indexing="ij")
+    u = field.u.astype(np.complex128)
+    sample = [map_coordinates(part, [rows, cols], order=1, mode="constant") for part in (u.real, u.imag)]
+    return replace(field, u=(sample[0] + 1j * sample[1]).astype(field.u.dtype), dx=dx, dy=dy)
 
 
 def _rms_waves(a: Field, b: Field) -> float | None:
@@ -121,16 +140,15 @@ class HybridOperator:
     def _decide(self, field: Field, pilot: PilotState) -> tuple[str, float | None, str]:
         if self._thin is None or self._probe_ray is None:
             return "ray", None, self.selection_reason
-        ny, nx = field.u.shape
-        inten = np.abs(field.u).astype(np.float64) ** 2
-        x = (np.arange(nx) - nx // 2) * field.dx
-        y = (np.arange(ny) - ny // 2) * field.dy
-        total = inten.sum()
-        r2 = float((inten * (x[None, :] ** 2 + y[:, None] ** 2)).sum() / total) if total > 0.0 else 0.0
-        key = (field.u.shape, field.dx, field.dy, field.n, field.frame.matrix, float(f"{r2:.{BEAM_KEY_DIGITS}g}"))
+        probe = _probe_field(field)
+        ref = (probe.ref_Q.tobytes() if probe.ref_Q is not None else b"", repr(probe.ref_R))
+        key = (probe.u.tobytes(), probe.dx, probe.dy, probe.n, probe.representation, ref, probe.frame.matrix)
         if key not in self._decisions:
-            probe = _probe_field(field)
-            rms = _rms_waves(self._thin(probe, pilot).field, self._probe_ray(probe, pilot).field)
+            try:
+                rms = _rms_waves(self._thin(probe, pilot).field, self._probe_ray(probe, pilot).field)
+            except ValueError as err:
+                self._decisions[key] = ("ray", None, f"a1 refused at call: {err}")
+                return self._decisions[key]
             if rms is None:
                 self._decisions[key] = ("ray", None, "a2 probe carries no power")
             elif rms <= A3_RMS_THRESHOLD_WAVES:
@@ -176,8 +194,13 @@ def build_operator(
     )
     if end_surface_index is not None and end_surface_index != surface_index:
         return HybridOperator(ray, None, None, surface_index, "element mode: a1 is single-surface")
-    if not bool(chief.valid[0]):
-        return HybridOperator(ray, None, None, surface_index, "chief ray failed (vignetted): a1 rejects it")
+    end = surface_index
+    if (
+        not bool(chief.valid[0])
+        and int(chief.fail_reason[0]) == RayFailure.VIGNETTED
+        and surface_index <= int(chief.fail_surface[0]) <= end
+    ):
+        return HybridOperator(ray, None, None, surface_index, "chief ray vignetted in the span: a1 rejects it")
     try:
         thin_op = thin.build_operator(system, glass, chief, surface_index, wl_um, out_s_mm=out_s_mm)
     except ValueError as err:
