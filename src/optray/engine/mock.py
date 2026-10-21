@@ -15,6 +15,7 @@ per task and calls back from that thread. A newer generation cancels older work.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import threading
 import time
@@ -26,10 +27,15 @@ import numpy as np
 from numpy.typing import NDArray
 
 from optray.contracts.engine_api import (
+    ENVELOPE_MIN_SAMPLES,
     HEARTBEAT_S,
+    OUTLINE_SAMPLES,
+    S_CLAMPED_WARNING,
+    BeamEnvelope,
     CacheCallback,
     CacheState,
     CacheStatus,
+    FanKind,
     Generation,
     LensDataRow,
     LensDataView,
@@ -38,20 +44,28 @@ from optray.contracts.engine_api import (
     ProgressKind,
     ProgressUpdate,
     SectionResult,
+    SectionTier,
     SideViewData,
+    SideViewPlane,
     SourceDefaults,
     SurfaceOutline,
 )
-from optray.contracts.optics_types import Cardinal, Frame
+from optray.contracts.optics_types import Cardinal, Frame, RayFailure
 from optray.contracts.source_imaging_types import (
     ABBE_POINTS_DEFAULT,
     LaserSource,
     LedSource,
     Mask,
+    PointSource,
     Source,
 )
-from optray.contracts.wave_types import GridSpec, SurfaceModel
-from optray.contracts.zmx_types import LensSystem, LoadResult, Surface
+from optray.contracts.wave_types import GridSpec, SurfaceModel, WaveWarning
+from optray.contracts.zmx_types import (
+    LensSystem,
+    LoadResult,
+    build_system,
+    make_surface,
+)
 
 # --- fake lens -----------------------------------------------------------------
 
@@ -84,7 +98,6 @@ _S_IMG = _S2 + _BFL
 _H_S = _S1 + (float(_M_SYS[1, 1]) - 1.0) / _C
 _HP_S = _S2 + (1.0 - float(_M_SYS[0, 0])) / _C
 _S_LENS = CENTER_T_MM / 2.0  # thin lens used for the beam
-_S_RANGE = (_S0, _S_IMG + 20.0)
 
 DEFAULT_SOURCE = LaserSource(
     wl_um=WL_UM, w0_mm=(1.0, 1.0), waist_s_mm=_S0, m2=(1.0, 1.0)
@@ -114,36 +127,49 @@ def _cardinal(axis: str) -> Cardinal:
     )
 
 
-def _surface(
-    index: int,
-    curv: float,
-    thickness: float,
-    glass: str | None,
-    semi: float,
-    stop: bool,
-) -> Surface:
-    return Surface(
-        index=index, kind="STANDARD", curv=curv, conic=0.0, parm=(), xdat=(), thickness=thickness, glass_name=glass,
-        is_mirror=False, model_glass=None, semi_diameter=semi, semi_diameter_auto=False, apertures=(), before=None,
-        after=None, is_stop=stop,
-    )  # fmt: skip
-
-
 def _fake_system(
-    path: Path | None = None, name: str = "MOCK-BICONVEX-F50"
+    path: Path | None = None,
+    name: str = "MOCK-BICONVEX-F50",
+    object_mm: float = OBJECT_DIST_MM,
 ) -> LensSystem:
-    # Built directly: build_system is a NotImplementedError stub in contract v0.
-    surfaces = (
-        _surface(0, 0.0, OBJECT_DIST_MM, None, 0.0, False),
-        _surface(1, 1.0 / R1_MM, CENTER_T_MM, GLASS, SEMI_MM, True),
-        _surface(2, -1.0 / R1_MM, _BFL, None, SEMI_MM, False),
-        _surface(3, 0.0, 0.0, None, SEMI_MM, False),
-    )
-    return LensSystem(
-        name=name, note="W0-mock synthetic lens", surfaces=surfaces, stop_index=1, wavelengths_um=(WL_UM,),
-        primary_wl_index=0, enpd_mm=ENPD_MM, gcat=("SCHOTT",), source_path=path or Path("mock.zmx"),
-        encoding="utf-8", vers=None,
+    def surf(
+        i: int,
+        curv: float,
+        thick: float,
+        glass: str | None,
+        semi: float,
+        stop: bool = False,
+    ):
+        return make_surface(
+            i,
+            curv=curv,
+            thickness=thick,
+            glass_name=glass,
+            semi_diameter=semi,
+            semi_diameter_auto=False,
+            is_stop=stop,
+        )
+
+    return build_system(
+        (
+            surf(0, 0.0, object_mm, None, 0.0),
+            surf(1, 1.0 / R1_MM, CENTER_T_MM, GLASS, SEMI_MM, True),
+            surf(2, -1.0 / R1_MM, _BFL, None, SEMI_MM),
+            surf(3, 0.0, 0.0, None, SEMI_MM),
+        ),
+        name=name, note="W0-mock synthetic lens", wavelengths_um=(WL_UM,), enpd_mm=ENPD_MM, gcat=("SCHOTT",),
+        source_path=path or Path("mock.zmx"), encoding="utf-8",
     )  # fmt: skip
+
+
+def _source_wl(source: Source | None) -> float:
+    if isinstance(source, LedSource):
+        return source.spectrum.center_um
+    return source.wl_um if source is not None else WL_UM
+
+
+def _sag(rho: NDArray[np.float64]) -> NDArray[np.float64]:
+    return R1_MM - np.sqrt(R1_MM**2 - np.minimum(rho, SEMI_MM * 1.2) ** 2)
 
 
 # --- analytic beam -------------------------------------------------------------
@@ -223,13 +249,17 @@ class MockSession:
         with self._lock:
             return self._gen
 
-    def _bump(self, *, kinds: tuple[str, ...] | None = None) -> Generation:
-        """Increment the generation and cancel older tasks (all, or only ``kinds``). Holds the lock."""
+    def _bump(self) -> Generation:
+        """Increment the generation and cancel all older tasks (F-mock-7). Holds the lock."""
         self._gen += 1
         for t in self._tasks.values():
-            if kinds is None or t.kind in kinds:
-                t.event.set()
+            t.event.set()
         return self._gen
+
+    def _cancel_kind(self, kind: str) -> None:
+        for t in self._tasks.values():
+            if t.kind == kind:
+                t.event.set()
 
     def _bump_state(self) -> Generation:
         with self._lock:
@@ -268,11 +298,17 @@ class MockSession:
     def set_source(self, source: Source) -> Generation:
         with self._lock:
             self._source = source
+            if isinstance(source, LedSource | PointSource):  # D12: last write wins
+                self._object_distance = source.distance_mm
             return self._bump_state()
 
     def set_object_distance(self, distance_mm: float) -> Generation:
         with self._lock:
             self._object_distance = distance_mm
+            if isinstance(self._source, LedSource | PointSource):
+                self._source = dataclasses.replace(
+                    self._source, distance_mm=distance_mm
+                )
             return self._bump_state()
 
     def set_grid(self, grid: GridSpec) -> Generation:
@@ -292,11 +328,24 @@ class MockSession:
             return self._cache
 
     def s_range(self) -> tuple[float, float]:
-        return _S_RANGE
+        with self._lock:
+            return self._s_range_locked()
+
+    def _s_range_locked(self) -> tuple[float, float]:
+        """[ray start s (F-gui-7), image plane s]."""
+        src = self._source
+        if isinstance(src, LedSource | PointSource) and math.isfinite(src.distance_mm):
+            start = -src.distance_mm
+        elif isinstance(src, LaserSource):
+            start = min(src.waist_s_mm, -10.0)
+        else:
+            start = min(-0.2 * _S_IMG, -10.0)
+        return (start, _S_IMG)
 
     def rebuild_cache(self, on_status: CacheCallback | None = None) -> Generation:
         with self._lock:
-            gen = self._gen
+            gen = self._bump()
+            self._cache = CacheStatus(gen, "building_preview", "256² preview")
             task = self._register(gen, "cache")
         t0 = time.perf_counter()
 
@@ -332,13 +381,21 @@ class MockSession:
 
     # -- sections / views -------------------------------------------------------
 
-    def section_at(self, s_mm: float) -> SectionResult:
+    def section_at(self, s_mm: float, *, tier: SectionTier = "auto") -> SectionResult:
         with self._lock:
-            gen, source, n = self._gen, self._source, self._grid.n
+            gen, source, grid = self._gen, self._source, self._grid
+            lo, hi = self._s_range_locked()
+            full_ready = self._cache.state == "ready"
+        warnings: list[WaveWarning] = []
+        s_cl = min(max(float(s_mm), lo), hi)
+        if s_cl != float(s_mm):
+            warnings.append(("s_clamped", S_CLAMPED_WARNING))
+        preview = tier == "preview" or not full_ready
+        n = grid.preview_n if preview else grid.n
         las = _laser_of(source)
         w_id = tuple(
             float(
-                _beam_radius(s_mm, las.w0_mm[i], las.waist_s_mm, las.m2[i], las.wl_um)
+                _beam_radius(s_cl, las.w0_mm[i], las.waist_s_mm, las.m2[i], las.wl_um)
             )
             for i in (0, 1)
         )
@@ -357,77 +414,141 @@ class MockSession:
         wave = peak_wv * np.exp(-2.0 * r * r) + (0.04 * peak_wv) * np.exp(
             -(((r - 1.7) / 0.2) ** 2)
         )
-        warnings: tuple[str, ...] = ()
         if min(w_id) < 0.02:
-            warnings = ("near-caustic",)
+            warnings.append(("near_caustic", "초점 부근: 단면이 매우 작음"))
+        if (
+            0.0 <= s_cl <= CENTER_T_MM
+        ):  # inside the lens: glass between the two sag surfaces
+            rho = np.hypot(u[None, :] * w_id[0], u[:, None] * w_id[1])
+            medium = (
+                (_sag(rho) <= s_cl)
+                & (s_cl <= CENTER_T_MM - _sag(rho))
+                & (rho <= SEMI_MM)
+            )
+        else:
+            medium = np.zeros((n, n), dtype=np.bool_)
         return SectionResult(
-            s_mm=float(s_mm), generation=gen, wave=wave, ideal=ideal, medium_mask=np.ones((n, n), dtype=np.bool_),
-            dx_mm=dx, dy_mm=dy, frame=_frame_at(float(s_mm)), radius_wave_mm=w_wv, radius_ideal_mm=w_id,
-            is_preview=False, warnings=warnings,
+            s_mm=s_cl, generation=gen, wave=wave, ideal=ideal, medium_mask=medium,
+            dx_mm=dx, dy_mm=dy, frame=_frame_at(s_cl), radius_wave_mm=w_wv, radius_ideal_mm=w_id,
+            is_preview=preview, warnings=tuple(warnings),
         )  # fmt: skip
 
-    def beam_envelope(
-        self, n: int = 200
-    ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
-        """Mock-only extra (``SideViewData`` has no envelope field): ``(s, w_x, w_y)`` over ``s_range()``."""
-        with self._lock:
-            las = _laser_of(self._source)
-        s = np.linspace(_S_RANGE[0], _S_RANGE[1], n)
-        return (
-            s,
-            _beam_radius(s, las.w0_mm[0], las.waist_s_mm, las.m2[0], las.wl_um),
-            _beam_radius(s, las.w0_mm[1], las.waist_s_mm, las.m2[1], las.wl_um),
-        )
-
-    def side_view(self, n_rays: int = 11) -> SideViewData:
+    def side_view(
+        self,
+        n_rays: int = 11,
+        *,
+        fields: tuple[tuple[float, float], ...] = ((0.0, 0.0),),
+        fan: FanKind = "meridional",
+        plane: SideViewPlane = "yz",
+    ) -> SideViewData:
         if n_rays < 1:
             raise ValueError("n_rays must be >= 1")
-        h = (
-            np.linspace(-1.0, 1.0, n_rays) * 0.8 * SEMI_MM
-            if n_rays > 1
-            else np.zeros(1)
-        )
-        yy = np.linspace(-SEMI_MM, SEMI_MM, 65)
-        sag = R1_MM - np.sqrt(R1_MM**2 - yy**2)
+        if not fields:
+            raise ValueError("fields must not be empty")
+        with self._lock:
+            gen, src, d = self._gen, self._source, self._object_distance
+            s_start, s_end = self._s_range_locked()
+        ax = 1 if plane == "yz" else 0  # transverse component shown in the (s, h) view
+        point_like = isinstance(src, LedSource | PointSource) and math.isfinite(d)
+        if fan == "meridional":
+            hh = (
+                np.linspace(-1.0, 1.0, n_rays) * 0.8 * SEMI_MM
+                if n_rays > 1
+                else np.zeros(1)
+            )
+            pup = np.zeros((n_rays, 2))
+            pup[:, ax] = hh
+        else:  # sunflower pattern over the pupil
+            i = np.arange(n_rays)
+            rad = 0.8 * SEMI_MM * np.sqrt((i + 0.5) / n_rays)
+            pup = np.stack(
+                [rad * np.cos(i * 2.399963), rad * np.sin(i * 2.399963)], axis=1
+            )
+        nf = len(fields)
+        k = n_rays * nf
+        p = np.tile(pup, (nf, 1))
+        ray_field = np.repeat(np.arange(nf, dtype=np.int64), n_rays)
+        off = np.asarray(fields, dtype=np.float64)[
+            ray_field
+        ]  # object point (mm) or field angle (deg)
+        rho_p = np.hypot(p[:, 0], p[:, 1])
+        z1 = _S1 + _sag(rho_p)
+        if point_like:
+            t0 = off
+            t1 = off + (p - off) * ((z1 - s_start) / (0.0 - s_start))[:, None]
+            tgt = off * self.paraxial().magnification
+        else:
+            tan = np.tan(np.radians(off))
+            t0 = p + tan * s_start
+            t1 = p + tan * z1[:, None]
+            tgt = tan * _EFL
+        t2, z2 = t1.copy(), np.full(k, _S2)
+        for _ in range(4):  # ray from surface 1 toward the image point meets surface 2
+            t2 = t1 + (tgt - t1) * ((z2 - z1) / (s_end - z1))[:, None]
+            z2 = _S2 - _sag(np.hypot(t2[:, 0], t2[:, 1]))
+        t3 = (
+            tgt + 0.004 * p * (rho_p**2)[:, None] / SEMI_MM**2
+        )  # fake spherical aberration
+        ts = np.stack([t0, t1, t2, t3], axis=1)  # (K, 4, 2) global (x, y)
+        zs = np.stack([np.full(k, s_start), z1, z2, np.full(k, s_end)], axis=1)
+        paths = np.concatenate([ts, zs[..., None]], axis=2)
+        fail_surf = np.full(k, -1, dtype=np.int64)
+        fail_reason = np.zeros(k, dtype=np.int8)
+        for row in (1, 2, 3):
+            clip = (fail_surf < 0) & (np.hypot(ts[:, row, 0], ts[:, row, 1]) > SEMI_MM)
+            fail_surf[clip] = row
+            fail_reason[clip] = int(RayFailure.VIGNETTED)
+            paths[clip, row + 1 :] = np.nan
+        sh = np.stack([paths[..., 2], paths[..., ax]], axis=2)
+
+        yy = np.linspace(-SEMI_MM, SEMI_MM, OUTLINE_SAMPLES)
+        sag = _sag(np.abs(yy))
 
         def outline(idx: int, z: NDArray[np.float64]) -> SurfaceOutline:
-            pts = np.stack([np.zeros_like(yy), yy, z], axis=1)
-            return SurfaceOutline(index=idx, points=pts)
+            glob = np.zeros((OUTLINE_SAMPLES, 3))
+            glob[:, ax] = yy
+            glob[:, 2] = z
+            return SurfaceOutline(idx, glob, np.stack([z, yy], axis=1), SEMI_MM)
 
         outlines = (
             outline(1, _S1 + sag),
             outline(2, _S2 - sag),
-            SurfaceOutline(
-                3, np.array([[0.0, -SEMI_MM, _S_IMG], [0.0, SEMI_MM, _S_IMG]])
-            ),
+            outline(3, np.full(OUTLINE_SAMPLES, _S_IMG)),
         )
-        z1 = _S1 + (R1_MM - np.sqrt(R1_MM**2 - h**2))
-        z2 = np.full_like(h, _S2)
-        y2 = h.copy()
-        for _ in range(4):  # ray from surface 1 toward the focus meets surface 2
-            y2 = h * (_S_IMG - z2) / (_S_IMG - z1)
-            z2 = _S2 - (R1_MM - np.sqrt(R1_MM**2 - y2**2))
-        y3 = (
-            0.004 * h**3 / SEMI_MM**2
-        )  # fake spherical aberration at the paraxial image plane
-        zero = np.zeros_like(h)
-        paths = np.empty((n_rays, 4, 3))
-        paths[:, 0] = np.stack([zero, h, np.full_like(h, _S0)], axis=1)
-        paths[:, 1] = np.stack([zero, h, z1], axis=1)
-        paths[:, 2] = np.stack([zero, y2, z2], axis=1)
-        paths[:, 3] = np.stack([zero, y3, np.full_like(h, _S_IMG)], axis=1)
+        o1, o2 = outlines[0].points_sh, outlines[1].points_sh
+        poly = np.concatenate(
+            [o1, o2[::-1], o1[:1]], axis=0
+        )  # closed; rims are the h = +-SEMI joins
+        env = None
+        if not isinstance(src, LedSource):
+            las = _laser_of(src)
+            s_env = np.linspace(s_start, s_end, ENVELOPE_MIN_SAMPLES)
+            env = BeamEnvelope(
+                s_env,
+                _beam_radius(s_env, las.w0_mm[0], las.waist_s_mm, las.m2[0], las.wl_um),
+                _beam_radius(s_env, las.w0_mm[1], las.waist_s_mm, las.m2[1], las.wl_um),
+            )
         return SideViewData(
             outlines=outlines,
             vertex_frames=tuple(_frame_at(s) for s in (_S0, _S1, _S2, _S_IMG)),
-            vertex_s_mm=(_S0, _S1, _S2, _S_IMG),
+            vertex_s_mm=(-d, _S1, _S2, _S_IMG),
             ray_paths=paths,
-            ray_valid=np.ones(n_rays, dtype=np.bool_),
-            s_range=_S_RANGE,
+            ray_sh=sh,
+            ray_valid=fail_surf < 0,
+            ray_field=ray_field,
+            ray_fail_surface=fail_surf,
+            ray_fail_reason=fail_reason,
+            gap_media=(None, GLASS, None, None),
+            element_polygons=(poly,),
+            envelope=env,
+            s_range=(s_start, s_end),
+            generation=gen,
+            plane=plane,
         )
 
     def paraxial(self) -> ParaxialSummary:
         with self._lock:
-            d = self._object_distance
+            d, wl = self._object_distance, _source_wl(self._source)
         so = -(d + _H_S)  # object relative to H (negative, Gaussian convention)
         if math.isinf(d):
             image_s, mag = _HP_S + _EFL, 0.0
@@ -435,7 +556,7 @@ class MockSession:
             si = 1.0 / (1.0 / _EFL + 1.0 / so)
             image_s, mag = _HP_S + si, si / so
         return ParaxialSummary(
-            wl_um=WL_UM, cardinal_x=_cardinal("x"), cardinal_y=_cardinal("y"), object_distance_mm=d,
+            wl_um=wl, cardinal_x=_cardinal("x"), cardinal_y=_cardinal("y"), object_distance_mm=d,
             image_s_mm=image_s, magnification=mag,
         )  # fmt: skip
 
@@ -483,7 +604,8 @@ class MockSession:
     ) -> Generation:
         with self._lock:
             led = self._source if isinstance(self._source, LedSource) else None
-            gen = self._bump(kinds=("led", "mask"))
+            gen = self._gen
+            self._cancel_kind("led")
             task = self._register(gen, "led")
         ex, ey = led.emitter_mm if led else (1.0, 1.0)
         rng = np.random.default_rng(1234)
@@ -524,7 +646,8 @@ class MockSession:
         n_points: int = ABBE_POINTS_DEFAULT,
     ) -> Generation:
         with self._lock:
-            gen = self._bump(kinds=("led", "mask"))
+            gen = self._gen
+            self._cancel_kind("mask")
             task = self._register(gen, "mask")
         t = np.asarray(mask.t)
         stride = max(1, math.ceil(max(t.shape) / 256))

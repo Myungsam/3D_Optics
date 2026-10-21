@@ -13,12 +13,22 @@ import numpy as np
 import pytest
 
 from optray.contracts.engine_api import (
+    ENVELOPE_MIN_SAMPLES,
     HEARTBEAT_S,
+    OUTLINE_SAMPLES,
+    S_CLAMPED_WARNING,
     CacheStatus,
     ProgressUpdate,
     SessionProtocol,
 )
-from optray.contracts.source_imaging_types import LaserSource, Mask
+from optray.contracts.optics_types import RayFailure
+from optray.contracts.source_imaging_types import (
+    LaserSource,
+    LedSource,
+    Mask,
+    PlaneWaveSource,
+    Spectrum,
+)
 from optray.contracts.wave_types import GridSpec
 from optray.engine.mock import F_MM, MockSession
 
@@ -97,21 +107,113 @@ def test_section_follows_source(sess):
     assert r[0] == pytest.approx(0.5, rel=1e-3) and r[1] == pytest.approx(2.0, rel=1e-3)
 
 
-def test_side_view(sess):
+def test_side_view_v1_fields(sess):
     sv = sess.side_view()
+    assert sv.ray_paths.shape == (11, 4, 3) and sv.ray_sh.shape == (11, 4, 2)
     assert (
-        sv.ray_paths.shape == (11, 4, 3)
-        and sv.ray_valid.shape == (11,)
-        and sv.ray_valid.all()
+        sv.ray_valid.shape == sv.ray_field.shape == sv.ray_fail_surface.shape == (11,)
+    )
+    assert (
+        sv.ray_valid.all()
+        and (sv.ray_fail_surface == -1).all()
+        and (sv.ray_fail_reason == 0).all()
     )
     assert np.isfinite(sv.ray_paths).all()
     assert len(sv.outlines) == 3 and len(sv.vertex_frames) == len(sv.vertex_s_mm) == 4
-    assert all(o.points.ndim == 2 and o.points.shape[1] == 3 for o in sv.outlines)
+    for o in sv.outlines:
+        assert o.points.shape == (OUTLINE_SAMPLES, 3) and o.points_sh.shape == (
+            OUTLINE_SAMPLES,
+            2,
+        )
+        assert o.semi_diameter_mm == 12.5
+    assert len(sv.gap_media) == 4 and sv.gap_media[1] == "N-BK7"
+    poly = sv.element_polygons[0]
+    assert poly.shape[1] == 2 and np.array_equal(poly[0], poly[-1])
+    assert sv.vertex_s_mm[0] == -100.0 and sv.vertex_s_mm[1] == 0.0  # D19
+    assert (
+        sv.s_range == sess.s_range()
+        and sv.generation == sess.generation
+        and sv.plane == "yz"
+    )
+    assert sv.envelope is not None and len(sv.envelope.s_mm) >= ENVELOPE_MIN_SAMPLES
     assert sess.side_view(1).ray_paths.shape == (1, 4, 3)
-    s, wx, wy = sess.beam_envelope(50)
-    assert s.shape == wx.shape == wy.shape == (50,)
+    assert not hasattr(sess, "beam_envelope")
     with pytest.raises(ValueError):
         sess.side_view(0)
+
+
+def test_side_view_fields_fan_plane(sess):
+    sv = sess.side_view(7, fields=((0.0, 0.0), (0.0, 2.0)), fan="full", plane="xz")
+    assert sv.ray_paths.shape == (14, 4, 3) and sv.plane == "xz"
+    assert list(sv.ray_field) == [0] * 7 + [1] * 7
+    assert np.allclose(
+        sv.ray_sh[..., 1][sv.ray_valid], sv.ray_paths[..., 0][sv.ray_valid]
+    )
+
+
+def test_side_view_vignetting(sess):
+    sv = sess.side_view(5, fields=((0.0, 30.0),))  # 30 deg: rays miss the lens aperture
+    bad = ~sv.ray_valid
+    assert bad.any()
+    assert (sv.ray_fail_reason[bad] == RayFailure.VIGNETTED).all() and (
+        sv.ray_fail_surface[bad] >= 1
+    ).all()
+    k = int(np.flatnonzero(bad)[0])
+    assert (
+        np.isnan(sv.ray_paths[k, int(sv.ray_fail_surface[k]) + 1 :]).all()
+        or sv.ray_fail_surface[k] == 3
+    )
+
+
+def test_ray_start_s_per_source(sess):
+    assert sess.s_range()[0] == -100.0  # laser waist
+    sess.set_source(LaserSource(0.6328, (1.0, 1.0), -3.0, (1.0, 1.0)))
+    assert sess.s_range()[0] == -10.0
+    sess.set_source(PlaneWaveSource(0.6328, 5.0))
+    assert sess.s_range()[0] == pytest.approx(-0.2 * sess.s_range()[1])  # F-gui-7
+    led = LedSource((1.0, 1.0), Spectrum(0.53, 0.03), "lambertian", 1.0, 40.0)
+    sess.set_source(led)
+    assert sess.s_range()[0] == -40.0 and sess.side_view().envelope is None
+    assert (
+        sess.lens_data().rows[0].thickness_mm == 40.0 and sess.paraxial().wl_um == 0.53
+    )
+
+
+def test_d12_distance_source_sync(sess):
+    led = LedSource((1.0, 1.0), Spectrum(0.53, 0.03), "lambertian", 1.0, 40.0)
+    sess.set_source(led)
+    assert sess.paraxial().object_distance_mm == 40.0
+    sess.set_object_distance(60.0)
+    assert sess.source.distance_mm == 60.0
+    laser = LaserSource(0.6328, (1.0, 1.0), -100.0, (1.0, 1.0))
+    sess.set_source(laser)
+    sess.set_object_distance(70.0)
+    assert sess.source == laser
+
+
+def test_section_clamp_and_tier(sess):
+    _, hi = sess.s_range()
+    r = sess.section_at(hi + 50.0)
+    assert r.s_mm == hi and ("s_clamped", S_CLAMPED_WARNING) in r.warnings
+    assert sess.section_at(hi).warnings.count(("s_clamped", S_CLAMPED_WARNING)) == 0
+    assert sess.section_at(10.0, tier="preview").is_preview
+    assert sess.section_at(10.0, tier="preview").wave.shape == (256, 256)
+    assert not sess.section_at(10.0, tier="full").is_preview
+    assert sess.section_at(10.0, tier="full").wave.shape == (512, 512)
+
+
+def test_section_full_before_ready_returns_preview():
+    s = MockSession(step_s=1.0)
+    s.rebuild_cache()
+    r = s.section_at(10.0, tier="full")
+    assert r.is_preview and r.wave.shape == (256, 256)
+    s.close()
+
+
+def test_medium_mask_in_glass(sess):
+    assert not sess.section_at(-50.0).medium_mask.any()
+    m = sess.section_at(2.5).medium_mask
+    assert m.any() and m.dtype == np.bool_
 
 
 def test_lens_data_and_paraxial(sess):
@@ -273,7 +375,7 @@ def test_callback_exception_stops_task_quietly(sess):
     time.sleep(
         0.1
     )  # worker must not crash the process; nothing to assert beyond survival
-    assert sess.generation >= 1
+    assert sess.generation == 0  # start_* does not bump (F-mock-7)
 
 
 def test_section_under_20ms_at_256():
