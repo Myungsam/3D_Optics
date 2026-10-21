@@ -34,7 +34,7 @@ def _entry(key):
 
 
 class _Lens:
-    def __init__(self, part, index, system_edit=None):
+    def __init__(self, part, index, system_edit=None, free_chief=False, from_previous=False):
         result = _entry("load_zmx")(_DATA / "zmx" / f"{part}.zmx")
         assert result.ok, result.message
         self.system = result.system if system_edit is None else system_edit(result.system)
@@ -43,7 +43,19 @@ class _Lens:
         self.frame = _entry("surface_frames")(self.system)[index]
         m = np.asarray(self.frame.matrix)
         bundle = RayBundle(pos=(m[:3, 3] - m[:3, 2])[None, :], dir=m[:3, 2][None, :], wl_um=WL_UM, surface_index=index)
-        self.chief = trace(self.system, bundle, self.glass, start_surface=index)
+        traced = replace(self.system, surfaces=tuple(replace(s, apertures=()) for s in self.system.surfaces))
+        self.chief = trace(traced if free_chief else self.system, bundle, self.glass, start_surface=index)
+        if from_previous:
+            # the beam leaves the previous surface vertex along its axis and meets this surface off its vertex
+            prev = np.asarray(_entry("surface_frames")(self.system)[index - 1].matrix)
+            start = RayBundle(pos=prev[:3, 3][None, :], dir=prev[:3, 2][None, :], wl_um=WL_UM, surface_index=index - 1)
+            self.chief = trace(traced, start, self.glass, start_surface=index - 1)
+            z = self.chief.dir[1, 0]
+            ex = m[:3, 0] - (m[:3, 0] @ z) * z
+            ex /= np.linalg.norm(ex)
+            frame = np.eye(4)
+            frame[:3, 0], frame[:3, 1], frame[:3, 2], frame[:3, 3] = ex, np.cross(z, ex), z, self.chief.pos[2, 0]
+            self.frame = type(self.frame)(tuple(tuple(float(v) for v in row) for row in frame))
         self.n_in = self.glass.indices(self.system, WL_UM)[index - 1]
 
     def field(self, amp_fn, half_width):
@@ -58,6 +70,18 @@ class _Lens:
 
     def gaussian(self, w):
         return self.field(lambda x, y: np.exp(-(x * x + y * y) / (w * w)), 4.0 * w)
+
+    def curved(self, w, s_waist_mm, half_width=None, n_grid=GRID, w0=None):
+        """Gaussian ``sphere_quad`` field of width ``w`` about the pilot of a waist (``w0``, ``s_waist_mm``)."""
+        d = 2.0 * (half_width or 4.0 * w) / n_grid
+        c = (np.arange(n_grid) - n_grid // 2) * d
+        x, y = np.meshgrid(c, c)
+        pilot = pilot_from_waist((w0 or w,) * 2, (s_waist_mm, s_waist_mm), 0.0, self.n_in, WL_UM, self.frame)
+        field = Field(
+            u=np.exp(-(x * x + y * y) / (w * w)).astype(np.complex64), dx=d, dy=d, wl0_um=WL_UM, n=self.n_in,
+            s_mm=0.0, representation="sphere_quad", ref_Q=pilot.Q, ref_R=None, frame=self.frame,
+        )
+        return field, pilot
 
     def filled(self, diameter):
         radius = 0.5 * diameter
@@ -171,3 +195,64 @@ def test_validation_errors_come_from_a2():
 def test_s_rule_is_shared_and_reexported():
     assert inverse_aim.chief_hit_s is s_rule.chief_hit_s and inverse_aim.check_out_s is s_rule.check_out_s
     assert "surface_op.inverse_aim" not in Path(thin.__file__).read_text(encoding="utf-8")
+
+
+def _true_rms(lens, field, pilot):
+    """a1 against a2 (ray grid = field grid) on the actual field, in waves."""
+    thin_op = thin.build_operator(lens.system, lens.glass, lens.chief, lens.index, WL_UM)
+    ray_op = inverse_aim.build_operator(lens.system, lens.glass, lens.chief, lens.index, WL_UM, n_rays=field.u.shape[0])
+    return hybrid._rms_waves(thin_op(field, pilot).field, ray_op(field, pilot).field)
+
+
+@pytest.mark.parametrize(
+    ("part", "index", "w", "s_waist"),
+    [("MPD124-M01", 2, 1.0, -30.0), ("MPD124-M01", 2, 1.0, 30.0), ("LA1131", 1, 1.0, -10.0)],
+    ids=["oap-diverging", "oap-converging", "lens-r10"],
+)
+def test_curved_input_is_probed_with_its_curvature(part, index, w, s_waist):
+    w0 = 0.01  # small waist: the plane sits in the far field, R ~ |s_waist|
+    """I4 R2 #1: the probe keeps ref_Q, so a beam whose true a1-vs-a2 RMS exceeds lambda/50 selects a2."""
+    lens = _Lens(part, index, free_chief=True, from_previous=part == "MPD124-M01")
+    field, pilot = lens.curved(w, s_waist, w0=w0)
+    assert _true_rms(lens, field, pilot) > A3_RMS_THRESHOLD_WAVES
+    op = lens.operator()
+    op(field, pilot)
+    assert op.selection == "ray" and op.probe_rms_waves > A3_RMS_THRESHOLD_WAVES
+
+
+def test_probe_covers_the_beam_not_the_window():
+    """I4 R2 #2: LA1131 S1, w = 2 mm in a +-64 mm window (true RMS 0.071) must select a2."""
+    lens = _Lens("LA1131", 1)
+    field, pilot = lens.curved(2.0, 0.0, half_width=64.0, n_grid=256)
+    assert _true_rms(lens, field, pilot) > A3_RMS_THRESHOLD_WAVES
+    op = lens.operator()
+    op(field, pilot)
+    assert op.selection == "ray"
+
+
+def test_decision_is_the_same_on_preview_and_full_grids():
+    """I4 R2 #3: the same beam on a 256^2 and a 512^2 grid (and a different window) gives one decision."""
+    lens = _Lens("LA1131", 1)
+    seen = []
+    for n_grid, half in [(256, 8.0), (512, 8.0), (256, 64.0), (512, 128.0)]:
+        field, pilot = lens.curved(1.0, -50.0, half_width=half, n_grid=n_grid)
+        op = lens.operator()
+        op(field, pilot)
+        seen.append((op.selection, op.probe_rms_waves))
+    assert len({s for s, _ in seen}) == 1
+    rms = [r for _, r in seen]
+    assert max(rms) - min(rms) <= 0.25 * max(rms)
+
+
+def test_call_time_a1_refusal_falls_back_to_a2():
+    """I4 R2 #5: a field tilted 1e-7 rad off the chief is refused by a1 but served by a2."""
+    lens = _Lens("LA1131", 1)
+    m = np.array(lens.frame.matrix, dtype=float)
+    m[:3, 2] = [0.0, -1e-7, 1.0]
+    m[:3, 2] /= np.linalg.norm(m[:3, 2])
+    tilted = type(lens.frame)(tuple(tuple(float(v) for v in row) for row in m))
+    field = replace(lens.gaussian(WEAK_W_MM), frame=tilted)
+    pilot = pilot_from_waist((WEAK_W_MM,) * 2, (0.0, 0.0), 0.0, lens.n_in, WL_UM, tilted)
+    op = lens.operator()
+    op(field, pilot)
+    assert op.selection == "ray" and "refused" in op.selection_reason
