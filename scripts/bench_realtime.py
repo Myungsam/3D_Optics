@@ -1,0 +1,319 @@
+"""Real-time section benchmark (M4 exit A11).
+
+    uv run python scripts/bench_realtime.py --headless-render --lens LA1131 --n 512
+
+Measures (1) one z-cursor update = ``provider.section(s)`` + pyqtgraph ``ImageItem.setImage`` render
+(offscreen) and (2) the cache rebuild at 256² and 512². Gate (plan M4 exit): section p95 <= 0.15 s,
+rebuild 256² <= 0.2 s, rebuild 512² <= 1.0 s. Each metric is run in several passes; the reported
+figure is the minimum p95 over the passes (rejects background noise from other processes).
+
+The section source is a :class:`SectionProvider`. W3 ships a stand-in (ASM propagation of a Gaussian
+on N²); W4 swaps in the ``FieldCache``-backed provider through :data:`PROVIDERS`.
+Never run under pytest ``--perf``; the unit tests only cover the harness math and the CLI.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import math
+import os
+import sys
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+import numpy as np
+
+SECTION_P95_LIMIT_S = 0.15
+REBUILD_LIMITS_S = {256: 0.2, 512: 1.0}
+CSV_FIELDS = ("metric", "lens", "n", "repeats", "passes", "p50_s", "p95_s", "max_s", "min_p95_s", "limit_s", "ok")
+
+
+# --- timing harness ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Stats:
+    n: int
+    p50: float
+    p95: float
+    max: float
+
+
+def percentile(samples: Sequence[float], q: float) -> float:
+    """Linear-interpolation percentile (numpy's default method), ``q`` in [0, 100]."""
+    if not samples:
+        raise ValueError("percentile of an empty sample")
+    if not 0.0 <= q <= 100.0:
+        raise ValueError(f"q must be in [0, 100], got {q}")
+    xs = sorted(samples)
+    pos = (len(xs) - 1) * q / 100.0
+    lo = math.floor(pos)
+    hi = min(lo + 1, len(xs) - 1)
+    return xs[lo] + (xs[hi] - xs[lo]) * (pos - lo)
+
+
+def summarize(samples: Sequence[float]) -> Stats:
+    return Stats(len(samples), percentile(samples, 50.0), percentile(samples, 95.0), max(samples))
+
+
+def time_calls(fn: Callable[[], object], repeats: int, warmup: int = 3) -> list[float]:
+    """Seconds per call: ``warmup`` untimed calls, then ``repeats`` timed ones."""
+    if repeats < 1 or warmup < 0:
+        raise ValueError("repeats must be >= 1 and warmup >= 0")
+    for _ in range(warmup):
+        fn()
+    out = []
+    for _ in range(repeats):
+        t0 = time.perf_counter()
+        fn()
+        out.append(time.perf_counter() - t0)
+    return out
+
+
+@dataclass(frozen=True)
+class PassesResult:
+    passes: tuple[Stats, ...]
+
+    @property
+    def best(self) -> Stats:
+        """The pass with the smallest p95."""
+        return min(self.passes, key=lambda s: s.p95)
+
+    @property
+    def min_p95(self) -> float:
+        return self.best.p95
+
+
+def time_passes(fn: Callable[[], object], repeats: int, passes: int = 3, warmup: int = 3) -> PassesResult:
+    """``passes`` independent :func:`time_calls` runs (warm-up only before the first)."""
+    if passes < 1:
+        raise ValueError("passes must be >= 1")
+    stats = [summarize(time_calls(fn, repeats, warmup if i == 0 else 0)) for i in range(passes)]
+    return PassesResult(tuple(stats))
+
+
+# --- section provider -------------------------------------------------------------------------
+
+
+class SectionProvider(Protocol):
+    """What the benchmark needs from the wave engine. W4 implements it over ``FieldCache``."""
+
+    def rebuild(self, n: int) -> None:
+        """Rebuild the cache at ``n``x``n`` (timed by the rebuild hooks)."""
+        ...
+
+    def s_range(self) -> tuple[float, float]: ...
+
+    def section(self, s_mm: float) -> np.ndarray:
+        """Real 2-D intensity at ``s_mm`` on the current grid (the ``FieldCache.at`` stand-in)."""
+        ...
+
+
+def resolve_lens(lens: str) -> Path:
+    """A file path, or a bare name looked up in ``tests/data/zmx`` then the vendor manifests."""
+    from optray.config import data_root, repo_root
+
+    p = Path(lens)
+    if p.suffix.lower() == ".zmx" and p.is_file():
+        return p
+    stem = p.stem if p.suffix.lower() == ".zmx" else lens
+    cand = repo_root() / "tests" / "data" / "zmx" / f"{stem}.zmx"
+    if cand.is_file():
+        return cand
+    for vendor in ("thorlabs", "edmundoptics"):
+        manifest = data_root() / vendor / "download_manifest.csv"
+        if not manifest.is_file():
+            continue
+        with manifest.open(encoding="utf-8-sig", newline="") as fh:
+            for row in csv.DictReader(fh):
+                zp = row.get("ZmxPath") or ""
+                if zp and Path(zp).stem.lower() == stem.lower():
+                    q = Path(zp)
+                    return q if q.is_absolute() else data_root() / q
+    raise FileNotFoundError(f"lens {lens!r} not found (path, tests/data/zmx, vendor manifests)")
+
+
+class GaussianAsmProvider:
+    """Stand-in: Gaussian on N^2 at surface 1, ASM-propagated to ``s`` for each query."""
+
+    def __init__(self, lens: str | Path) -> None:
+        from optray.zmx.load import load_zmx
+
+        res = load_zmx(resolve_lens(str(lens)))
+        if not res.ok or res.system is None:
+            raise ValueError(f"cannot load {lens!r}: {res.message}")
+        sys_ = res.system
+        surfaces = sys_.surfaces
+        self.wl_um = sys_.wavelengths_um[sys_.primary_wl_index]
+        self.semi_mm = float(surfaces[1].semi_diameter) if len(surfaces) > 1 else 5.0
+        track = sum(s.thickness for s in surfaces[1:-1] if math.isfinite(s.thickness))
+        self._range = (0.0, max(float(track), 1.0))
+        self._field = None
+        self._n = 0
+
+    def rebuild(self, n: int) -> None:
+        from optray.contracts.optics_types import IDENTITY_FRAME
+        from optray.contracts.wave_types import FIELD_DTYPE, Field
+
+        half = 1.5 * self.semi_mm
+        d = 2.0 * half / n
+        ax = (np.arange(n) - n // 2) * d
+        r2 = ax[None, :] ** 2 + ax[:, None] ** 2
+        w = 0.5 * self.semi_mm
+        u = np.exp(-r2 / (w * w)).astype(FIELD_DTYPE)
+        self._field = Field(u, d, d, self.wl_um, 1.0, 0.0, "plane", None, None, IDENTITY_FRAME)
+        self._n = n
+
+    def s_range(self) -> tuple[float, float]:
+        return self._range
+
+    def section(self, s_mm: float) -> np.ndarray:
+        from optray.contracts.wave_types import Medium, pilot_from_waist
+        from optray.wave.propagators.asm import asm
+
+        f = self._field
+        if f is None:
+            raise RuntimeError("rebuild() first")
+        w = 0.5 * self.semi_mm
+        pilot = pilot_from_waist((w, w), (0.0, 0.0), 0.0, 1.0, f.wl0_um, f.frame)
+        out = asm(f, pilot, float(s_mm), Medium(1.0, None)).field.u
+        return (out.real.astype(np.float32) ** 2 + out.imag.astype(np.float32) ** 2)
+
+
+PROVIDERS: dict[str, Callable[[str], SectionProvider]] = {"gaussian-asm": GaussianAsmProvider}
+
+
+# --- render -----------------------------------------------------------------------------------
+
+
+class OffscreenRenderer:
+    """pyqtgraph ``ImageItem.setImage`` + a widget grab, with ``QT_QPA_PLATFORM=offscreen``."""
+
+    def __init__(self) -> None:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        import pyqtgraph as pg
+        from PySide6.QtWidgets import QApplication
+
+        self._app = QApplication.instance() or QApplication([])
+        self._win = pg.GraphicsLayoutWidget()
+        self._win.resize(640, 640)
+        self._item = pg.ImageItem()
+        self._win.addViewBox().addItem(self._item)
+        self._win.show()
+
+    def render(self, img: np.ndarray) -> None:
+        self._item.setImage(img, autoLevels=True)
+        self._win.grab()
+
+
+# --- measurement ------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Metric:
+    name: str
+    n: int
+    repeats: int
+    result: PassesResult
+    limit_s: float | None
+
+    @property
+    def ok(self) -> bool:
+        return self.limit_s is None or self.result.min_p95 <= self.limit_s
+
+
+def measure_section(
+    provider: SectionProvider,
+    n: int,
+    repeats: int,
+    passes: int,
+    warmup: int,
+    render: Callable[[np.ndarray], None] | None,
+) -> Metric:
+    provider.rebuild(n)
+    lo, hi = provider.s_range()
+    zs = np.linspace(lo, hi, 17)
+    state = {"i": 0}
+
+    def step() -> None:
+        s = float(zs[state["i"] % len(zs)])
+        state["i"] += 1
+        img = provider.section(s)
+        if render is not None:
+            render(img)
+
+    name = "section_render" if render is not None else "section"
+    return Metric(name, n, repeats, time_passes(step, repeats, passes, warmup), SECTION_P95_LIMIT_S)
+
+
+def measure_rebuild(provider: SectionProvider, n: int, repeats: int, passes: int, warmup: int) -> Metric:
+    result = time_passes(lambda: provider.rebuild(n), repeats, passes, warmup)
+    return Metric(f"rebuild_{n}", n, repeats, result, REBUILD_LIMITS_S.get(n))
+
+
+def write_csv(path: Path, lens: str, metrics: Sequence[Metric], passes: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(CSV_FIELDS)
+        for m in metrics:
+            b = m.result.best
+            w.writerow(
+                [m.name, lens, m.n, m.repeats, passes, f"{b.p50:.6f}", f"{b.p95:.6f}", f"{b.max:.6f}",
+                 f"{m.result.min_p95:.6f}", "" if m.limit_s is None else m.limit_s, m.ok]
+            )  # fmt: skip
+
+
+# --- CLI --------------------------------------------------------------------------------------
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description="Real-time section benchmark (A11).")
+    p.add_argument("--lens", default="LA1131", help="lens name or .zmx path")
+    p.add_argument("--n", type=int, default=512, help="section grid size N (N x N)")
+    p.add_argument("--repeats", type=int, default=30)
+    p.add_argument("--passes", type=int, default=3, help="passes; the minimum p95 is reported")
+    p.add_argument("--warmup", type=int, default=3)
+    p.add_argument("--headless-render", action="store_true", help="include offscreen ImageItem.setImage in the timing")
+    p.add_argument("--provider", choices=sorted(PROVIDERS), default="gaussian-asm")
+    p.add_argument("--out", type=Path, default=None, help="CSV output path")
+    p.add_argument("--enforce", action="store_true", help="exit 1 when a gate is missed")
+    return p
+
+
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    args = build_parser().parse_args(argv)
+    if args.n < 8 or args.repeats < 1 or args.passes < 1 or args.warmup < 0:
+        raise SystemExit("--n >= 8, --repeats >= 1, --passes >= 1, --warmup >= 0 required")
+    return args
+
+
+def run(args: argparse.Namespace, provider: SectionProvider | None = None) -> list[Metric]:
+    provider = provider if provider is not None else PROVIDERS[args.provider](args.lens)
+    render = OffscreenRenderer().render if args.headless_render else None
+    metrics = [measure_section(provider, args.n, args.repeats, args.passes, args.warmup, render)]
+    metrics += [measure_rebuild(provider, n, args.repeats, args.passes, args.warmup) for n in sorted(REBUILD_LIMITS_S)]
+    return metrics
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = parse_args(argv)
+    metrics = run(args)
+    for m in metrics:
+        b = m.result.best
+        lim = "" if m.limit_s is None else f"  limit {m.limit_s:.3f}  {'PASS' if m.ok else 'FAIL'}"
+        print(
+            f"{m.name:16s} n={m.n:4d} p50 {b.p50:.4f}  p95 {b.p95:.4f}  max {b.max:.4f}"
+            f"  min-p95 {m.result.min_p95:.4f}{lim}"
+        )
+    if args.out is not None:
+        write_csv(args.out, args.lens, metrics, args.passes)
+    return 0 if (all(m.ok for m in metrics) or not args.enforce) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
