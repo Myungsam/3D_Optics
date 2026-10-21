@@ -16,6 +16,8 @@ from optray.glass.model_glass import LAMBDA_C_UM, LAMBDA_D_UM, LAMBDA_F_UM, mode
 DATA = Path(__file__).parents[2] / "data"
 AC = tomllib.loads((DATA / "ac_constants.toml").read_text(encoding="utf-8"))["ac04"]
 TOL = AC["tol_abs_index"]
+# Reference formulas are re-evaluated in float64 with the same operation order, so only round-off remains.
+ROUNDOFF = 1e-12
 LAMBDA_D, LAMBDA_F, LAMBDA_C = AC["lambda_d_um"], AC["lambda_F_um"], AC["lambda_C_um"]
 FIXTURE = {
     e["record"]["name"]: e
@@ -37,6 +39,10 @@ def load(name: str) -> GlassRecord:
 
 def rec(formula: str, coeffs: tuple[float, ...], wl_range=(0.3, 1.0)) -> GlassRecord:
     return GlassRecord("t", "TEST", "x", formula, coeffs, wl_range)  # type: ignore[arg-type]
+
+
+def named(formula: str, coeffs: tuple[float, ...]) -> GlassRecord:
+    return GlassRecord("POLEGLASS", "TEST", "x", formula, coeffs, (0.3, 1.0))  # type: ignore[arg-type]
 
 
 def test_model_glass_wavelengths_match_ac04():
@@ -97,7 +103,7 @@ def test_sio2_malitson_own_formula():
         + 0.4079426 * l2 / (l2 - 0.1162414**2)
         + 0.8974794 * l2 / (l2 - 9.896161**2)
     )
-    np.testing.assert_allclose(refractive_index(r, wl), ref, atol=1e-12)
+    np.testing.assert_allclose(refractive_index(r, wl), ref, atol=ROUNDOFF)
 
 
 def test_caf2_malitson_own_formula():
@@ -111,7 +117,7 @@ def test_caf2_malitson_own_formula():
         + 0.4710914 * l2 / (l2 - 0.1003909**2)
         + 3.8484723 * l2 / (l2 - 34.649040**2)
     )
-    np.testing.assert_allclose(refractive_index(r, wl), ref, atol=1e-12)
+    np.testing.assert_allclose(refractive_index(r, wl), ref, atol=ROUNDOFF)
 
 
 def test_cdgm_formula2_own_formula():
@@ -125,7 +131,7 @@ def test_cdgm_formula2_own_formula():
         + 0.656775017 * l2 / (l2 - 0.00287769588)
         + 1.02699346 * l2 / (l2 - 107.653051)
     )
-    np.testing.assert_allclose(refractive_index(r, wl), ref, atol=1e-12)
+    np.testing.assert_allclose(refractive_index(r, wl), ref, atol=ROUNDOFF)
 
 
 def test_tabulated_n():
@@ -142,7 +148,7 @@ def test_formula_4_hulme():
     c = r.coefficients
     wl = 1.0
     ref = np.sqrt(c[0] + c[1] / (wl**2 - c[3]) + c[9] * wl ** c[10])
-    assert refractive_index(r, wl) == pytest.approx(ref, abs=1e-12)
+    assert refractive_index(r, wl) == pytest.approx(ref, abs=ROUNDOFF)
 
 
 def test_formula_6_gas():
@@ -158,7 +164,7 @@ def test_formula_6_gas():
         + 5.00283e-4 / (87.892 - wl**-2)
         + 5.22343e-2 / (214.02 - wl**-2)
     )
-    assert refractive_index(r, wl) == pytest.approx(ref, abs=1e-12)
+    assert refractive_index(r, wl) == pytest.approx(ref, abs=ROUNDOFF)
 
 
 def test_formula_7_8_9_hand_values():
@@ -168,13 +174,13 @@ def test_formula_7_8_9_hand_values():
     ref7 = (
         c7[0] + c7[1] * u + c7[2] * u**2 + c7[3] * wl**2 + c7[4] * wl**4 + c7[5] * wl**6
     )
-    assert refractive_index(rec("formula 7", c7), wl) == pytest.approx(ref7, abs=1e-12)
+    assert refractive_index(rec("formula 7", c7), wl) == pytest.approx(ref7, abs=ROUNDOFF)
 
     n = refractive_index(
         rec("formula 8", (0.452505, 0.09939, 0.070537, -0.000150), (0.495, 0.67)), wl
     )
     lhs = 0.452505 + 0.09939 * wl**2 / (wl**2 - 0.070537) - 0.000150 * wl**2
-    assert (n**2 - 1) / (n**2 + 2) == pytest.approx(lhs, abs=1e-12)
+    assert (n**2 - 1) / (n**2 + 2) == pytest.approx(lhs, abs=ROUNDOFF)
 
     c9 = (2.3, 0.1, 0.05, 0.02, 0.4, 0.01)
     n = refractive_index(rec("formula 9", c9), wl)
@@ -183,7 +189,7 @@ def test_formula_7_8_9_hand_values():
         + c9[1] / (wl**2 - c9[2])
         + c9[3] * (wl - c9[4]) / ((wl - c9[4]) ** 2 + c9[5])
     )
-    assert n**2 == pytest.approx(ref9, abs=1e-12)
+    assert n**2 == pytest.approx(ref9, abs=ROUNDOFF)
 
 
 def test_formula_3_5_polynomial():
@@ -199,11 +205,20 @@ def test_conrady_model_glass():
     r = model_glass(1.5168, 64.17)
     assert r.formula == "conrady" and r.catalog == "MODEL"
     assert r.coefficients[2] == 0.0 and r.wl_range_um == (0.3, 2.5)
-    assert refractive_index(r, LAMBDA_D) == pytest.approx(1.5168, abs=1e-12)
+    assert refractive_index(r, LAMBDA_D) == pytest.approx(1.5168, abs=ROUNDOFF)
     nf, nc = refractive_index(r, np.array([LAMBDA_F, LAMBDA_C]))
-    assert (1.5168 - 1) / (nf - nc) == pytest.approx(64.17, rel=1e-12)
+    assert (1.5168 - 1) / (nf - nc) == pytest.approx(64.17, rel=ROUNDOFF)
     with pytest.raises(GlassRangeError):
         refractive_index(r, 3.0)
+
+
+def test_non_finite_index_raises_with_glass_name():
+    pole = named("formula 1", (0.0, 1.0, 0.5))  # (n^2 - 1) has a pole at wl = 0.5 um
+    with pytest.raises(ValueError, match="POLEGLASS"):
+        refractive_index(pole, 0.5)
+    negative = named("formula 1", (-5.0, 0.0, 0.5))  # n^2 < 0
+    with pytest.raises(ValueError, match="POLEGLASS"):
+        refractive_index(negative, np.array([0.4, 0.5]))
 
 
 def test_unsupported_formula_raises():

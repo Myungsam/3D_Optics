@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from optray.glass.catalog import default_glass_provider
+from optray.glass.catalog import _load_records, default_glass_provider
 
 GLASS_DIR = Path(__file__).parents[2] / "data" / "glass"
 EXPECTED_MATCH = {
@@ -22,6 +22,8 @@ EXPECTED_MATCH = {
     "ZNSE": "alias",
 }
 LAMBDA_D = 0.5875618
+# Alias names that intentionally equal a catalog name case-insensitively (the alias wins, step 3 before 4).
+ALIAS_COLLISION_ALLOWLIST = {"CAF2", "QUARTZ-E"}
 
 
 @pytest.fixture(scope="module")
@@ -30,9 +32,8 @@ def prov():
 
 
 @pytest.fixture(scope="module")
-def records(prov):
-    prov.resolve("N-BK7")  # force the lazy load
-    return [rec for recs in prov._by_name.values() for rec in recs]
+def records():
+    return _load_records(GLASS_DIR / "parts")
 
 
 @pytest.fixture(scope="module")
@@ -87,11 +88,42 @@ def test_extraordinary_records_only_by_explicit_name(prov, records, aliases):
     for name in sorted(names):
         res = prov.resolve(name)
         if res.record is not None and res.record.name.upper() in extra:
-            assert name.upper() == res.record.name.upper(), (name, res.record.name)
+            assert name == res.record.name, (name, res.record.name)  # exact, case-sensitive
+            assert not res.ordinary_only, name
     for a in aliases:  # no alias may point at an -e record
         assert Path(a.get("target_db_path", "x.yml")).stem.lower() not in {
             Path(r.db_path).stem.lower() for r in extra.values()
         }, a["name"]
+
+
+def test_alias_names_do_not_collide_with_catalog_names(records, aliases):
+    """aliases.toml header A9: step 3 and step 4 both compare upper-cased names."""
+    catalog_names = {r.name.upper() for r in records}
+    collisions = {
+        a["name"].upper()
+        for a in aliases
+        if not a.get("wildcard") and a["name"].upper() in catalog_names
+    }
+    assert collisions == ALIAS_COLLISION_ALLOWLIST
+
+
+@pytest.mark.parametrize("name", ["CaCO3-e", "LaF3-e", "MgF2-Dodge-e"])
+def test_extraordinary_only_by_exact_db_name(prov, name):
+    for variant in (name.upper(), name.lower(), name.replace("-e", "_e")):
+        res = prov.resolve(variant)
+        assert res.record is None or not res.record.name.lower().endswith(("-e", "_e")), variant
+    res = prov.resolve(name)
+    assert res.record is not None and res.record.name == name
+    assert res.match_type == "exact" and not res.ordinary_only
+    assert any("이상광(e)" in w for w in res.warnings), res.warnings
+    assert "복굴절: o만" not in res.warnings
+
+
+def test_quartz_e_alias_is_proxy(prov):
+    res = prov.resolve("QUARTZ-E")
+    assert res.match_type == "proxy"
+    assert res.record.name == "quartz-o"
+    assert res.ordinary_only
 
 
 def test_eco550_resolves_via_supplement(prov):

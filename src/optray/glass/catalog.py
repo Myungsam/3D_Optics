@@ -36,6 +36,7 @@ from optray.glass.model_glass import model_glass
 
 ORDINARY_ONLY_WARNING = "복굴절: o만"
 EXTRAORDINARY_IGNORED_WARNING = "이상광 무시"
+EXTRAORDINARY_RAY_WARNING = "이상광(e) 굴절률: {name}"
 PROXY_WARNING = "대체 재료(proxy): {name} → {target}"
 MOLDED_WARNING = "몰딩 유리를 기본 유리로 대체: {name} → {target}"
 MODEL_WARNING = "모델 유리: {name} (nd={nd:g}, vd={vd:g})"
@@ -66,6 +67,11 @@ def _key(name: str) -> str:
     return name.strip().upper()
 
 
+def _is_extraordinary(rec: GlassRecord) -> bool:
+    """Birefringent ``-e``/``_e`` record: stores the extraordinary index (never auto-selected)."""
+    return rec.birefringent and rec.name.lower().endswith(("-e", "_e"))
+
+
 def _float(text: object) -> float | None:
     try:
         return float(str(text))
@@ -89,6 +95,7 @@ class GlassCatalog:
         self._model_glass_fn = model_glass_fn
         self._index_fn = index_fn
         self._by_name: dict[str, list[GlassRecord]] | None = None
+        self._extraordinary: dict[str, GlassRecord] = {}  # exact (case-sensitive) DB name -> -e record
         self._by_path: dict[str, GlassRecord] = {}
         self._cache: dict[tuple, GlassResolution] = {}
 
@@ -97,8 +104,11 @@ class GlassCatalog:
         if self._by_name is None:
             by_name: dict[str, list[GlassRecord]] = {}
             for rec in self._record_loader():
-                by_name.setdefault(_key(rec.name), []).append(rec)
                 self._by_path[rec.db_path] = rec
+                if _is_extraordinary(rec):
+                    self._extraordinary.setdefault(rec.name, rec)
+                    continue
+                by_name.setdefault(_key(rec.name), []).append(rec)
             self._by_name = by_name
         return self._by_name
 
@@ -138,6 +148,13 @@ class GlassCatalog:
         by_name = self._load()
         gcat = tuple(gcat)
 
+        extra = self._extraordinary.get(glass_name.strip())  # exact DB name only, case-sensitive
+        if extra is not None:
+            return GlassResolution(
+                glass_name, "exact", ResolutionStep.CATALOG_EXACT, extra, extra.db_path,
+                (EXTRAORDINARY_RAY_WARNING.format(name=extra.name),),
+            )  # fmt: skip
+
         for entry in self._aliases:  # step 3: exact-name aliases, no wildcard
             if entry.wildcard or _key(entry.name) != name:
                 continue
@@ -165,9 +182,7 @@ class GlassCatalog:
         wild.sort(key=lambda e: -len(e.name.replace("*", "")))
         for entry in wild:  # step 6
             base = self._suffix_base(name, entry)
-            target = self._by_db_path(entry.target_db_path.format(base=base)) if entry.target_db_path else None
-            if target is None:
-                target = self._pick(by_name.get(base, ()), gcat)
+            target = self._pick(by_name.get(base, ()), gcat)  # wildcard {base} = resolve by name
             if target is not None:
                 return self._alias_result(glass_name, entry, target, ResolutionStep.SUFFIX_ALIAS)
 

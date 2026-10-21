@@ -1,21 +1,23 @@
 # ZMX GLAS 이름 -> refractiveindex.info DB 경로 매핑 (resolution step 3 exact alias, step 6 suffix rule).
 # 스키마: contracts.glass_types.AliasEntry 와 1:1.
-#   name           ZMX GLAS 이름(대소문자 구분) 또는 wildcard 패턴
+#   name           ZMX GLAS 이름 또는 wildcard 패턴(비교는 대문자 변환 후, 즉 대소문자 무시)
 #   target_db_path database/data 기준 상대 경로(.yml 포함). wildcard 행은 "{base}" = 접미사를 뗀 기본 유리 이름을
-#                  카탈로그에서 다시 해석하라는 뜻이다.
+#                  카탈로그에서 이름으로 다시 해석하라는 뜻이다(경로 조회 아님, target_db_path 값은 무시).
 #   match_type     "alias"(같은 재료, 다른 이름) | "proxy"(가까운 재료로 대체 -> GUI 배지와 보고서 경고)
 #   provenance     근거 한 줄
 #   wildcard       true면 name 은 glob 패턴(접미사 규칙, step 6). 정확 일치(step 3, 4)가 모두 실패한 뒤에만 시도한다.
 #   molded         true면 몰드 유리 경고를 붙인다.
 #
-# A9: 이 파일의 정확 이름(wildcard=false)은 카탈로그의 정확 이름과 같아서는 안 된다(대소문자 구분 비교).
+# A9: 이 파일의 정확 이름(wildcard=false)은 카탈로그의 정확 이름과 같아서는 안 된다(대문자 변환 후 비교).
+#   예외는 CAF2, QUARTZ-E 두 개뿐이며 tests/integration/test_glass_provider_real.py 가 고정한다.
 #   이미 카탈로그 정확 이름인 K3(hikari), F4(cdgm, lzos), SF5, BAF11 등은 여기에 넣지 않는다.
 #   K3/F4 가 둘 이상의 제조사에 있으면 ZMX GCAT 목록 순서로 고르는 것은 카탈로그의 일이다
 #   (K3: GCAT "SCHOTT LIGHTPATH" -> hikari K3 하나뿐, F4: GCAT "CDGM SCHOTT-ROHS | SCHOTT" -> cdgm F4 우선).
 #   BAF2 도 카탈로그 정확 이름(crystran/optical/BAF2.yml 결정, cdgm/optical/BAF2.yml 유리)이라 alias 하지 않는다.
 #   GCAT 에 INFRARED 가 있는 파일은 crystran 을 고르는 것이 카탈로그의 일이다.
-#   주의: 카탈로그 정확 일치는 대소문자를 구분해야 한다. CAF2/QUARTZ-E 는 DB 파일명(CaF2, BaF2, quartz-e)과
-#   대소문자만 다르며, 대소문자 무시 비교를 하면 이 alias 가 가려진다.
+#   주의: step 3(alias)과 step 4(카탈로그)는 모두 대문자 변환 후 비교하고 step 3 이 먼저다. 따라서 CAF2/QUARTZ-E 는
+#   DB 이름(CaF2, quartz-e)과 대소문자만 다르지만 alias 가 이긴다. 그 외 이름이 카탈로그와 겹치면 카탈로그가 가려진다.
+#   -e 복굴절 레코드는 step 4 에서 제외되며, DB 이름과 대소문자까지 같을 때만(예: "quartz-e") 이상광 레코드로 해석한다.
 #
 # [[missing]]: 어떤 경로로도 해석하지 않는 이름. supplement.yaml(OQ-3) 담당이다. MIRROR 와 ___BLANK 는 특수 이름이라 목록에 없다.
 
@@ -94,7 +96,7 @@ wildcard = false
 [[alias]]
 name = "QUARTZ-E"
 target_db_path = "specs/crystran/optical/quartz-o.yml"
-match_type = "alias"
+match_type = "proxy"
 provenance = "의도적으로 o 광선(quartz-o)을 가리킨다. 이상광(quartz-e)은 무시한다(OQ-6, 편광은 Non-goal). 경고 필수."
 wildcard = false
 

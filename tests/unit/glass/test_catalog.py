@@ -29,6 +29,10 @@ RECORDS = [
     rec("D-ZK3M", "CDGM", 1.59),
     rec("SIO2", "MAIN", 1.458, db_path="main/SiO2/nk/Malitson.yml"),
     rec("CAF2", "MAIN", 1.43, db_path="main/CaF2/nk/Malitson.yml"),
+    rec("CaCO3-e", "CRYSTRAN", 1.48, birefringent=True),
+    rec("CaCO3-o", "CRYSTRAN", 1.66, birefringent=True),
+    rec("LaF3-e", "CRYSTRAN", 1.60, birefringent=True),
+    rec("MgF2-Dodge-e", "MAIN", 1.39, birefringent=True),
     rec("QUARTZ-O", "CRYSTRAN", 1.544, birefringent=True, db_path="specs/crystran/quartz-o.yml"),
     rec("H-LAK54", "CDGM", 1.65),
     rec("N-BAF10", "SCHOTT", 1.67, wl=(0.35, 2.5)),
@@ -38,7 +42,7 @@ ALIASES = [
     AliasEntry("F_SILICA", "main/SiO2/nk/Malitson.yml", "alias", "Malitson", False),
     AliasEntry("C79-80", "main/SiO2/nk/Malitson.yml", "proxy", "Corning 7980 absent", False),
     AliasEntry("QUARTZ", "specs/crystran/quartz-o.yml", "alias", "ordinary", False),
-    AliasEntry("QUARTZ-E", "specs/crystran/quartz-o.yml", "alias", "ordinary", False),
+    AliasEntry("QUARTZ-E", "specs/crystran/quartz-o.yml", "proxy", "ordinary", False),
     AliasEntry("GHOST", "main/NOPE.yml", "alias", "target missing", False),
     AliasEntry("*_MOLD", "", "proxy", "molded -> base", True, molded=True),
     AliasEntry("D-*M", "", "proxy", "molded -> base", True, molded=True),
@@ -118,6 +122,40 @@ def test_birefringent_quartz_ordinary_only():
     assert "복굴절: o만" in r.warnings
     e = make().resolve("QUARTZ-E")
     assert "이상광 무시" in e.warnings
+
+
+@pytest.mark.parametrize("name", ["CaCO3-e", "LaF3-e", "MgF2-Dodge-e"])
+def test_extraordinary_record_only_by_exact_db_name(name):
+    cat = make()
+    for variant in (name.upper(), name.lower(), name.replace("-e", "_e")):
+        r = cat.resolve(variant)
+        assert r.record is None, variant  # never auto-selected by step 4
+    r = cat.resolve(name)
+    assert r.record.name == name
+    assert r.match_type == "exact" and r.step == ResolutionStep.CATALOG_EXACT
+    assert not r.ordinary_only
+    assert "복굴절: o만" not in r.warnings
+    assert any("이상광(e)" in w for w in r.warnings)
+
+
+def test_ordinary_sibling_of_extraordinary_still_resolves():
+    r = make().resolve("CaCO3-o")
+    assert r.record.name == "CaCO3-o" and r.ordinary_only
+
+
+def test_quartz_e_alias_is_proxy_with_ordinary_warnings():
+    r = make().resolve("QUARTZ-E")
+    assert r.match_type == "proxy"
+    assert "이상광 무시" in r.warnings and "복굴절: o만" in r.warnings
+
+
+def test_wildcard_base_resolves_by_name_not_path():
+    from optray.glass.catalog import GlassCatalog
+
+    # target_db_path is ignored for wildcard rows: even a bogus value resolves the base by name
+    aliases = [AliasEntry("*_MOLD", "{base}.yml", "proxy", "molded -> base", True, molded=True)]
+    r = GlassCatalog(lambda: RECORDS, aliases).resolve("D-ZK3_MOLD")
+    assert r.step == ResolutionStep.SUFFIX_ALIAS and r.record.name == "D-ZK3"
 
 
 def test_step4_catalog_exact_follows_gcat_order():
