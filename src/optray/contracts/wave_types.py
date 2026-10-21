@@ -525,10 +525,18 @@ class ResampleToGridFn(Protocol):
     ``n`` (``preview_n`` when ``tier == "preview"``) and ``dx_mm``/``dy_mm`` (None keeps the native
     pitch). Band-limited when the target is finer, area-weighted when coarser; power
     Σ|u|²·dx·dy kept to 1e-3; the chief ray stays at pixel ``(ny // 2, nx // 2)``. A Field keeps its
-    ``s_mm``, ``frame``, ``n``, ``wl0_um`` and representation."""
+    ``s_mm``, ``frame``, ``n``, ``wl0_um`` and representation. An intensity array carries no pitch:
+    ``src_dx_mm``/``src_dy_mm`` are required for it (``ValueError`` otherwise) and ignored for a Field.
+    ``"preview"`` keeps the ``grid.n`` window (pitch scaled by ``n / preview_n``) when the pitch is set."""
 
     def __call__(
-        self, data: Field | NDArray[np.float64], grid: GridSpec, *, tier: Literal["preview", "full"] = "full"
+        self,
+        data: Field | NDArray[np.float64],
+        grid: GridSpec,
+        *,
+        tier: Literal["preview", "full"] = "full",
+        src_dx_mm: float | None = None,
+        src_dy_mm: float | None = None,
     ) -> Field | NDArray[np.float64]: ...
 
 
