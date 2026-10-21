@@ -23,6 +23,7 @@ from optray.contracts.wave_types import (
     A2_GRID,
     A2_NEWTON_TOL_MM,
     ENERGY_LOSS_WARN_REL,
+    GRID_N_DEFAULT,
     GRID_N_PREVIEW,
     NYQUIST_GRADIENT_LIMIT,
     Field,
@@ -58,6 +59,7 @@ POINT_SOURCE_TOL_WAVES = 2e-3  # sphere − paraboloid of the ideal lens, k0·r�
 CHAIN_AMP_TOL = 1e-2  # element vs surface-by-surface amplitude: ASM sampling of the glass gap
 RATIO_TOL_REL = 1e-3  # nyquist_ratio of an exactly linear envelope phase (complex64 round-off)
 THETA_TOL_RAD = 1e-6  # theta_max of an exact identity map
+MIN_RAYS_OVERRIDE = 8  # an explicit n_rays, unlike either tier
 COSINE_FD_TOL = 1e-7  # central difference (h = 1e-5 mm) of the reference phase vs the analytic cosines
 MIRROR_AMP_TOL = 2e-3  # a1 (no remap, no |det J|) vs a2 on the weak R = 1000 mm mirror
 
@@ -816,9 +818,22 @@ def test_theta_max_is_the_steepest_lit_ray():
     assert res.diagnostics["theta_max_rad"] == pytest.approx(expected, abs=THETA_TOL_RAD)
 
 
-def test_default_ray_grid_is_the_fast_preview_grid():
-    """Lead decision (I3 R2 M2): 64 rays per axis by default; the contract A2_GRID = 128 stays available."""
-    assert inverse_aim.DEFAULT_N_RAYS == 64
+@pytest.mark.parametrize(("n_grid", "n_rays"), [(GRID_N_PREVIEW, 64), (GRID_N_DEFAULT, A2_GRID)])
+def test_default_ray_grid_follows_the_grid_tier(monkeypatch, n_grid, n_rays):
+    """Lead decision (I3 R2 M2): without ``n_rays`` the ray grid follows the field's tier, 64 for the
+    256² preview and 128 (A2_GRID) for the 512² full grid; an explicit ``n_rays`` overrides it."""
+    assert (inverse_aim.PREVIEW_N_RAYS, inverse_aim.FULL_N_RAYS) == (64, A2_GRID)
+    assert inverse_aim.n_rays_for_grid(n_grid) == n_rays
+    shapes = []
+    original = inverse_aim.InverseAimOperator._invert
+
+    def spy(self, field, inp, out, target, shape, lin):
+        shapes.append(shape)
+        return original(self, field, inp, out, target, shape, lin)
+
+    monkeypatch.setattr(inverse_aim.InverseAimOperator, "_invert", spy)
     lens = _Lens("LA1131", 1, WL_UM)
-    assert lens.operator()._n_rays == inverse_aim.DEFAULT_N_RAYS
-    assert lens.operator(n_rays=A2_GRID)._n_rays == A2_GRID
+    field, pilot = lens.gaussian(1.0, n_grid, 4.0)
+    lens.operator()(field, pilot)
+    lens.operator(n_rays=MIN_RAYS_OVERRIDE)(field, pilot)
+    assert shapes == [(n_rays, n_rays), (MIN_RAYS_OVERRIDE, MIN_RAYS_OVERRIDE)]
