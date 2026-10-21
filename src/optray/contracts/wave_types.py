@@ -163,7 +163,9 @@ class GridSpec:
     n: int = GRID_N_DEFAULT
     preview_n: int = GRID_N_PREVIEW
     n_max: int = GRID_N_MAX
-    auto_promote: bool = True  # double N on Nyquist violation up to n_max (off for AC-18)
+    # v1.6 (CCR fix-i2-pop4): adapt the grid up to n_max. Double N on a Nyquist violation; pop4 ASM legs widen
+    # the window and may coarsen the pitch (band-limited, at most pop4.MAX_PITCH_COARSEN). Off for AC-18.
+    auto_promote: bool = True
     dx_mm: float | None = None  # None = chosen from the pilot
     dy_mm: float | None = None
     pad: Literal[1, 2] = 2
