@@ -1,12 +1,15 @@
 """resample_to_grid (wave/resample.py) against analytic Gaussians and the AC-16 grid change."""
 
+import importlib
+import inspect
 import math
 
 import numpy as np
 import pytest
 
+from optray.contracts.engine_api import ENTRYPOINTS
 from optray.contracts.optics_types import IDENTITY_FRAME
-from optray.contracts.wave_types import Field, GridSpec
+from optray.contracts.wave_types import Field, GridSpec, ResampleToGridFn
 from optray.wave.resample import resample_to_grid
 
 POWER_RTOL = 1e-3
@@ -97,14 +100,12 @@ def test_phase_slope_power_kept_when_coarser():
 def test_intensity_in_intensity_out():
     d_in, d_out = 6.87e-3, 4e-3
     inten = np.abs(_gauss(1048, d_in, d_in, 0.4)) ** 2
-    out = resample_to_grid(inten, GridSpec(n=1024, dx_mm=d_out, dy_mm=d_out), dx=d_in, dy=d_in)
+    out = resample_to_grid(inten, GridSpec(n=1024, dx_mm=d_out, dy_mm=d_out), src_dx_mm=d_in, src_dy_mm=d_in)
     assert isinstance(out, np.ndarray) and out.shape == (1024, 1024)
     assert out.dtype == np.float64
     assert _power(out, d_out, d_out) == pytest.approx(_power(inten, d_in, d_in), rel=POWER_RTOL)
     with pytest.raises(ValueError):
-        resample_to_grid(inten, GridSpec(n=64))
-    same = resample_to_grid(inten, GridSpec(n=1048, dx_mm=d_in, dy_mm=d_in))
-    np.testing.assert_allclose(same, inten, atol=1e-9)
+        resample_to_grid(inten, GridSpec(n=64, dx_mm=d_in, dy_mm=d_in))
 
 
 def test_equal_pitch_is_identity_crop():
@@ -113,9 +114,21 @@ def test_equal_pitch_is_identity_crop():
     np.testing.assert_allclose(out.u, src.u[32:96, 32:96], atol=1e-6)
 
 
-def test_preview_tier_uses_preview_n():
+def test_preview_tier_keeps_window():
     src = _field(_gauss(256, 4e-3, 4e-3, 0.1), 4e-3, 4e-3)
     g = GridSpec(n=256, preview_n=128, dx_mm=4e-3, dy_mm=4e-3)
     out = resample_to_grid(src, g, tier="preview")
-    assert out.u.shape == (128, 128) and out.dx == 4e-3
+    assert out.u.shape == (128, 128) and out.dx == pytest.approx(8e-3)
     assert _power(out.u, out.dx, out.dy) == pytest.approx(_power(src.u, 4e-3, 4e-3), rel=POWER_RTOL)
+
+
+def test_entrypoint_matches_protocol():
+    module, _, attr = ENTRYPOINTS["resample_to_grid"].partition(":")
+    fn = getattr(importlib.import_module(module), attr)
+    assert fn is resample_to_grid
+    want = inspect.signature(ResampleToGridFn.__call__).parameters
+    got = inspect.signature(fn).parameters
+    assert [p for p in want if p != "self"] == list(got)
+    for name, p in want.items():
+        if name != "self":
+            assert got[name].kind == p.kind and got[name].default == p.default

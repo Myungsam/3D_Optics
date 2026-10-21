@@ -17,9 +17,10 @@ meets a coarser axis is rebuilt from the area-mean amplitude and the area-mean i
 phase slope inside a target pixel. An intensity array (explicit ``dx``/``dy``) returns an
 intensity array.
 
-``tier="preview"`` targets ``grid.preview_n`` samples per axis, ``"full"`` ``grid.n``, both at
-``grid.dx_mm``/``dy_mm`` (``None`` keeps the source pitch). The contract gives an intensity array
-no pitch: it is taken to lie on ``dx``/``dy`` when passed, else on ``grid.dx_mm``/``dy_mm``.
+``tier="full"`` targets ``grid.n`` samples per axis at ``grid.dx_mm``/``dy_mm`` (``None`` keeps
+the source pitch). ``"preview"`` targets ``grid.preview_n`` and, where the grid pitch is set,
+scales it by ``n/preview_n`` so the ``grid.n`` window is kept. An intensity array carries no
+pitch, so ``src_dx_mm``/``src_dy_mm`` are required for it.
 """
 
 from __future__ import annotations
@@ -49,9 +50,11 @@ def _axis_operator(n_out: int, n_in: int, d_out: float, d_in: float) -> NDArray[
 def _target(
     grid: GridSpec, tier: Literal["preview", "full"], dx_s: float, dy_s: float
 ) -> tuple[int, float, float]:
-    dx = dx_s if grid.dx_mm is None else grid.dx_mm
-    dy = dy_s if grid.dy_mm is None else grid.dy_mm
-    return (grid.preview_n if tier == "preview" else grid.n), dx, dy
+    n = grid.preview_n if tier == "preview" else grid.n
+    scale = grid.n / n if tier == "preview" else 1.0  # preview keeps the grid.n window
+    dx = dx_s if grid.dx_mm is None else grid.dx_mm * scale
+    dy = dy_s if grid.dy_mm is None else grid.dy_mm * scale
+    return n, dx, dy
 
 
 def _apply(ry: NDArray, rx: NDArray, a: NDArray) -> NDArray:
@@ -59,19 +62,21 @@ def _apply(ry: NDArray, rx: NDArray, a: NDArray) -> NDArray:
 
 
 def resample_to_grid(
-    src: Field | ArrayLike,
+    data: Field | ArrayLike,
     grid: GridSpec,
     *,
     tier: Literal["preview", "full"] = "full",
-    dx: float | None = None,
-    dy: float | None = None,
+    src_dx_mm: float | None = None,
+    src_dy_mm: float | None = None,
 ) -> Field | NDArray[np.float64]:
-    """Resample ``src`` onto ``grid`` (square ``n × n``), chief-centred and power-preserving.
+    """Resample ``data`` onto ``grid`` (square ``n × n``), chief-centred and power-preserving.
 
-    ``src`` is a :class:`Field` (returned as a Field with the same ``s_mm``, ``frame``, ``n``,
-    ``representation`` and references) or a 2-D intensity array, for which ``dx``/``dy`` (its
-    pitch, same units as ``grid.dx_mm``) are required and an intensity array is returned.
+    ``data`` is a :class:`Field` (returned as a Field with the same ``s_mm``, ``frame``, ``n``,
+    ``representation`` and references; ``src_dx_mm``/``src_dy_mm`` ignored) or a 2-D intensity
+    array, whose source pitch ``src_dx_mm``/``src_dy_mm`` is required (``ValueError`` otherwise)
+    and which returns an intensity array.
     """
+    src = data
     is_field = isinstance(src, Field)
     if is_field:
         u = src.u
@@ -80,10 +85,9 @@ def resample_to_grid(
         u = np.asarray(src)
         if u.ndim != 2:
             raise ValueError("an intensity input must be 2-D")
-        dx_s = float(dx if dx is not None else grid.dx_mm if grid.dx_mm is not None else 0.0)
-        dy_s = float(dy if dy is not None else grid.dy_mm if grid.dy_mm is not None else 0.0)
-        if dx_s <= 0 or dy_s <= 0:
-            raise ValueError("an intensity input needs dx/dy, or a grid with dx_mm/dy_mm")
+        if src_dx_mm is None or src_dy_mm is None or src_dx_mm <= 0 or src_dy_mm <= 0:
+            raise ValueError("an intensity input needs positive src_dx_mm and src_dy_mm")
+        dx_s, dy_s = float(src_dx_mm), float(src_dy_mm)
     ny, nx = u.shape
     n, dx_t, dy_t = _target(grid, tier, dx_s, dy_s)
     ry = _axis_operator(n, ny, dy_t, dy_s)
