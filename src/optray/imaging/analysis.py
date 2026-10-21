@@ -33,6 +33,9 @@ __all__ = [
 ]
 
 
+_MAG_ZERO_REL = 1e-9  # reference-centroid |c| below this fraction of the image extent counts as zero
+
+
 def pixel_coords(n: int, d: float) -> NDArray[np.float64]:
     """Pixel-centre coordinates ``(i - n // 2) * d`` of an ``n``-pixel axis."""
     return (np.arange(n) - n // 2) * float(d)
@@ -46,7 +49,12 @@ def _weights(img: ArrayLike) -> NDArray[np.float64]:
 
 
 def michelson_contrast(profile: ArrayLike) -> float:
-    """``(max - min) / (max + min)`` of a 1-D (or any) intensity profile."""
+    """``(max - min) / (max + min)`` of a 1-D (or any) intensity profile.
+
+    This is the contrast method of the AC-15 coherent grating test (``coherent_contrast`` in
+    ``tests/ac/test_ac15_cutoff.py`` applies it to the column-mean profile of the periodic 4f image);
+    the incoherent AC-15 weak-grating test uses the fundamental Fourier contrast, ``harmonic_contrast``.
+    """
     p = np.asarray(profile, dtype=np.float64)
     hi, lo = float(p.max()), float(p.min())
     if hi + lo <= 0.0:
@@ -177,7 +185,9 @@ def magnification(
     """
     ix, iy = centroid(image, *image_pitch)
     rx, ry = centroid(reference, *reference_pitch)
-    if rx == 0.0 or ry == 0.0:
+    ny, nx = _weights(reference).shape
+    # near-zero is relative to the reference extent, so rounding residue on a centred blob is rejected
+    if abs(rx) <= _MAG_ZERO_REL * nx * reference_pitch[0] or abs(ry) <= _MAG_ZERO_REL * ny * reference_pitch[1]:
         raise ValueError("reference centroid lies on an axis; magnification is undefined")
     return ix / rx, iy / ry
 

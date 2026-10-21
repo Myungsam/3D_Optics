@@ -175,3 +175,13 @@ def test_contrast_dispatch():
         an.contrast(img, method="harmonic")
     with pytest.raises(ValueError):
         an.contrast(img, method="rms")
+
+
+_NOISE_LEVEL = 1e-13  # asymmetric rounding-level residue on an otherwise centred reference
+
+
+def test_magnification_near_zero_reference_centroid_raises():
+    obj = _blob(64, 0.0, 0.0, 3.0, 3.0)
+    obj[10, 10] += _NOISE_LEVEL  # centroid ~1e-15 mm, not exactly 0
+    with pytest.raises(ValueError):
+        an.magnification(obj, obj, (1.0, 1.0), (1.0, 1.0))

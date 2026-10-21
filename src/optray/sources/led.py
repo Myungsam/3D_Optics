@@ -27,7 +27,8 @@ _MAX_SAMPLES_PER_AXIS = 512
 def sample_spectrum(spectrum: Spectrum) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     """Wavelengths (um) and weights (sum 1) of the Gaussian spectrum.
 
-    Equal-probability quantile bins: ``wl_i = center + sigma * Phi^-1((i + 1/2) / n)``, weight ``1/n``.
+    Equal-probability quantile bins: ``wl_i = center + sigma * Phi^-1((i + 1/2) / n)``, weight ``1/n``,
+    with the offsets rescaled so their rms equals ``sigma`` exactly (variance-preserving).
     ``fwhm_um == 0`` or ``n_samples == 1`` gives the single centre wavelength.
     """
     if spectrum.center_um <= 0 or spectrum.fwhm_um < 0 or spectrum.n_samples < 1:
@@ -37,7 +38,9 @@ def sample_spectrum(spectrum: Spectrum) -> tuple[NDArray[np.float64], NDArray[np
     n = spectrum.n_samples
     sigma = spectrum.fwhm_um / _FWHM_PER_SIGMA
     inv = NormalDist().inv_cdf
-    wl = np.array([spectrum.center_um + sigma * inv((i + 0.5) / n) for i in range(n)])
+    z = np.array([inv((i + 0.5) / n) for i in range(n)])
+    z /= math.sqrt(float(np.mean(z**2)))  # bin midpoints understate the spread at small n (~8 % at n = 9)
+    wl = spectrum.center_um + sigma * z
     if wl.min() <= 0:
         raise ValueError(f"spectrum reaches non-positive wavelength: {spectrum}")
     return wl, np.full(n, 1.0 / n)
@@ -47,6 +50,10 @@ def emission_weight(led: LedSource, tan_x: NDArray[np.float64], tan_y: NDArray[n
     """Relative intensity of the emission pattern toward ray slopes (tan_x, tan_y) from the axis.
 
     lambertian: ``cos^m(theta)``; gaussian: ``exp(-2 theta^2 / theta0^2)`` with ``theta0 = pattern_param``.
+
+    This is the intensity pattern per unit solid angle only; the integration measure is NOT included.
+    Power through a pupil-plane (tan_x, tan_y) cell also carries the projected solid angle cos^3(theta),
+    so a pupil-plane sum of ``cos^m`` weights integrates as ``cos^(m+3)``. Callers that integrate apply it.
     """
     t2 = np.asarray(tan_x, dtype=np.float64) ** 2 + np.asarray(tan_y, dtype=np.float64) ** 2
     if led.pattern == "lambertian":
@@ -87,9 +94,13 @@ def splat_kernel(
     n: int,
     dx_mm: float,
     dy_mm: float,
-) -> NDArray[np.float64]:
+    *,
+    return_lost: bool = False,
+) -> NDArray[np.float64] | tuple[NDArray[np.float64], float]:
     """Kernel of a uniform ``size_mm`` emitter mapped forward by ``j_eff``, bilinearly splatted on an
     ``n x n`` grid centred at pixel ``n//2``. Sums to 1 (samples falling off the grid are renormalised).
+    With ``return_lost=True`` returns ``(kernel, lost)``: the fraction of splatted weight that fell off
+    the grid before renormalisation (0 when the kernel fits).
 
     No division by det J: ``j_eff -> 0`` collapses every sample onto the centre pixel (a delta).
     """
@@ -125,4 +136,7 @@ def splat_kernel(
     total = out.sum()
     if total <= 0:
         raise ValueError("kernel falls entirely outside the grid")
-    return out / total
+    kernel = out / total
+    if return_lost:
+        return kernel, max(0.0, 1.0 - float(total) / px.size)
+    return kernel

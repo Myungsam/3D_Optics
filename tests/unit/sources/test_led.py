@@ -124,3 +124,45 @@ def test_kernel_off_grid_raises_and_bad_jacobian_raises():
         splat_kernel((1.0, 1.0), np.eye(2), 11, 1e-6, 1e-6)
     with pytest.raises(ValueError):
         splat_kernel((1.0, 1.0), np.full((2, 2), np.nan), 11, 0.1, 0.1)
+
+
+# --- R6 M2/M3/L6 -----------------------------------------------------------------------------------
+
+_SIGMA_REL_TOL = 1e-9  # variance-preserving offsets make the population std exact
+_KERNEL_FRACTION_ABS = 1e-12
+
+
+def test_spectrum_std_preserved_at_small_n():
+    for n in (9, 5, 3):
+        wl, w = sample_spectrum(Spectrum(0.53, 0.03, n))
+        sigma = 0.03 / (2 * math.sqrt(2 * math.log(2)))
+        assert math.sqrt(float(np.sum(w * (wl - 0.53) ** 2))) == pytest.approx(sigma, rel=_SIGMA_REL_TOL)
+        assert wl.mean() == pytest.approx(0.53, abs=1e-12)
+
+
+def test_emission_weight_is_cos_m_not_projected_solid_angle_measure():
+    # The pattern is the intensity cos^m(theta); the cos^(m+3) of the integration measure is applied
+    # by the caller, not here.
+    led = _led(param=1.0)
+    assert emission_weight(led, np.array(math.tan(math.radians(60))), np.array(0.0)) == pytest.approx(0.5)
+    led = _led(param=5.0)
+    th = math.radians(20)
+    t = math.tan(th)
+    assert emission_weight(led, np.array(t / math.sqrt(2)), np.array(t / math.sqrt(2))) == pytest.approx(
+        math.cos(th) ** 5
+    )
+
+
+def test_splat_kernel_reports_lost_fraction():
+    k, lost = splat_kernel((1.0, 1.0), np.eye(2), 201, 0.01, 0.01, return_lost=True)
+    assert lost == pytest.approx(0.0, abs=_KERNEL_FRACTION_ABS)
+    assert k.sum() == pytest.approx(1.0, abs=_KERNEL_FRACTION_ABS)
+    # grid half-width 0.5 mm * (n//2=50 px * 0.01) covers only half of a 2 mm emitter along x
+    k, lost = splat_kernel((2.0, 0.2), np.eye(2), 101, 0.01, 0.01, return_lost=True)
+    assert 0.4 < lost < 0.6
+    assert k.sum() == pytest.approx(1.0, abs=_KERNEL_FRACTION_ABS)
+
+
+def test_splat_kernel_default_return_unchanged():
+    out = splat_kernel((1.0, 1.0), 0.5 * np.eye(2), 201, 0.01, 0.01)
+    assert isinstance(out, np.ndarray)
