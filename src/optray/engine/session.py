@@ -34,7 +34,8 @@ State rules:
   up to ``SECTION_WAIT_S`` for the preview (``TimeoutError`` after that), and it raises
   ``RuntimeError`` when the build failed or was cancelled. ``s`` is clamped to ``s_range()`` and to
   the cache's own range (warning ``s_clamped``) and passed to the cache unchanged, so a section at a
-  surface's s is the post-surface field (``FieldCache.at``). Radii are ISO 11146 (``wave.metrics``);
+  surface's s is the post-surface field (``FieldCache.at``). The warnings are ``s_clamped`` followed by
+  ``FieldCache.warnings_at(s)`` (v1.8), identical tuples once. Radii are ISO 11146 (``wave.metrics``);
   a dark section gets NaN radii.
 - ``start_led_section`` and ``start_mask_imaging`` raise ``ValueError`` until W5 provides
   ``sources.led_section`` and ``imaging.imager``.
@@ -483,7 +484,8 @@ class Session:
             lo, hi = self._s_range_locked()
         c_lo, c_hi = cache.s_range()
         s = min(max(s_req, lo, c_lo), hi, c_hi)
-        warnings: tuple[WaveWarning, ...] = (("s_clamped", S_CLAMPED_WARNING),) if s != s_req else ()
+        clamped: tuple[WaveWarning, ...] = (("s_clamped", S_CLAMPED_WARNING),) if s != s_req else ()
+        warnings = tuple(dict.fromkeys((*clamped, *cache.warnings_at(s))))
         field = cache.at(s)
         amp = np.abs(field.u).astype(np.float64)
         wave = amp * amp
