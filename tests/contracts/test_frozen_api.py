@@ -17,7 +17,6 @@ def _load_tool():
     return mod
 
 
-@pytest.mark.wip
 def test_contracts_match_frozen_snapshot():
     tool = _load_tool()
     snap_path = ROOT / "tests" / "contracts" / "api_snapshot.json"

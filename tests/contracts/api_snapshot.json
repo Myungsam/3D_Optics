@@ -1,0 +1,1954 @@
+{
+  "ac_constants_sha256": "241b53ff8b7e6e0dcc335e87a0fea4de4bbc2fb86c2956109b8d9fed76436996",
+  "modules": {
+    "engine_api": {
+      "classes": {
+        "BeamEnvelope": {
+          "bases": [
+            "object"
+          ],
+          "eq": false,
+          "fields": {
+            "s_mm": {
+              "type": "NDArray[np.float64]"
+            },
+            "w_x_mm": {
+              "type": "NDArray[np.float64]"
+            },
+            "w_y_mm": {
+              "type": "NDArray[np.float64]"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
+        "CacheStatus": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "elapsed_s": {
+              "default": "0.0",
+              "type": "float"
+            },
+            "generation": {
+              "type": "Generation"
+            },
+            "message": {
+              "default": "''",
+              "type": "str"
+            },
+            "state": {
+              "type": "CacheState"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
+        "LensDataRow": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "conic": {
+              "type": "float"
+            },
+            "glass": {
+              "type": "str | None"
+            },
+            "index": {
+              "type": "int"
+            },
+            "is_stop": {
+              "type": "bool"
+            },
+            "kind": {
+              "type": "SurfaceKind"
+            },
+            "match_type": {
+              "type": "MatchType | None"
+            },
+            "n_primary": {
+              "type": "float | None"
+            },
+            "radius_mm": {
+              "type": "float"
+            },
+            "semi_diameter_mm": {
+              "type": "float"
+            },
+            "thickness_mm": {
+              "type": "float"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
+        "LensDataView": {
+          "bases": [
+            "object"
+          ],
+          "eq": false,
+          "fields": {
+            "element_matrices_e1": {
+              "type": "tuple[tuple[str, NDArray[np.float64]], ...]"
+            },
+            "paraxial": {
+              "type": "ParaxialSummary"
+            },
+            "rows": {
+              "type": "tuple[LensDataRow, ...]"
+            },
+            "warnings": {
+              "default": "()",
+              "type": "tuple[str, ...]"
+            }
+          },
+          "frozen": false,
+          "kind": "dataclass",
+          "order": false
+        },
+        "LensIndex": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "search": "(self, term: str, limit: int = 50) -> list[ManifestEntry]"
+          }
+        },
+        "ManifestEntry": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "category": {
+              "type": "str"
+            },
+            "part": {
+              "type": "str"
+            },
+            "vendor": {
+              "type": "str"
+            },
+            "zmx_path": {
+              "type": "Path"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
+        "OpenLensIndexFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, data_root: Path) -> LensIndex"
+          }
+        },
+        "PanelFactory": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, parent: object | None = None) -> SessionPanel"
+          }
+        },
+        "ParaxialSummary": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "cardinal_x": {
+              "type": "Cardinal"
+            },
+            "cardinal_y": {
+              "type": "Cardinal"
+            },
+            "image_s_mm": {
+              "type": "float"
+            },
+            "magnification": {
+              "type": "float"
+            },
+            "object_distance_mm": {
+              "type": "float"
+            },
+            "wl_um": {
+              "type": "float"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
+        "ProgressUpdate": {
+          "bases": [
+            "object"
+          ],
+          "eq": false,
+          "fields": {
+            "cancelled": {
+              "default": "False",
+              "type": "bool"
+            },
+            "done": {
+              "type": "bool"
+            },
+            "dx_mm": {
+              "type": "float"
+            },
+            "dy_mm": {
+              "type": "float"
+            },
+            "generation": {
+              "type": "Generation"
+            },
+            "image": {
+              "type": "NDArray[np.float64] | None"
+            },
+            "is_preview": {
+              "type": "bool"
+            },
+            "kind": {
+              "type": "ProgressKind"
+            },
+            "message": {
+              "default": "''",
+              "type": "str"
+            },
+            "n_done": {
+              "type": "int"
+            },
+            "n_total": {
+              "type": "int"
+            },
+            "progress": {
+              "type": "float"
+            }
+          },
+          "frozen": false,
+          "kind": "dataclass",
+          "order": false
+        },
+        "SPanel": {
+          "bases": [
+            "SessionPanel",
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "current_s": "property -> float",
+            "set_current_s": "(self, s_mm: float) -> None"
+          }
+        },
+        "SectionResult": {
+          "bases": [
+            "object"
+          ],
+          "eq": false,
+          "fields": {
+            "dx_mm": {
+              "type": "float"
+            },
+            "dy_mm": {
+              "type": "float"
+            },
+            "frame": {
+              "type": "Frame"
+            },
+            "generation": {
+              "type": "Generation"
+            },
+            "ideal": {
+              "type": "NDArray[np.float64]"
+            },
+            "is_preview": {
+              "type": "bool"
+            },
+            "medium_mask": {
+              "type": "NDArray[np.bool_]"
+            },
+            "radius_ideal_mm": {
+              "type": "tuple[float, float]"
+            },
+            "radius_wave_mm": {
+              "type": "tuple[float, float]"
+            },
+            "s_mm": {
+              "type": "float"
+            },
+            "warnings": {
+              "default": "()",
+              "type": "tuple[WaveWarning, ...]"
+            },
+            "wave": {
+              "type": "NDArray[np.float64]"
+            }
+          },
+          "frozen": false,
+          "kind": "dataclass",
+          "order": false
+        },
+        "SessionPanel": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "set_session": "(self, session: SessionProtocol) -> None"
+          }
+        },
+        "SessionProtocol": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "cache_status": "(self) -> CacheStatus",
+            "cancel": "(self, generation: Generation | None = None) -> None",
+            "close": "(self) -> None",
+            "generation": "property -> Generation",
+            "lens_data": "(self) -> LensDataView",
+            "open_lens": "(self, path: Path) -> LoadResult",
+            "paraxial": "(self) -> ParaxialSummary",
+            "rebuild_cache": "(self, on_status: CacheCallback | None = None) -> Generation",
+            "s_range": "(self) -> tuple[float, float]",
+            "section_at": "(self, s_mm: float, tier: SectionTier = 'auto') -> SectionResult",
+            "set_grid": "(self, grid: GridSpec) -> Generation",
+            "set_object_distance": "(self, distance_mm: float) -> Generation",
+            "set_source": "(self, source: Source) -> Generation",
+            "set_surface_model": "(self, model: SurfaceModel) -> Generation",
+            "set_system": "(self, system: LensSystem) -> Generation",
+            "side_view": "(self, n_rays: int = 11, fields: tuple[tuple[float, float], ...] = ((0.0, 0.0),), fan: FanKind = 'meridional', plane: SideViewPlane = 'yz') -> SideViewData",
+            "source": "property -> Source | None",
+            "start_led_section": "(self, s_mm: float, on_progress: ProgressCallback) -> Generation",
+            "start_mask_imaging": "(self, mask: Mask, out_s_mm: float, on_progress: ProgressCallback, n_points: int = 500) -> Generation",
+            "system": "property -> LensSystem | None",
+            "zmx_defaults": "(self) -> SourceDefaults | None"
+          }
+        },
+        "SideViewData": {
+          "bases": [
+            "object"
+          ],
+          "eq": false,
+          "fields": {
+            "element_polygons": {
+              "type": "tuple[NDArray[np.float64], ...]"
+            },
+            "envelope": {
+              "type": "BeamEnvelope | None"
+            },
+            "gap_media": {
+              "type": "tuple[str | None, ...]"
+            },
+            "generation": {
+              "type": "Generation"
+            },
+            "outlines": {
+              "type": "tuple[SurfaceOutline, ...]"
+            },
+            "plane": {
+              "default": "'yz'",
+              "type": "SideViewPlane"
+            },
+            "ray_fail_reason": {
+              "type": "NDArray[np.int8]"
+            },
+            "ray_fail_surface": {
+              "type": "NDArray[np.int64]"
+            },
+            "ray_field": {
+              "type": "NDArray[np.int64]"
+            },
+            "ray_paths": {
+              "type": "NDArray[np.float64]"
+            },
+            "ray_sh": {
+              "type": "NDArray[np.float64]"
+            },
+            "ray_valid": {
+              "type": "NDArray[np.bool_]"
+            },
+            "s_range": {
+              "type": "tuple[float, float]"
+            },
+            "vertex_frames": {
+              "type": "tuple[Frame, ...]"
+            },
+            "vertex_s_mm": {
+              "type": "tuple[float, ...]"
+            }
+          },
+          "frozen": false,
+          "kind": "dataclass",
+          "order": false
+        },
+        "SignalLike": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "connect": "(self, slot: Callable[..., object]) -> object",
+            "emit": "(self, *args: object) -> None"
+          }
+        },
+        "SourceDefaults": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "beam_diameter_mm": {
+              "type": "float | None"
+            },
+            "object_distance_mm": {
+              "type": "float"
+            },
+            "wl_um": {
+              "type": "float"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
+        "SurfaceOutline": {
+          "bases": [
+            "object"
+          ],
+          "eq": false,
+          "fields": {
+            "index": {
+              "type": "int"
+            },
+            "points": {
+              "type": "NDArray[np.float64]"
+            },
+            "points_sh": {
+              "type": "NDArray[np.float64]"
+            },
+            "semi_diameter_mm": {
+              "type": "float"
+            }
+          },
+          "frozen": false,
+          "kind": "dataclass",
+          "order": false
+        },
+        "WavePipelineFactory": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, system: LensSystem, glass: GlassProvider, source: Source, grid: GridSpec, surface_model: SurfaceModel = 'ray') -> WavePipeline"
+          }
+        }
+      },
+      "constants": {
+        "ABBE_POINTS_DEFAULT": "500",
+        "CANCEL_DEADLINE_S": "1.0",
+        "ENVELOPE_MIN_SAMPLES": "512",
+        "HEARTBEAT_S": "0.02",
+        "OUTLINE_SAMPLES": "65",
+        "S_CLAMPED_WARNING": "'s 범위 밖: 경계로 고정'",
+        "S_PANELS": "('side_view', 'section_view', 'profile_view')"
+      },
+      "functions": {}
+    },
+    "glass_types": {
+      "classes": {
+        "AliasEntry": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "match_type": {
+              "type": "Literal['alias', 'proxy']"
+            },
+            "molded": {
+              "default": "False",
+              "type": "bool"
+            },
+            "name": {
+              "type": "str"
+            },
+            "provenance": {
+              "type": "str"
+            },
+            "target_db_path": {
+              "type": "str"
+            },
+            "wildcard": {
+              "type": "bool"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
+        "GlassProvider": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "index": "(self, resolution: GlassResolution, wl_um: float) -> float",
+            "indices": "(self, system: LensSystem, wl_um: float) -> tuple[float, ...]",
+            "resolve": "(self, glass_name: str, gcat: Sequence[str] = (), glas_fields: Sequence[str] = (), surface_index: int | None = None) -> GlassResolution"
+          }
+        },
+        "GlassRangeError": {
+          "bases": [
+            "ValueError"
+          ],
+          "kind": "exception"
+        },
+        "GlassRecord": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "birefringent": {
+              "default": "False",
+              "type": "bool"
+            },
+            "catalog": {
+              "type": "str"
+            },
+            "coefficients": {
+              "type": "tuple[float, ...]"
+            },
+            "db_path": {
+              "type": "str"
+            },
+            "formula": {
+              "type": "DispersionFormula"
+            },
+            "name": {
+              "type": "str"
+            },
+            "tabulated": {
+              "default": "()",
+              "type": "tuple[tuple[float, float], ...]"
+            },
+            "wl_range_um": {
+              "type": "tuple[float, float]"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
+        "GlassResolution": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "match_type": {
+              "type": "MatchType"
+            },
+            "model_nd_vd": {
+              "default": "None",
+              "type": "tuple[float, float] | None"
+            },
+            "molded": {
+              "default": "False",
+              "type": "bool"
+            },
+            "ordinary_only": {
+              "default": "False",
+              "type": "bool"
+            },
+            "provenance": {
+              "type": "str"
+            },
+            "record": {
+              "type": "GlassRecord | None"
+            },
+            "requested_name": {
+              "type": "str"
+            },
+            "step": {
+              "type": "ResolutionStep"
+            },
+            "warnings": {
+              "default": "()",
+              "type": "tuple[str, ...]"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
+        "IndexFormulaFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, record: GlassRecord, wl_um: float | NDArray[np.float64]) -> float | NDArray[np.float64]"
+          }
+        },
+        "ModelGlassFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, nd: float, vd: float) -> GlassRecord"
+          }
+        },
+        "ResolutionStep": {
+          "bases": [
+            "IntEnum"
+          ],
+          "kind": "enum",
+          "members": {
+            "BLANK_MODEL": "2",
+            "CATALOG_EXACT": "4",
+            "EXACT_ALIAS": "3",
+            "GLAS_LINE_MODEL": "7",
+            "MIRROR": "1",
+            "SUFFIX_ALIAS": "6",
+            "SUPPLEMENT": "5",
+            "UNRESOLVED": "8"
+          }
+        }
+      },
+      "constants": {
+        "GLASS_DB_COMMIT": "'c5c2f188e848453def5970e347399d653df2ffc2'",
+        "GLASS_RANGE_MESSAGE": "'{name} 유효 범위 {wl_min}–{wl_max} µm 밖: {wl} µm'",
+        "MODEL_GLASS_CATALOG": "'MODEL'",
+        "MODEL_GLASS_WL_RANGE_UM": "(0.3, 2.5)"
+      },
+      "functions": {}
+    },
+    "optics_types": {
+      "classes": {
+        "AimChiefRayFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, system: LensSystem, obj_point_mm: tuple[float, float, float], wl_um: float, glass: GlassProvider) -> RayBundle"
+          }
+        },
+        "ApertureMaskFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, surface: Surface, x: NDArray[np.float64], y: NDArray[np.float64], dx: float, dy: float, supersample: int = 4) -> NDArray[np.float64]"
+          }
+        },
+        "Cardinal": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "axis": {
+              "type": "AxisName"
+            },
+            "bfl_mm": {
+              "type": "float"
+            },
+            "efl_mm": {
+              "type": "float"
+            },
+            "ffl_mm": {
+              "type": "float"
+            },
+            "h_s_mm": {
+              "type": "float"
+            },
+            "hp_s_mm": {
+              "type": "float"
+            },
+            "wl_um": {
+              "type": "float"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
+        "CardinalPointsFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, system: LensSystem, wl_um: float, glass: GlassProvider, axis: AxisName = 'y') -> Cardinal"
+          }
+        },
+        "ConjugateFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, system: LensSystem, wl_um: float, glass: GlassProvider, s_obj_mm: float) -> tuple[float, float]"
+          }
+        },
+        "ElementMatricesFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, system: LensSystem, wl_um: float, glass: GlassProvider, axis: AxisName) -> list[ElementMatrix]"
+          }
+        },
+        "Frame": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "matrix": {
+              "type": "Matrix4"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
+        "ParabasalMatricesFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, system: LensSystem, chief: TraceResult, wl_um: float, glass: GlassProvider, eps: tuple[float, float] = (0.001, 1e-05)) -> list[NDArray[np.float64]]"
+          }
+        },
+        "ParaxialAbcdFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, surface: Surface) -> NDArray[np.float64]"
+          }
+        },
+        "ParaxialElementFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, surface: Surface, pos_local: NDArray[np.float64], dir_local: NDArray[np.float64], n: float) -> NDArray[np.float64]"
+          }
+        },
+        "PropagateQFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, Q: NDArray[np.complex128], M4: NDArray[np.float64]) -> NDArray[np.complex128]"
+          }
+        },
+        "RayBundle": {
+          "bases": [
+            "object"
+          ],
+          "eq": false,
+          "fields": {
+            "dir": {
+              "type": "NDArray[np.float64]"
+            },
+            "opl": {
+              "default": "None",
+              "type": "NDArray[np.float64] | None"
+            },
+            "pos": {
+              "type": "NDArray[np.float64]"
+            },
+            "surface_index": {
+              "default": "0",
+              "type": "int"
+            },
+            "wl_um": {
+              "type": "float"
+            }
+          },
+          "frozen": false,
+          "kind": "dataclass",
+          "order": false
+        },
+        "RayFailure": {
+          "bases": [
+            "IntEnum"
+          ],
+          "kind": "enum",
+          "members": {
+            "MISSED": "1",
+            "NO_CONVERGENCE": "4",
+            "OK": "0",
+            "TIR": "2",
+            "VIGNETTED": "3"
+          }
+        },
+        "SagFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, surface: Surface, x: NDArray[np.float64], y: NDArray[np.float64]) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]"
+          }
+        },
+        "SurfaceFramesFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, system: LensSystem) -> list[Frame]"
+          }
+        },
+        "ToReducedFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, M: NDArray[np.float64], n_in: float, n_out: float) -> NDArray[np.float64]"
+          }
+        },
+        "TraceFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, system: LensSystem, rays: RayBundle, glass: GlassProvider, start_surface: int = 1) -> TraceResult"
+          }
+        },
+        "TraceResult": {
+          "bases": [
+            "object"
+          ],
+          "eq": false,
+          "fields": {
+            "dir": {
+              "type": "NDArray[np.float64]"
+            },
+            "fail_reason": {
+              "type": "NDArray[np.int8]"
+            },
+            "fail_surface": {
+              "type": "NDArray[np.int64]"
+            },
+            "opl": {
+              "type": "NDArray[np.float64]"
+            },
+            "pos": {
+              "type": "NDArray[np.float64]"
+            },
+            "start_surface": {
+              "type": "int"
+            },
+            "valid": {
+              "type": "NDArray[np.bool_]"
+            },
+            "wl_um": {
+              "type": "float"
+            }
+          },
+          "frozen": false,
+          "kind": "dataclass",
+          "order": false
+        }
+      },
+      "constants": {
+        "INTERSECT_MAX_ITER": "30",
+        "INTERSECT_TOL_MM": "1e-12",
+        "PARABASAL_EPS": "(0.001, 1e-05)"
+      },
+      "functions": {}
+    },
+    "source_imaging_types": {
+      "classes": {
+        "GratingMaskFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, freq_lpmm: float, n_periods: int, profile: GratingProfile) -> Mask"
+          }
+        },
+        "GsmModesFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, laser: LaserSource, power_cut: float = 0.999) -> list[Mode]"
+          }
+        },
+        "ImageMaskFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, system: LensSystem, glass: GlassProvider, source: Source, mask: Mask, out_s_mm: float, grid: GridSpec, cancel: CancelToken | None) -> Iterator[ProgressiveAccumulator]"
+          }
+        },
+        "LaserSource": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "m2": {
+              "type": "tuple[float, float]"
+            },
+            "w0_mm": {
+              "type": "tuple[float, float]"
+            },
+            "waist_s_mm": {
+              "type": "float"
+            },
+            "wl_um": {
+              "type": "float"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
+        "LedPatch": {
+          "bases": [
+            "object"
+          ],
+          "eq": false,
+          "fields": {
+            "center_mm": {
+              "type": "tuple[float, float]"
+            },
+            "j_eff": {
+              "type": "NDArray[np.float64]"
+            },
+            "weight": {
+              "type": "float"
+            }
+          },
+          "frozen": false,
+          "kind": "dataclass",
+          "order": false
+        },
+        "LedSectionFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, system: LensSystem, glass: GlassProvider, led: LedSource, s_mm: float, grid: GridSpec, patches: tuple[int, int] = (3, 3)) -> NDArray[np.float64]"
+          }
+        },
+        "LedSource": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "distance_mm": {
+              "type": "float"
+            },
+            "emitter_mm": {
+              "type": "tuple[float, float]"
+            },
+            "f_condenser_mm": {
+              "default": "None",
+              "type": "float | None"
+            },
+            "illumination": {
+              "default": "'direct'",
+              "type": "Illumination"
+            },
+            "pattern": {
+              "type": "EmissionPattern"
+            },
+            "pattern_param": {
+              "type": "float"
+            },
+            "spectrum": {
+              "type": "Spectrum"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
+        "LoadMaskFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, path: Path, width_mm: float) -> Mask"
+          }
+        },
+        "Mask": {
+          "bases": [
+            "object"
+          ],
+          "eq": false,
+          "fields": {
+            "dx_mm": {
+              "type": "float"
+            },
+            "dy_mm": {
+              "type": "float"
+            },
+            "name": {
+              "default": "''",
+              "type": "str"
+            },
+            "periodic": {
+              "default": "False",
+              "type": "bool"
+            },
+            "t": {
+              "type": "NDArray[np.complex64] | NDArray[np.float64]"
+            }
+          },
+          "frozen": false,
+          "kind": "dataclass",
+          "order": false
+        },
+        "Mode": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "m": {
+              "type": "int"
+            },
+            "n": {
+              "type": "int"
+            },
+            "w_b_mm": {
+              "type": "tuple[float, float]"
+            },
+            "weight": {
+              "type": "float"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
+        "PlaneWaveSource": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "diameter_mm": {
+              "type": "float"
+            },
+            "wl_um": {
+              "type": "float"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
+        "PointSource": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "distance_mm": {
+              "type": "float"
+            },
+            "na": {
+              "type": "float"
+            },
+            "wl_um": {
+              "type": "float"
+            },
+            "xy_mm": {
+              "type": "tuple[float, float]"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
+        "ProgressiveAccumulator": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "add": "(self, intensity: NDArray[np.float64], weight: float = 1.0) -> None",
+            "image": "(self) -> NDArray[np.float64]",
+            "progress": "property -> float"
+          }
+        },
+        "SourcePreset": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "name": {
+              "type": "str"
+            },
+            "provenance": {
+              "type": "str"
+            },
+            "source": {
+              "type": "Source"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
+        "Spectrum": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "center_um": {
+              "type": "float"
+            },
+            "fwhm_um": {
+              "type": "float"
+            },
+            "n_samples": {
+              "default": "9",
+              "type": "int"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        }
+      },
+      "constants": {
+        "ABBE_POINTS_DEFAULT": "500",
+        "GSM_POWER_CUT": "0.999",
+        "LED_PATCHES_DEFAULT": "(3, 3)",
+        "LED_SPECTRUM_SAMPLES": "9",
+        "MAX_REALTIME_MODES": "16"
+      },
+      "functions": {}
+    },
+    "wave_types": {
+      "classes": {
+        "CancelToken": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "is_cancelled": "(self) -> bool"
+          }
+        },
+        "Field": {
+          "bases": [
+            "object"
+          ],
+          "eq": false,
+          "fields": {
+            "dx": {
+              "type": "float"
+            },
+            "dy": {
+              "type": "float"
+            },
+            "frame": {
+              "type": "Frame"
+            },
+            "n": {
+              "type": "float"
+            },
+            "ref_Q": {
+              "type": "NDArray[np.complex128] | None"
+            },
+            "ref_R": {
+              "type": "tuple[float, float] | None"
+            },
+            "representation": {
+              "type": "Representation"
+            },
+            "s_mm": {
+              "type": "float"
+            },
+            "u": {
+              "type": "NDArray[np.complex64]"
+            },
+            "wl0_um": {
+              "type": "float"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "methods": {
+            "k0_per_mm": "property -> float",
+            "wl0_mm": "property -> float"
+          },
+          "order": false
+        },
+        "FieldCache": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "at": "(self, s_mm: float) -> Field",
+            "ideal_at": "(self, s_mm: float) -> NDArray[np.float64]",
+            "medium_mask": "(self, s_mm: float) -> NDArray[np.bool_]",
+            "s_range": "(self) -> tuple[float, float]"
+          }
+        },
+        "GridSpec": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "auto_promote": {
+              "default": "True",
+              "type": "bool"
+            },
+            "dx_mm": {
+              "default": "None",
+              "type": "float | None"
+            },
+            "dy_mm": {
+              "default": "None",
+              "type": "float | None"
+            },
+            "n": {
+              "default": "512",
+              "type": "int"
+            },
+            "n_max": {
+              "default": "2048",
+              "type": "int"
+            },
+            "pad": {
+              "default": "2",
+              "type": "Literal[1, 2]"
+            },
+            "preview_n": {
+              "default": "256",
+              "type": "int"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
+        "Medium": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "glass_name": {
+              "type": "str | None"
+            },
+            "n": {
+              "type": "float"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
+        "ParaxialOperatorFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, surface: Surface) -> SurfaceOperator"
+          }
+        },
+        "PilotState": {
+          "bases": [
+            "object"
+          ],
+          "eq": false,
+          "fields": {
+            "Q": {
+              "type": "NDArray[np.complex128]"
+            },
+            "frame": {
+              "type": "Frame"
+            },
+            "n": {
+              "type": "float"
+            },
+            "s_mm": {
+              "type": "float"
+            },
+            "wl0_um": {
+              "type": "float"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "methods": {
+            "axes_angle_rad": "property -> float",
+            "k0_per_mm": "property -> float",
+            "s_waist_mm": "property -> tuple[float, float]",
+            "wl0_mm": "property -> float",
+            "zR_mm": "property -> tuple[float, float]"
+          },
+          "order": false
+        },
+        "PropResult": {
+          "bases": [
+            "object"
+          ],
+          "eq": false,
+          "fields": {
+            "diagnostics": {
+              "default_factory": "<class 'dict'>",
+              "type": "Mapping[DiagnosticKey, float]"
+            },
+            "extras": {
+              "default_factory": "<class 'dict'>",
+              "type": "Mapping[str, Field]"
+            },
+            "field": {
+              "type": "Field"
+            },
+            "pilot": {
+              "type": "PilotState"
+            },
+            "warnings": {
+              "default": "()",
+              "type": "tuple[WaveWarning, ...]"
+            }
+          },
+          "frozen": false,
+          "kind": "dataclass",
+          "order": false
+        },
+        "Propagator": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, field: Field, pilot: PilotState, ds: float, medium: Medium) -> PropResult"
+          }
+        },
+        "SecondMomentRadiusFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, field: Field, iso11146_window: float = 3.0) -> tuple[float, float]"
+          }
+        },
+        "SurfaceOperator": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, field: Field, pilot: PilotState) -> PropResult"
+          }
+        },
+        "SurfaceOperatorFactory": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, system: LensSystem, glass: GlassProvider, chief: TraceResult, surface_index: int, wl_um: float, end_surface_index: int | None = None, out_s_mm: float | None = None, n_rays: int = 128, jacobian_seed: JacobianSeed | None = None) -> SurfaceOperator"
+          }
+        },
+        "WavePipeline": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "build_cache": "(self, cancel: CancelToken | None = None, preview: bool = False) -> FieldCache"
+          }
+        }
+      },
+      "constants": {
+        "A2_FD_STEP_MM": "0.0001",
+        "A2_GRID": "128",
+        "A2_NEWTON_MAX_ITER": "8",
+        "A2_NEWTON_TOL_MM": "1e-09",
+        "A2_SPLINE_ORDER": "3",
+        "A3_PROBE_GRID": "32",
+        "A3_RMS_THRESHOLD_WAVES": "0.02",
+        "APERTURE_SUPERSAMPLE": "4",
+        "DEBYE_THRESHOLD_RAD": "0.5",
+        "FRESNEL_VALIDITY_MAX_RAD": "0.5",
+        "GRID_N_DEFAULT": "512",
+        "GRID_N_MAX": "2048",
+        "GRID_N_PREVIEW": "256",
+        "INDEX_MATCH_TOL": "1e-12",
+        "ISO11146_WINDOW": "3.0",
+        "ISOTROPY_TOL": "1e-12",
+        "NYQUIST_GRADIENT_LIMIT": "1.5707963267948966"
+      },
+      "functions": {
+        "pilot_from_waist": "(w0_mm: tuple[float, float], s_waist_mm: tuple[float, float], s_mm: float, n: float, wl0_um: float, frame: Frame) -> PilotState"
+      }
+    },
+    "zmx_types": {
+      "classes": {
+        "Aperture": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "a": {
+              "type": "float"
+            },
+            "b": {
+              "type": "float"
+            },
+            "dx": {
+              "type": "float"
+            },
+            "dy": {
+              "type": "float"
+            },
+            "kind": {
+              "type": "Literal['circ', 'rect', 'ellip']"
+            },
+            "obscuration": {
+              "type": "bool"
+            },
+            "r_min": {
+              "type": "float"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
+        "CommonSurfaceFields": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "apertures": {
+              "type": "tuple[Aperture, ...]"
+            },
+            "glass_name": {
+              "type": "str | None"
+            },
+            "is_mirror": {
+              "type": "bool"
+            },
+            "is_stop": {
+              "type": "bool"
+            },
+            "model_glass": {
+              "type": "tuple[float, float] | None"
+            },
+            "semi_diameter": {
+              "type": "float"
+            },
+            "semi_diameter_auto": {
+              "type": "bool"
+            },
+            "thickness": {
+              "type": "float"
+            },
+            "warnings": {
+              "type": "tuple[str, ...]"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
+        "CommonSurfaceParseFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, block: SurfaceBlock) -> CommonSurfaceFields"
+          }
+        },
+        "CoordbrkDecenterFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, geometry: SurfaceGeometry) -> Decenter"
+          }
+        },
+        "Decenter": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "dx": {
+              "type": "float"
+            },
+            "dy": {
+              "type": "float"
+            },
+            "order": {
+              "type": "int"
+            },
+            "tx_deg": {
+              "type": "float"
+            },
+            "ty_deg": {
+              "type": "float"
+            },
+            "tz_deg": {
+              "type": "float"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
+        "DecenterParseFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, block: SurfaceBlock) -> tuple[Decenter | None, Decenter | None]"
+          }
+        },
+        "DecodedText": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "container": {
+              "default": "'plain'",
+              "type": "Literal['plain', 'zip']"
+            },
+            "encoding": {
+              "type": "str"
+            },
+            "inner_name": {
+              "default": "None",
+              "type": "str | None"
+            },
+            "text": {
+              "type": "str"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
+        "HeaderParseFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, doc: ZmxDocument) -> ZmxHeader"
+          }
+        },
+        "LensSystem": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "encoding": {
+              "type": "str"
+            },
+            "enpd_mm": {
+              "type": "float | None"
+            },
+            "gcat": {
+              "type": "tuple[str, ...]"
+            },
+            "name": {
+              "type": "str"
+            },
+            "note": {
+              "type": "str"
+            },
+            "primary_wl_index": {
+              "type": "int"
+            },
+            "source_path": {
+              "type": "Path"
+            },
+            "stop_index": {
+              "type": "int"
+            },
+            "surfaces": {
+              "type": "tuple[Surface, ...]"
+            },
+            "vers": {
+              "type": "str | None"
+            },
+            "wavelengths_um": {
+              "type": "tuple[float, ...]"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
+        "LoadResult": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "message": {
+              "type": "str"
+            },
+            "ok": {
+              "type": "bool"
+            },
+            "reason": {
+              "default": "None",
+              "type": "RejectReason | None"
+            },
+            "system": {
+              "type": "LensSystem | None"
+            },
+            "warnings": {
+              "default": "()",
+              "type": "tuple[str, ...]"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
+        "LoadZmxFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, path: Path) -> LoadResult"
+          }
+        },
+        "RejectReason": {
+          "bases": [
+            "StrEnum"
+          ],
+          "kind": "enum",
+          "members": {
+            "GLASS_UNRESOLVED": "'glass_unresolved'",
+            "MALFORMED": "'malformed'",
+            "MODE_NSC": "'mode_nsc'",
+            "NO_SURFACES": "'no_surfaces'",
+            "SCBD_FLAGS": "'scbd_flags'",
+            "TOROIDAL_PARAM": "'toroidal_param'",
+            "UNKNOWN_BINARY": "'unknown_binary'",
+            "UNSUPPORTED_KEYWORD": "'unsupported_keyword'",
+            "UNSUPPORTED_TYPE": "'unsupported_type'",
+            "UNSUPPORTED_UNIT": "'unsupported_unit'",
+            "ZIP_INNER": "'zip_inner'",
+            "ZIP_NO_ZMX": "'zip_no_zmx'",
+            "ZOS_BINARY": "'zos_binary'"
+          }
+        },
+        "Surface": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "after": {
+              "type": "Decenter | None"
+            },
+            "apertures": {
+              "type": "tuple[Aperture, ...]"
+            },
+            "before": {
+              "type": "Decenter | None"
+            },
+            "conic": {
+              "type": "float"
+            },
+            "curv": {
+              "type": "float"
+            },
+            "glass_name": {
+              "type": "str | None"
+            },
+            "index": {
+              "type": "int"
+            },
+            "is_mirror": {
+              "type": "bool"
+            },
+            "is_stop": {
+              "type": "bool"
+            },
+            "kind": {
+              "type": "SurfaceKind"
+            },
+            "model_glass": {
+              "type": "tuple[float, float] | None"
+            },
+            "parm": {
+              "type": "tuple[tuple[int, float], ...]"
+            },
+            "semi_diameter": {
+              "type": "float"
+            },
+            "semi_diameter_auto": {
+              "type": "bool"
+            },
+            "thickness": {
+              "type": "float"
+            },
+            "xdat": {
+              "type": "tuple[tuple[int, float], ...]"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "methods": {
+            "parm_dense": "(self, n: int) -> tuple[float, ...]"
+          },
+          "order": false
+        },
+        "SurfaceBlock": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "index": {
+              "type": "int"
+            },
+            "start_line": {
+              "type": "int"
+            },
+            "tokens": {
+              "type": "tuple[Token, ...]"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
+        "SurfaceGeometry": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "conic": {
+              "type": "float"
+            },
+            "curv": {
+              "type": "float"
+            },
+            "kind": {
+              "type": "SurfaceKind"
+            },
+            "parm": {
+              "type": "tuple[tuple[int, float], ...]"
+            },
+            "xdat": {
+              "type": "tuple[tuple[int, float], ...]"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        },
+        "SurfaceKindParseFn": {
+          "bases": [
+            "Protocol"
+          ],
+          "kind": "protocol",
+          "methods": {
+            "__call__": "(self, block: SurfaceBlock) -> SurfaceGeometry"
+          }
+        },
+        "Token": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "fields": {
+              "type": "tuple[str, ...]"
+            },
+            "indented": {
+              "type": "bool"
+            },
+            "keyword": {
+              "type": "str"
+            },
+            "line_no": {
+              "type": "int"
+            },
+            "text": {
+              "type": "str"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "methods": {
+            "numeric_fields": "property -> tuple[str, ...]"
+          },
+          "order": false
+        },
+        "UnsupportedZmx": {
+          "bases": [
+            "Exception"
+          ],
+          "kind": "exception"
+        },
+        "ZmxDocument": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "header": {
+              "type": "tuple[Token, ...]"
+            },
+            "legacy_format": {
+              "type": "bool"
+            },
+            "surfaces": {
+              "type": "tuple[SurfaceBlock, ...]"
+            },
+            "trailer": {
+              "type": "tuple[Token, ...]"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "methods": {
+            "header_all": "(self, keyword: str) -> tuple[Token, ...]",
+            "header_first": "(self, keyword: str) -> Token | None"
+          },
+          "order": false
+        },
+        "ZmxHeader": {
+          "bases": [
+            "object"
+          ],
+          "eq": true,
+          "fields": {
+            "enpd_mm": {
+              "type": "float | None"
+            },
+            "gcat": {
+              "type": "tuple[str, ...]"
+            },
+            "mode": {
+              "type": "str"
+            },
+            "name": {
+              "type": "str"
+            },
+            "note": {
+              "type": "str"
+            },
+            "object_thickness": {
+              "type": "float"
+            },
+            "primary_wl_index": {
+              "type": "int"
+            },
+            "unit": {
+              "type": "str"
+            },
+            "vers": {
+              "type": "str | None"
+            },
+            "warnings": {
+              "type": "tuple[str, ...]"
+            },
+            "wavelengths_um": {
+              "type": "tuple[float, ...]"
+            }
+          },
+          "frozen": true,
+          "kind": "dataclass",
+          "order": false
+        }
+      },
+      "constants": {
+        "BLANK_GLASS": "'___BLANK'",
+        "INTERNAL_SURFACE_KINDS": "('PARAXIAL',)",
+        "LEGACY_BLOCK_TERMINATORS": "frozenset({'BLNK', 'CONF', 'MNUM', 'MOFF', 'TOL'})",
+        "MIRROR_GLASS": "'MIRROR'",
+        "MODEL_GLASS_PLACEHOLDER_ND_VD": "(1.5, 40.0)",
+        "MULTI_CONFIG_WARNING": "'다중 구성 파일: 저장된 구성만 사용'",
+        "PARAXIAL_FOCAL_PARM": "1",
+        "PARM_IGNORED_WARNING": "'무시: PARM {i} (SURF {n})'",
+        "PICKUP_TOLERANCE": "1e-09",
+        "SCBD_ALLOWED_ORDER": "(0, 1)",
+        "SCBD_REQUIRED_F0": "1",
+        "SCBD_REQUIRED_F2": "0",
+        "SURFACE_KEYWORDS_ALL": "frozenset({'CLAP', 'COAT', 'COMM', 'CONI', 'CURV', 'DIAM', 'DISZ', 'EDGE', 'ELAP', 'FIMP', 'FLAP', 'GLAS', 'HIDE', 'MAZH', 'MEMA', 'MIRR', 'OBDC', 'OBSC', 'OEMA', 'PARM', 'PKUP', 'POPS', 'PPAR', 'PZUP', 'SCAD', 'SCBD', 'SLAB', 'SQAP', 'SSID', 'STOP', 'TOLE', 'TYPE', 'VDSZ', 'VPAR', 'XDAT'})",
+        "SURFACE_KEYWORDS_APERTURE": "frozenset({'CLAP', 'DIAM', 'ELAP', 'FLAP', 'OBDC', 'OBSC', 'SQAP'})",
+        "SURFACE_KEYWORDS_GEOMETRY": "frozenset({'CONI', 'CURV', 'DISZ', 'GLAS', 'PARM', 'SCAD', 'SCBD', 'STOP', 'TYPE', 'XDAT'})",
+        "SURFACE_KEYWORDS_IGNORED": "frozenset({'COAT', 'COMM', 'FIMP', 'HIDE', 'MAZH', 'MEMA', 'MIRR', 'OEMA', 'POPS', 'SLAB', 'SSID'})",
+        "SURFACE_KEYWORDS_STORED_SOLVE": "frozenset({'EDGE', 'PKUP', 'PPAR', 'PZUP', 'TOLE', 'VDSZ', 'VPAR'})",
+        "ZIP_INNER_USED_WARNING": "'ZIP 내부 ZMX 사용: {inner_name}'",
+        "ZIP_MAGIC": "b'PK'",
+        "ZIP_MULTIPLE_INNER_WARNING": "'ZIP 내부 ZMX 여러 개: {inner} 사용 (첫 번째, 이름순)'",
+        "ZMX_SURFACE_KINDS": "('STANDARD', 'EVENASPH', 'ODDASPHE', 'COORDBRK', 'TOROIDAL')",
+        "ZOS_BINARY_MAGIC": "b'\\xec\\x03\\x00\\x00'"
+      },
+      "functions": {
+        "build_system": "(surfaces: Sequence[Surface], name: str = 'synthetic', note: str = '', wavelengths_um: tuple[float, ...] = (0.5875618,), primary_wl_index: int = 0, stop_index: int | None = None, enpd_mm: float | None = None, gcat: tuple[str, ...] = (), vers: str | None = None, source_path: Path = WindowsPath('<synthetic>'), encoding: str = 'synthetic') -> LensSystem",
+        "make_surface": "(index: int, kind: SurfaceKind = 'STANDARD', **overrides: object) -> Surface",
+        "paraxial_surface": "(index: int, f_mm: float, thickness_mm: float, aperture_radius_mm: float | None = None, is_stop: bool = False) -> Surface",
+        "parse_number": "(s: str) -> float"
+      }
+    }
+  },
+  "package": "optray.contracts"
+}

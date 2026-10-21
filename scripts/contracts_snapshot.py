@@ -30,8 +30,24 @@ _ADDR = re.compile(r" at 0x[0-9a-fA-F]+")
 _SIMPLE = (int, float, str, bool, bytes, type(None), tuple, list, dict, set, frozenset)
 
 
+def _canonical(value: Any) -> str:
+    # set/frozenset/dict repr order depends on PYTHONHASHSEED; sort to keep the snapshot deterministic.
+    if isinstance(value, (set, frozenset)):
+        items = ", ".join(sorted(_canonical(v) for v in value))
+        return f"{type(value).__name__}({{{items}}})"
+    if isinstance(value, dict):
+        items = ", ".join(sorted(f"{_canonical(k)}: {_canonical(v)}" for k, v in value.items()))
+        return "{" + items + "}"
+    if isinstance(value, tuple):
+        inner = ", ".join(_canonical(v) for v in value)
+        return f"({inner},)" if len(value) == 1 else f"({inner})"
+    if isinstance(value, list):
+        return "[" + ", ".join(_canonical(v) for v in value) + "]"
+    return repr(value)
+
+
 def _repr(value: Any) -> str:
-    return _ADDR.sub("", repr(value))
+    return _ADDR.sub("", _canonical(value))
 
 
 def _ann(annotation: Any) -> str:
