@@ -14,7 +14,8 @@ Transverse basis transport (plan M3b), rows ``(e_x, e_y)`` of a (2, 3) array, al
   x and y axes (an on-axis chief keeps the global axes);
 - refraction, PARAXIAL and COORDBRK: the minimal (Rodrigues) rotation taking d to d′; identity when
   the direction does not change;
-- mirror: reflect, ``e′ = e − 2(e·N)N`` with ``N ∥ d − d′``, Gram–Schmidt ``e_x′`` against d′, then
+- mirror (lead decision, shared with ``wave/surface_op`` a1/a2): ``e_x′ = e_x − 2(e_x·N)N`` with the
+  surface normal ``N ∥ d − d′`` (Gram–Schmidt against d′ only removes round-off), ``z′ = d′`` and
   ``e_y′ = d′ × e_x′``. A reflection reverses handedness, so ``e_y′`` is the negative of the reflected
   ``e_y``: at a mirror the x block keeps the e2 sign and the y block is negated (a flat fold gives
   ``x → x``, ``y → −y``). Focal distances ``−n′·A/C`` per axis do not depend on this sign.
