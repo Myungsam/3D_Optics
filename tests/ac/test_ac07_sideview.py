@@ -231,8 +231,8 @@ def test_mirror_fold_global_leg_after_mirror_is_perpendicular_with_disz_length()
     sv = sess.side_view(n_rays=1)
     p = sv.ray_paths[_chief(sv)]
     leg_in = p[2] - p[1]  # SURF 1 -> fold mirror (COORDBRK SURF 2 is coincident with the mirror)
-    leg_out = p[4] - p[3]  # fold mirror -> SURF 4 after DISZ = -40
-    assert abs(np.linalg.norm(leg_out) - abs(system.surfaces[3].thickness)) <= TOL_SAG
+    leg_out = p[5] - p[4]  # second COORDBRK (at the mirror) -> SURF 5 after its DISZ = -40
+    assert abs(np.linalg.norm(leg_out) - abs(system.surfaces[4].thickness)) <= TOL_SAG
     assert abs(float(leg_in @ leg_out)) <= TOL_SAG * np.linalg.norm(leg_in) * np.linalg.norm(leg_out)
 
 

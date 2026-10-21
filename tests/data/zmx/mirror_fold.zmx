@@ -80,7 +80,7 @@ SURF 3
   HIDE 0 0 0 0 0 0 0 0 0 0
   MIRR 2 0
   SLAB 4
-  DISZ -40
+  DISZ 0
   GLAS MIRROR 0 0 0 0 0 0 0 0 0 0
   DIAM 25 1 0 0 1 ""
   POPS 0 0 0 0 0 0 0 0 1 1 1 1 0 0 0
@@ -96,7 +96,7 @@ SURF 4
   PARM 4 0
   PARM 5 0
   PARM 6 0
-  DISZ 0
+  DISZ -40
   DIAM 0 1 0 0 1 ""
   POPS 0 0 0 0 0 0 0 0 1 1 1 1 0 0 0
 SURF 5
