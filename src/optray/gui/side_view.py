@@ -146,7 +146,8 @@ class SideView(pg.PlotWidget):
         # one batched curve per field (NaN-separated) keeps redraw cheap; do not add one item per ray
         for f in np.unique(fields):
             m = fields == f
-            c = pg.PlotCurveItem(xs[m].ravel(), ys[m].ravel(), connect="finite", pen=pg.mkPen(pal[int(f) % len(pal)], width=1))
+            pen = pg.mkPen(pal[int(f) % len(pal)], width=1)
+            c = pg.PlotCurveItem(xs[m].ravel(), ys[m].ravel(), connect="finite", pen=pen)
             self._add(c)
             self._ray_items.append(c)
         pts = []
