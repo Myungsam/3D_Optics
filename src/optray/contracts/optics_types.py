@@ -218,7 +218,11 @@ class AimChiefRayFn(Protocol):
     v1.5: for an object at infinity (SURF 0 DISZ = inf) ``obj_point_mm`` is read as
     ``(field_x_deg, field_y_deg, ignored)``; the ray direction is proportional to
     ``(tan hx, tan hy, 1)`` and its launch point lies on the SURF 1 vertex plane (global z = 0, D19).
-    Raises ``ValueError`` with the reason when the stop cannot be reached or aiming does not converge."""
+    Raises ``ValueError`` with the reason when the stop cannot be reached or aiming does not converge.
+
+    v1.7: ``target_local`` is the aim point (x, y) in the STOP surface's local frame; default (0, 0) is
+    the stop vertex. Pass the stop aperture centre (its decentre) for systems whose clear aperture is
+    decentred from the vertex (OAPs such as MPD124), so the chief ray passes the aperture centre."""
 
     def __call__(
         self,
@@ -226,6 +230,8 @@ class AimChiefRayFn(Protocol):
         obj_point_mm: tuple[float, float, float],
         wl_um: float,
         glass: GlassProvider,
+        *,
+        target_local: tuple[float, float] = (0.0, 0.0),
     ) -> RayBundle: ...
 
 

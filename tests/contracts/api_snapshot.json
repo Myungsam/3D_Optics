@@ -652,7 +652,7 @@
           ],
           "kind": "protocol",
           "methods": {
-            "__call__": "(self, system: LensSystem, obj_point_mm: tuple[float, float, float], wl_um: float, glass: GlassProvider) -> RayBundle"
+            "__call__": "(self, system: LensSystem, obj_point_mm: tuple[float, float, float], wl_um: float, glass: GlassProvider, target_local: tuple[float, float] = (0.0, 0.0)) -> RayBundle"
           }
         },
         "ApertureMaskFn": {
