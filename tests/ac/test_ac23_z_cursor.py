@@ -36,9 +36,13 @@ def _resolve(key: str):
 
 
 def _pump(qapp, seconds: float) -> None:
-    from PySide6.QtTest import QTest
+    # A QEventLoop releases the GIL while idle; QTest.qWait holds it for the whole wait and starves the
+    # scheduler's build thread (I4: the cache stayed in building_preview for 40 s).
+    from PySide6 import QtCore
 
-    QTest.qWait(int(seconds * 1000))
+    loop = QtCore.QEventLoop()
+    QtCore.QTimer.singleShot(int(seconds * 1000), loop.quit)
+    loop.exec()
     qapp.processEvents()
 
 
