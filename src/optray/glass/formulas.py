@@ -72,7 +72,12 @@ def _formula_9(c, wl):
     return np.sqrt(c[0] + c[1] / (wl2 - c[2]) + c[3] * d / (d**2 + c[5]))
 
 
+def _conrady(c, wl):
+    return c[0] + c[1] / wl + c[2] / wl**3.5
+
+
 _FORMULAS = {
+    "conrady": _conrady,
     "formula 1": lambda c, wl: _sellmeier(c, wl, squared=True),
     "formula 2": lambda c, wl: _sellmeier(c, wl, squared=False),
     "formula 3": _formula_3,
