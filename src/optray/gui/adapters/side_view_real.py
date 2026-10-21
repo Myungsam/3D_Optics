@@ -6,7 +6,8 @@
 - Rays are the aimed chief ray per field plus a pupil fan (``trace.aiming`` + ``trace.tracer``).
   Collimated sources (laser, plane wave, or no source on an object at infinity) give a fan parallel to
   the chief ray; point-like ones (LED, point source, finite object without source) give a fan
-  through the stop plane from the object point.
+  through the stop plane from the source point (every ray starts on it; an LED is a point on the axis).
+  Laser rays are a stop-filling fan (``FAN_FILL`` * ENPD / 2), not the beam envelope (see ``envelope``).
 - Display coordinates (D19): a hit on surface ``k >= 1`` is shown at ``s = vertex_s[k] + z_local``
   and ``h = x_local`` or ``y_local`` in that surface's own frame, so folded systems stay unfolded and
   an unfolded system shows global (z, y) / (z, x). The start row (before SURF 1) uses global z, x or y.
@@ -46,6 +47,8 @@ FAN_FILL = 0.8
 MIN_LEAD_MM = 10.0
 """Rays of a laser or an infinite object start at least this far before the SURF 1 vertex (F-gui-7)."""
 GOLDEN_ANGLE = 2.399963229728653
+MIN_DIR_NORM = 1e-9
+"""Smallest |cross| / direction z that the pupil basis and the extension to the start plane tolerate."""
 
 
 def _sag_fn(kind: str):
@@ -145,6 +148,8 @@ def build_side_view(
         raise ValueError("n_rays must be >= 1")
     if fan == "meridional" and n_rays > 1 and n_rays % 2 == 0:
         raise ValueError(f"a meridional fan needs an odd n_rays so that it contains the chief ray, got {n_rays}")
+    if fan not in ("meridional", "full"):
+        raise ValueError(f"fan must be 'meridional' or 'full', got {fan!r}")
     if not fields:
         raise ValueError("fields must not be empty")
     surfaces = system.surfaces
@@ -164,21 +169,25 @@ def build_side_view(
     free = replace(system, surfaces=tuple(replace(s, apertures=()) for s in surfaces))  # geometric aiming
 
     target = tuple(float(v) for v in _stop_target(surfaces[stop]))
-    # an LED in front of a system built for infinity: aim from the source point as a finite object at s = start_s
+    # a point-like source sits at (xy, start_s): aim from that point as a finite object there, so every ray starts on it
+    from_source = point_like and source is not None
+    src_xy = source.xy_mm if isinstance(source, PointSource) else (0.0, 0.0)  # an LED emitter is centred on the axis
     finite_obj = (
-        replace(system, surfaces=(replace(surfaces[0], thickness=-start_s), *surfaces[1:]))
-        if point_like and infinite
-        else system
+        replace(system, surfaces=(replace(surfaces[0], thickness=-start_s), *surfaces[1:])) if from_source else system
     )
     starts, dirs, ray_field = [], [], []
     for fi, (fx, fy) in enumerate(fields):
-        if point_like and infinite:  # LED / point source in front of a system built for infinity
-            chief = aim_chief_ray(finite_obj, (fx, fy, start_s), wl_um, glass, target_local=target)
+        if from_source:
+            chief = aim_chief_ray(
+                finite_obj, (src_xy[0] + fx, src_xy[1] + fy, start_s), wl_um, glass, target_local=target
+            )
         else:
             obj = (fx, fy, 0.0) if infinite else (fx, fy, float(mats[0][2, 3]))
             chief = aim_chief_ray(system, obj, wl_um, glass, target_local=target)
         p0, d0 = chief.pos[0], chief.dir[0]
         ex = np.cross([0.0, 1.0, 0.0], d0)
+        if np.linalg.norm(ex) < MIN_DIR_NORM:
+            raise ValueError("the chief ray is parallel to the y axis; the pupil basis is undefined")
         ex /= np.linalg.norm(ex)
         ey = np.cross(d0, ex)
         shift = offsets[:, :1] * ex + offsets[:, 1:] * ey  # (n, 3)
@@ -190,6 +199,8 @@ def build_side_view(
         else:
             d = np.tile(d0, (n_rays, 1))
             p = p0 + shift
+        if np.any(np.abs(d[:, 2]) < MIN_DIR_NORM):
+            raise ValueError("a ray is transverse to the optical axis; it cannot be extended to the source plane")
         t = (start_s - p[:, 2]) / d[:, 2]
         p = p + t[:, None] * d
         p[:, 2] = start_s

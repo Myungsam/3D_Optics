@@ -4,11 +4,15 @@
 
 Measures (1) one z-cursor update = ``provider.section(s)`` + pyqtgraph ``ImageItem.setImage`` render
 (offscreen) and (2) the cache rebuild at 256² and 512². Gate (plan M4 exit): section p95 <= 0.15 s,
-rebuild 256² <= 0.2 s, rebuild 512² <= 1.0 s. Each metric is run in several passes; the reported
-figure is the minimum p95 over the passes (rejects background noise from other processes).
+rebuild 256² <= 0.2 s, rebuild 512² <= 1.0 s. Each metric is run in several passes; the gate is the
+median over the passes of the per-pass p95 (the max and the minimum, the noise-rejected best case,
+are reported too). The section gate (section + setImage) applies only with ``--headless-render``;
+without it ``section`` is reported but not gated. ``--enforce`` (exit 1 on a missed gate) is opt-in.
 
 The section source is a :class:`SectionProvider`. W3 ships a stand-in (ASM propagation of a Gaussian
-on N²); W4 swaps in the ``FieldCache``-backed provider through :data:`PROVIDERS`.
+on N², no lens, no interpolation: its numbers are a lower bound and a PASS is not the M4 verdict;
+output rows are flagged ``stand_in``); W4 swaps in the ``FieldCache``-backed provider through
+:data:`PROVIDERS`.
 Never run under pytest ``--perf``; the unit tests only cover the harness math and the CLI.
 """
 
@@ -29,7 +33,22 @@ import numpy as np
 
 SECTION_P95_LIMIT_S = 0.15
 REBUILD_LIMITS_S = {256: 0.2, 512: 1.0}
-CSV_FIELDS = ("metric", "lens", "n", "repeats", "passes", "p50_s", "p95_s", "max_s", "min_p95_s", "limit_s", "ok")
+CSV_FIELDS = (
+    "metric",
+    "lens",
+    "n",
+    "repeats",
+    "passes",
+    "p50_s",
+    "p95_s",
+    "max_s",
+    "median_p95_s",
+    "max_p95_s",
+    "min_p95_s",
+    "limit_s",
+    "ok",
+    "stand_in",
+)
 
 
 # --- timing harness ---------------------------------------------------------------------------
@@ -87,6 +106,15 @@ class PassesResult:
     def min_p95(self) -> float:
         return self.best.p95
 
+    @property
+    def median_p95(self) -> float:
+        """Median over the passes of the per-pass p95: the gated figure."""
+        return percentile([s.p95 for s in self.passes], 50.0)
+
+    @property
+    def max_p95(self) -> float:
+        return max(s.p95 for s in self.passes)
+
 
 def time_passes(fn: Callable[[], object], repeats: int, passes: int = 3, warmup: int = 3) -> PassesResult:
     """``passes`` independent :func:`time_calls` runs (warm-up only before the first)."""
@@ -138,7 +166,12 @@ def resolve_lens(lens: str) -> Path:
 
 
 class GaussianAsmProvider:
-    """Stand-in: Gaussian on N^2 at surface 1, ASM-propagated to ``s`` for each query."""
+    """Stand-in: Gaussian on N^2 at surface 1, ASM-propagated to ``s`` for each query.
+
+    Not the M4 workload: ``rebuild`` is one exp over N^2 and ``section`` is free-space ASM on one array
+    (no lens, no interpolation), so its timings are a lower bound."""
+
+    stand_in = True
 
     def __init__(self, lens: str | Path) -> None:
         from optray.zmx.load import load_zmx
@@ -181,7 +214,7 @@ class GaussianAsmProvider:
         w = 0.5 * self.semi_mm
         pilot = pilot_from_waist((w, w), (0.0, 0.0), 0.0, 1.0, f.wl0_um, f.frame)
         out = asm(f, pilot, float(s_mm), Medium(1.0, None)).field.u
-        return (out.real.astype(np.float32) ** 2 + out.imag.astype(np.float32) ** 2)
+        return out.real.astype(np.float32) ** 2 + out.imag.astype(np.float32) ** 2
 
 
 PROVIDERS: dict[str, Callable[[str], SectionProvider]] = {"gaussian-asm": GaussianAsmProvider}
@@ -220,10 +253,11 @@ class Metric:
     repeats: int
     result: PassesResult
     limit_s: float | None
+    stand_in: bool = False
 
     @property
     def ok(self) -> bool:
-        return self.limit_s is None or self.result.min_p95 <= self.limit_s
+        return self.limit_s is None or self.result.median_p95 <= self.limit_s
 
 
 def measure_section(
@@ -233,6 +267,7 @@ def measure_section(
     passes: int,
     warmup: int,
     render: Callable[[np.ndarray], None] | None,
+    stand_in: bool = False,
 ) -> Metric:
     provider.rebuild(n)
     lo, hi = provider.s_range()
@@ -247,12 +282,15 @@ def measure_section(
             render(img)
 
     name = "section_render" if render is not None else "section"
-    return Metric(name, n, repeats, time_passes(step, repeats, passes, warmup), SECTION_P95_LIMIT_S)
+    limit = SECTION_P95_LIMIT_S if render is not None else None  # the gate is section + setImage
+    return Metric(name, n, repeats, time_passes(step, repeats, passes, warmup), limit, stand_in)
 
 
-def measure_rebuild(provider: SectionProvider, n: int, repeats: int, passes: int, warmup: int) -> Metric:
+def measure_rebuild(
+    provider: SectionProvider, n: int, repeats: int, passes: int, warmup: int, stand_in: bool = False
+) -> Metric:
     result = time_passes(lambda: provider.rebuild(n), repeats, passes, warmup)
-    return Metric(f"rebuild_{n}", n, repeats, result, REBUILD_LIMITS_S.get(n))
+    return Metric(f"rebuild_{n}", n, repeats, result, REBUILD_LIMITS_S.get(n), stand_in)
 
 
 def write_csv(path: Path, lens: str, metrics: Sequence[Metric], passes: int) -> None:
@@ -264,7 +302,8 @@ def write_csv(path: Path, lens: str, metrics: Sequence[Metric], passes: int) -> 
             b = m.result.best
             w.writerow(
                 [m.name, lens, m.n, m.repeats, passes, f"{b.p50:.6f}", f"{b.p95:.6f}", f"{b.max:.6f}",
-                 f"{m.result.min_p95:.6f}", "" if m.limit_s is None else m.limit_s, m.ok]
+                 f"{m.result.median_p95:.6f}", f"{m.result.max_p95:.6f}", f"{m.result.min_p95:.6f}",
+                 "" if m.limit_s is None else m.limit_s, m.ok, m.stand_in]
             )  # fmt: skip
 
 
@@ -276,9 +315,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--lens", default="LA1131", help="lens name or .zmx path")
     p.add_argument("--n", type=int, default=512, help="section grid size N (N x N)")
     p.add_argument("--repeats", type=int, default=30)
-    p.add_argument("--passes", type=int, default=3, help="passes; the minimum p95 is reported")
+    p.add_argument("--passes", type=int, default=3, help="passes; the gate is the median of the per-pass p95")
     p.add_argument("--warmup", type=int, default=3)
-    p.add_argument("--headless-render", action="store_true", help="include offscreen ImageItem.setImage in the timing")
+    p.add_argument(
+        "--headless-render",
+        action="store_true",
+        help="include offscreen ImageItem.setImage in the timing (required for the section gate)",
+    )
     p.add_argument("--provider", choices=sorted(PROVIDERS), default="gaussian-asm")
     p.add_argument("--out", type=Path, default=None, help="CSV output path")
     p.add_argument("--enforce", action="store_true", help="exit 1 when a gate is missed")
@@ -295,8 +338,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def run(args: argparse.Namespace, provider: SectionProvider | None = None) -> list[Metric]:
     provider = provider if provider is not None else PROVIDERS[args.provider](args.lens)
     render = OffscreenRenderer().render if args.headless_render else None
-    metrics = [measure_section(provider, args.n, args.repeats, args.passes, args.warmup, render)]
-    metrics += [measure_rebuild(provider, n, args.repeats, args.passes, args.warmup) for n in sorted(REBUILD_LIMITS_S)]
+    stand_in = bool(getattr(provider, "stand_in", False))
+    metrics = [measure_section(provider, args.n, args.repeats, args.passes, args.warmup, render, stand_in)]
+    metrics += [
+        measure_rebuild(provider, n, args.repeats, args.passes, args.warmup, stand_in) for n in sorted(REBUILD_LIMITS_S)
+    ]
     return metrics
 
 
@@ -305,10 +351,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     metrics = run(args)
     for m in metrics:
         b = m.result.best
-        lim = "" if m.limit_s is None else f"  limit {m.limit_s:.3f}  {'PASS' if m.ok else 'FAIL'}"
+        lim = "  (not gated)" if m.limit_s is None else f"  limit {m.limit_s:.3f}  {'PASS' if m.ok else 'FAIL'}"
+        tag = "  [stand-in provider: lower bound, not the M4 verdict]" if m.stand_in else ""
         print(
             f"{m.name:16s} n={m.n:4d} p50 {b.p50:.4f}  p95 {b.p95:.4f}  max {b.max:.4f}"
-            f"  min-p95 {m.result.min_p95:.4f}{lim}"
+            f"  p95 median {m.result.median_p95:.4f} max {m.result.max_p95:.4f} min {m.result.min_p95:.4f}{lim}{tag}"
         )
     if args.out is not None:
         write_csv(args.out, args.lens, metrics, args.passes)

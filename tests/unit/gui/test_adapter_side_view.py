@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from optray.contracts.engine_api import OUTLINE_SAMPLES
-from optray.contracts.source_imaging_types import LaserSource, LedSource
+from optray.contracts.source_imaging_types import LaserSource, LedSource, PointSource
 from optray.geometry.frames import surface_frames
 from optray.glass.catalog import default_glass_provider
 from optray.gui.adapters.side_view_real import build_side_view
@@ -188,7 +188,8 @@ def test_input_validation():
         build_side_view(system, _GLASS, wl, 0)
     with pytest.raises(ValueError, match="odd n_rays"):
         build_side_view(system, _GLASS, wl, 4)
-    assert build_side_view(system, _GLASS, wl, 4, fan="spiral").ray_paths.shape[0] == 4
+    with pytest.raises(ValueError, match="fan"):
+        build_side_view(system, _GLASS, wl, 5, fan="spiral")  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="fields"):
         build_side_view(system, _GLASS, wl, 3, fields=())
 
@@ -203,3 +204,20 @@ def test_meridional_fan_contains_the_chief_ray_through_the_decentred_aperture_ce
     local = (chief - m[:3, 3]) @ m[:3, :2]
     np.testing.assert_allclose(local, [ap.dx, ap.dy], atol=1e-9)
     assert view.ray_valid[2]
+
+
+@pytest.mark.parametrize("name", ["landscape", "LA1131"])  # finite object (DISZ0 = 80) and object at infinity
+def test_point_source_off_axis_every_ray_starts_at_the_source_point(name):
+    system, wl = _load(name)
+    src = PointSource(wl_um=wl, xy_mm=(5.0, 0.0), distance_mm=150.0, na=0.1)
+    for plane in ("yz", "xz"):
+        sv = build_side_view(system, _GLASS, wl, 5, source=src, plane=plane)
+        assert sv.ray_valid.all()
+        assert np.allclose(sv.ray_paths[:, 0], [5.0, 0.0, -150.0], atol=TOL_SAG)
+        assert sv.s_range[0] == -150.0
+
+
+def test_ninety_degree_field_raises_value_error():
+    system, wl = _load("LA1131")
+    with pytest.raises(ValueError):
+        build_side_view(system, _GLASS, wl, 3, fields=((0.0, 90.0),))
