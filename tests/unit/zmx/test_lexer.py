@@ -10,10 +10,13 @@ import pytest
 from optray.contracts.zmx_types import (
     SURFACE_KEYWORDS_ALL,
     DecodedText,
+    RejectReason,
     SurfaceBlock,
+    UnsupportedZmx,
     ZmxDocument,
+    parse_number,
 )
-from optray.zmx.lexer import lex, lex_line, to_float, unquote
+from optray.zmx.lexer import lex, lex_line
 
 DATA = Path(__file__).resolve().parents[2] / "data" / "zmx"
 
@@ -46,7 +49,7 @@ def header(doc: ZmxDocument, keyword: str):
 
 
 def floats(tok):
-    return [to_float(f) for f in tok.fields if not f.startswith('"')]
+    return [parse_number(f) for f in tok.numeric_fields]
 
 
 # --- helpers -------------------------------------------------------------------
@@ -63,19 +66,20 @@ def test_lex_line_basics():
 def test_lex_line_quoted_string_kept_whole():
     t = lex_line('COFN QF "COATING THOR.DAT" X', 1)
     assert t.fields == ("QF", '"COATING THOR.DAT"', "X")
-    assert unquote(t.fields[1]) == "COATING THOR.DAT"
-    assert unquote('""') == ""
-    assert unquote("abc") == "abc"
+    assert t.text == 'QF "COATING THOR.DAT" X'
 
 
-def test_to_float():
-    assert to_float("INFINITY") == math.inf
-    assert to_float("infinity") == math.inf
-    assert to_float("-INFINITY") == -math.inf
-    assert to_float("3.883495145631069700E-002") == pytest.approx(0.03883495145631070)
-    assert to_float("1.0D-3") == pytest.approx(1e-3)
-    with pytest.raises(ValueError):
-        to_float("N-BK7")
+def test_lex_line_text_is_verbatim_rest_of_line():
+    t = lex_line("  NAME   LA1131  Plano-Convex - N-BK7  ", 1)
+    assert t.text == "LA1131  Plano-Convex - N-BK7"
+    assert lex_line("STOP", 1).text == ""
+    assert lex_line("NOTE 0 A  B", 1).text == "0 A  B"
+
+
+def test_numeric_fields_skip_quoted():
+    t = lex_line('  DIAM 12.7 1 0 0 1 ""', 1)
+    assert t.numeric_fields == ("12.7", "1", "0", "0", "1")
+    assert parse_number("INFINITY") == math.inf
 
 
 def test_line_endings_and_line_numbers():
@@ -92,10 +96,11 @@ def test_empty_text():
 
 
 def test_malformed_surf_raises():
-    with pytest.raises(ValueError):
-        lex(DecodedText("VERS 1\nSURF x\n", "ascii"))
-    with pytest.raises(ValueError):
-        lex(DecodedText("VERS 1\nSURF\n", "ascii"))
+    for text, line in (("VERS 1\nSURF x\n", 2), ("VERS 1\n\nSURF\n", 3)):
+        with pytest.raises(UnsupportedZmx) as exc:
+            lex(DecodedText(text, "ascii"))
+        assert exc.value.reason is RejectReason.MALFORMED
+        assert exc.value.message == f"미지원: 형식 오류 (줄 {line})"
 
 
 # --- LA1131 (ascii, new format) -------------------------------------------------
@@ -105,7 +110,7 @@ def test_la1131_structure():
     doc = load("LA1131")
     assert not doc.legacy_format
     assert [s.index for s in doc.surfaces] == [0, 1, 2, 3]
-    assert header(doc, "MODE")[0].fields == ("SEQ",)
+    assert doc.header_first("MODE").fields == ("SEQ",)
     assert header(doc, "NAME")[0].fields[0] == "LA1131"
     assert header(doc, "ENPD")[0].fields == ("2.286E+1",)
     assert header(doc, "GCAT")[0].fields == ("SCHOTT", "INFRARED", "MISC")
@@ -156,7 +161,7 @@ def test_al100200g():
     assert types == ["STANDARD", "EVENASPH", "STANDARD", "STANDARD"]
     s1 = doc.surfaces[1]
     assert floats(one(s1, "CURV"))[0] == pytest.approx(9.625146704e-3)
-    parms = {int(p.fields[0]): to_float(p.fields[1]) for p in kw(s1, "PARM")}
+    parms = {int(p.fields[0]): parse_number(p.fields[1]) for p in kw(s1, "PARM")}
     assert parms[3] == pytest.approx(6.9611893658e-13)
     assert set(parms) <= set(range(1, 9))
     assert floats(one(doc.surfaces[2], "DISZ"))[0] == pytest.approx(187.4963, abs=1e-3)
@@ -199,7 +204,7 @@ def test_mpd124_scbd_and_coordbrk():
     assert kw(s2, "STOP")
     s3 = doc.surfaces[3]
     assert one(s3, "TYPE").fields == ("COORDBRK",)
-    parm = {int(p.fields[0]): to_float(p.fields[1]) for p in kw(s3, "PARM")}
+    parm = {int(p.fields[0]): parse_number(p.fields[1]) for p in kw(s3, "PARM")}
     assert parm == {1: 0.0, 2: 0.0, 3: -45.0, 4: 0.0, 5: 0.0, 6: 0.0}
     assert math.isinf(floats(one(doc.surfaces[0], "DISZ"))[0])
     assert floats(one(doc.surfaces[4], "DIAM"))[0] == pytest.approx(1.9657681844874746e-14)
@@ -252,6 +257,18 @@ def test_legacy_terminators_end_block():
 # --- LA1116-AB (new format, no MODE, duplicate VERS) ------------------------------------
 
 
+def test_legacy_is_indent_only_not_vers():
+    # VERS present but nothing indented -> legacy; no VERS but indented -> not legacy
+    assert lex(DecodedText("VERS 1\nSURF 0\nCURV 0\n", "ascii")).legacy_format
+    assert not lex(DecodedText("NAME x\nSURF 0\n  CURV 0\n", "ascii")).legacy_format
+
+
+def test_tole_is_not_a_legacy_terminator():
+    doc = lex(DecodedText("SURF 0\nCURV 0\nTOLE 1 2\nDISZ 1\nBLNK\n", "ascii"))
+    assert [t.keyword for t in doc.surfaces[0].tokens] == ["CURV", "TOLE", "DISZ"]
+    assert [t.keyword for t in doc.trailer] == ["BLNK"]
+
+
 def test_la1116_ab_no_mode():
     doc = load("LA1116-AB")
     assert not doc.legacy_format
@@ -279,7 +296,7 @@ def test_unknown_surface_keyword_preserved():
     s2 = doc.surfaces[2]
     foo = one(s2, "FOOO")
     assert foo.keyword not in SURFACE_KEYWORDS_ALL
-    assert any(to_float(f) != 0 for f in foo.fields)
+    assert any(parse_number(f) != 0 for f in foo.fields)
     assert kw(s2, "CURV") and kw(s2, "DISZ")
 
 
@@ -339,4 +356,4 @@ def test_encoding_variants_lex_identically(name):
 def test_nsc_header_still_lexes():
     # MODE NSC is a parser decision; the lexer must not reject.
     doc = load("BSF2550")
-    assert header(doc, "MODE")[0].fields == ("NSC",)
+    assert doc.header_first("MODE").fields == ("NSC",)

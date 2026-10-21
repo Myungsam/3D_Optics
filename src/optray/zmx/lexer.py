@@ -7,14 +7,16 @@ parser can apply the whitelist/reject rule.
 
 from __future__ import annotations
 
-import math
 import re
 
 from optray.contracts.zmx_types import (
     LEGACY_BLOCK_TERMINATORS,
+    REJECT_MESSAGES,
     DecodedText,
+    RejectReason,
     SurfaceBlock,
     Token,
+    UnsupportedZmx,
     ZmxDocument,
 )
 
@@ -32,28 +34,12 @@ def lex_line(line: str, line_no: int) -> Token | None:
         fields=tuple(parts[1:]),
         line_no=line_no,
         indented=line[0] in " \t",
+        text=line.strip()[len(parts[0]) :].strip(),
     )
 
 
-def to_float(field: str) -> float:
-    """Parse a numeric field: ``INFINITY`` (any case, optional sign) -> ``±inf``; Fortran ``D`` exponents allowed."""
-    text = field.strip()
-    if text.upper() in ("INFINITY", "+INFINITY"):
-        return math.inf
-    if text.upper() == "-INFINITY":
-        return -math.inf
-    return float(text.replace("D", "E").replace("d", "e"))
-
-
-def unquote(field: str) -> str:
-    """Strip one pair of surrounding double quotes."""
-    if len(field) >= 2 and field[0] == '"' and field[-1] == '"':
-        return field[1:-1]
-    return field
-
-
 def lex(decoded: DecodedText) -> ZmxDocument:
-    """Lex decoded ZMX text. Raises ``ValueError`` on a ``SURF`` line without an integer index."""
+    """Lex decoded ZMX text. Raises ``UnsupportedZmx(MALFORMED)`` on a ``SURF`` line without an integer index."""
     tokens: list[Token] = []
     for line_no, line in enumerate(_LINE_BREAK.split(decoded.text), start=1):
         tok = lex_line(line, line_no)
@@ -61,9 +47,7 @@ def lex(decoded: DecodedText) -> ZmxDocument:
             tokens.append(tok)
 
     first_surf = next((i for i, t in enumerate(tokens) if t.keyword == "SURF"), len(tokens))
-    has_vers = any(t.keyword == "VERS" for t in tokens[:first_surf])
-    has_indent = any(t.indented for t in tokens[first_surf:])
-    legacy = not has_vers and not has_indent
+    legacy = not any(t.indented for t in tokens[first_surf:])
 
     header = tuple(tokens[:first_surf])
     surfaces: list[SurfaceBlock] = []
@@ -83,7 +67,8 @@ def lex(decoded: DecodedText) -> ZmxDocument:
             try:
                 cur_index = int(t.fields[0])
             except (IndexError, ValueError):
-                raise ValueError(f"line {t.line_no}: malformed SURF line") from None
+                msg = REJECT_MESSAGES[RejectReason.MALFORMED].format(line=t.line_no)
+                raise UnsupportedZmx(RejectReason.MALFORMED, msg) from None
             cur_start = t.line_no
             cur_tokens = []
             continue
