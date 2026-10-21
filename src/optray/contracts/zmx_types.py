@@ -186,6 +186,12 @@ NAME_MISMATCH_WARN_REL = 0.05
 PICKUP_MISMATCH_WARNING = "픽업 불일치: {what} (SURF {surf}) 저장값 {stored:g}, 재계산 {computed:g}"
 """v1.4 (CCR zmx-load 1): stored pickup/solve value differs from scale*source+offset by more than
 PICKUP_TOLERANCE. ``what`` is ``CURV``, ``CONI``, ``DISZ`` or ``PARM {i}``. Warning only (ok stays True)."""
+GLAS_PICKUP_MISMATCH_WARNING = "픽업 불일치: GLAS (SURF {surf}) 저장값 {stored}, 재계산 {computed}"
+"""v1.6 (CCR fix-i2-load): ``GLAS <name> 2 <from>`` is a medium pickup; the surface takes the medium of SURF
+``from`` (chains followed; a missing or unreadable source or a cycle is MALFORMED at the GLAS line). This
+warning fires when the written name differs from the picked-up medium (``stored``/``computed`` are names;
+air is ``AIR_MEDIUM_NAME``, a mirror ``MIRROR``)."""
+AIR_MEDIUM_NAME = "공기"
 
 
 class UnsupportedZmx(Exception):

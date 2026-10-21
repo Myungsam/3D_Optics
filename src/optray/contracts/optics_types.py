@@ -157,7 +157,8 @@ class SagFn(Protocol):
 
 class ParaxialElementFn(Protocol):
     """``optics/paraxial_element.deflect``: ray map for PARAXIAL (D1). In the surface local frame,
-    ``n·t′ = n·t − h/f`` with t = (dx/dz, dy/dz), h = (x, y); returns renormalised directions.
+    ``n·t′ = n·t − h/f`` with t the slopes along the propagation, t = (dx, dy)/|dz|, h = (x, y)
+    (v1.6: f > 0 converges for either sign of dz, Zemax convention); returns renormalised directions.
     ``pos_local``/``dir_local`` are (N, 3); ``n`` is the (air) index on both sides."""
 
     def __call__(

@@ -613,3 +613,27 @@ def test_background_progresses_after_a_bounded_number_of_interactive_jobs(sched)
     finally:
         release.set()
     assert bg.done.wait(_WAIT)
+
+
+def test_error_terminal_update_sets_contract_failed_flag():
+    """Contract v1.6: the terminal update of a raising job carries failed=True; success and cancel do not."""
+    done = threading.Event()
+    got = []
+
+    def boom(ctx):
+        raise RuntimeError("boom")
+
+    def sink(upd):
+        got.append(upd)
+        if upd.done:
+            done.set()
+
+    s = sch.Scheduler()
+    try:
+        s.submit("mask", 1, boom, sink)
+        assert done.wait(5.0)
+    finally:
+        s.shutdown()
+    last = got[-1]
+    assert last.failed and last.done and not last.cancelled and last.image is None
+    assert all(not u.failed for u in got[:-1])

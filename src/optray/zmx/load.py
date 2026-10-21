@@ -24,6 +24,8 @@ from pathlib import Path
 
 from optray.contracts.glass_types import GlassProvider, GlassRangeError
 from optray.contracts.zmx_types import (
+    AIR_MEDIUM_NAME,
+    GLAS_PICKUP_MISMATCH_WARNING,
     MIRROR_GLASS,
     PARM_IGNORED_WARNING,
     PARM_INDICES_USED,
@@ -54,11 +56,8 @@ from optray.zmx.surfaces.standard import GLAS_PICKUP_SOLVE
 
 CURV_PICKUP_SOLVE = "4"
 """``CURV value 4 <from> <scale> <offset> ""``: curvature pickup solve (archive: 19 lines, all reproduce)."""
-GLAS_PICKUP_MISMATCH_WARNING = "픽업 불일치: GLAS (SURF {surf}) 저장값 {stored}, 재계산 {computed}"
-"""Written GLAS name differs from the picked-up medium (i2-r1 HIGH-1). Local template: the contract's
-``PICKUP_MISMATCH_WARNING`` formats numbers only (CCR candidate: add a GLAS variant)."""
-AIR_MEDIUM = "공기"
-"""Medium name in ``GLAS_PICKUP_MISMATCH_WARNING`` for a surface without glass."""
+# contract v1.6 (CCR fix-i2-load): template and air name live in zmx_types
+AIR_MEDIUM = AIR_MEDIUM_NAME
 
 _KIND_PARSERS: dict[str, Callable[[SurfaceBlock], SurfaceGeometry]] = {
     "STANDARD": standard.parse_kind,

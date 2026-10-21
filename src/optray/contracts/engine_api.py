@@ -84,6 +84,9 @@ class ProgressUpdate:
     done: bool
     cancelled: bool = False
     message: str = ""
+    failed: bool = False
+    """v1.6 (CCR fix-i2-engine): terminal update of a job that raised. Implies ``done`` and not
+    ``cancelled``; ``image`` is None and ``message`` holds ``"<Type>: <text>"``."""
 
 
 CacheCallback = Callable[[CacheStatus], None]

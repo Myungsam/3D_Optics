@@ -211,6 +211,10 @@
             "dy_mm": {
               "type": "float"
             },
+            "failed": {
+              "default": "False",
+              "type": "bool"
+            },
             "generation": {
               "type": "Generation"
             },
@@ -1930,7 +1934,9 @@
         }
       },
       "constants": {
+        "AIR_MEDIUM_NAME": "'공기'",
         "BLANK_GLASS": "'___BLANK'",
+        "GLAS_PICKUP_MISMATCH_WARNING": "'픽업 불일치: GLAS (SURF {surf}) 저장값 {stored}, 재계산 {computed}'",
         "INTERNAL_SURFACE_KINDS": "('PARAXIAL',)",
         "LEGACY_BLOCK_TERMINATORS": "frozenset({'BLNK', 'CONF', 'MNUM', 'MOFF', 'TOL'})",
         "MIRROR_GLASS": "'MIRROR'",

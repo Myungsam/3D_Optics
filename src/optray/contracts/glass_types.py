@@ -177,6 +177,7 @@ class GlassProvider(Protocol):
 
     def indices(self, system: LensSystem, wl_um: float) -> tuple[float, ...]:
         """Index of the medium after each surface (entry i follows ``system.surfaces[i]``), air = 1.
+        v1.6: a COORDBRK repeats the medium before it (it does not change the medium, Zemax).
         After a mirror the entry repeats the medium before it with a positive index (D4); the
         tracer owns the direction sign. Raises ``GlassRangeError`` (C3)."""
         ...

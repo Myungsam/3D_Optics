@@ -185,3 +185,14 @@ def test_v14_reject_reasons_and_pickup_warning():
     assert zt.REJECT_MESSAGES[zt.RejectReason.INTERNAL_ERROR].format(detail="x") == "내부 오류: x"
     msg = zt.PICKUP_MISMATCH_WARNING.format(what="CURV", surf=3, stored=0.1, computed=0.2)
     assert msg == "픽업 불일치: CURV (SURF 3) 저장값 0.1, 재계산 0.2"
+
+
+def test_v16_progress_failed_field_and_glas_pickup_template():
+    from optray.contracts import engine_api as eapi
+    from optray.contracts import zmx_types as zt
+
+    upd = eapi.ProgressUpdate("mask", 1, 0.5, 1, 2, None, 0.0, 0.0, False, True)
+    assert upd.failed is False
+    assert zt.GLAS_PICKUP_MISMATCH_WARNING.format(surf=8, stored="___BLANK", computed=zt.AIR_MEDIUM_NAME) == (
+        "픽업 불일치: GLAS (SURF 8) 저장값 ___BLANK, 재계산 공기"
+    )

@@ -96,7 +96,7 @@ __all__ = [
 
 def is_error(upd: ProgressUpdate) -> bool:
     """True for the terminal update of a job that raised."""
-    return upd.done and not upd.cancelled and upd.message.startswith(ERROR_PREFIX)
+    return upd.failed  # contract v1.6; the message still starts with ERROR_PREFIX for logs
 
 
 class _Token:
@@ -139,7 +139,13 @@ class Job:
         return self.token.is_cancelled()
 
     def _queue(
-        self, *, image: NDArray[np.float64] | None, done: bool, cancelled: bool = False, message: str = ""
+        self,
+        *,
+        image: NDArray[np.float64] | None,
+        done: bool,
+        cancelled: bool = False,
+        message: str = "",
+        failed: bool = False,
     ) -> bool:
         """Snapshot the state into an update and queue it (lock held). True: the caller must drain."""
         self._outbox.append(
@@ -156,6 +162,7 @@ class Job:
                 done=done,
                 cancelled=cancelled,
                 message=message,
+                failed=failed,
             )
         )
         self._last_emit = time.monotonic()
@@ -224,7 +231,11 @@ class Job:
                     self._n_done = self._n_total
                 self._is_preview = False
             drain = self._queue(
-                image=image, done=True, cancelled=cancelled, message=ERROR_PREFIX + error if error else ""
+                image=image,
+                done=True,
+                cancelled=cancelled,
+                message=ERROR_PREFIX + error if error else "",
+                failed=bool(error),
             )
         if drain:
             self._drain()
