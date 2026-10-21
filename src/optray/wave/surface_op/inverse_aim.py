@@ -121,16 +121,15 @@ from optray.contracts.wave_types import (
 from optray.contracts.zmx_types import LensSystem
 from optray.geometry.apertures import aperture_mask
 from optray.geometry.basis import transport_basis
-from optray.geometry.frames import surface_frames, vertex_s_mm
+from optray.geometry.frames import surface_frames
 from optray.trace.tracer import trace
 from optray.wave.pilot import apply_abcd, is_in
 from optray.wave.propagators._common import check_inputs
+from optray.wave.surface_op.s_rule import SPAN_TOL_MM, check_out_s, chief_hit_s
 
 F64 = NDArray[np.float64]
 B1 = NDArray[np.bool_]
 
-SPAN_TOL_MM = A2_NEWTON_TOL_MM
-"""``out_s_mm`` may lie this far outside the traversed span (round-off of the chief-ray path)."""
 ISOTROPY_SNAP_REL = 1e-6
 """Output reference radii closer than this (relative) are made equal (rotationally symmetric case)."""
 MIN_RAYS = 4
@@ -252,29 +251,6 @@ def _fill_nearest(values: F64, valid: B1) -> F64:
         return np.where(valid, values, 0.0)
     idx = distance_transform_edt(~valid, return_distances=False, return_indices=True)
     return values[tuple(idx)]
-
-
-def chief_hit_s(system: LensSystem, chief: TraceResult, first: int, last: int) -> tuple[list[float], float]:
-    """Factory-time s rule (module docstring): unfolded s (D19) of the chief-ray hits on surfaces
-    ``first..last`` (ray 0 of ``chief``) and the slack of the first label.
-
-    The first hit is placed at its vertex s plus its local z (exact for a chief through the vertex),
-    the others follow by the signed segment lengths. The slack is that |local z|: the field's own
-    ``s_mm`` labels an off-vertex first hit at call time."""
-    frame = np.asarray(surface_frames(system)[first].matrix, dtype=np.float64)
-    rows = [k - chief.start_surface + 1 for k in range(first, last + 1)]
-    pos, dirs = chief.pos[:, 0], chief.dir[:, 0]
-    local_z = float((pos[rows[0]] - frame[:3, 3]) @ frame[:3, 2])
-    s = [vertex_s_mm(system)[first] + local_z]
-    for r0, r1 in zip(rows, rows[1:], strict=False):
-        s.append(s[-1] + float((pos[r1] - pos[r0]) @ dirs[r0]))
-    return s, abs(local_z)
-
-
-def check_out_s(s: list[float], out_s_mm: float, slack: float = 0.0) -> None:
-    """``ValueError`` unless ``out_s_mm`` lies in ``[s[0], s[-1]]`` widened by ``slack + SPAN_TOL_MM``."""
-    if not s[0] - slack - SPAN_TOL_MM <= out_s_mm <= s[-1] + slack + SPAN_TOL_MM:
-        raise ValueError(f"out_s_mm {out_s_mm} outside the traversed span [{s[0]}, {s[-1]}]")
 
 
 def _pick_last(first: int, s: list[float], out_s_mm: float) -> int:
@@ -613,6 +589,7 @@ class InverseAimOperator:
 
     def _sibling(self, last: int) -> InverseAimOperator:
         """The operator whose rays stop after surface ``last`` (picked by the call-time s rule)."""
+        blocked = self._chief_blocked_at  # a block behind the sibling's last surface never reaches it
         if last not in self._siblings:
             self._siblings[last] = InverseAimOperator(
                 self._source,
@@ -624,7 +601,7 @@ class InverseAimOperator:
                 out_s_mm=self.out_s_mm,
                 n_rays=self._n_rays,
                 jacobian_seed=self._seed,
-                chief_blocked_at=self._chief_blocked_at,
+                chief_blocked_at=blocked if blocked is not None and blocked <= last else None,
                 pinned=True,
             )
         return self._siblings[last]

@@ -28,7 +28,7 @@ Output field (single surface, zero thickness):
 Inputs (I3 R2 L1-L3): the ``Propagator`` invariants hold (``check_inputs`` with the medium before the
 surface); the field's local z must be the incoming chief direction within ``FRAME_DIR_TOL`` (the rays
 leave along it, the output follows the chief); ``out_s_mm`` follows the a2 s rule (factory span with
-the off-vertex slack of ``inverse_aim.chief_hit_s``, at call time the field plane s).
+the off-vertex slack of ``s_rule.chief_hit_s``, at call time the field plane s).
 """
 
 from __future__ import annotations
@@ -56,7 +56,7 @@ from optray.geometry.apertures import aperture_mask
 from optray.geometry.basis import transport_basis
 from optray.geometry.frames import surface_frames
 from optray.wave.propagators._common import check_inputs
-from optray.wave.surface_op.inverse_aim import check_out_s, chief_hit_s
+from optray.wave.surface_op.s_rule import check_out_s, chief_hit_s
 
 __all__ = ["build_operator"]
 
