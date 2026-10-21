@@ -186,7 +186,7 @@ def _intersect(surface: Surface, p: F64, d: F64) -> tuple[F64, F64, F64, NDArray
         g_min[active] = np.fmin(g_min[active], np.abs(g))
         with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
             den = da[:, 2] - gx * da[:, 0] - gy * da[:, 1]
-            dt = -g / den
+            dt = np.where(g == 0.0, 0.0, -g / den)  # exactly on the surface (also a tangent ray, den = 0)
             sag_roundoff = np.abs(z) + np.abs(gx * qa[:, 0]) + np.abs(gy * qa[:, 1])
             floor = ROUNDOFF_FLOOR_ULPS * _EPS * sag_roundoff / np.abs(den)
             done = ~nan & np.isfinite(dt) & (np.abs(dt) <= np.fmax(INTERSECT_TOL_MM, floor))

@@ -768,3 +768,11 @@ def test_frame_after_an_infinite_gap_misses():
     assert res.fail_reason.tolist() == [RayFailure.MISSED]
     assert res.fail_surface.tolist() == [2]
     np.testing.assert_allclose(res.pos[1, 0], 0.0, atol=0)
+
+
+def test_ray_exactly_tangent_at_the_vertex_hits_the_vertex():
+    """A ray along +y in the vertex plane of a sphere touches it at the vertex (0/0 Newton step, I2 R2 N1)."""
+    system, glass = one_surface(zt.make_surface(1, "STANDARD", curv=0.1, thickness=50.0))
+    res = trace(system, bundle([0.0, -5.0, 0.0], [0.0, 1.0, 0.0]), glass)
+    assert res.fail_reason[0] != RayFailure.NO_CONVERGENCE
+    np.testing.assert_allclose(res.pos[1, 0], [0.0, 0.0, 0.0], atol=1e-12)
