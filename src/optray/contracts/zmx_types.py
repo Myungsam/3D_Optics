@@ -168,6 +168,12 @@ MULTI_CONFIG_WARNING = "다중 구성 파일: 저장된 구성만 사용"
 """F-lexer-9: trailer ``MNUM n`` with n > 1. Only the stored SURF blocks are used; not a reject."""
 PARM_IGNORED_WARNING = "무시: PARM {i} (SURF {n})"
 """F-geom-4: non-zero PARM on an index the kind does not use."""
+NAME_MISMATCH_WARNING = "NAME 초점거리 불일치: NAME f = {stated:g} mm, 계산 EFL = {efl:g} mm ({rel:.1%})"
+"""v1.3 (AC-6): NAME states a focal length whose magnitude differs from the paraxial EFL at the
+primary wavelength by more than ``NAME_MISMATCH_WARN_REL``. ``load_zmx`` appends it to
+``LoadResult.warnings`` (ok stays True). No warning when NAME has no f, or the EFL is 0 or non-finite."""
+NAME_MISMATCH_WARN_REL = 0.05
+"""v1.3: runtime default for the NAME check; equals ``[ac06].name_mismatch_warn_rel``."""
 
 
 class UnsupportedZmx(Exception):

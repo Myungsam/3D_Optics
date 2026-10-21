@@ -143,3 +143,15 @@ def test_ac17_luma_weights_match_mask_loader(tmp_path):
     Image.fromarray(rgb, "RGB").save(path)
     t = np.asarray(load_mask(path, 4.0).t)
     np.testing.assert_allclose(t[0] ** 2, [1.0, *weights], rtol=1e-12)
+
+
+def test_v13_name_mismatch_constants():
+    import tomllib
+    from pathlib import Path
+
+    from optray.contracts import zmx_types as zt
+
+    toml = tomllib.loads((Path(__file__).parents[1] / "data" / "ac_constants.toml").read_text(encoding="utf-8"))
+    assert zt.NAME_MISMATCH_WARN_REL == toml["ac06"]["name_mismatch_warn_rel"]
+    msg = zt.NAME_MISMATCH_WARNING.format(stated=150.0, efl=200.0, rel=0.25)
+    assert msg == "NAME 초점거리 불일치: NAME f = 150 mm, 계산 EFL = 200 mm (25.0%)"

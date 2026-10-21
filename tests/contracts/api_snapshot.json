@@ -1933,6 +1933,8 @@
         "MIRROR_GLASS": "'MIRROR'",
         "MODEL_GLASS_PLACEHOLDER_ND_VD": "(1.5, 40.0)",
         "MULTI_CONFIG_WARNING": "'다중 구성 파일: 저장된 구성만 사용'",
+        "NAME_MISMATCH_WARNING": "'NAME 초점거리 불일치: NAME f = {stated:g} mm, 계산 EFL = {efl:g} mm ({rel:.1%})'",
+        "NAME_MISMATCH_WARN_REL": "0.05",
         "PARAXIAL_FOCAL_PARM": "1",
         "PARM_IGNORED_WARNING": "'무시: PARM {i} (SURF {n})'",
         "PICKUP_TOLERANCE": "1e-09",
