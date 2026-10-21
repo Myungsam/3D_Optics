@@ -19,7 +19,9 @@ Flow
      a mirror is skipped, or applied as a1 when it carries apertures (an iris: a pure aperture, no power, so
      the incoming pop4 binding below is kept across it, I4 R1 H2). An iris that the unclipped beam support
      (window section) passes whole is skipped too: it changes nothing, and an extra station would add a
-     segment to it. COORDBRK and the image surface have no operator.
+     segment to it. Its plane is then reached by the affine walk of the enclosing gap, so on a stretched
+     (tilted) gap ``at(S_iris)`` sits sub-µm off the iris hit (1° tilt), which no field quantity sees.
+     COORDBRK and the image surface have no operator.
 
    Before a1, PARAXIAL and a single-surface a3 call (which may pick a1) the field is re-referenced to
    ``sphere_quad`` about the pilot Q, so the element phase folds into ``ref_Q`` instead of aliasing on the grid.
@@ -45,7 +47,8 @@ always lands on the hit itself and the labels never jump (when L ≠ S_b − S_a
 the label is stretched over the gap). Operator outputs, pop4 results and the pilots are relabelled to
 the requested s (``Field.s_mm`` is the label; the frame origin sits on the chief path). A hit whose label
 falls below the previous one (a strongly curved off-vertex hit) is held at the previous label and warns
-``s_clamped`` (the gap then has zero label width). a2 labels its
+``s_clamped`` (the gap then has zero label width); that warning and a chief ray blocked at surface k apply to
+the planes from surface k on (``warnings_at``), not to the planes before it. a2 labels its
 own hits ``field.s_mm + Σ`` chief segments (I3 CCR fix-i3-surfaceop 3); interior planes are passed to
 it in that labelling and relabelled back.
 
@@ -380,6 +383,7 @@ class PipelineCache:
         self.warnings = warnings
         self.waist_s_mm = waist_s_mm
         self.floor_s_mm: float | None = None  # a point source: nothing behind the emitter plane
+        self.located: tuple[tuple[float, WaveWarning], ...] = ()  # (label, warning) of a surface, from it on
         self._lru: OrderedDict[float, tuple[Field, PilotState, tuple[WaveWarning, ...]]] = OrderedDict()
         self._lock = threading.Lock()
 
@@ -443,7 +447,9 @@ class PipelineCache:
             if hit is not None:
                 self._lru.move_to_end(key)
                 return hit
-        value = self._evaluate(s)
+        field, pilot, warnings = self._evaluate(s)
+        here = tuple(w for label, w in self.located if label <= s + S_TOL_MM)
+        value = (field, pilot, (*here, *warnings))
         with self._lock:
             self._lru[key] = value
             while len(self._lru) > LRU_QUERIES:
@@ -542,6 +548,7 @@ class _Build:
         self.frames = [np.asarray(f.matrix, dtype=np.float64) for f in surface_frames(self.system)]
         self.vs = vertex_s_mm(self.system)
         self.warnings: list[WaveWarning] = []
+        self.located: list[tuple[int, WaveWarning]] = []  # (surface, warning): applies from that surface's plane on
         pop4 = _resolve("propagator.pop4")
         self.pop4 = replace(pop4, grid=dataclasses.replace(grid, n_max=self.cap))  # type: ignore[type-var]
 
@@ -575,7 +582,7 @@ class _Build:
         real = trace(self.system, rays, self.pipe.glass)
         if int(real.fail_reason[0]) == RayFailure.VIGNETTED:
             k = int(real.fail_surface[0])
-            self.warnings.append(("energy_loss", f"면 {k} 구경이 chief ray를 가림"))
+            self.located.append((k, ("energy_loss", f"면 {k} 구경이 chief ray를 가림")))
         return chief
 
     def _labels(self, chief: TraceResult, s0: float) -> tuple[list[float], list[float]]:
@@ -588,12 +595,8 @@ class _Build:
             if not math.isfinite(label):
                 raise ValueError(f"surface {k} has no finite s (infinite gap before it)")
             if label < labels[-1] - S_TOL_MM:
-                self.warnings.append(
-                    (
-                        "s_clamped",
-                        f"면 {k}: 표시 s {label:.6g} mm가 앞 면 {labels[-1]:.6g} mm보다 작아 앞 면 값으로 고정",
-                    )
-                )
+                text = f"면 {k}: 표시 s {label:.6g} mm가 앞 면 {labels[-1]:.6g} mm보다 작아 앞 면 값으로 고정"
+                self.located.append((k, ("s_clamped", text)))
             labels.append(max(label, labels[-1]))
             paths.append(paths[-1] + float((pos[k] - pos[k - 1]) @ dirs[k - 1]))
         return labels, paths
@@ -609,6 +612,7 @@ class _Build:
         frame = _frame(basis[0], basis[1], d0, chief.pos[0, 0])
         if isinstance(src, LaserSource):
             pilot = pilot_from_waist(src.w0_mm, (src.waist_s_mm,) * 2, s0, n0, self.wl, frame)
+            self.gauss_det0 = _det_width(pilot)
             return self._gauss_field(pilot), pilot
         a = 0.5 * src.diameter_mm
         pilot = pilot_from_waist((a, a), (s0, s0), s0, n0, self.wl, frame)
@@ -618,7 +622,9 @@ class _Build:
 
     def _gauss_field(self, pilot: PilotState) -> Field:
         """TEM00 of the pilot on its own plane, sampled by its own beam: window ±GAUSS_WINDOW_W·w (I4 R1 H1);
-        ``plane`` inside the Rayleigh range, else ``sphere_quad`` about the pilot."""
+        ``plane`` inside the Rayleigh range, else ``sphere_quad`` about the pilot. The amplitude is
+        ``(det B / det B_s0)^(1/4)`` with ``B = −Im(Q⁻¹)``, so every plane carries the source-plane power
+        (P ∝ 1/√det B; I4 R1 re-review N1)."""
         n = self.n_grid
         dx, dy = self._pitch(GAUSS_WINDOW_W * max(_pilot_w(pilot)))
         x, y = _coords((n, n), dx, dy)
@@ -629,6 +635,7 @@ class _Build:
             u, rep, ref_q = np.exp(-0.5j * k0 * quad), "plane", None
         else:
             u, rep, ref_q = np.exp(0.5 * k0 * quad.imag), "sphere_quad", np.asarray(pilot.Q)
+        u = u * (_det_width(pilot) / self.gauss_det0) ** 0.25
         return Field(u.astype(FIELD_DTYPE), dx, dy, pilot.wl0_um, pilot.n, pilot.s_mm, rep, ref_q, None, pilot.frame)  # type: ignore[arg-type]
 
     def _gauss_prop(self, field: Field, pilot: PilotState, ds: float, medium: Medium) -> PropResult:
@@ -1006,6 +1013,8 @@ class _Build:
             tuple(self.waists),
         )
         cache.floor_s_mm = s0 if point else None
+        cache.located = tuple((self.labels[k], w) for k, w in self.located)
+        cache.warnings = tuple(dict.fromkeys((*(w for _, w in self.located), *cache.warnings)))
         return cache
 
     def _gap(
@@ -1092,6 +1101,11 @@ class _Build:
 
 def _radius(surface: Surface) -> float:
     return surface.semi_diameter if surface.semi_diameter > 0.0 else math.inf
+
+
+def _det_width(pilot: PilotState) -> float:
+    """``det(−Im Q⁻¹)`` of the pilot (the TEM00 power with peak amplitude 1 is ∝ 1/√ of it)."""
+    return float(np.linalg.det(-np.linalg.inv(np.asarray(pilot.Q)).imag))
 
 
 def _pilot_w(pilot: PilotState) -> tuple[float, float]:
