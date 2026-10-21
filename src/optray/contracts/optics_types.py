@@ -212,7 +212,12 @@ class TraceFn(Protocol):
 
 class AimChiefRayFn(Protocol):
     """``trace/aiming.aim_chief_ray``: one ray from ``obj_point_mm`` (x, y, z global) through the
-    stop centre."""
+    stop centre.
+
+    v1.5: for an object at infinity (SURF 0 DISZ = inf) ``obj_point_mm`` is read as
+    ``(field_x_deg, field_y_deg, ignored)``; the ray direction is proportional to
+    ``(tan hx, tan hy, 1)`` and its launch point lies on the SURF 1 vertex plane (global z = 0, D19).
+    Raises ``ValueError`` with the reason when the stop cannot be reached or aiming does not converge."""
 
     def __call__(
         self,
