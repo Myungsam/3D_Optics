@@ -184,7 +184,12 @@ class SideView(pg.PlotWidget):
         if session.system is None:
             self.set_data(None)
             return
-        data = session.side_view()
+        try:
+            data = session.side_view()
+        except Exception as exc:  # noqa: BLE001 - the panel must survive engine errors
+            self.setTitle(f"Side view unavailable: {exc}", color=self._theme["fg"])
+            return
+        self.setTitle(None)
         if data.generation >= session.generation:
             self.set_data(data)
 

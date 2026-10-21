@@ -25,6 +25,7 @@ from optray.contracts.source_imaging_types import (
 _DECIMALS = 9
 _FALLBACK_DISTANCE_MM = 100.0  # LED distance shown when the ZMX object is at infinity
 _FALLBACK_W0_MM = 1.0
+_MIN_EMITTER_MM = 1e-6  # an emitter of zero size is not a source
 _FALLBACK_WL_UM = 0.55
 
 
@@ -71,6 +72,8 @@ class SourcePanel(QtWidgets.QWidget):
         self._defaults: SourceDefaults | None = None
         self._loading = False
         self._presets = tuple(presets)
+        self._w0_ratio = 1.0  # y/x of a loaded anisotropic laser, kept when the (isotropic) widgets are edited
+        self._m2_ratio = 1.0
         self._build()
 
     # -- construction -----------------------------------------------------
@@ -102,8 +105,8 @@ class SourcePanel(QtWidgets.QWidget):
         lf.addRow("M²", self.laser_m2)
 
         # led
-        self.led_x = _spin("led_emitter_x_mm", 0.0, 1e4, 1.0, " mm")
-        self.led_y = _spin("led_emitter_y_mm", 0.0, 1e4, 1.0, " mm")
+        self.led_x = _spin("led_emitter_x_mm", _MIN_EMITTER_MM, 1e4, 1.0, " mm")
+        self.led_y = _spin("led_emitter_y_mm", _MIN_EMITTER_MM, 1e4, 1.0, " mm")
         self.led_center = _spin("led_center_nm", 100.0, 20000.0, 530.0, " nm")
         self.led_fwhm = _spin("led_fwhm_nm", 0.0, 5000.0, 30.0, " nm")
         self.led_pattern = _combo("led_pattern", [("Lambertian cos^m θ", "lambertian"), ("Gaussian", "gaussian")])
@@ -168,6 +171,7 @@ class SourcePanel(QtWidgets.QWidget):
         src = s.source
         self._loading = True
         try:
+            self._w0_ratio = self._m2_ratio = 1.0
             self._seed_from_defaults()
             if isinstance(src, LaserSource | LedSource):
                 self._load(src)
@@ -199,6 +203,8 @@ class SourcePanel(QtWidgets.QWidget):
             self._set_w0(src.w0_mm[0])
             self.laser_waist.setValue(src.waist_s_mm)
             self.laser_m2.setValue(src.m2[0])
+            self._w0_ratio = src.w0_mm[1] / src.w0_mm[0] if src.w0_mm[0] > 0 else 1.0
+            self._m2_ratio = src.m2[1] / src.m2[0] if src.m2[0] > 0 else 1.0
         else:
             self.kind.setCurrentIndex(self.kind.findData("led"))
             self.led_x.setValue(src.emitter_mm[0])
@@ -221,9 +227,9 @@ class SourcePanel(QtWidgets.QWidget):
             m2 = self.laser_m2.value()
             return LaserSource(
                 wl_um=self.laser_wl.value() / 1000.0,
-                w0_mm=(w0, w0),
+                w0_mm=(w0, w0 * self._w0_ratio),
                 waist_s_mm=self.laser_waist.value(),
-                m2=(m2, m2),
+                m2=(m2, m2 * self._m2_ratio),
             )
         kohler = self.led_illum.currentData() == "kohler"
         return LedSource(
@@ -303,6 +309,7 @@ class SourcePanel(QtWidgets.QWidget):
             self._seed_from_defaults()
             self.laser_waist.setValue(0.0)
             self.laser_m2.setValue(1.0)
+            self._w0_ratio = self._m2_ratio = 1.0
             self.preset.setCurrentIndex(0)
         finally:
             self._loading = False

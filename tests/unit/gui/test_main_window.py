@@ -113,3 +113,107 @@ def test_app_factories_build_real_side_view(qtbot):
     w = MainWindow(MockSession(step_s=0), {"side_view": f["side_view"]})
     qtbot.addWidget(w)
     assert isinstance(w.panels["side_view"], SideView)
+
+
+class _FakeIndex:
+    """Stands in for the archive LensIndex: ``search`` is all the browser uses."""
+
+    def __init__(self, entries=()) -> None:
+        self.entries = list(entries)
+
+    def search(self, term: str, limit: int = 50) -> list:
+        return self.entries[:limit]
+
+
+def test_default_extras_builds_all_seven_factories(qtbot):
+    """Review R7 H1/M2: the extras app.main binds must satisfy every panel constructor."""
+    from optray.gui.app import _PANEL_NAMES, build_factories, default_extras
+
+    extras = default_extras(_FakeIndex())
+    assert extras["lens_browser"]["lens_index"].search("x") == []  # an index instance, not the opener function
+    assert callable(extras["mask_tab"]["load_mask"])
+    assert len(extras["source_panel"]["presets"]) > 0
+    factories = build_factories(extras)
+    assert set(factories) == set(_PANEL_NAMES) and len(factories) == 7
+    for name, factory in factories.items():
+        panel = factory(parent=None)
+        qtbot.addWidget(panel)
+        assert panel is not None, name
+    w = MainWindow(MockSession(step_s=0), factories)
+    qtbot.addWidget(w)
+    assert set(w.panels) == set(_PANEL_NAMES)
+    assert w.panels["source_panel"].preset.count() > 1  # preset combo is populated (M2)
+    assert w.panels["mask_tab"]._load_mask is extras["mask_tab"]["load_mask"]
+
+
+def _real_window(qtbot, session, entries=()):
+    from optray.gui.app import build_factories
+
+    extras = {"lens_browser": {"lens_index": _FakeIndex(entries)}}
+    w = MainWindow(session, build_factories(extras))
+    qtbot.addWidget(w)
+    return w
+
+
+def test_opening_a_lens_refreshes_every_panel(qtbot):
+    """Review R7 H2: opening a lens from the browser must redraw side view and lens data."""
+    from pathlib import Path
+
+    from optray.contracts.engine_api import ManifestEntry
+
+    entry = ManifestEntry("thorlabs", "LA1131", "lens", Path("LA1131.zmx"))
+    session = MockSession(step_s=0)
+    session._system = None  # MockSession starts with a lens; this test begins without one
+    w = _real_window(qtbot, session, [entry])
+    side, data_tab, browser = w.panels["side_view"], w.panels["lens_data_tab"], w.panels["lens_browser"]
+    assert side._data is None and data_tab.view is None
+    browser._list.itemActivated.emit(browser._list.item(0))
+    assert session.system is not None
+    assert side._data is not None and side._data.generation == session.generation
+    assert data_tab.view is not None
+    assert w.panels["profile_view"].result() is not None
+    session.close()
+
+
+def test_pushing_a_source_refreshes_plot_panels(qtbot):
+    session = MockSession(step_s=0)
+    session.open_lens(__import__("pathlib").Path("x.zmx"))
+    w = _real_window(qtbot, session)
+    before = w.panels["side_view"]._data.generation
+    w.panels["source_panel"].laser_m2.setValue(2.0)  # edit -> set_source -> source_pushed
+    assert session.generation > before
+    assert w.panels["side_view"]._data.generation == session.generation
+    assert w.panels["profile_view"].result().generation == session.generation
+    assert w.panels["source_panel"].laser_m2.value() == 2.0  # the editor itself is left alone
+    session.close()
+
+
+class _BrokenSectionSession(MockSession):
+    def section_at(self, s_mm, *, tier="auto"):
+        raise ValueError("dark field")
+
+
+def test_engine_error_in_one_panel_does_not_block_the_others(qtbot):
+    """Review R7 M1: a failing section fetch must not leave later panels without a session."""
+    session = _BrokenSectionSession(step_s=0)
+    session.open_lens(__import__("pathlib").Path("x.zmx"))
+    w = _real_window(qtbot, session)
+    assert w.panels["lens_data_tab"].view is not None
+    assert w.panels["mask_tab"]._session is session
+    assert w.panels["lens_browser"]._session is session
+    assert "dark field" in w.panels["profile_view"]._status.text()
+    session.close()
+
+
+class _RaisingPanel(FakeSPanel):
+    def set_session(self, session) -> None:
+        raise RuntimeError("boom")
+
+
+def test_set_session_isolates_failing_panel(qtbot):
+    w = MainWindow(panels={**_factories(), "side_view": partial(_RaisingPanel)})
+    qtbot.addWidget(w)
+    s = MockSession(step_s=0)
+    w.set_session(s)
+    assert w.panels["lens_data_tab"].sessions == [s]
+    s.close()

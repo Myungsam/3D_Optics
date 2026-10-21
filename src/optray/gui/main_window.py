@@ -3,12 +3,16 @@ tabs, source panel and lens browser as docks. Panels come from injected factorie
 the shared z cursor is forwarded between the S panels here (``SPanel`` contract, AC-23)."""
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 
 from PySide6 import QtCore, QtWidgets
 
 from optray.contracts.engine_api import S_PANELS, PanelFactory, SessionPanel, SessionProtocol
 
+# a source edit must not reset the editor itself, the lens list or a running mask job
+_SOURCE_PUSH_SKIP = frozenset({"source_panel", "lens_browser", "mask_tab"})
+_log = logging.getLogger(__name__)
 _TAB_TITLES = {"mask_tab": "Mask imaging", "lens_data_tab": "Lens data"}
 _DOCKS = (("lens_browser", "Lens browser", QtCore.Qt.DockWidgetArea.LeftDockWidgetArea),
           ("source_panel", "Source", QtCore.Qt.DockWidgetArea.RightDockWidgetArea))
@@ -47,6 +51,14 @@ class MainWindow(QtWidgets.QMainWindow):
         for name in S_PANELS:
             if name in self.panels:
                 self.panels[name].current_s_changed.connect(lambda s, src=name: self._forward_s(src, float(s)))
+        # nothing else tells the panels that the session state changed under them (lens opened, source set)
+        for name, signal_name, slot in (
+            ("lens_browser", "lens_opened", self._on_lens_opened),
+            ("source_panel", "source_pushed", lambda _src: self._refresh_all(skip=_SOURCE_PUSH_SKIP)),
+        ):
+            signal = getattr(self.panels.get(name), signal_name, None)
+            if signal is not None:
+                signal.connect(slot)
 
         if session is not None:
             self.set_session(session)
@@ -74,12 +86,32 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def set_session(self, session: SessionProtocol) -> None:
         self._session = session
-        for panel in self.panels.values():
-            panel.set_session(session)
+        self._refresh_all()
+
+    def _refresh_all(self, skip: frozenset[str] = frozenset()) -> None:
+        """Re-attach the current session to every panel (each re-fetches), then restart everyone at the
+        side view's s. One failing panel must not leave the others without a session."""
+        session = self._session
+        if session is None:
+            return
+        for name, panel in self.panels.items():
+            if name in skip:
+                continue
+            try:
+                panel.set_session(session)
+            except Exception:  # noqa: BLE001 - isolate panels from each other's engine errors
+                _log.exception("panel %s failed to attach the session", name)
         if "side_view" in self.panels:  # the side view owns the cursor; start everyone at its s
             self._forward_s("side_view", self.panels["side_view"].current_s)
+
+    def _on_lens_opened(self, result: object) -> None:
+        if getattr(result, "ok", False):
+            self._refresh_all()
 
     def _forward_s(self, source: str, s_mm: float) -> None:
         for name in S_PANELS:
             if name != source and name in self.panels:
-                self.panels[name].set_current_s(s_mm)
+                try:
+                    self.panels[name].set_current_s(s_mm)
+                except Exception:  # noqa: BLE001
+                    _log.exception("panel %s failed to move to s = %s", name, s_mm)

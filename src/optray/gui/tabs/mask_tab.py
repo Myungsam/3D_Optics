@@ -25,6 +25,7 @@ from optray.contracts.source_imaging_types import ABBE_POINTS_DEFAULT, Mask
 LoadMask = Callable[[Path, float], Mask]
 
 _PROGRESS_STEPS = 1000
+_CANCEL_WATCHDOG_MS = 2000  # a session that never reports "cancelled" must not leave the tab running
 _DEFAULT_WIDTH_MM = 5.0
 _IMAGE_FILTER = "이미지 (*.png *.jpg *.jpeg *.bmp *.tif *.tiff);;모든 파일 (*)"
 
@@ -108,6 +109,9 @@ class MaskTab(QtWidgets.QWidget):
         self._lock = threading.Lock()
         self._pending: tuple[int, ProgressUpdate] | None = None
         self._last_image: np.ndarray | None = None
+        self._watchdog = QtCore.QTimer(self)
+        self._watchdog.setSingleShot(True)
+        self._watchdog.timeout.connect(self._on_cancel_timeout)
 
         # -- controls
         self._path_edit = QtWidgets.QLineEdit()
@@ -257,6 +261,10 @@ class MaskTab(QtWidgets.QWidget):
         if session is None or not self._running:
             return
         self._set_status("취소 중...")
+        if self._job_gen is None:  # the id is unknown: cancel(None) would cancel every task of the session
+            self._on_cancel_timeout()
+            return
+        self._watchdog.start(_CANCEL_WATCHDOG_MS)
         session.cancel(self._job_gen)
 
     def result_image(self) -> np.ndarray | None:
@@ -266,7 +274,15 @@ class MaskTab(QtWidgets.QWidget):
         return self._status.text()
 
     # -- internals ------------------------------------------------------------
+    def _on_cancel_timeout(self) -> None:
+        """No final update arrived after a cancel request: give up on the job locally."""
+        if not self._running:
+            return
+        self._invalidate_job()
+        self._finish(True, "취소됨 (세션 응답 없음)")
+
     def _invalidate_job(self) -> None:
+        self._watchdog.stop()
         with self._lock:
             self._token += 1
             self._pending = None
@@ -277,6 +293,8 @@ class MaskTab(QtWidgets.QWidget):
     def _post(self, token: int, upd: ProgressUpdate) -> None:
         """Worker thread: park the newest update; only the first one after a drain emits."""
         with self._lock:
+            if token != self._token:  # a late callback of a superseded job must not displace the current one
+                return
             was_empty = self._pending is None
             prev = self._pending
             # keep an image-bearing estimate when a later heartbeat has none, but never drop final state
@@ -303,6 +321,7 @@ class MaskTab(QtWidgets.QWidget):
             return
         session = self._session
         stale = session is not None and upd.generation < session.generation
+        note = " - 소스/격자가 바뀌어 이미지 갱신 중단, 다시 시작하세요" if stale else ""
         self._progress.setValue(round(min(max(upd.progress, 0.0), 1.0) * _PROGRESS_STEPS))
         if upd.image is not None and not stale:
             self._last_image = upd.image
@@ -312,11 +331,12 @@ class MaskTab(QtWidgets.QWidget):
         if upd.cancelled:
             self._finish(True, f"취소됨 ({upd.n_done}/{upd.n_total}, {elapsed:.1f} s)")
         elif upd.done:
-            self._finish(False, f"완료: {upd.n_done}/{upd.n_total} 점, {elapsed:.1f} s")
+            self._finish(False, f"완료: {upd.n_done}/{upd.n_total} 점, {elapsed:.1f} s{note}")
         else:
-            self._set_status(f"{tag} {upd.progress * 100:.0f}% - {upd.n_done}/{upd.n_total} 점, {elapsed:.1f} s")
+            self._set_status(f"{tag} {upd.progress * 100:.0f}% - {upd.n_done}/{upd.n_total} 점, {elapsed:.1f} s{note}")
 
     def _finish(self, cancelled: bool, text: str) -> None:
+        self._watchdog.stop()
         self._running = False
         self._set_status(text)
         self._refresh_enabled()
@@ -340,7 +360,7 @@ class MaskTab(QtWidgets.QWidget):
         self._cancel_btn.setEnabled(have and self._running)
 
     def closeEvent(self, e: QtGui.QCloseEvent) -> None:  # noqa: N802
-        if self._running and self._session is not None:
+        if self._running and self._session is not None and self._job_gen is not None:
             self._session.cancel(self._job_gen)
         self._invalidate_job()
         super().closeEvent(e)

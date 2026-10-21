@@ -180,3 +180,16 @@ def test_session_replacement_redraws(qtbot, view):
     other = Recording()
     view.set_session(other)
     qtbot.waitUntil(lambda: len(other.calls) >= 1, timeout=_TIMEOUT)
+
+
+def test_image_rect_places_pixel_centres_on_grid_convention(view, session):
+    """Review R7 L3: pixel i is centred at (i - n/2) * d, matching ProfileView.chief_cuts."""
+    view.set_current_s(_mid(session))
+    view.refresh()
+    res = view._result
+    ny, nx = res.wave.shape
+    rect = view._images["wave"].mapRectToParent(view._images["wave"].boundingRect())
+    first_centre_x = rect.left() + 0.5 * res.dx_mm
+    first_centre_y = rect.top() + 0.5 * res.dy_mm
+    assert first_centre_x == pytest.approx((0 - nx / 2) * res.dx_mm, abs=_TOL)
+    assert first_centre_y == pytest.approx((0 - ny / 2) * res.dy_mm, abs=_TOL)

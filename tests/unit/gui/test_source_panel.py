@@ -172,3 +172,23 @@ def test_pushed_signal_emits_source(env, qtbot):
         _w(panel, "laser_m2").setValue(2.0)
     assert isinstance(sig.args[0], LaserSource)
     assert QApplication.instance() is not None
+
+
+def test_anisotropic_laser_keeps_its_ratio_when_edited(env):
+    """Review R7 L1: editing an isotropic widget must not flatten a loaded w0=(1,2), M2=(1,3) source."""
+    panel, session = env
+    session.set_source(LaserSource(wl_um=0.55, w0_mm=(1.0, 2.0), waist_s_mm=0.0, m2=(1.0, 3.0)))
+    panel.refresh()
+    _w(panel, "laser_w0_mm").setValue(3.0)
+    assert session.source.w0_mm == pytest.approx((3.0, 6.0), abs=TOL)
+    _w(panel, "laser_m2").setValue(2.0)
+    assert session.source.m2 == pytest.approx((2.0, 6.0), abs=TOL)
+
+
+def test_emitter_size_cannot_be_zero(env):
+    """Review R7 L2: a zero-size emitter is rejected by the spin box (minimum > 0)."""
+    panel, _session = env
+    for name in ("led_emitter_x_mm", "led_emitter_y_mm"):
+        sb = _w(panel, name)
+        sb.setValue(0.0)
+        assert sb.value() > 0.0
