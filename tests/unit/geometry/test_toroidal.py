@@ -60,7 +60,7 @@ def test_gradients_match_finite_differences(s):
     x = rng.uniform(-lim, lim, 40)
     y = rng.uniform(-lim, lim, 40)
     _, gx, gy = sag(s, x, y)
-    fx, fy = fd(s, x, y)
+    fx, fy = fd(s, x, y, 1e-5 if s.parm_dense(1)[0] == 0.0 else 1e-3)  # rotated: large z, roundoff dominates
     np.testing.assert_allclose(gx, fx, atol=1e-8)
     np.testing.assert_allclose(gy, fy, atol=1e-8)
 
