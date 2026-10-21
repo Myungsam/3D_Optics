@@ -10,7 +10,7 @@ Zemax `.zmx` 렌즈 파일을 읽어 가상 광원(레이저, LED)에 대해 **�
 2. Ray tracing과 ray-transfer(ABCD) matrix 방법에 파동 광학(Gaussian beam, 회절)을 더해 빔 단면 계산
 3. 대상 이미지가 렌즈를 통과한 뒤 어떻게 변형되는지(왜곡, 흐림, PSF) 재현
 
-현재(2026-10-21) 시뮬레이터 **소스 코드는 아직 없다**. 이 폴더에는 참고 문헌 1개와 제조사 부품 아카이브 3개만 있다.
+현재(2026-10-22) git 저장소이고 소스는 `src/optray/`에 있다. 합의 계획(`.omc/plans/optical-ray-simulation-plan.md`)을 wave W0–W7로 team 실행 중이며, `main` = 태그 `wave-2`(W0–W2 완료), W3 통합 브랜치 `int/i3`. 최신 상태는 `.omc/handoffs/gate-I*.md`와 `team-exec-W*.md`를 본다.
 **확정 사양: `.omc/specs/deep-interview-optical-ray-simulation.md`** (deep-interview 2026-10-21, ambiguity 15.2%). 요약:
 - Python 3.12 + uv, PySide6 데스크톱 GUI, numpy/scipy (CPU; CUDA 없음)
 - ZMX `MODE SEQ`, 표면 STANDARD·EVENASPH·ODDASPHE·COORDBRK·TOROIDAL만 지원 (그 외는 이유 표시 후 거부)
@@ -42,8 +42,17 @@ Zemax `.zmx` 렌즈 파일을 읽어 가상 광원(레이저, LED)에 대해 **�
   PowerShell에서 `DirectoryNotFound` 오류가 난다. 부품을 찾을 때는 manifest CSV를 먼저 본다
   (`thorlabs/download_manifest.csv`의 `ZmxPath`, `edmundoptics/download_manifest.csv`의 `ZmxPath`).
 - 폴더가 OneDrive 아래에 있다. 대용량 출력물(시뮬레이션 결과 이미지·캐시)은 동기화 부담을 고려해 별도 출력 폴더에 두고 무시 목록에 넣는다.
-- git 저장소가 아니다. 코드 작성을 시작할 때 `git init`과 `.gitignore`(벤더 폴더와 출력 폴더 제외)를 먼저 제안한다.
+- git 저장소다(벤더 폴더와 출력물은 `.gitignore`로 제외, 벤더 AGENTS.md만 추적). 대용량 출력은 `%LOCALAPPDATA%\optray\`에 둔다(batch 보고서, venv, worktree).
 - 경로에 한글(`문서`)이 있다. 파일 I/O는 항상 UTF-8 / `pathlib`로 처리한다.
+
+### Team 실행 규칙 (W0–W3에서 확정)
+- lane은 `%LOCALAPPDATA%\optray\worktrees\<lane>`(브랜치 `lane/<lane>`)에서만 작업한다. **OneDrive checkout(통합 브랜치)을 직접 고치지 않는다.** 환경 변수 prefix는 `.omc/handoffs/lane-preamble.md`.
+- `wip` 마커는 `tests/ac/`와 wip 결정 테스트 2개에만 쓴다(`tests/unit/infra/test_no_wip_outside_ac.py`가 강제). unit 테스트에 wip를 달면 기본 실행에서 빠져 버그를 숨긴다.
+- `--perf`는 다른 lane이 돌지 않을 때만(W6 drain) 실행한다. 중단된 perf 실행이 lock을 잡아 모든 lane을 멈춘 적이 있다. 시간 측정 assert는 `perf` 마커.
+- 계약(`src/optray/contracts/`)은 lead만 고친다. 바꾸면 `scripts/contracts_snapshot.py --write`로 snapshot을 갱신한다. lane은 `ccr/<lane>.md`로 요청한다.
+- 버그 수정은 재현 테스트(red) 먼저. skip/xfail 금지.
+- 사용자 결정(2026-10-22): 대체 유리 6종(BAFN11→Hoya BAF11, SK5→N-SK5, FD10→E-FD10, ECO550_E/ECO550M→ECO550, VIG06→Vitron IG6, 모두 proxy), PTFE 거부 → 아카이브 ok 6,334 / 거부 166. BD-2는 원본(3–14 µm) 유지, 알려진 범위 오류 78건은 `tests/data/ac01_known_range_errors.csv`.
+- Zemax 규약: SCBD 면 뒤 좌표는 `keep`; PARAXIAL f>0은 진행 방향과 무관하게 수렴; COORDBRK는 앞 매질을 유지; 거울 뒤 횡단 기저 x′=reflect(x), y′=z′×x′.
 
 ### ZMX 파일 사실 (2026-10-21, 6,500개 전수 조사)
 - 인코딩: UTF-16 LE + BOM 4,197개, 나머지 2,303개는 ASCII/UTF-8 계열. BOM을 보고 디코딩을 고른다. 줄바꿈은 CRLF.
