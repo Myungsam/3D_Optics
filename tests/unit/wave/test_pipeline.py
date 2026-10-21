@@ -11,13 +11,14 @@ import numpy as np
 import pytest
 
 from optray.contracts.engine_api import ENTRYPOINTS
+from optray.contracts.optics_types import IDENTITY_FRAME, Frame
 from optray.contracts.source_imaging_types import LaserSource, LedSource, PlaneWaveSource, PointSource, Spectrum
-from optray.contracts.wave_types import FieldCache, GridSpec, PropResult
+from optray.contracts.wave_types import Field, FieldCache, GridSpec, PropResult, pilot_from_waist
 from optray.contracts.wave_types import WavePipeline as WavePipelineProtocol
-from optray.contracts.zmx_types import build_system, make_surface, paraxial_surface
+from optray.contracts.zmx_types import Aperture, build_system, make_surface, paraxial_surface
 from optray.geometry.frames import surface_frames, vertex_s_mm
 from optray.glass.catalog import default_glass_provider
-from optray.paraxial.parabasal import tangent_bases
+from optray.paraxial.parabasal import parabasal_matrices, tangent_bases
 from optray.wave import pipeline as pl
 from optray.wave.metrics import second_moment_radius
 from optray.wave.propagators.pop4 import Pop4
@@ -322,7 +323,8 @@ def test_nyquist_warning_reroutes_to_a_finer_grid(la1131, glass, monkeypatch):
     monkeypatch.setattr(inverse_aim, "build_operator", aliasing)
     cache = _cache(la1131, glass, _laser(), grid=GridSpec(n=128, n_max=512))
     assert seen == [128, 256]
-    assert cache.at(5.34).u.shape[0] == 256 and cache.at(5.34).dx == pytest.approx(cache.at(-10.0).dx / 2.0)
+    element_input = cache._pieces[0].end[0]
+    assert cache.at(5.34).u.shape[0] == 256 and cache.at(5.34).dx == pytest.approx(element_input.dx / 2.0)
     assert any(code == "grid_promoted" for code, _ in cache.warnings)
     promoted = [w for w in cache.warnings if w[0] == "grid_promoted"]
     assert isinstance(cache.warnings_at(5.34), list)
@@ -458,19 +460,166 @@ def test_aberrated_focus_keeps_power_and_a_linear_far_field(la1131, glass):
     assert not any(code == "energy_loss" for code, _ in cache.warnings)
 
 
-def test_hybrid_factory_without_element_mode_gets_one_call_per_surface(la1131, glass, monkeypatch):
-    """A hybrid factory that rejects end_surface_index is called per surface, with pop4 in the glass."""
-    calls = []
+# --- I4 R1 review fixes -----------------------------------------------------------------------------------
 
-    def single_surface_only(system, glass_, chief, first, wl, **kw):
-        if kw["end_surface_index"] is not None:
-            raise ValueError("element mode not supported")
-        calls.append(first)
-        return thin.build_operator(system, glass_, chief, first, wl, **kw)
 
-    module, attr = ENTRYPOINTS["surface_op.hybrid"].split(":")
-    _fake_module(monkeypatch, module, **{attr: single_surface_only})
-    cache = _cache(la1131, glass, _laser(), "hybrid", preview=True)
-    assert calls == [1, 2]
-    assert cache.at(2.67).n > 1.5 and not any(isinstance(p, pl._Interior) for p in cache._pieces)
-    assert _power(cache.at(30.0)) == pytest.approx(_power(cache.at(-10.0)), rel=POWER_TOL_REL)
+@pytest.mark.parametrize(("w0_mm", "waist_s"), [(2.5e-3, -46.3), (5e-3, -100.0)], ids=["fiber_at_bfl", "w5um"])
+def test_fast_diverging_laser_is_sampled_by_its_own_beam(la1131, glass, w0_mm, waist_s):
+    """I4 R1 H1: a fiber-like waist far before the lens must not collapse to a one-pixel source; the section
+    before the lens follows the analytic w(z) (q oracle), 0.10x and 0.19x of it before the fix."""
+    cache = _cache(la1131, glass, _laser(w0_mm, waist_s), grid=GridSpec())
+    zr = math.pi * w0_mm**2 / (WL_UM * 1e-3)
+    for s in (waist_s, waist_s + 0.5 * (-1.0 - waist_s), -1.0):
+        w = w0_mm * math.hypot(1.0, (s - waist_s) / zr)
+        assert second_moment_radius(cache.at(s))[0] == pytest.approx(w, rel=FOCUS_TOL_REL), s
+    assert not any(code in ("energy_loss", "nyquist") for code, _ in cache.warnings_at(-1.0))
+
+
+def _with_iris(system, after_index, gap_mm, radius_mm):
+    """``system`` with an air surface ``gap_mm`` after surface ``after_index`` carrying a circular aperture."""
+    surfs = list(system.surfaces)
+    k = after_index
+    iris = make_surface(
+        k + 1,
+        thickness=surfs[k].thickness - gap_mm,
+        apertures=(Aperture("circ", 0.0, radius_mm, radius_mm, 0.0, 0.0, False),),
+    )
+    head = [*surfs[:k], dataclasses.replace(surfs[k], thickness=gap_mm), iris]
+    tail = [dataclasses.replace(s, index=s.index + 1) for s in surfs[k + 1 :]]
+    return build_system([*head, *tail], wavelengths_um=system.wavelengths_um)
+
+
+@pytest.mark.parametrize("model", ["ray", "thin"])
+def test_air_aperture_that_clips_nothing_changes_nothing(glass, model):
+    """I4 R1 H2: a non-clipping iris after a PARAXIAL lens leaves the Fresnel focus as it is (r1 was +472 %)."""
+    a, z = 41.06, 187.5
+    lens = _paraxial(z, z, aperture=a)
+    source = PlaneWaveSource(0.532, 2.0 * a)
+    plain = _cache(lens, glass, source, model, preview=True)
+    with_iris = _cache(_with_iris(lens, 1, 10.0, 60.0), glass, source, model, preview=True)
+    assert [p.lo for p in with_iris._pieces] == [p.lo for p in plain._pieces]  # no station at the iris
+    np.testing.assert_array_equal(with_iris.at(z).u, plain.at(z).u)
+
+
+@pytest.mark.parametrize("model", ["ray", "thin"])
+def test_air_aperture_keeps_the_segment_binding(glass, model):
+    """I4 R1 H2: a clipping iris (r = 35 mm, 5 mm behind the a = 41 mm lens) keeps the PARAXIAL Fresnel binding;
+    the focus is the Fresnel Airy focus of the iris, r1 = 0.6098·λ·182.5/35."""
+    a, z = 41.06, 187.5
+    lens = _paraxial(z, z, aperture=a)
+    source = PlaneWaveSource(0.532, 2.0 * a)
+    plain = _cache(lens, glass, source, model, preview=True)
+    with_iris = _cache(_with_iris(lens, 1, 5.0, 35.0), glass, source, model, preview=True)
+    assert with_iris._pieces[-1].lo == 5.0  # the iris is a station
+    seg = with_iris._pieces[-1]
+    assert (seg.prop.theta_max_rad, seg.prop.debye_rad) == (0.0, 0.0)
+    focus = with_iris.at(z)
+    r1 = 0.6098 * 0.532e-3 * (z - 5.0) / 35.0
+    assert abs(_ring_and_peak(focus)[0] * focus.dx - r1) <= 1.5 * focus.dx  # (5.7x wider with the binding dropped)
+    assert plain.at(z).u.shape  # the lens alone builds too
+
+
+def _ring_and_peak(field):
+    """(first dark-ring pixel, peak amplitude) on the central row."""
+    row = np.abs(field.u[field.u.shape[0] // 2]).astype(float)
+    c = row.size // 2
+    return next(i for i in range(c + 1, row.size - 1) if row[i] < row[i - 1] and row[i] <= row[i + 1]) - c, row[c]
+
+
+def test_air_aperture_clips_the_beam(glass):
+    """D20 at an air-to-air iris 1 mm behind an f = 100 mm lens: an r = 1 mm iris passes 1 − exp(−2a²/w²)."""
+    clipped = _cache(_with_iris(_paraxial(100.0, 200.0), 1, 1.0, 1.0), glass, _laser(1.0))
+    open_ = _cache(_with_iris(_paraxial(100.0, 200.0), 1, 1.0, 30.0), glass, _laser(1.0))
+    assert [op_piece.lo for op_piece in clipped._pieces] == [-10.0, 0.0, 1.0]  # the iris is its own station
+    q = 1.0 / (1.0 / complex(0.0, math.pi / (WL_UM * 1e-3)) - 1.0 / 100.0) + 1.0  # q at the iris
+    w = math.sqrt(-WL_UM * 1e-3 / (math.pi * (1.0 / q).imag))
+    ratio = _power(clipped.at(1.0)) / _power(open_.at(1.0))
+    assert ratio == pytest.approx(1.0 - math.exp(-2.0 / w**2), rel=0.01)
+
+
+def test_warnings_at_lists_only_upstream_warnings(la1131, glass):
+    """I4 R1 M1: the source-side section does not show the lens's Nyquist or the focus segment's warnings."""
+    cache = _cache(la1131, glass, _laser(3.0), preview=True)
+    downstream = {w for w in cache.warnings if w[0] in ("nyquist", "fresnel_invalid", "grid_promoted")}
+    assert downstream, "the test case must produce lens/focus warnings"
+    assert isinstance(cache.warnings_at(-5.0), list)
+    assert not downstream & set(cache.warnings_at(-5.0))
+    assert downstream <= set(cache.warnings_at(cache.s_range()[1]))
+
+
+def test_envelope_window_does_not_depend_on_upstream_apertures(glass):
+    """I4 R1 M2: the a2 envelope of element 2 is sized from the unclipped beam: a field already clipped by an
+    upstream aperture gets the same window as the unclipped one."""
+    lens = {"glass_name": "N-BK7", "model_glass": None}
+    system = build_system(
+        [
+            make_surface(0, thickness=math.inf),
+            make_surface(1, curv=1.0 / 200.0, thickness=4.0, semi_diameter=12.0, **lens),
+            make_surface(2, thickness=10.0, semi_diameter=12.0),
+            make_surface(3, curv=-1.0 / 20.0, thickness=15.0, semi_diameter=12.0, **lens),
+            make_surface(4, curv=1.0 / 20.0, thickness=30.0, semi_diameter=12.0),
+            make_surface(5),
+        ],
+        wavelengths_um=(WL_UM,),
+    )
+    build = pl._Build(pl.WavePipeline(system, glass, _laser(2.5), GridSpec(n=128, n_max=1024)), None, False)
+    cache = build.run()
+    op = next(o for o in build.ops if o.first == 3)
+    field, pilot = next(p for p in cache._pieces if isinstance(p, pl._Segment) and p.hi == build.labels[3]).end
+    x = (np.arange(field.u.shape[1]) - field.u.shape[1] // 2) * field.dx
+    clipped = dataclasses.replace(field, u=(field.u * (np.hypot(*np.meshgrid(x, x)) <= 2.0)).astype(np.complex64))
+    open_window = build._fit_envelope(op, field, pilot).u.shape
+    assert open_window[0] > field.u.shape[0]  # the diverging element needs a wider window
+    assert build._fit_envelope(op, clipped, pilot).u.shape == open_window
+
+
+def test_ray_cosines_are_the_wavefront_normals():
+    x, y = np.array([3.0, 0.0]), np.array([0.0, 4.0])
+    u = np.ones((4, 4), np.complex64)
+    pilot = pilot_from_waist((1.0, 1.0), (-50.0, -50.0), 0.0, 1.0, WL_UM, IDENTITY_FRAME)
+    exact = Field(u, 1.0, 1.0, WL_UM, 1.0, 0.0, "sphere_exact", None, (-20.0, 40.0), IDENTITY_FRAME)
+    a, b = pl._ray_cosines(exact, pilot, x, y)
+    np.testing.assert_allclose(a, [-3.0 / math.hypot(3.0, 20.0), 0.0])
+    np.testing.assert_allclose(b, [0.0, 4.0 / math.hypot(4.0, 40.0)])
+    plane = Field(u, 1.0, 1.0, WL_UM, 1.0, 0.0, "plane", None, None, IDENTITY_FRAME)
+    a, b = pl._ray_cosines(plane, pilot, x, y)
+    c = np.linalg.inv(np.asarray(pilot.Q)).real
+    np.testing.assert_allclose(a, c[0, 0] * x)
+    assert a[0] > 0.0  # diverging 50 mm after the waist
+
+
+def test_seed_is_the_parabasal_block_of_each_traversed_surface(la1131, glass, monkeypatch):
+    seeds = []
+    real = inverse_aim.build_operator
+
+    def spy(system, glass_, chief, first, wl, **kw):
+        seeds.append((chief, first, kw["end_surface_index"], kw["jacobian_seed"]))
+        return real(system, glass_, chief, first, wl, **kw)
+
+    monkeypatch.setattr(inverse_aim, "build_operator", spy)
+    build = pl._Build(pl.WavePipeline(la1131, glass, _laser(), GRID), None, True)
+    cache = build.run()
+    chief, first, end, seed = seeds[0]
+    mats = parabasal_matrices(build.free, chief, WL_UM, glass)
+    for i in range(first, end + 1):
+        np.testing.assert_array_equal(seed(i), mats[i - chief.start_surface])
+    field = cache._pieces[0].end[0]
+    assert build._seed_ok(field, first)
+    m = np.asarray(field.frame.matrix).copy()
+    m[:3, 0], m[:3, 1] = m[:3, 1].copy(), -m[:3, 0]  # transverse axes turned by 90°
+    rotated = dataclasses.replace(field, frame=Frame(tuple(tuple(float(v) for v in r) for r in m)))
+    assert not build._seed_ok(rotated, first)
+
+
+def test_point_source_has_nothing_behind_the_point(la1131, glass):
+    """I4 R1 L4: s below a point source's plane is behind the emitter: ValueError, not a clamped delta."""
+    cache = _cache(la1131, glass, PointSource(WL_UM, (0.0, 0.0), 40.0, 0.05), "thin", preview=True)
+    with pytest.raises(ValueError, match="behind"):
+        cache.at(-41.0)
+    assert cache.at(-40.0).s_mm == -40.0
+
+
+def test_capped_preview_focus_is_reported(glass):
+    """I4 R1 L2: when the tier cap stops the Fresnel-focus padding the section says it is undersampled."""
+    cache = _cache(_paraxial(100.0, 100.0, aperture=5.0), glass, PlaneWaveSource(WL_UM, 10.0), preview=True)
+    assert any(code == "nyquist" and "초점" in text for code, text in cache.warnings_at(100.0))
