@@ -1,0 +1,216 @@
+"""MaskTab tests (pytest-qt, offscreen) against MockSession with an injected fake loader."""
+from __future__ import annotations
+
+import time
+from functools import partial
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from optray.contracts.engine_api import ProgressUpdate, SessionPanel
+from optray.contracts.source_imaging_types import ABBE_POINTS_DEFAULT, Mask
+from optray.engine.mock import MockSession
+from optray.gui.tabs.mask_tab import MaskTab
+
+pytestmark = pytest.mark.gui
+
+
+def fake_loader(path: Path, width_mm: float) -> Mask:
+    if path.name == "bad.png":
+        raise ValueError("지원하지 않는 형식")
+    t = np.zeros((40, 60))
+    t[10:30, 20:40] = 1.0
+    return Mask(t=t, dx_mm=width_mm / 60, dy_mm=width_mm / 60, name=path.name)
+
+
+@pytest.fixture
+def session():
+    s = MockSession(step_s=0.0)
+    yield s
+    s.close()
+
+
+@pytest.fixture
+def tab(qtbot, session):
+    w = partial(MaskTab, load_mask=fake_loader)(parent=None)
+    qtbot.addWidget(w)
+    w.set_session(session)
+    return w
+
+
+def test_is_session_panel_and_constructible_without_loader(qtbot):
+    w = MaskTab()
+    qtbot.addWidget(w)
+    assert isinstance(w, SessionPanel)
+    assert not w.load_file("x.png")
+    assert "로더" in w.status_text()
+
+
+def test_buttons_follow_state(tab, qtbot):
+    assert not tab._start_btn.isEnabled() and not tab._cancel_btn.isEnabled()
+    assert tab.load_file("kor/마스크.png")
+    assert tab._start_btn.isEnabled() and not tab._cancel_btn.isEnabled()
+    assert tab.mask.name == "마스크.png"
+    assert tab._mask_plot.image_shape() == (40, 60)
+
+
+def test_load_uses_current_width(tab):
+    tab.set_mask_width_mm(6.0)
+    tab.load_file("a.png")
+    assert tab.mask.dx_mm == pytest.approx(0.1)
+
+
+def test_load_error_is_shown_not_raised(tab):
+    assert not tab.load_file("bad.png")
+    assert "지원하지 않는 형식" in tab.status_text()
+    assert tab.mask is None
+
+
+def test_run_to_completion(tab, qtbot):
+    tab.load_file("a.png")
+    with qtbot.waitSignal(tab.job_finished, timeout=10_000) as sig:
+        assert tab.start()
+    assert sig.args == [False]
+    assert not tab.running
+    assert tab._progress.value() == tab._progress.maximum()
+    assert tab.result_image() is not None
+    assert tab._image_plot.image_shape() == tab.result_image().shape
+    assert "완료" in tab.status_text()
+    assert tab._start_btn.isEnabled() and not tab._cancel_btn.isEnabled()
+
+
+def test_start_passes_parameters(qtbot, session):
+    calls = []
+    orig = session.start_mask_imaging
+
+    def spy(mask, s, cb, *, n_points=ABBE_POINTS_DEFAULT):
+        calls.append((s, n_points))
+        return orig(mask, s, cb, n_points=n_points)
+
+    session.start_mask_imaging = spy
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    w.set_session(session)
+    w.load_file("a.png")
+    w.set_out_s_mm(42.5)
+    w.set_n_points(123)
+    with qtbot.waitSignal(w.job_finished, timeout=10_000):
+        w.start()
+    assert calls == [(42.5, 123)]
+
+
+def test_progress_is_monotonic_in_display(qtbot):
+    s = MockSession(step_s=0.03)
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    w.set_session(s)
+    w.load_file("a.png")
+    seen = []
+    w._progress.valueChanged.connect(seen.append)
+    with qtbot.waitSignal(w.job_finished, timeout=10_000):
+        w.start()
+    assert len(seen) >= 3
+    assert all(b >= a for a, b in zip(seen, seen[1:], strict=False))
+    s.close()
+
+
+def test_cancel_ends_job_within_limit(qtbot):
+    s = MockSession(step_s=0.2)
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    w.set_session(s)
+    w.load_file("a.png")
+    w.start()
+    qtbot.waitUntil(lambda: w._progress.value() > 0, timeout=5_000)
+    assert w._cancel_btn.isEnabled()
+    t0 = time.perf_counter()
+    with qtbot.waitSignal(w.job_finished, timeout=3_000) as sig:
+        w._cancel_btn.click()
+    assert sig.args == [True]
+    assert time.perf_counter() - t0 <= 1.0
+    assert not w.running and "취소됨" in w.status_text()
+    s.close()
+
+
+def test_restart_supersedes_previous_job(qtbot):
+    s = MockSession(step_s=0.2)
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    w.set_session(s)
+    w.load_file("a.png")
+    w.start()
+    qtbot.waitUntil(lambda: w._progress.value() > 0, timeout=5_000)
+    w.start()  # second job cancels the first inside the session
+    assert w.running
+    # the cancelled update of the first job must not end the second
+    qtbot.wait(200)
+    assert w.running
+    w.cancel()
+    qtbot.waitUntil(lambda: not w.running, timeout=3_000)
+    s.close()
+
+
+def test_stale_token_updates_are_ignored(tab, qtbot):
+    tab.load_file("a.png")
+    tab._running = True
+    old = tab._token
+    tab._invalidate_job()
+    tab._running = True
+    upd = ProgressUpdate("mask", 0, 1.0, 5, 5, np.ones((4, 4)), 1.0, 1.0, False, True)
+    tab._post(old, upd)
+    qtbot.wait(50)
+    assert tab.running and tab.result_image() is None
+
+
+def test_older_generation_image_is_not_displayed(tab, qtbot, session):
+    tab.load_file("a.png")
+    session.set_grid(session._grid)  # bumps generation above the update's
+    tab._running = True
+    tab._t_start = time.perf_counter()
+    upd = ProgressUpdate("mask", 0, 0.5, 1, 2, np.ones((4, 4)), 1.0, 1.0, False, False)
+    tab._post(tab._token, upd)
+    qtbot.wait(50)
+    assert tab.result_image() is None
+    assert tab._progress.value() == 500
+
+
+def test_heartbeat_keeps_last_image(tab, qtbot, session):
+    tab.load_file("a.png")
+    tab._running = True
+    tab._t_start = time.perf_counter()
+    g = session.generation
+    tab._post(tab._token, ProgressUpdate("mask", g, 0.2, 1, 5, np.ones((4, 4)), 1.0, 1.0, True, False))
+    tab._post(tab._token, ProgressUpdate("mask", g, 0.3, 2, 5, None, 0.0, 0.0, True, False))
+    qtbot.waitUntil(lambda: tab._progress.value() == 300, timeout=2_000)
+    assert tab.result_image() is not None
+
+
+def test_replacing_session_cancels_running_job(qtbot):
+    s1, s2 = MockSession(step_s=0.2), MockSession(step_s=0.0)
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    w.set_session(s1)
+    w.load_file("a.png")
+    w.start()
+    qtbot.waitUntil(lambda: w._progress.value() > 0, timeout=5_000)
+    w.set_session(s2)
+    assert not w.running and w._progress.value() == 0
+    assert w._start_btn.isEnabled()
+    with qtbot.waitSignal(w.job_finished, timeout=10_000):
+        w.start()
+    s1.close()
+    s2.close()
+
+
+def test_set_mask_direct_for_gratings(tab):
+    tab.set_mask(Mask(t=np.ones((8, 8)), dx_mm=0.01, dy_mm=0.01, periodic=True, name="grating"))
+    assert tab._start_btn.isEnabled()
+    assert tab._path_edit.text() == "grating"
+
+
+def test_start_without_session_or_mask_is_noop(qtbot):
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    assert not w.start()
+    w.cancel()  # no raise
