@@ -263,6 +263,45 @@ def test_flat_fold_mirror_keeps_x_and_negates_y():
     np.testing.assert_allclose(m, np.diag([1.0, -1.0, 1.0, -1.0]), rtol=0, atol=ANALYTIC_TOL)
 
 
+@pytest.mark.parametrize(("part", "how", "field"), [("MPD124-M01", "axial", None), ("mirror_fold", "aimed", (2.0, -3.0))])
+def test_mirror_basis_follows_the_lead_rule(part, how, field):
+    """Lead decision (shared with surface_op a1/a2): x′ = x − 2(x·N)N, z′ = outgoing chief direction,
+    y′ = z′ × x′ (= −reflect(y)); N is the surface normal at the chief hit (from the sag gradient)."""
+    system = _system(part)
+    chief = _aimed(part, field) if how == "aimed" else _axial(part)
+    mirror = next(s for s in system.surfaces if s.is_mirror)
+    b_in, b_out = tangent_bases(system, chief)[mirror.index - chief.start_surface]
+    frame = np.array(surface_frames(system)[mirror.index].matrix)
+    rot, origin = frame[:3, :3], frame[:3, 3]
+    local = (chief.pos[mirror.index - chief.start_surface + 1, 0] - origin) @ rot
+    sag = ENTRYPOINTS[f"sag.{mirror.kind}"].split(":")
+    _, gx, gy = getattr(importlib.import_module(sag[0]), sag[1])(mirror, local[:1], local[1:2])
+    normal = rot @ np.array([-gx[0], -gy[0], 1.0])
+    normal /= np.linalg.norm(normal)
+    x_new = b_in[0] - 2.0 * (b_in[0] @ normal) * normal
+    z_new = chief.dir[mirror.index - chief.start_surface + 1, 0]
+    np.testing.assert_allclose(b_out[0], x_new, atol=1e-12)
+    np.testing.assert_allclose(b_out[1], np.cross(z_new, x_new), atol=1e-12)
+    y_reflected = b_in[1] - 2.0 * (b_in[1] @ normal) * normal
+    np.testing.assert_allclose(b_out[1], -y_reflected, atol=1e-12)
+
+
+def test_each_surface_traces_the_decided_ray_count(monkeypatch):
+    """[decisions.parabasal].n_rays: Richardson at eps and eps/2, one trace call per surface."""
+    from optray.paraxial import parabasal
+
+    counts = []
+
+    def counting_trace(system, rays, glass, *, start_surface=1):
+        counts.append(rays.pos.shape[0])
+        return trace(system, rays, glass, start_surface=start_surface)
+
+    monkeypatch.setattr(parabasal, "trace", counting_trace)
+    chief = _aimed("LA1131")
+    mats = _mats("LA1131", chief)
+    assert counts == [PB["n_rays"]] * len(mats)
+
+
 @pytest.mark.parametrize(("part", "how", "field"), _SYMPLECTIC_CASES)
 def test_tangent_bases_are_right_handed_and_continuous(part, how, field):
     chief = _aimed(part, field) if how == "aimed" else _axial(part)
