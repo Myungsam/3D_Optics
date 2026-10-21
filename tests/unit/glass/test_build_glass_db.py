@@ -1,0 +1,98 @@
+"""scripts/build_glass_db.py: deterministic merge of parts/*.json + supplement.yaml."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import shutil
+
+import pytest
+
+from optray.config import repo_root
+from optray.contracts.glass_types import GlassRecord
+from optray.glass.catalog import GlassCatalog
+
+_SPEC = importlib.util.spec_from_file_location("build_glass_db", repo_root() / "scripts" / "build_glass_db.py")
+build_glass_db = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(build_glass_db)
+
+GLASS_DIR = repo_root() / "data" / "glass"
+COMMITTED = GLASS_DIR / "glass_db.json"
+
+
+def _key(row: dict) -> tuple[str, str]:
+    return (row["record"]["catalog"], row["record"]["name"])
+
+
+def test_build_is_deterministic():
+    a = build_glass_db.render(build_glass_db.build(GLASS_DIR))
+    b = build_glass_db.render(build_glass_db.build(GLASS_DIR))
+    assert a == b
+
+
+def test_sorted():
+    rows = build_glass_db.build(GLASS_DIR)
+    keys = [build_glass_db._sort_key(r) for r in rows]
+    assert keys == sorted(keys)
+
+
+def test_no_duplicate_catalog_name():
+    rows = json.loads(COMMITTED.read_text(encoding="utf-8"))
+    keys = [_key(r) for r in rows]
+    assert len(keys) == len(set(keys))
+
+
+def test_every_parts_record_present():
+    committed = {_key(r): r for r in json.loads(COMMITTED.read_text(encoding="utf-8"))}
+    parts = build_glass_db.load_parts(GLASS_DIR)
+    assert len(parts) > 1000
+    for row in parts:
+        assert committed[_key(row)] == row
+
+
+def test_supplement_included():
+    committed = {_key(r): r for r in json.loads(COMMITTED.read_text(encoding="utf-8"))}
+    row = committed[("LIGHTPATH", "ECO550")]
+    assert row["record"]["formula"] == "tabulated n"
+    assert row["record"]["tabulated"][0] == [0.365, 1.633]
+    assert row["provenance"]["source_url"].startswith("https://")
+
+
+def test_committed_is_up_to_date():
+    assert build_glass_db.main(["--check"]) == 0
+
+
+def test_check_detects_stale(tmp_path):
+    shutil.copytree(GLASS_DIR / "parts", tmp_path / "parts")
+    shutil.copy(GLASS_DIR / "supplement.yaml", tmp_path / "supplement.yaml")
+    (tmp_path / "glass_db.json").write_text("[]\n", encoding="utf-8")
+    assert build_glass_db.main(["--check", "--glass-dir", str(tmp_path)]) == 1
+    assert build_glass_db.main(["--glass-dir", str(tmp_path)]) == 0
+    assert build_glass_db.main(["--check", "--glass-dir", str(tmp_path)]) == 0
+
+
+def test_duplicate_detected(tmp_path):
+    (tmp_path / "parts").mkdir()
+    row = json.loads((GLASS_DIR / "parts" / "schott.json").read_text(encoding="utf-8"))[0]
+    for n in ("a", "b"):
+        (tmp_path / "parts" / f"{n}.json").write_text(json.dumps([row]), encoding="utf-8")
+    with pytest.raises(ValueError, match="중복"):
+        build_glass_db.build(tmp_path)
+
+
+def test_n_bk7_nd_round_trip():
+    rows = json.loads(COMMITTED.read_text(encoding="utf-8"))
+    records = [
+        GlassRecord(
+            **{
+                **r["record"],
+                "coefficients": tuple(r["record"]["coefficients"]),
+                "wl_range_um": tuple(r["record"]["wl_range_um"]),
+                "tabulated": tuple(tuple(p) for p in r["record"]["tabulated"]),
+            }
+        )
+        for r in rows
+    ]
+    catalog = GlassCatalog(lambda: records, [])
+    nd = catalog.index(catalog.resolve("N-BK7"), 0.5875618)
+    assert nd == pytest.approx(1.5168, abs=2e-4)
