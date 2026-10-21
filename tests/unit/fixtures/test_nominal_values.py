@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from optray import config
+
 ROOT = Path(__file__).resolve().parents[3]
 CSV_PATH = ROOT / "tests" / "data" / "nominal_values.csv"
 COLUMNS = [
@@ -23,8 +25,6 @@ _spec = importlib.util.spec_from_file_location(
 extract = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = extract
 _spec.loader.exec_module(extract)
-
-from optray import config
 
 _data_root = str(config.data_root())
 
