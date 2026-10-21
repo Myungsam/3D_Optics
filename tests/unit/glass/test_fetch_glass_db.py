@@ -15,7 +15,7 @@ _SPEC.loader.exec_module(fetch_glass_db)
 def cache() -> Path:
     path = fetch_glass_db.default_target()
     if not fetch_glass_db.is_valid_cache(path):
-        pytest.skip(f"유리 DB 캐시가 없다: {path}")
+        pytest.fail(f"유리 DB 캐시가 없다: {path} — scripts/fetch_glass_db.py를 먼저 실행한다")
     return path
 
 

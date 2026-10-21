@@ -5,7 +5,6 @@ from __future__ import annotations
 import csv
 import importlib.util
 import sys
-import os
 from pathlib import Path
 
 import pytest
@@ -25,9 +24,9 @@ extract = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = extract
 _spec.loader.exec_module(extract)
 
-_data_root = os.environ.get("OPTRAY_DATA_ROOT")
-needs_data = pytest.mark.skipif(
-    not _data_root or not Path(_data_root).exists(), reason="OPTRAY_DATA_ROOT 없음")
+from optray import config
+
+_data_root = str(config.data_root())
 
 
 @pytest.fixture(scope="module")
@@ -80,7 +79,6 @@ def test_parse_text_garbled_sign():
     assert (nom.efl_mm, nom.efl_tol_rel, nom.bfl_mm) == (49.8, 0.01, 46.3)
 
 
-@needs_data
 @pytest.mark.parametrize("part, lam, efl, bfl, wd", [
     ("LA1131", 0.5876, 49.8, 46.3, None),
     ("AL100200G", 0.532, 200.0, None, 187.5),
@@ -94,7 +92,6 @@ def test_extraction_regression(part, lam, efl, bfl, wd):
     assert nom.bfl_mm == bfl and nom.wd_mm == wd
 
 
-@needs_data
 def test_csv_matches_pdfs(rows):
     """CSV의 PDF 출처 행은 현재 추출 결과와 같아야 한다."""
     for r in rows:

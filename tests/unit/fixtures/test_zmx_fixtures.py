@@ -83,9 +83,10 @@ def test_row_file_sha_size_encoding(row):
 
 
 def test_vendor_rows_match_data_root():
-    root = os.environ.get("OPTRAY_DATA_ROOT")
-    if not root or not Path(root).is_dir():
-        pytest.skip("OPTRAY_DATA_ROOT not available")
+    from optray import config
+
+    root = config.data_root()
+    assert (root / "thorlabs").is_dir(), f"vendor data root missing: {root}"
     for row in ROWS:
         if row["source_path"] == "synthetic":
             continue

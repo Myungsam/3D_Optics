@@ -27,7 +27,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 def data_root():
     root = config.data_root()
     if not root.is_dir():
-        pytest.skip(f"data root not found: {root}")
+        pytest.fail(f"data root not found: {root} (set OPTRAY_DATA_ROOT)")
     return root
 
 
