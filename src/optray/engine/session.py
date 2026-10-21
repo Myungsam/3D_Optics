@@ -1,0 +1,556 @@
+"""Real engine session (plan §4A.3, §2(c); W4): ``SessionProtocol`` over the merged engine.
+
+``Session()`` (``ENTRYPOINTS["session"]``, no arguments) loads lenses with ``zmx.load``, draws the
+side view and the lens data through the GUI adapters (``side_view_real``, ``lens_data_real``) and
+serves laser sections from a ``FieldCache`` built by the wave pipeline on the scheduler's
+interactive lane.
+
+Injection seam: ``Session(pipeline_factory=..., glass=...)``. ``pipeline_factory`` is a
+``WavePipelineFactory``; ``None`` resolves ``ENTRYPOINTS["wave_pipeline"]`` lazily inside each
+cache build, so this module imports (and a missing pipeline only fails the build, state
+``"failed"``) before the pipeline lane lands. ``glass`` defaults to the process-wide
+``default_glass_provider()``, loaded on first use.
+
+State rules:
+
+- Generations: every setter, ``open_lens`` (when it loads) and ``rebuild_cache`` bump the
+  generation, drop the caches, cancel every older job (``Scheduler.supersede``) and schedule a
+  cache rebuild. Builds are submitted under a lock in strictly increasing generation order, and a
+  generation already overtaken by a newer setter is not submitted at all (the scheduler's
+  same-kind supersession would otherwise let an older submit cancel a newer job).
+- Defaults (AC-22): ``open_lens`` and ``set_system`` set ``zmx_defaults()`` from the system (PWAV,
+  SURF 0 DISZ, ENPD). ``open_lens`` resets the source to the default laser and the object distance
+  to SURF 0 DISZ; ``set_system`` seeds the default laser only when no source is set and keeps an
+  LED or point source's distance. The default laser is collimated, fills the entrance pupil
+  (``w0 = ENPD / 2``, else ``DEFAULT_W0_MM``) and has its waist on the SURF 1 vertex.
+- Object distance (D12): last write wins between ``set_object_distance`` and an LED or point
+  source's ``distance_mm``. ``session.system`` is never modified; side view, paraxial data, lens
+  data and the pipeline get a copy whose SURF 0 DISZ is the session distance.
+- Cache: preview (``GridSpec.preview_n``) then full (``GridSpec.n``), states ``building_preview``
+  -> ``preview_ready`` -> ``building_full`` -> ``ready``; ``failed`` (message ``"<Type>: <text>"``)
+  or ``cancelled`` end a build. No cache is built without a lens or a source, or for an LED source
+  (state ``idle``; LED sections are ``start_led_section``).
+- ``section_at`` serves the newest cache of the current generation; while none exists yet it waits
+  up to ``SECTION_WAIT_S`` for the preview (``TimeoutError`` after that), and it raises
+  ``RuntimeError`` when the build failed or was cancelled. ``s`` is clamped to ``s_range()`` and to
+  the cache's own range (warning ``s_clamped``) and passed to the cache unchanged, so a section at a
+  surface's s is the post-surface field (``FieldCache.at``). Radii are ISO 11146 (``wave.metrics``);
+  a dark section gets NaN radii.
+- ``start_led_section`` and ``start_mask_imaging`` raise ``ValueError`` until W5 provides
+  ``sources.led_section`` and ``imaging.imager``.
+- A lens query without a lens raises ``ValueError("no lens ...")``.
+
+Threading: state lives behind one condition variable; callbacks run on scheduler threads. Jobs
+reference the session weakly, so a session dropped without ``close()`` cancels its jobs.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import importlib
+import math
+import threading
+import time
+import weakref
+from collections.abc import Callable
+from functools import lru_cache, partial
+from pathlib import Path
+
+import numpy as np
+from numpy.typing import NDArray
+
+from optray.contracts.engine_api import (
+    ENTRYPOINTS,
+    ENVELOPE_MIN_SAMPLES,
+    S_CLAMPED_WARNING,
+    BeamEnvelope,
+    CacheCallback,
+    CacheState,
+    CacheStatus,
+    FanKind,
+    Generation,
+    LensDataView,
+    ParaxialSummary,
+    ProgressCallback,
+    ProgressUpdate,
+    SectionResult,
+    SectionTier,
+    SideViewData,
+    SideViewPlane,
+    SourceDefaults,
+    WavePipelineFactory,
+)
+from optray.contracts.glass_types import GlassProvider
+from optray.contracts.source_imaging_types import (
+    ABBE_POINTS_DEFAULT,
+    LaserSource,
+    LedSource,
+    Mask,
+    PointSource,
+    Source,
+)
+from optray.contracts.wave_types import FieldCache, GridSpec, SurfaceModel, WaveWarning
+from optray.contracts.zmx_types import LensSystem, LoadResult
+from optray.engine.scheduler import ERROR_PREFIX, JobContext, Scheduler
+from optray.geometry.frames import vertex_s_mm
+from optray.gui.adapters.lens_data_real import build_lens_data
+from optray.gui.adapters.side_view_real import _start_s, build_side_view
+from optray.paraxial.gaussian import q_from_waist
+from optray.paraxial.reduced import element_matrices
+from optray.wave.metrics import iso11146_moments
+from optray.zmx.load import load_zmx
+
+F64 = NDArray[np.float64]
+
+DEFAULT_W0_MM = 1.0
+"""Waist radius of the default laser when the ZMX has no ENPD."""
+SECTION_WAIT_S = 10.0
+"""Longest ``section_at`` waits for the first (preview) cache of the current generation."""
+NO_LENS = "no lens: call open_lens or set_system first"
+LED_SECTION_UNAVAILABLE = "LED sections are not available yet (W5: sources.led_section)"
+MASK_IMAGING_UNAVAILABLE = "mask imaging is not available yet (W5: imaging.imager)"
+
+_BUILD_STEPS: tuple[tuple[bool, CacheState, str, CacheState, str], ...] = (
+    (True, "building_preview", "preview", "preview_ready", "preview ready"),
+    (False, "building_full", "full", "ready", "ready"),
+)
+
+
+def _resolve(key: str):
+    module, attr = ENTRYPOINTS[key].split(":")
+    return getattr(importlib.import_module(module), attr)
+
+
+@lru_cache(maxsize=1)
+def _default_glass() -> GlassProvider:
+    from optray.glass.catalog import default_glass_provider
+
+    return default_glass_provider()
+
+
+def _source_wl(source: Source) -> float:
+    return source.spectrum.center_um if isinstance(source, LedSource) else source.wl_um
+
+
+def _defaults_of(system: LensSystem) -> SourceDefaults:
+    return SourceDefaults(
+        wl_um=system.wavelengths_um[system.primary_wl_index],
+        object_distance_mm=system.surfaces[0].thickness,
+        beam_diameter_mm=system.enpd_mm,
+    )
+
+
+def _default_source(defaults: SourceDefaults) -> LaserSource:
+    d = defaults.beam_diameter_mm
+    r = d / 2.0 if d is not None and d > 0.0 else DEFAULT_W0_MM
+    return LaserSource(wl_um=defaults.wl_um, w0_mm=(r, r), waist_s_mm=0.0, m2=(1.0, 1.0))
+
+
+def _with_object_distance(system: LensSystem, distance_mm: float) -> LensSystem:
+    s0 = system.surfaces[0]
+    if s0.thickness == distance_mm:
+        return system
+    return dataclasses.replace(system, surfaces=(dataclasses.replace(s0, thickness=distance_mm), *system.surfaces[1:]))
+
+
+def laser_envelope(system: LensSystem, glass: GlassProvider, laser: LaserSource, s_mm: F64) -> tuple[F64, F64]:
+    """Ideal Gaussian radius (x, y) at the unfolded ``s_mm`` (BeamEnvelope, F-gui-5).
+
+    The reduced Q starts at the laser waist in object space and goes through the reduced element
+    matrices (``paraxial.reduced``, signed indices, mirrors included) per axis; at a surface's s the
+    value after that surface is returned. Raises ``ValueError`` / ``ArithmeticError`` when the system
+    has no paraxial trace (unresolved glass, infinite gap, Q mapped to infinity)."""
+    s = np.asarray(s_mm, dtype=np.float64)
+    n0 = abs(glass.indices(system, laser.wl_um)[0])
+    out = []
+    for a, axis in enumerate(("x", "y")):
+        # segment k: Q(s) = q[k] + (s - ref[k]) * rate[k] for start[k] <= s < start[k + 1]
+        start, ref = [-math.inf], [0.0]
+        q = [q_from_waist(laser.w0_mm[a], laser.wl_um, n0, -laser.waist_s_mm, laser.m2[a])]
+        rate = [1.0 / n0]
+        for label, m, s_el in element_matrices(system, laser.wl_um, glass, axis):
+            if label.startswith("gap"):
+                t = abs(system.surfaces[int(label[3:].split("-")[0])].thickness)
+                if t > 0.0:
+                    rate[-1] = float(m[0, 1]) / t
+                continue
+            qs = q[-1] + (s_el - ref[-1]) * rate[-1]
+            start.append(s_el)
+            ref.append(s_el)
+            q.append((m[0, 0] * qs + m[0, 1]) / (m[1, 0] * qs + m[1, 1]))
+            rate.append(rate[-1])
+        k = np.searchsorted(np.asarray(start), s, side="right") - 1
+        qq = np.asarray(q)[k] + (s - np.asarray(ref)[k]) * np.asarray(rate)[k]
+        out.append(np.sqrt(laser.m2[a] * laser.wl_um * 1e-3 / (math.pi * -(1.0 / qq).imag)))
+    return out[0], out[1]
+
+
+def _radius(intensity: F64, dx: float, dy: float) -> tuple[float, float]:
+    try:
+        m = iso11146_moments(intensity, dx, dy)
+    except ValueError:  # no signal above the noise floor
+        return (math.nan, math.nan)
+    return (m.wx, m.wy)
+
+
+def _emit(cb: Callable[[CacheStatus], None] | None, status: CacheStatus) -> None:
+    if cb is None:
+        return
+    try:
+        cb(status)
+    except Exception:  # noqa: BLE001 - a failing sink must not stop the build
+        pass
+
+
+@dataclasses.dataclass(frozen=True)
+class _BuildInputs:
+    factory: WavePipelineFactory | None
+    system: LensSystem
+    glass: GlassProvider
+    source: Source
+    grid: GridSpec
+    model: SurfaceModel
+
+
+def _publish(
+    ref: weakref.ref[Session],
+    status: CacheStatus,
+    on_status: CacheCallback | None,
+    cache: FieldCache | None = None,
+    preview: bool = False,
+) -> bool:
+    """Store ``status`` (and a built cache) if its generation is current; False when the session is gone."""
+    sess = ref()
+    if sess is None:
+        return False
+    with sess._cond:
+        if sess._gen == status.generation:
+            sess._cache = status
+            if cache is not None and preview:
+                sess._preview = cache
+            elif cache is not None:
+                sess._full = cache
+            sess._cond.notify_all()
+    del sess
+    _emit(on_status, status)
+    return True
+
+
+def _build_job(
+    ref: weakref.ref[Session], gen: Generation, inputs: _BuildInputs, on_status: CacheCallback | None, t0: float,
+    ctx: JobContext,
+) -> None:  # fmt: skip
+    factory = inputs.factory if inputs.factory is not None else _resolve("wave_pipeline")
+    pipeline = factory(inputs.system, inputs.glass, inputs.source, inputs.grid, surface_model=inputs.model)
+    for preview, building, building_msg, built, built_msg in _BUILD_STEPS:
+        if not _publish(ref, CacheStatus(gen, building, building_msg, time.perf_counter() - t0), on_status):
+            return
+        cache = pipeline.build_cache(cancel=ctx.token, preview=preview)
+        if ctx.token.is_cancelled():
+            return
+        status = CacheStatus(gen, built, built_msg, time.perf_counter() - t0)
+        if not _publish(ref, status, on_status, cache, preview):
+            return
+
+
+def _on_cache_update(
+    ref: weakref.ref[Session], gen: Generation, on_status: CacheCallback | None, t0: float, upd: ProgressUpdate
+) -> None:
+    """Terminal scheduler update of a build: ``failed`` or ``cancelled`` (success is published by the job)."""
+    if not upd.done or not (upd.failed or upd.cancelled):
+        return
+    state: CacheState = "failed" if upd.failed else "cancelled"
+    message = upd.message.removeprefix(ERROR_PREFIX) if upd.failed else "cancelled"
+    _publish(ref, CacheStatus(gen, state, message, time.perf_counter() - t0), on_status)
+
+
+class Session:
+    """``SessionProtocol`` implementation; see the module docstring."""
+
+    def __init__(
+        self, *, pipeline_factory: WavePipelineFactory | None = None, glass: GlassProvider | None = None
+    ) -> None:
+        self._cond = threading.Condition(threading.RLock())
+        self._pipeline_factory = pipeline_factory
+        self._glass = glass
+        self._gen: Generation = 0
+        self._system: LensSystem | None = None
+        self._source: Source | None = None
+        self._object_distance = math.inf
+        self._defaults: SourceDefaults | None = None
+        self._grid = GridSpec()
+        self._surface_model: SurfaceModel = "ray"
+        self._cache = CacheStatus(0, "idle", NO_LENS)
+        self._preview: FieldCache | None = None
+        self._full: FieldCache | None = None
+        self._closed = False
+        self._submit_lock = threading.Lock()
+        self._last_submitted: Generation = 0
+        self._scheduler = Scheduler()
+        weakref.finalize(self, self._scheduler.shutdown, False)
+
+    # -- state ------------------------------------------------------------------------------------
+
+    @property
+    def system(self) -> LensSystem | None:
+        with self._cond:
+            return self._system
+
+    @property
+    def source(self) -> Source | None:
+        with self._cond:
+            return self._source
+
+    @property
+    def generation(self) -> Generation:
+        with self._cond:
+            return self._gen
+
+    def _glass_provider(self) -> GlassProvider:
+        return self._glass if self._glass is not None else _default_glass()
+
+    def _bump_locked(self) -> Generation:
+        self._gen += 1
+        self._preview = self._full = None
+        return self._gen
+
+    def _set_and_schedule(self, update: Callable[[], None], on_status: CacheCallback | None = None) -> Generation:
+        with self._cond:
+            update()
+            gen = self._bump_locked()
+        self._schedule(gen, on_status)
+        return gen
+
+    def open_lens(self, path: Path) -> LoadResult:
+        result = load_zmx(Path(path), glass=self._glass_provider())
+        if not result.ok or result.system is None:
+            return result
+        system = result.system
+
+        def update() -> None:
+            self._system = system
+            self._defaults = _defaults_of(system)
+            self._source = _default_source(self._defaults)
+            self._object_distance = self._defaults.object_distance_mm
+
+        self._set_and_schedule(update)
+        return result
+
+    def set_system(self, system: LensSystem) -> Generation:
+        def update() -> None:
+            self._system = system
+            self._defaults = _defaults_of(system)
+            if self._source is None:
+                self._source = _default_source(self._defaults)
+            if isinstance(self._source, LedSource | PointSource):
+                self._object_distance = self._source.distance_mm
+            else:
+                self._object_distance = self._defaults.object_distance_mm
+
+        return self._set_and_schedule(update)
+
+    def zmx_defaults(self) -> SourceDefaults | None:
+        with self._cond:
+            return self._defaults
+
+    def set_source(self, source: Source) -> Generation:
+        def update() -> None:
+            self._source = source
+            if isinstance(source, LedSource | PointSource):  # D12: last write wins
+                self._object_distance = source.distance_mm
+
+        return self._set_and_schedule(update)
+
+    def set_object_distance(self, distance_mm: float) -> Generation:
+        def update() -> None:
+            self._object_distance = float(distance_mm)
+            if isinstance(self._source, LedSource | PointSource):
+                self._source = dataclasses.replace(self._source, distance_mm=float(distance_mm))
+
+        return self._set_and_schedule(update)
+
+    def set_grid(self, grid: GridSpec) -> Generation:
+        def update() -> None:
+            self._grid = grid
+
+        return self._set_and_schedule(update)
+
+    def set_surface_model(self, model: SurfaceModel) -> Generation:
+        def update() -> None:
+            self._surface_model = model
+
+        return self._set_and_schedule(update)
+
+    # -- cache ------------------------------------------------------------------------------------
+
+    def rebuild_cache(self, on_status: CacheCallback | None = None) -> Generation:
+        return self._set_and_schedule(lambda: None, on_status)
+
+    def cache_status(self) -> CacheStatus:
+        with self._cond:
+            return self._cache
+
+    def _idle_reason_locked(self) -> str:
+        if self._system is None:
+            return NO_LENS
+        if self._source is None:
+            return "no source"
+        if isinstance(self._source, LedSource):
+            return "LED source: sections come from start_led_section"
+        if self._closed:
+            return "session closed"
+        return ""
+
+    def _schedule(self, gen: Generation, on_status: CacheCallback | None) -> None:
+        """Cancel older jobs and submit the cache build of ``gen`` (unless a newer generation exists)."""
+        self._scheduler.supersede(gen)
+        t0 = time.perf_counter()
+        with self._cond:
+            if gen != self._gen:
+                return  # a newer setter schedules its own build
+            reason = self._idle_reason_locked()
+            if reason:
+                status = CacheStatus(gen, "idle", reason)
+            else:
+                status = CacheStatus(gen, "building_preview", "preview")
+                assert self._system is not None and self._source is not None
+                inputs = _BuildInputs(
+                    self._pipeline_factory,
+                    _with_object_distance(self._system, self._object_distance),
+                    self._glass_provider(),
+                    self._source,
+                    self._grid,
+                    self._surface_model,
+                )
+            self._cache = status
+            self._cond.notify_all()
+        if reason:
+            _emit(on_status, status)
+            return
+        ref = weakref.ref(self)
+        with self._submit_lock:
+            if gen <= self._last_submitted or gen != self.generation:
+                return
+            self._last_submitted = gen
+            try:
+                self._scheduler.submit(
+                    "cache",
+                    gen,
+                    partial(_build_job, ref, gen, inputs, on_status, t0),
+                    partial(_on_cache_update, ref, gen, on_status, t0),
+                    lane="interactive",
+                )
+            except RuntimeError:  # closed between the check above and the submit
+                pass
+
+    # -- sections and views -----------------------------------------------------------------------
+
+    def _system_locked(self) -> LensSystem:
+        """The system with the session object distance (D12); ``ValueError`` without a lens."""
+        if self._system is None:
+            raise ValueError(NO_LENS)
+        return _with_object_distance(self._system, self._object_distance)
+
+    def _s_range_locked(self) -> tuple[float, float]:
+        system = self._system_locked()
+        vs = vertex_s_mm(system)
+        return (_start_s(system, vs, self._source), vs[-1])  # the side view's rule (F-gui-8)
+
+    def s_range(self) -> tuple[float, float]:
+        with self._cond:
+            return self._s_range_locked()
+
+    def section_at(self, s_mm: float, *, tier: SectionTier = "auto") -> SectionResult:
+        s_req = float(s_mm)
+        if math.isnan(s_req):
+            raise ValueError("s_mm is NaN")
+        deadline = time.monotonic() + SECTION_WAIT_S
+        with self._cond:
+            while True:
+                self._system_locked()
+                gen, st = self._gen, self._cache
+                if isinstance(self._source, LedSource):
+                    raise ValueError(self._idle_reason_locked())
+                cache = self._preview if tier == "preview" or self._full is None else self._full
+                if cache is not None:
+                    break
+                if st.generation == gen and st.state in ("failed", "cancelled", "idle"):
+                    raise RuntimeError(f"no section cache ({st.state}): {st.message}")
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.0:
+                    raise TimeoutError(f"no section cache after {SECTION_WAIT_S} s ({st.state})")
+                self._cond.wait(remaining)
+            lo, hi = self._s_range_locked()
+        c_lo, c_hi = cache.s_range()
+        s = min(max(s_req, lo, c_lo), hi, c_hi)
+        warnings: tuple[WaveWarning, ...] = (("s_clamped", S_CLAMPED_WARNING),) if s != s_req else ()
+        field = cache.at(s)
+        amp = np.abs(field.u).astype(np.float64)
+        wave = amp * amp
+        ideal = np.asarray(cache.ideal_at(s), dtype=np.float64)
+        medium = np.asarray(cache.medium_mask(s), dtype=np.bool_)
+        return SectionResult(
+            s_mm=s, generation=gen, wave=wave, ideal=ideal, medium_mask=medium, dx_mm=field.dx, dy_mm=field.dy,
+            frame=field.frame, radius_wave_mm=_radius(wave, field.dx, field.dy),
+            radius_ideal_mm=_radius(ideal, field.dx, field.dy), is_preview=cache.is_preview, warnings=warnings,
+        )  # fmt: skip
+
+    def side_view(
+        self,
+        n_rays: int = 11,
+        *,
+        fields: tuple[tuple[float, float], ...] = ((0.0, 0.0),),
+        fan: FanKind = "meridional",
+        plane: SideViewPlane = "yz",
+    ) -> SideViewData:
+        with self._cond:
+            system = self._system_locked()
+            source, gen = self._source, self._gen
+            lo, hi = self._s_range_locked()
+        assert source is not None  # a lens always has a source (set_system / open_lens seed one)
+        glass = self._glass_provider()
+        envelope = None
+        if isinstance(source, LaserSource) and math.isfinite(lo) and math.isfinite(hi):
+            s = np.linspace(lo, hi, ENVELOPE_MIN_SAMPLES)
+            try:
+                envelope = BeamEnvelope(s, *laser_envelope(system, glass, source, s))
+            except (ValueError, ArithmeticError):  # no paraxial trace: the side view is still drawn
+                envelope = None
+        return build_side_view(
+            system, glass, _source_wl(source), n_rays, fields=fields, fan=fan, plane=plane, source=source,
+            envelope=envelope, generation=gen,
+        )  # fmt: skip
+
+    def lens_data(self) -> LensDataView:
+        with self._cond:
+            system, source = self._system_locked(), self._source
+        assert source is not None
+        return build_lens_data(system, self._glass_provider(), _source_wl(source))
+
+    def paraxial(self) -> ParaxialSummary:
+        return self.lens_data().paraxial
+
+    # -- progressive jobs (W5) --------------------------------------------------------------------
+
+    def start_led_section(self, s_mm: float, on_progress: ProgressCallback) -> Generation:
+        raise ValueError(LED_SECTION_UNAVAILABLE)
+
+    def start_mask_imaging(
+        self,
+        mask: Mask,
+        out_s_mm: float,
+        on_progress: ProgressCallback,
+        *,
+        n_points: int = ABBE_POINTS_DEFAULT,
+    ) -> Generation:
+        raise ValueError(MASK_IMAGING_UNAVAILABLE)
+
+    # -- lifecycle --------------------------------------------------------------------------------
+
+    def cancel(self, generation: Generation | None = None) -> None:
+        self._scheduler.cancel(generation)
+
+    def close(self) -> None:
+        with self._cond:
+            self._closed = True
+        self._scheduler.shutdown(wait=True)
