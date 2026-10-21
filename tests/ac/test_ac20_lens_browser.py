@@ -75,6 +75,7 @@ def test_search_finds_a_row_for_term(index, term):
 
 
 @pytest.mark.ac("AC-20")
+@pytest.mark.perf  # wall-clock budget: measured in the W6 perf lane (drain, exclusive), not the loaded default run
 @pytest.mark.parametrize("term", TERMS)
 def test_search_completes_within_limit(index, term):
     times_ms = []
