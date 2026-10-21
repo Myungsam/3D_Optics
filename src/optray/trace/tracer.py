@@ -6,17 +6,21 @@ Per surface k (``start_surface`` .. last):
 2. intersection: seed with the exact root of the base quadric
    ``cx·x² + cy·y² + c(1+k)·z² − 2z = 0`` (sphere/conic; TOROIDAL: y curve with x curvature
    1/PARM 1, 0 = cylinder; COORDBRK/PARAXIAL: the plane z = 0), then Newton on the full sag
-   (``ENTRYPOINTS["sag.<kind>"]``) until ``|z − sag(x, y)| ≤ INTERSECT_TOL_MM``. The point is
-   re-based every step, so a far ray start does not limit the residual. The seed root is the one
-   on the sag branch ``c(1+k)·z ≤ 1``; when both roots are, the one continuous with the plane
-   root (Spencer–Murty). When the quadric is the whole surface (STANDARD, planes, aspheres with
-   all PARM 0), no real or no on-branch root is ``MISSED`` without Newton. Rays are lines: the
-   root may lie behind the ray start (virtual segment, negative OPL contribution), as in Zemax
-   sequential tracing;
+   (``ENTRYPOINTS["sag.<kind>"]``) until the step along the ray is ``≤ INTERSECT_TOL_MM``
+   (F-geom-5; a round-off floor applies near steep rims). The start is re-based to the ray point
+   nearest the vertex and the point every step, so a far ray start does not limit the residual.
+   The seed root is the one on the sag branch ``c(1+k)·z ≤ 1``; when both roots are, the one
+   continuous with the plane root (Spencer–Murty). When the quadric is the whole surface
+   (STANDARD, planes, aspheres with all PARM 0), no real or no on-branch root is ``MISSED``
+   without Newton; otherwise a Newton that never brackets a root is ``MISSED`` too. Rays are
+   lines: the root may lie behind the ray start (virtual segment, negative OPL contribution), as
+   in Zemax sequential tracing;
 3. apertures: only ``Surface.apertures`` clip (D20) → ``VIGNETTED``;
-4. COORDBRK: no deflection; PARAXIAL: ``optics.paraxial_element.deflect`` plus the element OPL
-   ``−r²/(2f)``; mirror: ``d − 2(d·N)N``; otherwise vector Snell with ``glass.indices`` media
-   (TIR → ``TIR``). Equal indices pass the direction through unchanged.
+4. COORDBRK: no deflection (the medium carries through, ``glass.indices``); PARAXIAL:
+   ``optics.paraxial_element.deflect`` plus the element OPL ``−r²/(2f)``, both converging for
+   f > 0 in either propagation direction (Zemax; after a mirror too); mirror: ``d − 2(d·N)N``;
+   otherwise vector Snell with ``glass.indices`` media (TIR → ``TIR``). Equal indices pass the
+   direction through unchanged.
 
 OPL accumulates ``n·t`` with t the signed path along the unit direction (the medium index is
 positive after a mirror, D4; the direction carries the fold). Failure rows: ``MISSED`` and
@@ -51,11 +55,14 @@ from optray.optics.paraxial_element import deflect
 F64 = NDArray[np.float64]
 
 UNIT_DIR_TOL = 1e-9
-"""Input directions must be unit vectors within this."""
+"""Input directions must be finite unit vectors within this."""
 ROUNDOFF_FLOOR_ULPS = 8.0
-"""Newton stop floor: ``max(INTERSECT_TOL_MM, ulps·eps·|z|)``, so a large sag cannot stall on rounding."""
+"""Newton stop floor on the step along the ray, in ulps of the sag round-off (see ``_intersect``)."""
 NAN_STEP_HALVINGS = 30
 """A Newton step that lands outside the sag domain (NaN) is halved up to this many times."""
+NO_ROOT_RESIDUAL_MM = 1e-6
+"""Give-up classification: a ray whose ``z − sag`` kept one sign and never came within this of 0 had
+no root to converge to (MISSED). A real root is approached far closer than this within the budget."""
 
 _EPS = float(np.finfo(np.float64).eps)
 _PLANE_KINDS = ("COORDBRK", "PARAXIAL")
@@ -85,11 +92,14 @@ def _is_exact_quadric(surface: Surface) -> bool:
     return not any(surface.parm_dense(8))
 
 
-def _seed(surface: Surface, p: F64, d: F64) -> tuple[F64, NDArray[np.bool_], NDArray[np.bool_]]:
+def _seed(surface: Surface, p: F64, d: F64, t0: F64) -> tuple[F64, NDArray[np.bool_], NDArray[np.bool_]]:
     """Seed ray parameter t per ray from the base quadric (see module doc).
 
-    Returns ``(t, no_root, off_branch)``: ``no_root`` where the quadric has no real root (t is then
-    the vertex-plane root, NaN if none), ``off_branch`` where no root lies on the sag branch."""
+    ``p`` is the re-based start and ``t0`` its offset from the caller's start; when both roots are
+    on the sag branch, the one nearer the caller's start is taken (the root that tends to the plane
+    root as the curvature -> 0). Returns ``(t, no_root, off_branch)``: ``no_root`` where the quadric
+    has no real root (t is then the vertex-plane root, NaN if none), ``off_branch`` where no root
+    lies on the sag branch."""
     cx, cy, cz = _quadric(surface)
     px, py, pz = p[:, 0], p[:, 1], p[:, 2]
     dx, dy, dz = d[:, 0], d[:, 1], d[:, 2]
@@ -102,8 +112,9 @@ def _seed(surface: Surface, p: F64, d: F64) -> tuple[F64, NDArray[np.bool_], NDA
         c = cx * px * px + cy * py * py + cz * pz * pz - 2.0 * pz
         disc = b * b - a * c
         q = -(b + np.where(b >= 0.0, 1.0, -1.0) * np.sqrt(np.maximum(disc, 0.0)))
-        t1 = c / q  # the root that tends to the plane root as the curvature -> 0
-        t2 = q / a
+        ta, tb = c / q, q / a  # citardauq: ta stays finite as a -> 0
+        swap = np.isfinite(tb) & (np.abs(tb + t0) < np.abs(ta + t0))
+        t1, t2 = np.where(swap, tb, ta), np.where(swap, ta, tb)  # t1: nearer the caller's start
         on1 = np.isfinite(t1) & (cz * (pz + t1 * dz) <= 1.0)
         on2 = np.isfinite(t2) & (cz * (pz + t2 * dz) <= 1.0)
         t = np.where(on1 | ~on2, t1, t2)
@@ -116,14 +127,23 @@ def _seed(surface: Surface, p: F64, d: F64) -> tuple[F64, NDArray[np.bool_], NDA
 def _intersect(surface: Surface, p: F64, d: F64) -> tuple[F64, F64, F64, NDArray[np.int8]]:
     """Local hit point (N, 3), signed path t (N,), sag gradient (N, 2) and RayFailure per ray.
 
-    A converged ray takes one more (free) Newton step from the last evaluation, so the hit error
-    is far below the stop tolerance. When Newton gives up, the ray is MISSED if the base quadric
-    has no root or the last step had to be shortened at the sag-domain edge, else NO_CONVERGENCE.
+    The start is first moved along the ray to its point nearest the vertex, so a far start (an
+    object 1e9 mm away) does not cancel in the quadric seed. Newton stops when its step along the
+    ray is ``≤ INTERSECT_TOL_MM`` (F-geom-5) or the round-off floor of that step,
+    ``ulps·eps·(|z| + |gx·x| + |gy·y|)/|dz − gx·dx − gy·dy|``: the vertical residual alone stalls
+    near a steep rim, where the sag carries the slope times the round-off of x, y. A converged ray
+    takes that last (free) step, so the hit error is far below the tolerance. A step that lands
+    outside the sag domain (NaN) is halved back toward the last point, lazily at the next
+    evaluation. When Newton gives up, the ray is MISSED if the base quadric has no root, the last
+    step had to be shortened at the sag-domain edge, or ``z − sag`` never changed sign and stayed
+    above ``NO_ROOT_RESIDUAL_MM`` (no root bracketed); else NO_CONVERGENCE.
     """
     sag = _sag_fn(surface.kind)
     n = p.shape[0]
     fail = np.zeros(n, dtype=np.int8)
-    t, no_root, off_branch = _seed(surface, p, d)
+    t0 = -np.sum(p * d, axis=1)
+    p = p + t0[:, None] * d
+    t, no_root, off_branch = _seed(surface, p, d, t0)
     fail[np.isnan(t)] = RayFailure.MISSED
     if _is_exact_quadric(surface):
         fail[no_root | off_branch] = RayFailure.MISSED
@@ -131,24 +151,48 @@ def _intersect(surface: Surface, p: F64, d: F64) -> tuple[F64, F64, F64, NDArray
     grad = np.full((n, 2), np.nan)
     tt = np.where(fail == 0, t, 0.0)
     q = p + tt[:, None] * d
+    last = np.zeros(n)  # last Newton step (0 before the first)
     at_edge = np.zeros(n, dtype=bool)  # last Newton step had to be shortened to stay in the sag domain
+    side = np.zeros(n)  # sign of the first z − sag
+    bracketed = np.zeros(n, dtype=bool)
+    g_min = np.full(n, np.inf)
     active = np.flatnonzero(fail == 0)
     for it in range(INTERSECT_MAX_ITER + 1):
         if active.size == 0:
             break
-        qa, da = q[active], d[active]
-        z, gx, gy = sag(surface, qa[:, 0], qa[:, 1])
+        da = d[active]
+        z, gx, gy = sag(surface, q[active, 0], q[active, 1])
+        retry = ~np.isfinite(z) & (last[active] != 0.0)
+        if retry.any():
+            z, gx, gy = (np.array(np.broadcast_to(v, z.shape), dtype=np.float64) for v in (z, gx, gy))
+        for _ in range(NAN_STEP_HALVINGS):
+            if not retry.any():
+                break
+            idx = active[retry]
+            last[idx] *= 0.5
+            q[idx] -= last[idx, None] * d[idx]
+            tt[idx] -= last[idx]
+            at_edge[idx] = True
+            zr, gxr, gyr = sag(surface, q[idx, 0], q[idx, 1])
+            z[retry], gx[retry], gy[retry] = zr, gxr, gyr
+            retry[retry] = ~np.isfinite(zr)
+        qa = q[active]
         g = qa[:, 2] - z
         nan = ~np.isfinite(g)
         fail[active[nan]] = RayFailure.MISSED
+        sign = np.sign(g)
+        bracketed[active] |= side[active] * sign < 0.0
+        side[active] = np.where(side[active] == 0.0, sign, side[active])
+        g_min[active] = np.fmin(g_min[active], np.abs(g))
         with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
-            dt = -g / (da[:, 2] - gx * da[:, 0] - gy * da[:, 1])
-        tol = np.maximum(INTERSECT_TOL_MM, ROUNDOFF_FLOOR_ULPS * _EPS * np.abs(z))
-        done = ~nan & (np.abs(g) <= tol)
-        polish = np.where(done & np.isfinite(dt), dt, 0.0)
+            den = da[:, 2] - gx * da[:, 0] - gy * da[:, 1]
+            dt = -g / den
+            sag_roundoff = np.abs(z) + np.abs(gx * qa[:, 0]) + np.abs(gy * qa[:, 1])
+            floor = ROUNDOFF_FLOOR_ULPS * _EPS * sag_roundoff / np.abs(den)
+            done = ~nan & np.isfinite(dt) & (np.abs(dt) <= np.fmax(INTERSECT_TOL_MM, floor))
         idx = active[done]
-        hit[idx] = qa[done] + polish[done, None] * da[done]
-        tt[idx] += polish[done]
+        hit[idx] = qa[done] + dt[done, None] * da[done]
+        tt[idx] += dt[done]
         grad[idx, 0], grad[idx, 1] = gx[done], gy[done]
         step = ~nan & ~done
         active, dt = active[step], dt[step]
@@ -157,39 +201,18 @@ def _intersect(surface: Surface, p: F64, d: F64) -> tuple[F64, F64, F64, NDArray
         bad = ~np.isfinite(dt)
         fail[active[bad]] = RayFailure.NO_CONVERGENCE
         active, dt = active[~bad], dt[~bad]
-        dt, at_edge[active] = _halve_out_of_domain(sag, surface, q[active], d[active], dt)
         q[active] += dt[:, None] * d[active]
         tt[active] += dt
+        last[active] = dt
+        at_edge[active] = False
     gave_up = np.zeros(n, dtype=bool)
     gave_up[active] = True
     gave_up |= fail == RayFailure.NO_CONVERGENCE
-    fail[gave_up] = np.where(at_edge[gave_up] | no_root[gave_up], RayFailure.MISSED, RayFailure.NO_CONVERGENCE)
+    no_bracket = ~bracketed & (g_min > NO_ROOT_RESIDUAL_MM)
+    missed = at_edge | no_root | no_bracket
+    fail[gave_up] = np.where(missed[gave_up], RayFailure.MISSED, RayFailure.NO_CONVERGENCE)
     tt[fail != 0] = np.nan
-    return hit, tt, grad, fail
-
-
-def _halve_out_of_domain(sag: SagFn, surface: Surface, q: F64, d: F64, dt: F64) -> tuple[F64, NDArray[np.bool_]]:
-    """Halve Newton steps whose target lies outside the sag domain (NaN), e.g. past a rim.
-
-    Returns (steps, shortened flags). A step still outside after ``NAN_STEP_HALVINGS`` is kept
-    whole, so the ray leaves the domain and is MISSED at the next evaluation."""
-    full = dt
-    dt = dt.copy()
-    shortened = np.zeros(dt.shape, dtype=bool)
-    out = np.ones(dt.shape, dtype=bool)
-    for _ in range(NAN_STEP_HALVINGS):
-        nxt = q[out] + dt[out, None] * d[out]
-        bad = np.isnan(sag(surface, nxt[:, 0], nxt[:, 1])[0])
-        if not bad.any():
-            break
-        idx = np.flatnonzero(out)[bad]
-        out[:] = False
-        out[idx] = True
-        dt[idx] *= 0.5
-        shortened[idx] = True
-    else:
-        dt[out] = full[out]
-    return dt, shortened
+    return hit, t0 + tt, grad, fail
 
 
 def _normals(grad: F64) -> F64:
@@ -224,7 +247,10 @@ def _medium_before(media: tuple[float, ...], k: int) -> float:
 
 
 def trace(system: LensSystem, rays: RayBundle, glass: GlassProvider, *, start_surface: int = 1) -> TraceResult:
-    """TraceFn: trace ``rays`` (global, in the medium before ``start_surface``) to the last surface."""
+    """TraceFn: trace ``rays`` (global, in the medium before ``start_surface``) to the last surface.
+
+    ``rays.surface_index`` is informational and ignored: ``start_surface`` alone says where tracing
+    starts (rays are lines, so any start point on the line serves)."""
     surfaces = system.surfaces
     if not 0 <= start_surface < len(surfaces):
         raise ValueError(f"start_surface {start_surface} outside 0..{len(surfaces) - 1}")
@@ -232,8 +258,8 @@ def trace(system: LensSystem, rays: RayBundle, glass: GlassProvider, *, start_su
     dir0 = np.asarray(rays.dir, dtype=np.float64)
     if pos0.ndim != 2 or pos0.shape[1] != 3 or dir0.shape != pos0.shape:
         raise ValueError(f"rays.pos and rays.dir must both be (N, 3), got {pos0.shape} and {dir0.shape}")
-    if np.any(np.abs(np.linalg.norm(dir0, axis=1) - 1.0) > UNIT_DIR_TOL):
-        raise ValueError("rays.dir must be unit vectors")
+    if not np.all(np.abs(np.linalg.norm(dir0, axis=1) - 1.0) <= UNIT_DIR_TOL):
+        raise ValueError("rays.dir must be finite unit vectors")
     n_rays = pos0.shape[0]
     opl0 = np.zeros(n_rays) if rays.opl is None else np.asarray(rays.opl, dtype=np.float64).reshape(n_rays)
 

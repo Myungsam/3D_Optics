@@ -280,6 +280,8 @@ class GlassCatalog:
         for surf in system.surfaces:
             if surf.is_mirror:
                 n = previous  # D4: the medium before the mirror, positive
+            elif surf.kind == "COORDBRK":
+                n = previous  # a coordinate break keeps the medium, as in Zemax (lead decision, R2 Q1)
             elif surf.glass_name is None:
                 n = 1.0
             else:

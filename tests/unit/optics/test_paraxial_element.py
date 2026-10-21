@@ -81,6 +81,29 @@ def test_deflect_collimated_ray_hits_focus():
     assert pos[0, 1] + out[0, 1] / out[0, 2] * z_cross == pytest.approx(0.0, abs=RAY_HEIGHT_ABS_MM)
 
 
+def test_deflect_converges_for_light_travelling_minus_z():
+    """M4 (lead decision, Zemax convention): f > 0 converges whatever the propagation direction, as
+    after a mirror. A collimated ray going −z at height h crosses the axis at local z = −f."""
+    f = 100.0
+    s = paraxial_surface(1, f, 0.0)
+    pos = np.array([[2.0, -3.0, 0.0]])
+    out = deflect(s, pos, np.array([[0.0, 0.0, -1.0]]), 1.0)
+    assert out[0, 2] < 0.0
+    z_cross = -pos[0, 0] / (out[0, 0] / out[0, 2])
+    assert z_cross == pytest.approx(-f, rel=FLOAT_REL)
+    assert pos[0, 1] + out[0, 1] / out[0, 2] * z_cross == pytest.approx(0.0, abs=RAY_HEIGHT_ABS_MM)
+
+
+def test_deflect_minus_z_is_the_mirror_image_of_plus_z():
+    s = paraxial_surface(1, 100.0, 0.0)
+    pos = np.array([[10.0, -5.0, 0.0], [3.0, 4.0, 0.0]])
+    d = np.array([[0.01, 0.02, 1.0], [-0.1, 0.05, 1.0]])
+    d /= np.linalg.norm(d, axis=1)[:, None]
+    flip = np.array([1.0, 1.0, -1.0])
+    n = 1.0003
+    np.testing.assert_allclose(deflect(s, pos, d * flip, n), deflect(s, pos, d, n) * flip, rtol=0, atol=FLOAT_ABS)
+
+
 def test_deflect_infinite_focal_is_noop():
     s = paraxial_surface(1, math.inf, 0.0)
     d = np.array([[0.1, 0.2, math.sqrt(1 - 0.05)]])

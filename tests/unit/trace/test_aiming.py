@@ -17,8 +17,8 @@ import pytest
 
 from optray.contracts import zmx_types as zt
 from optray.contracts.engine_api import ENTRYPOINTS
-from optray.contracts.optics_types import RayBundle
-from optray.contracts.zmx_types import Decenter
+from optray.contracts.optics_types import RayBundle, RayFailure
+from optray.contracts.zmx_types import Aperture, Decenter
 from optray.geometry.frames import surface_frames
 from optray.trace import aiming
 from optray.trace.aiming import aim_chief_ray
@@ -43,6 +43,13 @@ class AirGlass:
 
     def indices(self, system, wl_um):
         return self.media
+
+
+class LensGlass(AirGlass):
+    """Air everywhere except n after SURF 1 (a singlet SURF 1-2 in air)."""
+
+    def __init__(self, n_surfaces: int, n: float = 1.5):
+        self.media = (1.0, n) + (1.0,) * (n_surfaces - 2)
 
 
 def std(i: int, thickness: float = 0.0, **kw) -> zt.Surface:
@@ -96,11 +103,11 @@ def test_finite_object_hits_the_stop_centre_through_a_refracting_surface():
     system = zt.build_system(
         [std(0, 60.0), std(1, 8.0, curv=0.03, glass_name="G"), std(2, 30.0, is_stop=True), std(3)], stop_index=2
     )
-    glass = AirGlass(4, 1.5)
+    glass = LensGlass(4)
     chief = aim_chief_ray(system, (0.0, 7.0, -60.0), 0.55, glass)
     assert stop_residual(system, glass, chief) <= RESIDUAL_TOL_MM
-    # the glass bends the ray, so the launch direction is not the straight line to the stop centre
-    straight = np.array([0.0, -7.0, 98.0]) / math.hypot(7.0, 98.0)
+    # the glass bends the ray, so the launch direction is not the straight line to the stop centre (z = 8)
+    straight = np.array([0.0, -7.0, 68.0]) / math.hypot(7.0, 68.0)
     assert abs(chief.dir[0, 1] - straight[1]) > 1e-3
 
 
@@ -223,6 +230,130 @@ def test_stop_after_an_infinite_gap_raises():
     system = zt.build_system([std(0, 10.0), std(1, INF), std(2, is_stop=True), std(3)], stop_index=2)
     with pytest.raises(ValueError, match="infinite gap"):
         aim_chief_ray(system, (0.0, 0.0, -10.0), 0.55, AirGlass(4))
+
+
+@pytest.mark.parametrize("field", [(0.0, 90.0), (0.0, 135.0), (-90.0, 0.0), (95.0, 1.0)])
+def test_field_angles_of_90_degrees_or_more_raise(field):
+    # R2 L3: tan is pi-periodic, so 135 deg used to alias to -45 deg
+    system = zt.build_system([std(0, INF), std(1, 20.0, is_stop=True), std(2)])
+    with pytest.raises(ValueError, match="field angle"):
+        aim_chief_ray(system, (*field, 0.0), 0.55, AirGlass(3))
+
+
+def test_aperture_before_the_stop_does_not_block_aiming_and_the_trace_reports_it():
+    """R2 M3: CLAP r = 1 at SURF 1, stop 20 mm behind, 3 deg field. Aiming ignores apertures (geometric
+    chief ray, launch y = −20 tan 3 deg); the caller's trace reports VIGNETTED at SURF 1."""
+    ap = (Aperture("circ", 0.0, 1.0, 1.0, 0.0, 0.0, False),)
+    system = zt.build_system(
+        [std(0, INF), std(1, 20.0, apertures=ap), std(2, 30.0, is_stop=True), std(3)], stop_index=2
+    )
+    glass = AirGlass(4)
+    for field_deg, vignetted in ((2.8, False), (3.0, True)):
+        chief = aim_chief_ray(system, (0.0, field_deg, 0.0), 0.55, glass)
+        t = math.tan(math.radians(field_deg))
+        np.testing.assert_allclose(chief.pos[0], [0.0, -20.0 * t, 0.0], atol=GEOM_TOL)
+        res = trace(system, chief, glass)
+        if vignetted:
+            assert res.fail_reason.tolist() == [RayFailure.VIGNETTED] and res.fail_surface.tolist() == [1]
+        else:
+            assert res.valid.all() and stop_residual(system, glass, chief) <= RESIDUAL_TOL_MM
+
+
+def test_obscuration_at_the_stop_does_not_block_aiming():
+    obs = (Aperture("circ", 0.0, 0.5, 0.5, 0.0, 0.0, True),)
+    system = zt.build_system(
+        [std(0, INF), std(1, 20.0), std(2, 30.0, is_stop=True, apertures=obs), std(3)], stop_index=2
+    )
+    chief = aim_chief_ray(system, (0.0, 3.0, 0.0), 0.55, AirGlass(4))
+    np.testing.assert_allclose(chief.pos[0], [0.0, -20.0 * math.tan(math.radians(3.0)), 0.0], atol=GEOM_TOL)
+
+
+def _refracting_system(object_distance: float, curv: float = 0.03, thickness: float = 8.0):
+    return zt.build_system(
+        [std(0, object_distance), std(1, thickness, curv=curv, glass_name="G"), std(2, 30.0, is_stop=True), std(3)],
+        stop_index=2,
+    )
+
+
+FAR_FIELD_DEG = 5.0
+FAR_LENS = (0.2, 3.0)
+"""R = 5 mm front sphere, 3 mm thick: a ray displaced 10 mm at the lens misses the sphere."""
+FAR_LIMIT_TOL_MM = {1e3: 1e-1, 1e7: 1e-5, 1e9: 1e-6}
+"""Crossing of the global z = 0 plane, finite vs infinite chief ray: the physics differs by
+O(lever × launch height / distance) (≈ 10 mm × 1 mm / D), plus the D·eps rounding of a launch from D away."""
+FAR_ROUNDOFF_ULPS = 64.0
+"""A unit direction launched from D away is resolved to ~eps at the lens, i.e. D·eps there."""
+
+
+@pytest.mark.parametrize("distance", sorted(FAR_LIMIT_TOL_MM))
+def test_far_finite_object_aims_and_tends_to_the_infinite_object_limit(distance):
+    """R2 M2: a 1e-6 direction step moved the perturbed rays 10 mm at the lens for D = 1e7 mm."""
+    glass = LensGlass(4)
+    t = math.tan(math.radians(FAR_FIELD_DEG))
+    obj = (0.0, -distance * t, -distance)
+    system = _refracting_system(distance, *FAR_LENS)
+    chief = aim_chief_ray(system, obj, 0.55, glass)
+    np.testing.assert_array_equal(chief.pos[0], obj)
+    limit = aim_chief_ray(_refracting_system(INF, *FAR_LENS), (0.0, FAR_FIELD_DEG, 0.0), 0.55, glass)
+    d = chief.dir[0]
+    y_cross = obj[1] - obj[2] / d[2] * d[1]
+    assert y_cross == pytest.approx(limit.pos[0, 1], abs=FAR_LIMIT_TOL_MM[distance])
+    assert abs(stop_residual(system, glass, chief)) <= max(
+        RESIDUAL_TOL_MM, FAR_ROUNDOFF_ULPS * distance * np.finfo(float).eps
+    )
+
+
+def test_virtual_object_gives_a_plus_z_chief_ray_through_the_object_point():
+    """R2 L2: object DISZ −20 puts the object 20 mm behind SURF 1. The chief ray travels +z through the
+    stop centre and (virtually) the object point; the path from the object to SURF 1 is negative."""
+    system = zt.build_system([std(0, -20.0), std(1, 50.0, is_stop=True), std(2)])
+    glass = AirGlass(3)
+    obj = np.array([0.0, 1.0, 20.0])
+    chief = aim_chief_ray(system, tuple(obj), 0.55, glass)
+    np.testing.assert_allclose(chief.dir[0], obj / np.linalg.norm(obj), atol=GEOM_TOL)
+    res = trace(system, chief, glass)
+    assert res.valid.all()
+    np.testing.assert_allclose(res.pos[1, 0], 0.0, atol=GEOM_TOL)
+    assert res.opl[1, 0] == pytest.approx(-np.linalg.norm(obj), abs=GEOM_TOL)
+
+
+def _meridional_stop_height(obj_y: float, obj_z: float, slope: float, n: float) -> float:
+    """Independent 2-D trace for ``_refracting_system``: sphere c = 0.03 at z = 0 (air -> n), plane stop at z = 8."""
+    radius = 1.0 / 0.03
+    norm = math.hypot(slope, 1.0)
+    dy, dz = slope / norm, 1.0 / norm
+    oy, oz = obj_y, obj_z - radius  # relative to the centre of curvature
+    b = oy * dy + oz * dz
+    t = -b - math.sqrt(b * b - (oy * oy + oz * oz - radius * radius))
+    qy, qz = obj_y + t * dy, obj_z + t * dz
+    ny, nz = -qy / radius, (radius - qz) / radius  # unit normal toward the centre, along the propagation
+    cos_i = dy * ny + dz * nz
+    mu = 1.0 / n
+    k = math.sqrt(1.0 - mu * mu * (1.0 - cos_i * cos_i))
+    ry, rz = mu * dy + (k - mu * cos_i) * ny, mu * dz + (k - mu * cos_i) * nz
+    return qy + (8.0 - qz) / rz * ry
+
+
+def test_finite_object_refracting_aim_matches_a_meridional_bisection_oracle():
+    """R2 L6(e): an oracle independent of the tracer, 200 bisections of the 2-D stop height in the launch slope."""
+    n, obj_y, obj_z = 1.5, 7.0, -60.0
+    chief = aim_chief_ray(_refracting_system(60.0), (0.0, obj_y, obj_z), 0.55, LensGlass(4, n))
+    lo, hi = -0.2, 0.0
+    assert _meridional_stop_height(obj_y, obj_z, lo, n) * _meridional_stop_height(obj_y, obj_z, hi, n) < 0.0
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        if (_meridional_stop_height(obj_y, obj_z, mid, n) > 0.0) == (
+            _meridional_stop_height(obj_y, obj_z, lo, n) > 0.0
+        ):
+            lo = mid
+        else:
+            hi = mid
+    assert abs(chief.dir[0, 0]) <= GEOM_TOL
+    assert chief.dir[0, 1] / chief.dir[0, 2] == pytest.approx(0.5 * (lo + hi), abs=ORACLE_SLOPE_TOL)
+
+
+ORACLE_SLOPE_TOL = 1e-10
+"""Launch slope vs the 2-D oracle: the accepted 1e-9 mm stop residual over a ~70 mm lever (1.5e-11), with margin."""
 
 
 def test_tolerance_constant_is_the_operator_value():

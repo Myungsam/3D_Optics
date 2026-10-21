@@ -310,6 +310,24 @@ def test_indices_air_glass_and_mirror_d4():
     assert n == (1.0, 1.67, 1.0, 1.67, 1.67, 1.0)
 
 
+def test_indices_coordbrk_keeps_the_previous_medium():
+    # Q1 (lead decision, Zemax): a coordinate break does not change the medium
+    sys_ = _system(
+        {},
+        {"glass_name": "N-BAF10"},
+        {"kind": "COORDBRK"},
+        {"glass_name": None},
+        {"kind": "COORDBRK"},
+        {"glass_name": None},
+    )
+    assert make().indices(sys_, 0.55) == (1.0, 1.67, 1.67, 1.0, 1.0, 1.0)
+
+
+def test_indices_coordbrk_first_after_object_is_air():
+    sys_ = _system({}, {"kind": "COORDBRK"}, {})
+    assert make().indices(sys_, 0.55) == (1.0, 1.0, 1.0)
+
+
 def test_indices_mirror_first_surface_is_air():
     sys_ = _system({"is_mirror": True}, {})
     assert make().indices(sys_, 0.55) == (1.0, 1.0)
