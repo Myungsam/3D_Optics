@@ -35,7 +35,18 @@ from optray.wave.pilot import segment_route
 from optray.wave.propagators.asm import asm
 from optray.wave.propagators.concentric import concentric
 from optray.wave.propagators.debye import AIRY_R1_COEF, debye, subtract_reference_sphere
-from optray.wave.propagators.pop4 import Pop4, debye_estimate_rad, pop4, theta_max_rad
+from optray.wave.propagators.pop4 import (
+    MAX_PITCH_COARSEN,
+    Pop4,
+    _beam_radii,
+    _decimate,
+    _fit_window,
+    _to_fresnel,
+    debye_estimate_rad,
+    fresnel_cuts_beam,
+    pop4,
+    theta_max_rad,
+)
 
 _AC = tomllib.loads((Path(__file__).resolve().parents[2] / "data" / "ac_constants.toml").read_text(encoding="utf-8"))
 AC09, AC10 = _AC["ac09"], _AC["ac10"]
@@ -156,14 +167,16 @@ def _start_z(case, d, z_r):
     return {"in_in": -d / 2, "in_out": z_r - d / 2, "out_in": -z_r - d / 2, "out_out": 2.0 * z_r}[case]
 
 
+@pytest.mark.parametrize("rep_mode", ["auto", "sphere_exact"])
 @pytest.mark.parametrize("sign", [1.0, -1.0], ids=["forward", "backward"])
 @pytest.mark.parametrize("case", CASES)
-def test_gaussian_matches_the_analytic_beam_in_every_pop_case(case, sign):
+def test_gaussian_matches_the_analytic_beam_in_every_pop_case(case, sign, rep_mode):
+    """``auto``: plane inside zR, sphere_quad outside; ``sphere_exact``: the a2 output form (I2 R3 L7)."""
     z_r = math.pi * GAUSS_W0**2 / (GAUSS_WL_UM * 1e-3)
     d = sign * GAUSS_D
     z0 = sign * _start_z(case, GAUSS_D, z_r)  # mirrored: the backward segment has the same case
     z1 = z0 + d
-    rep = "plane" if abs(z0) <= z_r else "sphere_quad"
+    rep = rep_mode if rep_mode != "auto" else ("plane" if abs(z0) <= z_r else "sphere_quad")
     half = WINDOW_W * max(_w(z0, GAUSS_W0, z_r), _w(z1, GAUSS_W0, z_r))
     field, pilot = _gaussian_input(z0, GAUSS_W0, GAUSS_WL_UM, GAUSS_N, half, rep)
     res = pop4(field, pilot, d, AIR)
@@ -233,6 +246,10 @@ def test_ac10_free_space_power_is_conserved(case, d_mm):
 # --- 3. Fresnel-invalid routes: Debye legs end at the waist, then ASM ----------------------------------
 
 KEPLER_F, KEPLER_W0, KEPLER_N = 50.0, 0.01, 256
+KEPLER_THETA_MIN = 0.05  # support 3 w at the lens: θ ≈ atan(3 mm / 50 mm) = 0.06
+OLD_DEBYE_MAX_MIN = 1e-2  # one Debye step to waist + zR: measured max 4.6e-2 (rms 1.1e-2 waves)
+NEW_DEBYE_MAX = 1e-3  # Debye to the focus + ASM: measured max 9.4e-5 (rms 1.2e-5 waves)
+DEBYE_END_GAIN = 0.1  # pop4 at 200 mm at least 10x better than the old Debye + concentric chain
 
 
 def _kepler():
@@ -245,7 +262,7 @@ def _kepler():
 
 def test_kepler_estimates_trigger_the_debye_route_and_match_the_analytic_beam():
     field, pilot, z_r = _kepler()
-    assert theta_max_rad(field, pilot, 2 * KEPLER_F) > 0.05  # support 3 w at the lens
+    assert theta_max_rad(field, pilot, 2 * KEPLER_F) > KEPLER_THETA_MIN
     assert debye_estimate_rad(field, pilot, 2 * KEPLER_F) > DEBYE_THRESHOLD_RAD
     res = pop4(field, pilot, 2.0 * KEPLER_F, AIR)
     assert res.pop_case == "out_out" and ROUTES[int(res.diagnostics["route"])] == "debye"
@@ -275,26 +292,32 @@ def test_debye_leg_ends_at_the_focus_then_asm_beats_the_old_route():
     new = forced(field, pilot, sw + z_r, AIR)
     old_rms, old_max = _errors(old.field, z_r, z_r, z_r, z_r)
     new_rms, new_max = _errors(new.field, z_r, z_r, z_r, z_r)
-    assert old_max > 1e-2  # measured 4.6e-2 (rms 1.1e-2 waves)
-    assert new_max < 1e-3 and new_rms < 1e-3  # measured 9.4e-5 (rms 1.2e-5 waves)
+    assert old_max > OLD_DEBYE_MAX_MIN
+    assert new_max < NEW_DEBYE_MAX and new_rms < NEW_DEBYE_MAX
 
     old_end = concentric(old.field, old.pilot, 200.0 - (sw + z_r), AIR)
     new_end = forced(field, pilot, 200.0, AIR)
     assert (
         _errors(new_end.field, 200.0 - sw, 200.0 - sw, z_r, z_r)[1]
-        < 0.1 * _errors(old_end.field, 200.0 - sw, 200.0 - sw, z_r, z_r)[1]
+        < DEBYE_END_GAIN * _errors(old_end.field, 200.0 - sw, 200.0 - sw, z_r, z_r)[1]
     )
 
 
 # --- 4. astigmatic ASM leg between separated waists -----------------------------------------------------
 
 
-def _astigmatic():
+ASTIG_THETA = 0.1  # forced θ_max: ε_F ≈ 7.9 rad over 150 mm, so the route is Fresnel-invalid
+FIXED_GRID_ENERGY_MAX = 0.5  # a fixed-grid ASM leg between the waists: measured ratio 0.39
+ASTIG_MAX_REL = 0.05  # max |u − exact|/max|exact| of pop4 on the 512² input: measured 9.3e-3
+M1_ASM_RATIO_MAX = 2.0  # review I2 R3 M1 target: pop4 RMS phase error at most 2× one ASM leg
+
+
+def _astigmatic(nx=512, ny=512):
     """x waist at s = 50 (zR 2 mm), y waist at s = 80 (zR 20 mm), plane field at s = 0 (R5 x5 setup)."""
     wl_um = 0.5
     pilot = PilotState(np.diag([-50 + 2j, -80 + 20j]), 0.0, 1.0, wl_um, IDENTITY_FRAME)
-    n, dx = 512, 0.005
-    x, y = _coords((n, n), dx, dx)
+    dx = 0.005
+    x, y = _coords((ny, nx), dx, dx)
     k0 = 2.0 * math.pi / (wl_um * 1e-3)
     u = _g1(x, -50.0, 2.0, k0) * _g1(y, -80.0, 20.0, k0)
     field = Field(u.astype(FIELD_DTYPE), dx, dx, wl_um, 1.0, 0.0, "plane", None, None, IDENTITY_FRAME)
@@ -303,26 +326,132 @@ def _astigmatic():
 
 def test_astigmatic_asm_leg_keeps_the_energy_by_widening_the_window():
     field, pilot = _astigmatic()
-    route = segment_route(pilot, 150.0, 0.1)
+    route = segment_route(pilot, 150.0, ASTIG_THETA)
+    # I2 R3 M1: the ASM region spans both near fields, x [48, 52] and y [60, 100] (was [48, 82]).
     assert [(st.kind, st.s_from_mm, st.s_to_mm) for st in route.steps] == [
         ("concentric", 0.0, 48.0),
-        ("asm", 48.0, 82.0),
-        ("concentric", 82.0, 150.0),
+        ("asm", 48.0, 100.0),
+        ("concentric", 100.0, 150.0),
     ]
     # The fixed-grid ASM leg loses most of the power (w2-notes: ratio 0.39).
     mid = concentric(field, pilot, 48.0, AIR)
     plain = asm(_as_plane(mid.field), mid.pilot, 34.0, AIR)
-    assert plain.diagnostics["energy_ratio"] < 0.5
+    assert plain.diagnostics["energy_ratio"] < FIXED_GRID_ENERGY_MAX
 
-    res = Pop4(theta_max_rad=0.1)(field, pilot, 150.0, AIR)
+    res = Pop4(theta_max_rad=ASTIG_THETA)(field, pilot, 150.0, AIR)
     codes = [c for c, _ in res.warnings]
     assert "grid_promoted" in codes and "energy_loss" not in codes
     assert res.diagnostics["energy_ratio"] == pytest.approx(1.0, abs=TOL_POWER)
     rms, worst = _errors(res.field, 100.0, 70.0, 2.0, 20.0)
-    assert rms <= TOL_RMS_WAVES and worst < 0.05
+    assert rms <= TOL_RMS_WAVES and worst < ASTIG_MAX_REL
 
-    fixed = Pop4(grid=GridSpec(auto_promote=False), theta_max_rad=0.1)(field, pilot, 150.0, AIR)
-    assert "energy_loss" in [c for c, _ in fixed.warnings]
+    fixed = Pop4(grid=GridSpec(auto_promote=False), theta_max_rad=ASTIG_THETA)(field, pilot, 150.0, AIR)
+    losses = [text for c, text in fixed.warnings if c == "energy_loss"]
+    # I2 R3 L6: the ASM leg that loses the power is named, besides the segment total.
+    assert any(text.startswith("[asm 48→100 mm]") for text in losses), losses
+    assert any(not text.startswith("[") for text in losses), losses
+
+
+def test_astigmatic_fresnel_invalid_route_is_no_worse_than_twice_one_asm_leg():
+    """Review I2 R3 M1 on the widened input (x half-window 2.9 w_x): pop4 was 3x worse than one ASM
+    (4.7e-4 vs 1.6e-4 waves) because its last concentric leg started 2 mm from the y waist (zR 20)."""
+    field, pilot = _astigmatic(nx=1024)
+    res = Pop4(theta_max_rad=ASTIG_THETA)(field, pilot, 150.0, AIR)
+    single = asm(field, pilot, 150.0, AIR)
+    rms, _ = _errors(res.field, 100.0, 70.0, 2.0, 20.0)
+    rms_asm, _ = _errors(single.field, 100.0, 70.0, 2.0, 20.0)
+    assert rms <= M1_ASM_RATIO_MAX * rms_asm, (rms, rms_asm)
+    assert res.diagnostics["energy_ratio"] == pytest.approx(1.0, abs=TOL_POWER)
+
+
+def test_window_widening_coarsens_the_pitch_when_n_max_binds():
+    """I2 R3 L1: with n_max too small for the zero-padded window, the pitch is coarsened further
+    (down to one sample per Nyquist interval) instead of capping the window (was energy 0.960 at
+    n_max = 1024). At n_max = 600 even the Nyquist pitch does not fit: the window is capped and both
+    the grid warning and the segment say so."""
+    field, pilot = _astigmatic()
+    res = Pop4(grid=GridSpec(n_max=1024), theta_max_rad=ASTIG_THETA)(field, pilot, 150.0, AIR)
+    assert res.diagnostics["energy_ratio"] == pytest.approx(1.0, abs=TOL_POWER)
+    rms, _ = _errors(res.field, 100.0, 70.0, 2.0, 20.0)
+    assert rms <= TOL_RMS_WAVES
+    promoted = [text for c, text in res.warnings if c == "grid_promoted"]
+    assert promoted and all("성김" in text for text in promoted)  # the warning says the pitch was coarsened
+
+    capped = Pop4(grid=GridSpec(n_max=600), theta_max_rad=ASTIG_THETA)(field, pilot, 150.0, AIR)
+    codes = [c for c, _ in capped.warnings]
+    assert "energy_loss" in codes
+    assert any(c == "grid_promoted" and "성김" in t and "창 제한" in t for c, t in capped.warnings)
+
+
+def test_window_widening_caps_the_pitch_coarsening():
+    """I2 R3 L2: the coarsening factor never exceeds MAX_PITCH_COARSEN; past it the window is capped
+    and the warning says so (the segment then reports energy_loss)."""
+    wl_um, z_r, n_max = 0.5, 0.5, 512
+    w0 = math.sqrt(wl_um * 1e-3 * z_r / math.pi)
+    dx = w0 / 128.0  # the band is ~8 of 1024 bins: oversampling alone would allow a 64x coarser pitch
+    pilot = PilotState(np.diag([1j * z_r, 1j * z_r]), 0.0, 1.0, wl_um, IDENTITY_FRAME)
+    x, y = _coords((32, 1024), dx, dx)
+    k0 = 2.0 * math.pi / (wl_um * 1e-3)
+    u = _g1(x, 0.0, z_r, k0) * np.exp(-((y / (4.0 * dx)) ** 2))
+    field = Field(u.astype(FIELD_DTYPE), dx, dx, wl_um, 1.0, 0.0, "plane", None, None, IDENTITY_FRAME)
+    wide, warning = _fit_window(field, pilot, 1000.0, n_max)  # the beam grows 2000x
+    assert wide.dx / dx == pytest.approx(MAX_PITCH_COARSEN)
+    assert wide.u.shape[1] <= n_max
+    assert warning is not None and warning[0] == "grid_promoted" and "창 제한" in warning[1]
+
+
+# --- 4b. astigmatic Fresnel routes (review I2 R3 H1) ----------------------------------------------------
+
+H1_WL_UM = 0.5
+H1_SW = (50.0, 51.5)  # x, y waists: the zR⁻²-weighted waist plane 51.103 lies outside the in region
+H1_ZR = (1.0, 0.6)  # POP in region [50.9, 51.0]
+H1_N, H1_HALF = 256, 0.3
+
+
+def _h1_input(s0):
+    k0 = 2.0 * math.pi / (H1_WL_UM * 1e-3)
+    q = [complex(s0 - sw, zr) for sw, zr in zip(H1_SW, H1_ZR, strict=True)]
+    pilot = PilotState(np.diag(q), s0, 1.0, H1_WL_UM, IDENTITY_FRAME)
+    dx = 2.0 * H1_HALF / H1_N
+    x, y = _coords((H1_N, H1_N), dx, dx)
+    u = _g1(x, s0 - H1_SW[0], H1_ZR[0], k0) * _g1(y, s0 - H1_SW[1], H1_ZR[1], k0)
+    return Field(u.astype(FIELD_DTYPE), dx, dx, H1_WL_UM, 1.0, s0, "plane", None, None, IDENTITY_FRAME), pilot
+
+
+@pytest.mark.parametrize(
+    ("s0", "ds", "case"),
+    [
+        (50.95, 0.1501, "in_out"),  # R3 repro: rms 0.347 waves, 67 % of the power lost
+        (50.95, 0.16, "in_out"),
+        (50.95, 0.5, "in_out"),
+        (50.95, 2.0, "in_out"),
+        (50.95, -1.0, "in_out"),
+        (52.5, -1.55, "out_in"),
+        (52.5, -0.6, "out_out"),
+        (52.5, -2.0, "out_out"),  # two-step Fresnel aliased: P_out/P_in = 3
+    ],
+)
+def test_astigmatic_fresnel_route_matches_the_analytic_beam(s0, ds, case):
+    field, pilot = _h1_input(s0)
+    res = pop4(field, pilot, ds, AIR)
+    assert res.pop_case == case and ROUTES[int(res.diagnostics["route"])] == "fresnel"
+    s1 = s0 + ds
+    rms, _ = _errors(res.field, s1 - H1_SW[0], s1 - H1_SW[1], *H1_ZR)
+    assert rms <= TOL_RMS_WAVES
+    assert res.diagnostics["energy_ratio"] == pytest.approx(1.0, abs=TOL_POWER)
+    assert _power(res.field) / _power(field) == pytest.approx(1.0, abs=TOL_POWER)
+    codes = [c for c, _ in res.warnings]
+    # I2 R3 L3: a Fresnel leg's own ε_F check never contradicts the route's decision.
+    assert "fresnel_invalid" not in codes and "energy_loss" not in codes, res.warnings
+
+
+def test_short_fresnel_leg_runs_as_asm():
+    """The Fresnel output half-window λ_m·|d|/(2·pad·d) must hold the beam; a few-µm leg cannot."""
+    field, pilot = _h1_input(51.0)
+    assert fresnel_cuts_beam(field, pilot, 0.1, 2)
+    assert not fresnel_cuts_beam(field, pilot, 2.0, 2)
+    res = pop4(field, pilot, 0.1001, AIR)
+    assert res.field.dx == pytest.approx(field.dx)  # ASM keeps the pitch; Fresnel would give 4e-5 mm
 
 
 # --- 5. AC-9: Debye trigger on a synthetic exact-sphere field -----------------------------------------
@@ -373,3 +502,166 @@ def test_debye_estimate_needs_a_focus_ahead_within_reach():
     assert debye_estimate_rad(field, pilot, 10.0) is None  # segment ends before the focal region
     astig = dataclasses.replace(field, ref_R=(-KEPLER_F, -2 * KEPLER_F))
     assert debye_estimate_rad(astig, pilot, 2 * KEPLER_F) is None  # no single focus
+
+
+def test_backward_debye_segment_matches_the_analytic_beam():
+    """The Kepler segment run backwards: a sphere diverging in +s (R = +50) converges for ds < 0."""
+    z_r = math.pi * KEPLER_W0**2 / (GAUSS_WL_UM * 1e-3)
+    half = WINDOW_W * _w(KEPLER_F, KEPLER_W0, z_r)
+    field, pilot = _gaussian_input(KEPLER_F, KEPLER_W0, GAUSS_WL_UM, KEPLER_N, half, "sphere_exact")
+    res = pop4(field, pilot, -2.0 * KEPLER_F, AIR)
+    assert ROUTES[int(res.diagnostics["route"])] == "debye"
+    rms, _ = _errors(res.field, -KEPLER_F, -KEPLER_F, z_r, z_r)
+    assert rms <= TOL_RMS_WAVES
+    assert res.diagnostics["energy_ratio"] == pytest.approx(1.0, abs=TOL_POWER)
+
+
+# --- 6. sphere_exact reference centre vs the pilot waist (review I2 R3 M2) ------------------------------
+
+M2_SAMPLED_SHIFT_MM = 1.0  # 2 zR: re-referencing adds ≈ 0.4 rad per pixel at the support edge
+M2_ALIASED_SHIFT_MM = 5.0  # 10 zR: ≈ 2.1 rad per pixel, above NYQUIST_GRADIENT_LIMIT = π/2
+
+
+def _kepler_about(shift_mm):
+    """The Kepler beam (pilot waist at s = 0) held as sphere_exact about a centre at s = −shift_mm."""
+    field, pilot, z_r = _kepler()
+    full = _full(field)
+    x, y = _coords(full.shape, field.dx, field.dy)
+    ref_r = (-KEPLER_F + shift_mm, -KEPLER_F + shift_mm)
+    res = full * np.exp(-1j * sphere_exact_phase(x, y, ref_r, field.k0_per_mm, 1.0))
+    return dataclasses.replace(field, u=res.astype(FIELD_DTYPE), ref_R=ref_r), pilot, z_r
+
+
+@pytest.mark.parametrize("ds", [KEPLER_F - 1.0, 2.0 * KEPLER_F], ids=["before_focus", "through_focus"])
+@pytest.mark.parametrize("debye_rad", [0.0, None], ids=["concentric", "debye"])
+def test_sphere_exact_centre_off_the_pilot_waist_is_re_referenced(ds, debye_rad):
+    """A centre 2 zR before the pilot waist: the concentric radius −49 reached 0 at s = −1 (ValueError)."""
+    field, pilot, z_r = _kepler_about(M2_SAMPLED_SHIFT_MM)
+    res = Pop4(debye_rad=debye_rad)(field, pilot, ds, AIR)
+    z1 = ds - KEPLER_F
+    rms, _ = _errors(res.field, z1, z1, z_r, z_r)
+    assert rms <= TOL_RMS_WAVES
+    assert res.diagnostics["energy_ratio"] == pytest.approx(1.0, abs=TOL_POWER)
+
+
+@pytest.mark.parametrize(
+    ("ref_r", "debye_rad", "centre"),
+    [((-45.0, -45.0), 0.0, "-5"), ((-55.0, -55.0), None, "5")],
+    ids=["concentric", "debye"],
+)
+def test_sphere_exact_centre_far_off_the_pilot_waist_is_rejected(ref_r, debye_rad, centre):
+    """R3 probe3: the same residual relabelled about a centre 10 zR off cannot be re-referenced on
+    this grid; pop4 names both planes instead of crashing in concentric or stopping Debye short."""
+    field, pilot, _ = _kepler()
+    moved = dataclasses.replace(field, ref_R=ref_r)
+    with pytest.raises(ValueError, match=rf"centre s = {centre} mm.*pilot waist s = 0 mm"):
+        Pop4(debye_rad=debye_rad)(moved, pilot, 2.0 * KEPLER_F, AIR)
+
+
+# --- 7. estimates for astigmatic and rotated pilots (review I2 R3 L4, L5) -------------------------------
+
+ASTIG_WAIST_SEP_MM = 0.2  # R3 probe9: y waist 0.2 mm behind x (0.4 zR)
+THETA_ROT_REL = 0.02  # θ_max of a rotated beam vs the aligned one: support pixels quantise differently
+MARGINAL_W_REL = 1e-3  # pilot marginal width vs the 2σ of the sampled intensity
+
+
+def _kepler_astigmatic(rep):
+    k0 = 2.0 * math.pi / (GAUSS_WL_UM * 1e-3)
+    sw = (0.0, ASTIG_WAIST_SEP_MM)
+    pilot = pilot_from_waist((KEPLER_W0, KEPLER_W0), sw, -KEPLER_F, 1.0, GAUSS_WL_UM, IDENTITY_FRAME)
+    z_r = pilot.zR_mm[0]
+    dx = 2.0 * WINDOW_W * _w(KEPLER_F, KEPLER_W0, z_r) / KEPLER_N
+    x, y = _coords((KEPLER_N, KEPLER_N), dx, dx)
+    u = _g1(x, -KEPLER_F - sw[0], z_r, k0) * _g1(y, -KEPLER_F - sw[1], z_r, k0)
+    field = Field(u.astype(FIELD_DTYPE), dx, dx, GAUSS_WL_UM, 1.0, -KEPLER_F, "plane", None, None, IDENTITY_FRAME)
+    if rep == "sphere_quad":
+        c = np.linalg.inv(np.asarray(pilot.Q)).real
+        res = u * np.exp(0.5j * k0 * (c[0, 0] * x * x + c[1, 1] * y * y))
+        field = dataclasses.replace(field, u=res.astype(FIELD_DTYPE), representation="sphere_quad", ref_Q=pilot.Q)
+    elif rep == "sphere_exact":
+        ref_r = (-KEPLER_F - sw[0], -KEPLER_F - sw[1])
+        res = u * np.exp(-1j * sphere_exact_phase(x, y, ref_r, k0, 1.0))
+        field = dataclasses.replace(field, u=res.astype(FIELD_DTYPE), representation="sphere_exact", ref_R=ref_r)
+    return field, pilot
+
+
+def test_debye_estimate_does_not_depend_on_the_representation():
+    """An astigmatic beam has no single Debye focus whichever way it is held (was 0.87 rad for plane /
+    sphere_quad and None for sphere_exact)."""
+    for rep in ("plane", "sphere_quad", "sphere_exact"):
+        field, pilot = _kepler_astigmatic(rep)
+        assert debye_estimate_rad(field, pilot, 2.0 * KEPLER_F) is None, rep
+    stig = {
+        rep: debye_estimate_rad(*_gaussian_input(-KEPLER_F, KEPLER_W0, GAUSS_WL_UM, KEPLER_N, 4.0, rep), 100.0)
+        for rep in ("plane", "sphere_quad", "sphere_exact")
+    }
+    assert stig["plane"] == pytest.approx(stig["sphere_quad"]) == pytest.approx(stig["sphere_exact"])
+
+
+def _rotated_beam(theta, n=512, dx=0.008):
+    """Intensity of the _astigmatic beam (x waist 50, y waist 80) with its axes rotated by θ."""
+    c, s = math.cos(theta), math.sin(theta)
+    rot = np.array([[c, -s], [s, c]])
+    q = rot @ np.diag([-50 + 2j, -80 + 20j]) @ rot.T
+    pilot = PilotState(q, 0.0, 1.0, 0.5, IDENTITY_FRAME)
+    x, y = _coords((n, n), dx, dx)
+    im = np.linalg.inv(q).imag
+    k0 = 2.0 * math.pi / 0.5e-3
+    amp = np.exp(0.5 * k0 * (im[0, 0] * x * x + 2.0 * im[0, 1] * x * y + im[1, 1] * y * y))
+    field = Field(amp.astype(FIELD_DTYPE), dx, dx, 0.5, 1.0, 0.0, "plane", None, None, IDENTITY_FRAME)
+    return field, pilot
+
+
+def test_rotated_pilot_uses_marginal_widths_and_principal_axes():
+    """I2 R3 L5: for an off-diagonal Q the grid-axis width is the marginal one and θ_max follows the
+    principal axes (Re(Q_ii) is not s − s_waist there)."""
+    field, pilot = _rotated_beam(math.radians(30.0))
+    inten = np.abs(field.u).astype(np.float64) ** 2
+    x, y = _coords(inten.shape, field.dx, field.dy)
+    for i, (coord, marginal) in enumerate(((x[0], inten.sum(axis=0)), (y[:, 0], inten.sum(axis=1)))):
+        two_sigma = 2.0 * math.sqrt(float((marginal * coord**2).sum() / marginal.sum()))
+        assert _beam_radii(np.asarray(pilot.Q), pilot.wl0_mm)[i] == pytest.approx(two_sigma, rel=MARGINAL_W_REL)
+    aligned = theta_max_rad(*_rotated_beam(0.0), 150.0)
+    for deg in (30.0, 45.0, 90.0):
+        assert theta_max_rad(*_rotated_beam(math.radians(deg)), 150.0) == pytest.approx(aligned, rel=THETA_ROT_REL)
+
+
+# --- 8. representation helpers (V3 gap, R3 L7) ---------------------------------------------------------
+
+QUARTIC_REL = 1e-3  # the exact-minus-quadratic sphere residual is bounded by its leading k0·n·r⁴/(8|R|³)
+ANGLE_ABS = 1e-6  # complex64 rounding of the stored residual phase (rad)
+RESIDUAL_MAX_RAD = 0.2  # "≪ 1 rad": the largest quartic excess on these 2 mm windows is ≈ 0.07 rad
+DECIMATE_ABS = 1e-9  # band-limited resampling vs analytic samples (R3 probe2: 3e-16)
+
+
+@pytest.mark.parametrize("ref_r", [(-50.0, -50.0), (-50.0, math.inf), (30.0, -80.0)])
+def test_to_fresnel_reference_is_the_exact_sphere_quadratic_term(ref_r):
+    """V3: ``Re(ref_Q⁻¹) = diag(n/R_x, n/R_y)``, and a pure exact sphere keeps only its quartic excess."""
+    n, wl_um, npx, dx = 1.5, GAUSS_WL_UM, 128, 2.0 / 128
+    pilot = pilot_from_waist((0.05, 0.05), (50.0, 50.0), 0.0, n, wl_um, IDENTITY_FRAME)
+    field = Field(np.ones((npx, npx), FIELD_DTYPE), dx, dx, wl_um, n, 0.0, "sphere_exact", None, ref_r, IDENTITY_FRAME)
+    quad = _to_fresnel(field, pilot)
+    assert quad.representation == "sphere_quad"
+    want = np.diag([0.0 if math.isinf(r) else n / r for r in ref_r])
+    np.testing.assert_allclose(np.linalg.inv(quad.ref_Q).real, want, rtol=1e-12, atol=1e-15)
+    x, y = _coords((npx, npx), dx, dx)
+    k0 = 2.0 * math.pi / (wl_um * 1e-3)
+    excess = np.abs(np.angle(quad.u.astype(np.complex128)))
+    if ref_r[0] == ref_r[1]:
+        bound = k0 * n * (x * x + y * y) ** 2 / (8.0 * abs(ref_r[0]) ** 3)
+        assert np.all(excess <= (1.0 + QUARTIC_REL) * bound + ANGLE_ABS)
+    assert float(excess.max()) < RESIDUAL_MAX_RAD
+
+
+@pytest.mark.parametrize("n_fine", [300, 303])
+def test_decimate_is_exact_on_a_band_limited_field(n_fine):
+    """Resampling to 3x the pitch reproduces the analytic coarse samples and keeps Σ|u|²·d."""
+    r, d, w = 3, 1.0, 30.0
+    xf = (np.arange(n_fine) - n_fine // 2) * d
+    fine = np.exp(-((xf / w) ** 2))[None, :] * np.ones((4, 1))
+    n_new = n_fine // r
+    coarse = _decimate(fine, r, n_new, axis=1)
+    xc = (np.arange(n_new) - n_new // 2) * d * r
+    np.testing.assert_allclose(coarse, np.exp(-((xc / w) ** 2))[None, :] * np.ones((4, 1)), rtol=0, atol=DECIMATE_ABS)
+    p_fine = float((np.abs(fine) ** 2).sum()) * d
+    assert float((np.abs(coarse) ** 2).sum()) * d * r == pytest.approx(p_fine, rel=DECIMATE_ABS)

@@ -11,9 +11,23 @@ Legs
   marginal half-width holding all but ``WINDOW_TAIL_REL`` of the power, times the pilot growth
   ``max(1, w_i(end)/w_i(start))``. This is the W4 item "astigmatic ASM energy loss": an ASM leg between
   separated astigmatic waists on a fixed grid lost 61 % of the power. Off with ``GridSpec.auto_promote``.
+  When the padded window would exceed ``GridSpec.n_max`` the pitch is coarsened by an integer factor
+  with band-limited resampling (see :func:`_fit_window`): by default to ``SPECTRUM_OVERSAMPLE``× the
+  band, further when ``n_max`` still binds (down to one sample per Nyquist interval), and never by more
+  than ``MAX_PITCH_COARSEN``; past that the window is capped and the segment warns ``energy_loss``.
+  ``GridSpec.auto_promote`` thus means "adapt the ASM grid (widen, then coarsen) up to ``n_max``" here,
+  not the contract comment's "double N on Nyquist violation" (CCR ``fix-i2-pop4``); AC-18 turns it off.
 - ``fresnel``: :class:`Fresnel1` (``output="auto"``), single step to or from the waist plane. The
   ``out_out`` pair (sphere → waist → sphere) runs as one :class:`TwoStepFresnel` call through the same
-  waist plane (``waist_plane_s_mm``).
+  waist plane (``waist_plane_s_mm``), unless one of its steps would alias (the step's output window
+  on fresnel2's beam-following grid is longer than its DFT period ``λ_m·|d|/d_in``); the pair then
+  runs as two single legs.
+- Short Fresnel legs run as ASM (review I2 R3 H1, :func:`fresnel_cuts_beam`). Fresnel1 keeps the centre
+  ``1/pad`` of the alias period ``λ_m·|d|/d_i``, so its output half-window is ``λ_m·|d|/(2·pad·d_i)``;
+  the beam there needs ``h_i·g_i`` (``h_i`` the input half-width holding all but ``WINDOW_TAIL_REL``
+  of the marginal power, ``g_i = w_i(s + d)/w_i(s)`` the pilot growth). Below the critical distance
+  ``d_c = max_i 2·pad·d_i·h_i·g_i/λ_m`` the window would cut the beam (a few-µm leg collapsed the grid
+  to 1e-6 mm and kept 33 % of the power), and ASM is exact there.
 - ``concentric``: :class:`ConcentricTransfer` (``plane`` or ``sphere_exact`` in).
 - ``debye``: :class:`DebyeFocus` on a stigmatic ``sphere_exact`` field. The Debye leg ends at the
   centre of its reference sphere (the focus; for a ``plane`` / ``sphere_quad`` input the pilot waist
@@ -21,7 +35,12 @@ Legs
   exact only at its centre: for f = 100 mm, w = 0.5 mm, a Debye step to waist + zR is off the analytic
   beam by 4.6e-2 of the peak amplitude, Debye to the waist plus ASM by 9e-5).
 
-Representations: inputs ``plane``, ``sphere_quad`` and ``sphere_exact``. ``sphere_exact`` → Fresnel
+Representations: inputs ``plane``, ``sphere_quad`` and ``sphere_exact``. A ``sphere_exact`` input whose
+reference centre ``s − R_i`` is more than ``zR_i`` from the pilot waist on some axis is re-referenced to
+the pilot sphere (``R_i = s − s_waist_i``; Debye: the single sphere about ``waist_plane_s_mm``) before a
+first concentric or Debye leg, which take their radii and centre from the reference (review I2 R3 M2).
+When that would add a residual phase step above ``NYQUIST_GRADIENT_LIMIT`` per pixel over the field
+support, pop4 raises ``ValueError`` naming both planes instead. ``sphere_exact`` → Fresnel
 goes to ``sphere_quad`` with ``Re(ref_Q⁻¹) = diag(n/R_x, n/R_y)`` (the reference's own quadratic
 term, so the residual keeps only the quartic excess); ``sphere_quad`` → concentric goes to ``plane``
 (concentric then takes radii and axes from the pilot); Debye takes the single sphere about its centre.
@@ -32,17 +51,27 @@ Route inputs. ``theta_max_rad`` and ``debye_rad`` default to estimates from the 
 - θ_max: per axis the pilot ray through the field support edge, ``m·(w0/zR)·|z|/√(zR² + z²)`` at the
   segment end farther from the waist (``m`` = support half-width / pilot w, support where
   ``|u| > SUPPORT_REL_AMPLITUDE·max|u|``); for ``sphere_exact`` also ``atan(h/|R|)``.
+- θ_max uses the pilot principal axes (``s_waist_mm``, ``zR_mm``, ``axes_angle_rad``) and the support
+  projected on them, so it holds for a rotated (off-diagonal) Q; the per-grid-axis pilot width is the
+  marginal ``√(λ0/π·[(−Im Q⁻¹)⁻¹]_ii)``.
 - Debye criterion ``k_m·a⁴/(8·|R|³)`` (:func:`optray.wave.pilot.debye_criterion_rad`, ``a`` = support
   radius, ``R`` = distance to the focus): only for a stigmatic reference converging in the direction of
-  ``ds`` on a segment that reaches the pilot ASM region (``asm_region_s_mm``). It is reported in
+  ``ds`` on a segment that reaches the pilot ASM region (``asm_region_s_mm``). Stigmatic means the
+  reference radii agree: ``ref_R`` for ``sphere_exact``, the pilot radii ``s − s_waist_i`` otherwise, so
+  one beam gets one answer in every representation. It is reported in
   ``diagnostics["debye_criterion_rad"]`` whenever computed.
 
 Diagnostics: ``pop_case``, ``route`` (out cases), ``theta_max_rad``, ``eps_F_rad``,
 ``debye_criterion_rad``, ``energy_ratio`` (P_out/P_in over the segment, ``P = Σ|u|²·dx·dy``),
-``nyquist_ratio`` (max over legs), ``pad``. Warnings: the route's and the legs', except the per-leg
-``pop_case_mismatch`` (pop4 covers every case) and per-leg ``energy_loss`` (judged once over the
-segment); plus ``grid_promoted`` when an ASM window was widened. ``extras``: ``waist`` (field on
-the route's waist plane when a leg ends there, or the two-step Fresnel waist) and ``pupil`` (Debye).
+``nyquist_ratio`` (max over legs), ``pad``. Warnings: the route's, plus ``grid_promoted`` when an ASM
+window was adapted, plus the legs' own, each prefixed with its leg (``[asm 48→100 mm] …``) as a
+per-leg trace; dropped are the per-leg ``pop_case_mismatch`` (pop4 covers every case and runs ASM over
+out axes on purpose) and ``fresnel_invalid`` (the route already decided with its own θ_max). A leg's
+``energy_loss`` is kept even when the segment total is within tolerance (a later leg can gain power
+and hide an earlier loss); the segment total is judged once more without a prefix. (Diagnostics take
+only float values under contract keys, so the trace lives in the warning texts.) ``extras``: ``waist``
+(field on the route's waist plane when a leg ends there, or the two-step Fresnel waist) and ``pupil``
+(Debye).
 """
 
 from __future__ import annotations
@@ -56,6 +85,7 @@ from numpy.typing import NDArray
 
 from optray.contracts.wave_types import (
     FIELD_DTYPE,
+    NYQUIST_GRADIENT_LIMIT,
     DiagnosticKey,
     Field,
     GridSpec,
@@ -81,11 +111,15 @@ from optray.wave.propagators.fresnel1 import Fresnel1
 from optray.wave.propagators.fresnel2 import TwoStepFresnel
 
 SUPPORT_REL_AMPLITUDE = 1e-4  # |u| above this fraction of max|u| is field support (θ_max, Debye a)
-WINDOW_TAIL_REL = 1e-4  # ASM legs: marginal power allowed outside the end-plane window per axis
+WINDOW_TAIL_REL = 1e-6  # marginal power allowed outside an ASM or Fresnel output window, per axis
+# (a Gaussian edge at ≈ 2.4 w). 1e-4 put the edge at 1.9 w, |u| 2 % of the peak, and the ringing of
+# that cut tripled the error of the next concentric leg (review I2 R3 M1: 4.6e-4 vs 1.7e-4 waves).
+BAND_TAIL_REL = 1e-8  # spectral power allowed outside the half-band B that a coarsened pitch must keep
 SPECTRUM_OVERSAMPLE = 2.0  # a coarsened ASM pitch still samples the field's band twice over Nyquist
+MAX_PITCH_COARSEN = 16  # an ASM window adaptation never makes the pitch more than 16x coarser (I2 R3 L2)
 STEP_SKIP_MM = 1e-9  # a Debye centre this close to the leg end is not followed by an ASM leg
 INPUT_REPRESENTATIONS: tuple[Representation, ...] = ("plane", "sphere_quad", "sphere_exact")
-DROPPED_LEG_WARNINGS = ("pop_case_mismatch", "energy_loss")
+DROPPED_LEG_WARNINGS = ("pop_case_mismatch", "fresnel_invalid")
 
 
 def _coords(shape: tuple[int, ...], dx: float, dy: float) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
@@ -148,14 +182,24 @@ def _to_fresnel(field: Field, pilot: PilotState) -> Field:
     return _rereference(field, "sphere_quad", ref_q=ref_q)
 
 
-def _stigmatic_radius(field: Field) -> float | None:
-    """The single radius of a stigmatic ``sphere_exact`` field, else None."""
-    if field.representation != "sphere_exact":
-        return None
-    rx, ry = (float(r) for r in field.ref_R)
+def _single_radius(radii: tuple[float, float]) -> float | None:
+    """The common radius of two reference radii that agree within ``REF_R_ISOTROPY_TOL``, else None."""
+    rx, ry = (float(r) for r in radii)
     if not (math.isfinite(rx) and math.isfinite(ry)) or abs(rx - ry) > REF_R_ISOTROPY_TOL * max(abs(rx), abs(ry)):
         return None
     return rx
+
+
+def _stigmatic_radius(field: Field) -> float | None:
+    """The single radius of a stigmatic ``sphere_exact`` field, else None."""
+    return _single_radius(field.ref_R) if field.representation == "sphere_exact" else None
+
+
+def _reference_radii(field: Field, pilot: PilotState) -> tuple[float, float]:
+    """``ref_R`` of a ``sphere_exact`` field, else the pilot radii ``s − s_waist_i`` (principal axes)."""
+    if field.representation == "sphere_exact":
+        return field.ref_R
+    return tuple(field.s_mm - sw for sw in pilot.s_waist_mm)  # type: ignore[return-value]
 
 
 def _debye_radius(field: Field, pilot: PilotState) -> float:
@@ -165,6 +209,50 @@ def _debye_radius(field: Field, pilot: PilotState) -> float:
     return field.s_mm - waist_plane_s_mm(pilot) if r is None else r
 
 
+def _support_mask(u: NDArray[np.complex64]) -> NDArray[np.bool_]:
+    amp = np.abs(u)
+    return amp > SUPPORT_REL_AMPLITUDE * float(amp.max()) if amp.size else amp > 0.0
+
+
+def _onto_pilot_sphere(field: Field, pilot: PilotState, kind: str) -> Field:
+    """A ``sphere_exact`` field re-referenced to the pilot sphere when its centre is off the pilot
+    waist by more than zR on some axis (module docstring, review I2 R3 M2); otherwise unchanged.
+
+    ``kind`` is the first leg: ``concentric`` takes the per-axis pilot radii, ``debye`` the single
+    sphere about ``waist_plane_s_mm``. Raises ``ValueError`` when the re-referenced residual would step
+    by more than ``NYQUIST_GRADIENT_LIMIT`` per pixel over the field support.
+    """
+    if field.representation != "sphere_exact" or pilot.axes_angle_rad != 0.0:
+        return field  # a rotated anamorphic reference has no ``ref_R`` form (concentric CCR item 2)
+    sw, zr = pilot.s_waist_mm, pilot.zR_mm
+    centres = [field.s_mm - r for r in field.ref_R]
+    off = [i for i in (0, 1) if not abs(centres[i] - sw[i]) <= zr[i]]
+    if not off:
+        return field
+    if kind == "debye":
+        r = field.s_mm - waist_plane_s_mm(pilot)
+        target = (r, r)
+    else:
+        target = (field.s_mm - sw[0], field.s_mm - sw[1])
+    x, y = _coords(field.u.shape, field.dx, field.dy)
+    k0, n = field.k0_per_mm, field.n
+    dphi = sphere_exact_phase(x, y, field.ref_R, k0, n) - sphere_exact_phase(x, y, target, k0, n)
+    sup = _support_mask(field.u)
+    step = 0.0
+    for axis in (0, 1):  # phase step between neighbouring support pixels
+        pair = np.logical_and(np.delete(sup, 0, axis=axis), np.delete(sup, -1, axis=axis))
+        if pair.any():
+            step = max(step, float(np.abs(np.diff(dphi, axis=axis))[pair].max()))
+    if step > NYQUIST_GRADIENT_LIMIT:
+        i = off[0]
+        raise ValueError(
+            f"pop4: sphere_exact reference centre s = {centres[i]:.6g} mm is {abs(centres[i] - sw[i]):.3g} mm "
+            f"from the pilot waist s = {sw[i]:.6g} mm ({'xy'[i]} axis, zR {zr[i]:.3g} mm); re-referencing to the "
+            f"pilot sphere would step the residual phase by {step:.3g} rad per pixel (> {NYQUIST_GRADIENT_LIMIT:.3g})"
+        )
+    return _rereference(field, "sphere_exact", ref_r=target)
+
+
 def _to_debye(field: Field, pilot: PilotState) -> Field:
     r = _debye_radius(field, pilot)
     if field.representation == "sphere_exact" and field.ref_R == (r, r):
@@ -172,40 +260,50 @@ def _to_debye(field: Field, pilot: PilotState) -> Field:
     return _rereference(field, "sphere_exact", ref_r=(r, r))
 
 
-def _support(u: NDArray[np.complex64], dx: float, dy: float) -> tuple[float, float, float]:
-    """Half-widths (x, y) and radius (mm) of the pixels with ``|u| > SUPPORT_REL_AMPLITUDE·max|u|``."""
-    amp = np.abs(u)
-    peak = float(amp.max()) if amp.size else 0.0
-    if peak <= 0.0:
+def _support(u: NDArray[np.complex64], dx: float, dy: float, angle: float = 0.0) -> tuple[float, float, float]:
+    """Half-widths and radius (mm) of the pixels with ``|u| > SUPPORT_REL_AMPLITUDE·max|u|``; the
+    half-widths along the axes ``(cos a, sin a)`` and ``(−sin a, cos a)`` (grid x, y for ``a = 0``)."""
+    sup = _support_mask(u)
+    if not sup.any():
         return 0.0, 0.0, 0.0
-    iy, ix = np.nonzero(amp > SUPPORT_REL_AMPLITUDE * peak)
+    iy, ix = np.nonzero(sup)
     ny, nx = u.shape
     xs, ys = (ix - nx // 2) * dx, (iy - ny // 2) * dy
-    return float(np.abs(xs).max()), float(np.abs(ys).max()), float(np.sqrt(xs * xs + ys * ys).max())
+    c, s = math.cos(angle), math.sin(angle)
+    hu, hv = np.abs(c * xs + s * ys).max(), np.abs(-s * xs + c * ys).max()
+    return float(hu), float(hv), float(np.sqrt(xs * xs + ys * ys).max())
 
 
 def _beam_radii(q: NDArray[np.complex128], wl0_mm: float) -> tuple[float, float]:
-    """Pilot 1/e² radius per grid axis from ``Im(Q⁻¹) = −λ0/(π·w²)`` (∞ if not confined)."""
-    im = np.linalg.inv(q).imag
+    """Pilot marginal 1/e² radius per grid axis, ``√(λ0/π·[(−Im Q⁻¹)⁻¹]_ii)`` (∞ if not confined).
+
+    ``|u|² ∝ exp(k0·rᵀ Im(Q⁻¹) r)``; for a diagonal Q this is ``Im(Q⁻¹)_ii = −λ0/(π·w_i²)``. When
+    ``−Im(Q⁻¹)`` is not positive definite (a flat axis) the grid axes are taken one by one.
+    """
+    a = -np.linalg.inv(q).imag
+    a = 0.5 * (a + a.T)
+    if np.all(np.linalg.eigvalsh(a) > 0.0):
+        cov = np.linalg.inv(a)
+        return tuple(math.sqrt(wl0_mm / math.pi * cov[i, i]) for i in (0, 1))  # type: ignore[return-value]
     return tuple(  # type: ignore[return-value]
-        math.sqrt(wl0_mm / (math.pi * -im[i, i])) if im[i, i] < 0.0 else math.inf for i in (0, 1)
+        math.sqrt(wl0_mm / (math.pi * a[i, i])) if a[i, i] > 0.0 else math.inf for i in (0, 1)
     )
 
 
 def theta_max_rad(field: Field, pilot: PilotState, ds: float) -> float:
     """θ_max estimate of the segment from the field support and the pilot (module docstring)."""
-    hx, hy, _ = _support(field.u, field.dx, field.dy)
-    w = _beam_radii(np.asarray(pilot.Q), pilot.wl0_mm)
+    hu, hv, _ = _support(field.u, field.dx, field.dy, pilot.axes_angle_rad)
     wl_m = pilot.wl0_mm / pilot.n
     theta = 0.0
-    for i, h in enumerate((hx, hy)):
-        q = pilot.n * complex(pilot.Q[i, i])
-        z_r = q.imag
-        if z_r <= 0.0 or not math.isfinite(w[i]):
+    for h, sw, z_r in zip((hu, hv), pilot.s_waist_mm, pilot.zR_mm, strict=True):
+        if z_r <= 0.0:
             continue
-        z = max(abs(q.real), abs(q.real + ds))
+        z0 = pilot.s_mm - sw
+        z = max(abs(z0), abs(z0 + ds))
         divergence = math.sqrt(wl_m / (math.pi * z_r))  # w0/zR
-        theta = max(theta, math.atan(h / w[i] * divergence * z / math.hypot(z_r, z)))
+        w = math.sqrt(wl_m * z_r / math.pi) * math.hypot(1.0, z0 / z_r)  # pilot w along this axis at s
+        theta = max(theta, math.atan(h / w * divergence * z / math.hypot(z_r, z)))
+    hx, hy, _ = _support(field.u, field.dx, field.dy)
     if field.representation == "sphere_exact":
         for h, r in zip((hx, hy), field.ref_R, strict=True):
             if math.isfinite(r):
@@ -215,7 +313,7 @@ def theta_max_rad(field: Field, pilot: PilotState, ds: float) -> float:
 
 def debye_estimate_rad(field: Field, pilot: PilotState, ds: float) -> float | None:
     """Debye criterion of the segment, or None when it has no stigmatic focus ahead in its reach."""
-    if field.representation == "sphere_exact" and _stigmatic_radius(field) is None:
+    if _single_radius(_reference_radii(field, pilot)) is None:
         return None
     r = _debye_radius(field, pilot)
     if r == 0.0 or -r * ds <= 0.0:  # focus at s − R must lie ahead in the direction of ds
@@ -271,8 +369,12 @@ def _fit_window(field: Field, pilot: PilotState, ds: float, n_max: int) -> tuple
     """Widen the window of a ``plane`` field so the beam at ``s + ds`` stays inside it (ASM leg).
 
     Per axis: zero padding at the same pitch; when that needs more than ``n_max`` samples, the pitch
-    is coarsened by an integer factor to ``1/(2·B·SPECTRUM_OVERSAMPLE)`` (``B`` = half-band holding
-    all but ``WINDOW_TAIL_REL²`` of the power) with band-limited resampling, then padded.
+    is coarsened by an integer factor ``r`` with band-limited resampling, then padded. ``r`` is the
+    larger of the factor that gives ``1/(2·B·SPECTRUM_OVERSAMPLE)`` (``B`` = half-band holding all but
+    ``BAND_TAIL_REL`` of the power) and the smallest factor that fits the window under ``n_max``,
+    but at most ``1/(2·B)`` (one sample per Nyquist interval) and ``MAX_PITCH_COARSEN``. When even
+    that does not fit, the window is capped at ``n_max`` (the warning says "창 제한") and the
+    segment's energy check reports the loss.
     """
     inten = np.abs(field.u).astype(np.float64) ** 2
     if not inten.any():
@@ -294,20 +396,71 @@ def _fit_window(field: Field, pilot: PilotState, ds: float, n_max: int) -> tuple
         if 2 * math.ceil(need_px) + 2 > n_max:
             if spec is None:
                 spec = np.abs(np.fft.fftshift(np.fft.fft2(np.fft.ifftshift(field.u)))) ** 2
-            band_px = _tail_half_width_px(spec.sum(axis=1 - axis), WINDOW_TAIL_REL**2)
-            r = max(1, int(n_ax / (2.0 * max(band_px, 1) * SPECTRUM_OVERSAMPLE)))
-        n_new = max(n_ax // r, min(n_max, 2 * math.ceil(need_px / r) + 2))
+            band_px = max(_tail_half_width_px(spec.sum(axis=1 - axis), BAND_TAIL_REL), 1)
+            r_band = int(n_ax / (2.0 * band_px * SPECTRUM_OVERSAMPLE))
+            r_fit = math.ceil(2.0 * need_px / max(n_max - 4, 1))  # 2·⌈need/r⌉ + 2 ≤ n_max
+            r_nyquist = int(n_ax / (2.0 * band_px))
+            r = max(1, min(max(r_band, r_fit), r_nyquist, MAX_PITCH_COARSEN))
+        want = 2 * math.ceil(need_px / r) + 2
+        n_new = max(n_ax // r, min(n_max, want))
         if r == 1:
             u = _centred_resize(u, n_new, axis)
         else:
             u = _decimate(u, r, n_new, axis)
             pitch[i] = d * r
-        changed.append(f"{'xy'[i]}: N {n_ax}→{n_new}, d {d:.3g}→{pitch[i]:.3g} mm")
+        note = f"{'xy'[i]}: N {n_ax}→{n_new}, 간격 {d:.3g}→{pitch[i]:.3g} mm"
+        if r > 1:
+            note += f" (×{r} 성김)"
+        if want > n_new:
+            note += f", 창 제한 (필요 N {want})"
+        changed.append(note)
     if not changed:
         return field, None
     text = f"격자 조정: ASM 구간에서 빔이 창을 벗어남 ({'; '.join(changed)}; 최대 N {n_max})"
     new = dataclasses.replace(field, u=np.asarray(u, FIELD_DTYPE), dx=pitch[0], dy=pitch[1])
     return new, ("grid_promoted", text)
+
+
+def fresnel_cuts_beam(field: Field, pilot: PilotState, d: float, pad: int) -> bool:
+    """True when a single Fresnel1 step over ``d`` would keep a window too small for the beam.
+
+    The output half-window ``λ_m·|d|/(2·pad·d_i)`` is compared per grid axis with ``h_i·g_i``: the
+    input half-width holding all but ``WINDOW_TAIL_REL`` of the marginal power, times the pilot growth
+    ``w_i(s + d)/w_i(s)``. Equivalently ``|d| < d_c = 2·pad·d_i·h_i·g_i/λ_m`` (review I2 R3 H1).
+    """
+    inten = np.abs(field.u).astype(np.float64) ** 2
+    if d == 0.0 or not inten.any():
+        return False
+    q_a = np.asarray(pilot.Q)
+    w_a = _beam_radii(q_a, pilot.wl0_mm)
+    w_b = _beam_radii(q_a + (d / pilot.n) * np.eye(2), pilot.wl0_mm)
+    wl_m = pilot.wl0_mm / pilot.n
+    for axis, i, step in ((1, 0, field.dx), (0, 1, field.dy)):
+        grow = w_b[i] / w_a[i] if math.isfinite(w_a[i]) and math.isfinite(w_b[i]) else 1.0
+        half = (_tail_half_width_px(inten.sum(axis=1 - axis), WINDOW_TAIL_REL) + 1) * step
+        if wl_m * abs(d) / (2.0 * pad * step) < half * grow:
+            return True
+    return False
+
+
+def _two_step_aliases(field: Field, pilot: PilotState, d1: float, d2: float) -> bool:
+    """True when a :class:`TwoStepFresnel` step's output window (on fresnel2's beam-following grids,
+    ``d_m = d·w_m/w_a``, ``d_b = d·w_b/w_a``) would be longer than its DFT period ``λ_m·|d_k|/d_in``."""
+    q_a = np.asarray(pilot.Q)
+    eye = np.eye(2) / pilot.n
+    w_a = _beam_radii(q_a, pilot.wl0_mm)
+    w_m = _beam_radii(q_a + d1 * eye, pilot.wl0_mm)
+    w_b = _beam_radii(q_a + (d1 + d2) * eye, pilot.wl0_mm)
+    wl_m = pilot.wl0_mm / pilot.n
+    ny, nx = field.u.shape
+    for i, (n_ax, p_a) in enumerate(((nx, field.dx), (ny, field.dy))):
+        if not all(math.isfinite(w[i]) for w in (w_a, w_m, w_b)):
+            continue
+        p_m, p_b = p_a * w_m[i] / w_a[i], p_a * w_b[i] / w_a[i]
+        for dk, p_in, p_out in ((d1, p_a, p_m), (d2, p_m, p_b)):
+            if dk != 0.0 and n_ax * p_out > wl_m * abs(dk) / p_in:
+                return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -326,7 +479,8 @@ class Pop4:
     def _legs(self, route, field: Field, pilot: PilotState) -> list[tuple[str, float, float]]:
         legs = [(st.kind, st.s_from_mm, st.s_to_mm) for st in route.steps]
         if route.out_route == "fresnel" and [k for k, _, _ in legs] == ["fresnel", "fresnel"]:
-            return [("fresnel2", legs[0][1], legs[-1][2])]
+            (_, a, w), (_, _, b) = legs
+            return legs if _two_step_aliases(field, pilot, w - a, b - w) else [("fresnel2", a, b)]
         if legs[0][0] == "debye":
             _, a, b = legs[0]
             centre = a - _debye_radius(field, pilot)
@@ -357,11 +511,15 @@ class Pop4:
         warnings: list[WaveWarning] = list(route.warnings)
         extras: dict[str, Field] = {}
         nyquist = 0.0
-        cur, cur_pilot = field, pilot
-        for kind, a, b in self._legs(route, field, pilot):
+        first = route.steps[0].kind
+        cur = _onto_pilot_sphere(field, pilot, first) if first in ("concentric", "debye") else field
+        cur_pilot = pilot
+        for kind, a, b in self._legs(route, cur, pilot):
             d = b - a
             if d == 0.0:
                 continue
+            if kind == "fresnel" and fresnel_cuts_beam(cur, cur_pilot, d, pad):
+                kind = "asm"
             if kind == "asm":
                 f_in = _to_plane(cur)
                 if self.grid.auto_promote:
@@ -375,7 +533,8 @@ class Pop4:
             else:
                 f_in = _to_debye(cur, cur_pilot)
             res = props[kind](f_in, cur_pilot, d, medium)
-            warnings.extend(w for w in res.warnings if w[0] not in DROPPED_LEG_WARNINGS)
+            tag = f"[{kind} {a:.6g}→{b:.6g} mm] "
+            warnings.extend((code, tag + text) for code, text in res.warnings if code not in DROPPED_LEG_WARNINGS)
             nyquist = max(nyquist, res.diagnostics.get("nyquist_ratio", 0.0))
             cur, cur_pilot = res.field, res.pilot
             if abs(cur.s_mm - route.waist_s_mm) <= PLANE_MATCH_TOL_MM:
