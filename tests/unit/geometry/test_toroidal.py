@@ -56,7 +56,7 @@ def test_asphere_polynomial_terms():
 @pytest.mark.parametrize("s", [EO, ASPH, ROT, ROT_NEG])
 def test_gradients_match_finite_differences(s):
     rng = np.random.default_rng(0)
-    lim = 1.0 if s is EO else 4.0  # EO's circle ends at |y| = 1/c = 1.5, where derivatives blow up
+    lim = 0.6 if s is EO else 4.0  # EO circle ends at |y| = 1/c = 1.5; stay clear of the FD truncation error near it
     x = rng.uniform(-lim, lim, 40)
     y = rng.uniform(-lim, lim, 40)
     _, gx, gy = sag(s, x, y)
