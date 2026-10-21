@@ -3,17 +3,29 @@
 from __future__ import annotations
 
 import math
-import sys
-import types
+import tomllib
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 from optray.contracts.zmx_types import build_system, make_surface, paraxial_surface
+from optray.paraxial import reduced
 from optray.paraxial.reduced import element_matrices
 
 N_BK7_588 = 1.516798  # LA1131 nominal index at 587.6 nm
 N_BK7_532 = 1.519473  # N-BK7 at 532 nm (AL100200G)
+
+_AC06 = tomllib.loads(
+    (Path(__file__).parents[2] / "data" / "ac_constants.toml").read_text(encoding="utf-8")
+)["ac06"]
+ROUNDED_CONST_ABS_MM = 5e-3
+"""Half a unit of the 2nd decimal: N_BK7_588 is quoted to 6 decimals, so EFL/BFL agree with the
+[ac06] 3-decimal values only to ~1e-3 mm."""
+AL100200G_EFL_REL = _AC06["tol_rel_self_consistency"]
+"""SURF 2 DISZ and N-BK7 at 532 nm are the design values, so EFL is 200.000 to self-consistency."""
+FLOAT_ABS = 1e-12
+"""Round-off of a few float64 2×2 products (det, exact zeros)."""
 
 
 class FakeGlass:
@@ -60,9 +72,9 @@ def test_la1131_efl_bfl():
     m = _system_matrix(mats)
     efl = -1.0 / m[1, 0]
     bfl = -m[0, 0] / m[1, 0]
-    assert efl == pytest.approx(49.826, abs=5e-3)
-    assert bfl == pytest.approx(46.305, abs=5e-3)
-    assert np.linalg.det(m) == pytest.approx(1.0, abs=1e-12)
+    assert efl == pytest.approx(_AC06["LA1131"]["expected_efl_mm"], abs=ROUNDED_CONST_ABS_MM)
+    assert bfl == pytest.approx(_AC06["LA1131"]["expected_bfl_mm"], abs=ROUNDED_CONST_ABS_MM)
+    assert np.linalg.det(m) == pytest.approx(1.0, abs=FLOAT_ABS)
 
 
 def test_la1131_structure_and_s():
@@ -73,7 +85,7 @@ def test_la1131_structure_and_s():
     np.testing.assert_allclose(mats[1][1], [[1.0, 5.34 / N_BK7_588], [0.0, 1.0]])
     for _, m, _s in mats:
         assert m.shape == (2, 2)
-        assert np.linalg.det(m) == pytest.approx(1.0, abs=1e-12)
+        assert np.linalg.det(m) == pytest.approx(1.0, abs=FLOAT_ABS)
 
 
 def test_al100200g_efl():
@@ -87,8 +99,8 @@ def test_al100200g_efl():
         ]
     )
     m = _system_matrix(element_matrices(system, 0.532, FakeGlass({"N-BK7": N_BK7_532}), "y"))
-    assert -1.0 / m[1, 0] == pytest.approx(200.0, rel=1e-3)
-    assert np.linalg.det(m) == pytest.approx(1.0, abs=1e-12)
+    assert -1.0 / m[1, 0] == pytest.approx(_AC06["AL100200G"]["expected_efl_mm"], rel=AL100200G_EFL_REL)
+    assert np.linalg.det(m) == pytest.approx(1.0, abs=FLOAT_ABS)
 
 
 def test_plane_parallel_plate_is_translation():
@@ -101,7 +113,7 @@ def test_plane_parallel_plate_is_translation():
         ]
     )
     m = _system_matrix(element_matrices(system, 0.55, FakeGlass({"N-BK7": 1.5}), "y"))
-    np.testing.assert_allclose(m, [[1.0, 10.0 / 1.5 + 5.0], [0.0, 1.0]], atol=1e-12)
+    np.testing.assert_allclose(m, [[1.0, 10.0 / 1.5 + 5.0], [0.0, 1.0]], atol=FLOAT_ABS)
 
 
 def test_toroidal_axes_differ():
@@ -148,16 +160,14 @@ def test_mirror_reduced_power_and_negative_gap():
     assert np.linalg.det(_system_matrix(mats)) == pytest.approx(1.0)
 
 
-def test_paraxial_uses_lazy_abcd(monkeypatch):
+def test_paraxial_uses_paraxial_element_abcd(monkeypatch):
     calls = []
 
     def fake_abcd(surface):
         calls.append(surface.index)
         return np.array([[1.0, 0.0], [-1.0 / 100.0, 1.0]])
 
-    module = types.ModuleType("optray.optics.paraxial_element")
-    module.abcd = fake_abcd
-    monkeypatch.setitem(sys.modules, "optray.optics.paraxial_element", module)
+    monkeypatch.setattr(reduced, "abcd", fake_abcd)
     system = build_system(
         [
             make_surface(0, thickness=math.inf),
@@ -169,8 +179,16 @@ def test_paraxial_uses_lazy_abcd(monkeypatch):
     assert calls == [1]
     m = _system_matrix(mats)
     # converging f = 100 mm lens: parallel rays focus 100 mm behind it
-    assert m[0, 0] == pytest.approx(0.0, abs=1e-12)
+    assert m[0, 0] == pytest.approx(0.0, abs=FLOAT_ABS)
     assert -1.0 / m[1, 0] == pytest.approx(100.0)
+
+
+def test_paraxial_zero_focal_length_raises_value_error():
+    system = build_system(
+        [make_surface(0, thickness=math.inf), paraxial_surface(1, 0.0, 10.0), make_surface(2)]
+    )
+    with pytest.raises(ValueError):
+        element_matrices(system, 0.55, FakeGlass({}), "y")
 
 
 def test_infinite_inner_gap_rejected():

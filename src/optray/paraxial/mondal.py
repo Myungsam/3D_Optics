@@ -19,7 +19,9 @@ from numpy.typing import NDArray
 
 from optray.contracts.glass_types import GlassProvider
 from optray.contracts.optics_types import AxisName, ElementMatrix
-from optray.contracts.zmx_types import PARAXIAL_FOCAL_PARM, LensSystem, Surface
+from optray.contracts.zmx_types import LensSystem
+from optray.optics.paraxial_element import abcd
+from optray.paraxial.reduced import axis_curvature
 
 
 def translation(d: float) -> NDArray[np.float64]:
@@ -38,7 +40,10 @@ def refraction(n: float, n_prime: float, radius: float) -> NDArray[np.float64]:
 
 
 def thin_lens(f: float) -> NDArray[np.float64]:
-    """Thin lens ``[[1, 0], [−1/f, 1]]`` (``f = math.inf`` is the identity)."""
+    """Thin lens ``[[1, 0], [−1/f, 1]]`` (``f = math.inf`` is the identity); ``f = 0`` raises
+    ``ValueError``."""
+    if f == 0.0:
+        raise ValueError("thin lens focal length must be non-zero")
     inv_f = 0.0 if math.isinf(f) else 1.0 / f
     return np.array([[1.0, 0.0], [-inv_f, 1.0]])
 
@@ -57,22 +62,19 @@ def to_reduced(M: NDArray[np.float64], n_in: float, n_out: float) -> NDArray[np.
     return np.diag([1.0, n_out]) @ np.asarray(M, dtype=np.float64) @ np.diag([1.0, 1.0 / n_in])
 
 
-def _curvature(surface: Surface, axis: AxisName) -> float:
-    """Paraxial curvature along ``axis``; TOROIDAL is a cylinder flat in x (finding F6)."""
-    if surface.kind == "TOROIDAL" and axis == "x":
-        return 0.0
-    return surface.curv
-
-
 def element_matrices(
     system: LensSystem, wl_um: float, glass: GlassProvider, axis: AxisName
 ) -> list[ElementMatrix]:
     """Unreduced e1 matrices ``(label, 2×2, s_mm)`` from SURF 1 on (``s = 0`` at the SURF 1 vertex, D19).
 
-    Each surface gives its refraction (PARAXIAL: thin lens, COORDBRK: none), followed by the
-    translation to the next surface when the gap is finite and the surface is not the last one.
-    A mirror flips the sign of the running index; thicknesses are used as stored (negative
-    after a mirror), so ``d/n`` stays positive after conversion with :func:`to_reduced`.
+    Element for element the same list as ``paraxial.reduced.element_matrices`` (same count and s;
+    ``to_reduced`` of each gives the reduced matrix): every surface gives its refraction (PARAXIAL:
+    ``paraxial_element.abcd``, always in air; COORDBRK: a flat interface, the identity in air),
+    followed by the translation to the next surface unless it is the last one. Curvature per axis
+    comes from ``reduced.axis_curvature`` (TOROIDAL x = 1/PARM 1). An infinite gap past surface 0
+    and a PARAXIAL ``f = 0`` raise ``ValueError``, as in the reduced form. A mirror flips the sign
+    of the running index; thicknesses are used as stored (negative after a mirror), so ``d/n`` stays
+    positive after conversion with :func:`to_reduced`.
     """
     surfaces = system.surfaces
     indices = glass.indices(system, wl_um)
@@ -84,16 +86,18 @@ def element_matrices(
         surf = surfaces[k]
         n_before = n_cur
         if surf.kind == "PARAXIAL":
-            f = dict(surf.parm).get(PARAXIAL_FOCAL_PARM, math.inf)
-            out.append((f"S{k} paraxial", thin_lens(f), s))
-        elif surf.kind != "COORDBRK":
+            # build_system keeps PARAXIAL in air, where the e1 and e2 thin lenses coincide
+            out.append((f"S{k} paraxial", abcd(surf), s))
+        else:
             n_cur = -n_before if surf.is_mirror else math.copysign(indices[k], n_before)
-            c = _curvature(surf, axis)
+            c = axis_curvature(surf, axis)
             radius = math.inf if c == 0.0 else 1.0 / c
-            label = f"S{k} mirror" if surf.is_mirror else f"S{k} refraction"
-            out.append((label, refraction(n_before, n_cur, radius), s))
-        d = surf.thickness
-        if k < last and math.isfinite(d):
+            kind = "mirror" if surf.is_mirror else "coordbrk" if surf.kind == "COORDBRK" else "refraction"
+            out.append((f"S{k} {kind}", refraction(n_before, n_cur, radius), s))
+        if k < last:
+            d = surf.thickness
+            if math.isinf(d):
+                raise ValueError(f"infinite thickness after surface {k}")
             out.append((f"T{k}", translation(d), s))
             s += abs(d)
     return out
