@@ -8,12 +8,12 @@ import pytest
 
 from optray.contracts.zmx_types import (
     PARM_INDICES_USED,
-    DecodedText,
     RejectReason,
     SurfaceBlock,
     Token,
     UnsupportedZmx,
 )
+from optray.zmx.decode import decode as decode_bytes
 from optray.zmx.lexer import lex
 from optray.zmx.surfaces.oddasphe import parse_kind
 
@@ -21,8 +21,8 @@ DATA = Path(__file__).resolve().parents[2] / "data" / "zmx"
 
 
 def ax2510_blocks() -> tuple[SurfaceBlock, ...]:
-    text = (DATA / "AX2510-A.zmx").read_bytes().decode("cp1252")
-    return lex(DecodedText(text, "ascii")).surfaces
+    path = DATA / "AX2510-A.zmx"
+    return lex(decode_bytes(path.read_bytes(), path)).surfaces
 
 
 def block(*lines: str) -> SurfaceBlock:
@@ -97,3 +97,17 @@ def test_malformed_rejected(bad: str) -> None:
     assert exc.value.reason is RejectReason.MALFORMED
     assert "줄 1" in exc.value.message
     assert exc.value.surface_index == 2
+
+
+# --- R1 L2 / L5 --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("line", ["PARM INFINITY 1", "PARM 1.5 1", "PARM -1 1", "PARM 2 INFINITY", "XDAT INFINITY 1", "CURV 1e999", "CONI INFINITY"])
+def test_non_finite_or_bad_index_malformed(line: str) -> None:
+    with pytest.raises(UnsupportedZmx) as exc:
+        parse_kind(block(line))
+    assert exc.value.reason is RejectReason.MALFORMED
+
+
+def test_integral_float_index_accepted() -> None:
+    assert dict(parse_kind(block("PARM 2.0 1e-3")).parm) == {2: 1e-3}

@@ -16,18 +16,15 @@ from optray.contracts.zmx_types import (
     ZmxDocument,
     parse_number,
 )
+from optray.zmx.decode import decode as decode_bytes
 from optray.zmx.lexer import lex, lex_line
 
 DATA = Path(__file__).resolve().parents[2] / "data" / "zmx"
 
 
 def decode(name: str) -> DecodedText:
-    raw = (DATA / f"{name}.zmx").read_bytes()
-    if raw.startswith(b"\xff\xfe"):
-        return DecodedText(raw.decode("utf-16"), "utf-16-le-bom")
-    if raw.startswith(b"\xef\xbb\xbf"):
-        return DecodedText(raw[3:].decode("utf-8"), "utf-8-bom")
-    return DecodedText(raw.decode("latin-1"), "ascii")
+    path = DATA / f"{name}.zmx"
+    return decode_bytes(path.read_bytes(), path)
 
 
 def load(name: str) -> ZmxDocument:

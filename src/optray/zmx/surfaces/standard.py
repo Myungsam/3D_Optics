@@ -28,6 +28,7 @@ from optray.contracts.zmx_types import (
     UnsupportedZmx,
     parse_number,
 )
+from optray.zmx.surfaces.numeric import finite_number, index_number
 
 IGNORED_UNKNOWN_KEYWORD_WARNING = "무시: 키워드 {keyword} (SURF {surf})"
 """An unlisted surface keyword whose numeric fields are all zero (plan §3.2)."""
@@ -40,6 +41,13 @@ def _malformed(tok: Token) -> UnsupportedZmx:
 def _num(tok: Token, i: int) -> float:
     try:
         return parse_number(tok.fields[i])
+    except (IndexError, ValueError):
+        raise _malformed(tok) from None
+
+
+def _finite(tok: Token, i: int) -> float:
+    try:
+        return finite_number(tok.fields[i])
     except (IndexError, ValueError):
         raise _malformed(tok) from None
 
@@ -145,10 +153,11 @@ def _indexed(block: SurfaceBlock, keyword: str) -> tuple[tuple[int, float], ...]
     values: dict[int, float] = {}
     for tok in block.tokens:
         if tok.keyword == keyword:
-            index = _num(tok, 0)
-            if index != int(index) or index < 0:
-                raise _malformed(tok)
-            values[int(index)] = _num(tok, 1)
+            try:
+                index = index_number(tok.fields[0])
+            except (IndexError, ValueError):
+                raise _malformed(tok) from None
+            values[index] = _finite(tok, 1)
     return tuple(sorted(values.items()))
 
 
@@ -162,9 +171,9 @@ def parse_kind(block: SurfaceBlock) -> SurfaceGeometry:
                 msg = REJECT_MESSAGES[RejectReason.UNSUPPORTED_TYPE].format(type_name=name, surf=block.index)
                 raise UnsupportedZmx(RejectReason.UNSUPPORTED_TYPE, msg, block.index)
         elif tok.keyword == "CURV":
-            curv = _num(tok, 0)
+            curv = _finite(tok, 0)
         elif tok.keyword == "CONI":
-            conic = _num(tok, 0)
+            conic = _finite(tok, 0)
     return SurfaceGeometry(
         kind="STANDARD",
         curv=curv,

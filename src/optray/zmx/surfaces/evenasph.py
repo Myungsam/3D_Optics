@@ -9,22 +9,24 @@ loader; this module never rejects on them.
 from __future__ import annotations
 
 from optray.contracts.zmx_types import (
+    REJECT_MESSAGES,
     RejectReason,
     SurfaceBlock,
     SurfaceGeometry,
     Token,
     UnsupportedZmx,
-    parse_number,
 )
+from optray.zmx.surfaces.numeric import finite_number, index_number
 
 
 def _malformed(block: SurfaceBlock, token: Token) -> UnsupportedZmx:
-    return UnsupportedZmx(RejectReason.MALFORMED, f"malformed line {token.line_no}", block.index)
+    message = REJECT_MESSAGES[RejectReason.MALFORMED].format(line=token.line_no)
+    return UnsupportedZmx(RejectReason.MALFORMED, message, block.index)
 
 
 def _number(block: SurfaceBlock, token: Token, field: int) -> float:
     try:
-        return parse_number(token.fields[field])
+        return finite_number(token.fields[field])
     except (IndexError, ValueError):
         raise _malformed(block, token) from None
 
@@ -32,7 +34,7 @@ def _number(block: SurfaceBlock, token: Token, field: int) -> float:
 def _indexed(block: SurfaceBlock, token: Token) -> tuple[int, float]:
     """``PARM i v`` / ``XDAT i v`` -> ``(i, v)``."""
     try:
-        i = int(parse_number(token.fields[0]))
+        i = index_number(token.fields[0])
     except (IndexError, ValueError):
         raise _malformed(block, token) from None
     return i, _number(block, token, 1)
@@ -44,7 +46,10 @@ def parse_kind(block: SurfaceBlock) -> SurfaceGeometry:
     parm: dict[int, float] = {}
     xdat: dict[int, float] = {}
     for token in block.tokens:
-        if token.keyword == "CURV":
+        if token.keyword == "TYPE":
+            if not token.fields or token.fields[0].upper() != "EVENASPH":
+                raise _malformed(block, token)
+        elif token.keyword == "CURV":
             curv = _number(block, token, 0)
         elif token.keyword == "CONI":
             conic = _number(block, token, 0)

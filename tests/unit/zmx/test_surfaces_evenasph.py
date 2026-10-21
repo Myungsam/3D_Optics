@@ -13,6 +13,7 @@ from optray.contracts.zmx_types import (
     SurfaceBlock,
     UnsupportedZmx,
 )
+from optray.zmx.decode import decode as decode_bytes
 from optray.zmx.lexer import lex
 from optray.zmx.surfaces.evenasph import parse_kind
 
@@ -20,8 +21,8 @@ DATA = Path(__file__).resolve().parents[2] / "data" / "zmx"
 
 
 def surf1(name: str = "AL100200G") -> SurfaceBlock:
-    text = (DATA / f"{name}.zmx").read_bytes().decode("utf-16")
-    doc = lex(DecodedText(text, "utf-16-le-bom"))
+    path = DATA / f"{name}.zmx"
+    doc = lex(decode_bytes(path.read_bytes(), path))
     return next(b for b in doc.surfaces if b.index == 1)
 
 
@@ -67,3 +68,26 @@ def test_malformed(line):
     with pytest.raises(UnsupportedZmx) as e:
         parse_kind(synthetic(line))
     assert e.value.reason is RejectReason.MALFORMED
+
+
+# --- R1 L1 / L2 / L5 ---------------------------------------------------------------
+
+
+def test_malformed_message_is_contract_template():
+    with pytest.raises(UnsupportedZmx) as exc:
+        parse_kind(synthetic("CURV abc"))
+    assert exc.value.reason is RejectReason.MALFORMED
+    assert exc.value.message == "\ubbf8\uc9c0\uc6d0: \ud615\uc2dd \uc624\ub958 (\uc904 3)"
+
+
+@pytest.mark.parametrize("line", ["PARM INFINITY 1", "PARM 1.5 1", "PARM -1 1", "PARM 2 INFINITY", "XDAT INFINITY 1", "CURV 1e999", "CONI INFINITY"])
+def test_non_finite_or_bad_index_malformed(line):
+    with pytest.raises(UnsupportedZmx) as exc:
+        parse_kind(synthetic(line))
+    assert exc.value.reason is RejectReason.MALFORMED
+
+
+def test_other_type_rejected():
+    with pytest.raises(UnsupportedZmx) as exc:
+        parse_kind(synthetic("TYPE STANDARD"))
+    assert exc.value.reason is RejectReason.MALFORMED

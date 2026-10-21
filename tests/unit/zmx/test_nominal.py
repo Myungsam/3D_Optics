@@ -86,3 +86,56 @@ def lexer_note(part: str) -> str:
     text = raw.decode("utf-16" if raw[:2] in (BOM_LE, BOM_BE) else "utf-8-sig")
     notes = [ln[5:] for ln in text.splitlines() if ln.startswith("NOTE ")]
     return chr(10).join(notes)
+
+
+# --- R1 MED-1 / MED-2 -------------------------------------------------------------
+
+NEG_NAME = "Plano-Concave, f = -50.0 mm, N-BK7"
+
+
+def test_signed_focal_length_parsed():
+    assert parse_name_focal_length(NEG_NAME) == -50.0
+    assert parse_name_focal_length("Lens, f = +25 mm") == 25.0
+    assert parse_name_focal_length("Lens, f = \u221212.5 mm") == -12.5
+
+
+def test_diverging_name_compares_magnitudes():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert check_name_mismatch(NEG_NAME, -50.0) is None
+        assert check_name_mismatch(NEG_NAME, 50.0) is None  # sign is not judged
+        assert check_name_mismatch("Concave f = 50 mm", -50.0) is None  # sign-less NAME
+    with pytest.warns(NameMismatchWarning):
+        assert check_name_mismatch("Concave f = 50 mm", -75.0) is not None
+
+
+@pytest.mark.parametrize("efl", [0.0, float("inf"), float("-inf"), float("nan")])
+def test_degenerate_efl_returns_none(efl):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert check_name_mismatch(AL_NAME, efl) is None
+
+
+def test_message_is_contract_template_and_default_tol_is_contract_constant():
+    from optray.contracts.zmx_types import NAME_MISMATCH_WARN_REL, NAME_MISMATCH_WARNING
+
+    assert name_mismatch_warn_rel() == NAME_MISMATCH_WARN_REL  # toml and contract agree
+    with pytest.warns(NameMismatchWarning):
+        msg = check_name_mismatch(AL_NAME, 200.0)
+    assert msg == NAME_MISMATCH_WARNING.format(stated=150.0, efl=200.0, rel=0.25)
+
+
+def test_check_name_mismatch_does_not_read_tests_data(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "repo_root", lambda: tmp_path)  # no tests/data there
+    with pytest.warns(NameMismatchWarning):
+        assert check_name_mismatch(AL_NAME, 200.0) is not None
+
+
+def test_lookup_nominal_cached_per_path(tmp_path):
+    csv_path = tmp_path / "n.csv"
+    header = "part,quantity,value_mm,ref_lambda_um,kind,tol_rel_mfr\n"
+    csv_path.write_text(header + "P1,efl,10.0,0.5876,nominal,0.01\n", encoding="utf-8")
+    first = lookup_nominal("P1", csv_path=csv_path)
+    assert first is not None and first.value_mm == 10.0 and first.tol_rel_mfr == 0.01
+    csv_path.unlink()  # a second call is served from the cache
+    assert lookup_nominal("P1", csv_path=csv_path) is first

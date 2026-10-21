@@ -1,6 +1,7 @@
 import time
+from pathlib import Path
 
-from optray.archive.manifest import open_lens_index
+from optray.archive.manifest import LensIndexImpl, _rebase, open_lens_index
 from optray.contracts.engine_api import LensIndex, ManifestEntry
 from optray.util.paths import exists
 
@@ -58,3 +59,25 @@ def test_search_under_50ms(data_root):
         idx.search(term)
         worst = max(worst, time.perf_counter() - t0)
     assert worst < 0.05
+
+
+# --- R1 L6 -------------------------------------------------------------------------
+
+
+def _entries(*parts: str) -> list[ManifestEntry]:
+    return [ManifestEntry("thorlabs", p, "cat", Path(f"/x/{p}.zmx")) for p in parts]
+
+
+def test_search_ranks_exact_then_prefix_then_substring():
+    idx = LensIndexImpl(_entries("XLA10", "LA100", "LA10", "LA1000", "ZLA10Q"))
+    assert [e.part for e in idx.search("la10")] == ["LA10", "LA100", "LA1000", "XLA10", "ZLA10Q"]
+    assert [e.part for e in idx.search("la10", limit=2)] == ["LA10", "LA100"]
+
+
+def test_rebase_never_discards_base_on_foreign_drive_path(tmp_path):
+    base = tmp_path / "edmundoptics"
+    marked = _rebase(base, "edmundoptics", r"D:\other\edmundoptics\Optics\L\1-1\1-1.zmx", r"Optics\L")
+    assert marked == base / "Optics" / "L" / "1-1" / "1-1.zmx"
+    unmarked = _rebase(base, "edmundoptics", r"D:\elsewhere\1-1\1-1.zmx", r"Optics\L")
+    assert unmarked == base / "Optics" / "L" / "1-1" / "1-1.zmx"
+    assert _rebase(base, "thorlabs", r"Cat\P\P.zmx", "Cat") == base / "Cat" / "P" / "P.zmx"

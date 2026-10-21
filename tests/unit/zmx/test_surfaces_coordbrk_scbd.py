@@ -13,6 +13,7 @@ from optray.contracts.zmx_types import (
     SurfaceBlock,
     UnsupportedZmx,
 )
+from optray.zmx.decode import decode as decode_bytes
 from optray.zmx.lexer import lex
 from optray.zmx.surfaces.coordbrk_scbd import coordbrk_decenter, parse_decenters, parse_kind
 
@@ -20,9 +21,8 @@ DATA = Path(__file__).resolve().parents[2] / "data" / "zmx"
 
 
 def blocks(name: str) -> dict[int, SurfaceBlock]:
-    raw = (DATA / f"{name}.zmx").read_bytes()
-    text = raw.decode("utf-16") if raw.startswith(b"\xff\xfe") else raw.decode("latin-1")
-    return {b.index: b for b in lex(DecodedText(text, "test")).surfaces}
+    path = DATA / f"{name}.zmx"
+    return {b.index: b for b in lex(decode_bytes(path.read_bytes(), path)).surfaces}
 
 
 def block_of(text: str, index: int = 2) -> SurfaceBlock:
@@ -104,3 +104,19 @@ def test_coordbrk_bad_order_rejected() -> None:
 def test_coordbrk_missing_parms_default_zero() -> None:
     geo = parse_kind(block_of("  TYPE COORDBRK\n  PARM 4 7.5"))
     assert coordbrk_decenter(geo) == Decenter(0.0, 0.0, 0.0, 7.5, 0.0, 0)
+
+
+# --- R1 L2 / L5 --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("line", ["PARM INFINITY 1", "PARM 1.5 1", "PARM -1 1", "PARM 2 INFINITY", "XDAT INFINITY 1", "CURV 1e999", "CONI INFINITY"])
+def test_coordbrk_non_finite_or_bad_index_malformed(line: str) -> None:
+    with pytest.raises(UnsupportedZmx) as exc:
+        parse_kind(block_of(f"TYPE COORDBRK\n{line}"))
+    assert exc.value.reason is RejectReason.MALFORMED
+
+
+def test_coordbrk_other_type_rejected() -> None:
+    with pytest.raises(UnsupportedZmx) as exc:
+        parse_kind(block_of("TYPE STANDARD"))
+    assert exc.value.reason is RejectReason.MALFORMED

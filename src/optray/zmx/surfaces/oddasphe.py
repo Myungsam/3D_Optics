@@ -14,8 +14,8 @@ from optray.contracts.zmx_types import (
     SurfaceGeometry,
     Token,
     UnsupportedZmx,
-    parse_number,
 )
+from optray.zmx.surfaces.numeric import finite_number, index_number
 
 KIND = "ODDASPHE"
 
@@ -30,7 +30,7 @@ def _malformed(tok: Token, surf: int) -> UnsupportedZmx:
 
 def _number(tok: Token, field: str, surf: int) -> float:
     try:
-        return parse_number(field)
+        return finite_number(field)
     except ValueError:
         raise _malformed(tok, surf) from None
 
@@ -45,9 +45,13 @@ def _first_number(tok: Token, surf: int) -> float:
 def _indexed(tok: Token, surf: int) -> tuple[int, float]:
     """``PARM i value`` / ``XDAT i value`` -> ``(i, value)``; ``i`` must be a non-negative integer."""
     fields = tok.numeric_fields
-    if len(fields) < 2 or not fields[0].isdecimal():
+    if len(fields) < 2:
         raise _malformed(tok, surf)
-    return int(fields[0]), _number(tok, fields[1], surf)
+    try:
+        index = index_number(fields[0])
+    except ValueError:
+        raise _malformed(tok, surf) from None
+    return index, _number(tok, fields[1], surf)
 
 
 def parse_kind(block: SurfaceBlock) -> SurfaceGeometry:
