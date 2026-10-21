@@ -1,0 +1,45 @@
+"""STANDARD (conic) surface geometry in the surface-local frame (vertex at origin, +z axis).
+
+Sag (sphere for k = 0, flat for c = 0)::
+
+    z(x, y) = c r² / (1 + sqrt(1 - (1 + k) c² r²))
+
+``plane_sag`` (z = 0) serves COORDBRK and PARAXIAL (``ENTRYPOINTS``). Everything is vectorized
+over ray arrays and works in the local frame; applying ``surface_frames`` is the caller's job.
+All lengths are mm.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+from numpy.typing import NDArray
+
+from optray.contracts.zmx_types import Surface
+
+F64 = NDArray[np.float64]
+
+
+def sag(surface: Surface, x: F64, y: F64) -> tuple[F64, F64, F64]:
+    """SagFn (F-geom-1): (z, ∂z/∂x, ∂z/∂y); NaN outside the conic domain."""
+    x, y = np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float))
+    c, k = surface.curv, surface.conic
+    s = x * x + y * y
+    with np.errstate(invalid="ignore", divide="ignore"):
+        q = np.sqrt(1.0 - (1.0 + k) * c * c * s)
+        z = c * s / (1.0 + q)
+        # dz/d(r²) = c / (2 q): algebraically equal to the product-rule form, no cancellation.
+        dz = c / (2.0 * q)
+    return z, 2.0 * x * dz, 2.0 * y * dz
+
+
+def plane_sag(surface: Surface, x: F64, y: F64) -> tuple[F64, F64, F64]:
+    """SagFn for COORDBRK and PARAXIAL: the plane z = 0."""
+    x, y = np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float))
+    return np.zeros_like(x), np.zeros_like(x), np.zeros_like(x)
+
+
+def normal(surface: Surface, x: F64, y: F64) -> F64:
+    """Unit normal (..., 3) of F = z - sag(x, y), pointing toward +z."""
+    _, gx, gy = sag(surface, x, y)
+    n = np.stack([-gx, -gy, np.ones_like(gx)], axis=-1)
+    return n / np.linalg.norm(n, axis=-1, keepdims=True)
