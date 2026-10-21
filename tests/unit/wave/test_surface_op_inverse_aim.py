@@ -410,9 +410,8 @@ def test_fold_mirror_keeps_a_flat_wavefront_in_a_right_handed_frame():
     np.testing.assert_allclose(m[:3, 2], chief.dir[2, 0], atol=1e-12)
     assert np.linalg.det(m[:3, :3]) == pytest.approx(1.0, abs=1e-12)
     u = res.field.u.astype(np.complex128)
-    flipped = np.exp(-((x - 0.5) ** 2 + y * y) / 1.0)
-    mirrored = np.exp(-((x + 0.5) ** 2 + y * y) / 1.0)
-    assert min(np.max(np.abs(np.abs(u) - flipped)), np.max(np.abs(np.abs(u) - mirrored))) <= AMP_TOL_REL
+    # lead mirror rule: x′ = reflect(x) = x here (x lies in the mirror plane), so the x offset is kept
+    assert np.max(np.abs(np.abs(u) - amp)) <= AMP_TOL_REL
     assert _rms_waves(np.angle(u)[amp > 1e-2], (amp**2)[amp > 1e-2]) <= PHASE_TOL_WAVES
     assert res.field.representation == "plane"
 
@@ -424,6 +423,45 @@ def _single(surface, media):
     system = zt.build_system([std(0, INF), surface, std(2, 10.0), std(3)])
     glass = FakeGlass(media)
     return system, glass, _chief(system, glass, 1, IDENTITY_FRAME)
+
+
+@pytest.mark.parametrize(
+    ("tilt_deg", "curv"),
+    [(45.0, 0.0), (0.0, -1.0 / 1000.0), (5.0, -1.0 / 1000.0)],
+    ids=["flat_fold45", "concave_axial", "concave_tilt5"],
+)
+def test_mirror_output_frame_and_orientation_match_a1(tilt_deg, curv):
+    """Lead rule (mirror basis, shared with a1 and parabasal): x′ = x − 2(x·N)N, z′ = outgoing chief,
+    y′ = z′ × x′. a1 and a2 give the same output frame, the same array orientation (a1 flips the array
+    along y) and, on these weak mirrors, the same field. An off-centre elliptical beam exposes any flip."""
+    cb = zt.make_surface(1, "COORDBRK", parm=((1, 0.0), (2, 0.0), (3, tilt_deg), (4, 0.0), (5, 0.0), (6, 0.0)))
+    system = zt.build_system([std(0, INF), cb, std(2, -20.0, curv=curv, is_mirror=True), std(3)])
+    glass = FakeGlass((1.0,) * 4)
+    chief = _chief(system, glass, 1, IDENTITY_FRAME)
+    d = 0.05
+    x, y = _grid(128, d)
+    x0, y0 = 0.6, -0.9
+    amp = np.exp(-((x - x0) ** 2) / 1.0 - (y - y0) ** 2 / 0.5)
+    field = _field(amp, d, 1.0, IDENTITY_FRAME)
+    pilot = pilot_from_waist((1.0, 1.0), (0.0, 0.0), 0.0, 1.0, WL_UM, IDENTITY_FRAME)
+
+    a2 = build_operator(system, glass, chief, 2, WL_UM)(field, pilot)
+    a1 = _entry("surface_op.thin")(system, glass, chief, 2, WL_UM)(field, pilot)
+
+    m1, m2 = np.asarray(a1.field.frame.matrix), np.asarray(a2.field.frame.matrix)
+    np.testing.assert_allclose(m2, m1, rtol=0, atol=1e-12)
+    np.testing.assert_allclose(m2[:3, 2], chief.dir[2, 0], rtol=0, atol=1e-12)
+    np.testing.assert_allclose(m2[:3, 1], np.cross(m2[:3, 2], m2[:3, 0]), rtol=0, atol=1e-12)
+    # the input x axis lies in the mirror plane for a tilt about x, so x′ = x and y′ is flipped
+    np.testing.assert_allclose(m2[:3, 0], (1.0, 0.0, 0.0), rtol=0, atol=1e-12)
+
+    i2 = np.abs(a2.field.u.astype(np.complex128)) ** 2
+    yc = float(np.sum(i2 * y) / np.sum(i2))
+    assert yc == pytest.approx(-y0, abs=2 * d)  # y′ = −reflect(y): the beam centre lands at y′ = −y0
+    np.testing.assert_allclose(np.abs(a2.field.u), np.abs(a1.field.u), rtol=0, atol=2e-3)
+    t1 = _total(a1.field)[2]
+    t2 = _total(a2.field)[2]
+    assert _rms_waves(np.angle(t2 * np.conj(t1)), np.abs(t1) ** 2) <= OP["weak_surface"]["tol_rms_waves"]
 
 
 def test_missed_rays_leave_holes():
