@@ -70,7 +70,8 @@ def _sag(surface, x: np.ndarray, y: np.ndarray) -> np.ndarray:
     z = c * r2 / (1.0 + np.sqrt(1.0 - (1.0 + surface.conic) * c * c * r2))
     if surface.kind == "EVENASPH":
         for i, coef in surface.parm:
-            z = z + coef * r2**i  # PARM i multiplies r^(2i)
+            if 1 <= i <= 8:  # PARM 0 and PARM > 8 are not even-asphere terms
+                z = z + coef * r2**i  # PARM i multiplies r^(2i)
     return z
 
 
@@ -234,6 +235,10 @@ def test_mirror_fold_global_leg_after_mirror_is_perpendicular_with_disz_length()
     leg_out = p[5] - p[4]  # second COORDBRK (at the mirror) -> SURF 5 after its DISZ = -40
     assert abs(np.linalg.norm(leg_out) - abs(system.surfaces[4].thickness)) <= TOL_SAG
     assert abs(float(leg_in @ leg_out)) <= TOL_SAG * np.linalg.norm(leg_in) * np.linalg.norm(leg_out)
+    # absolute geometry: the fold mirror vertex is (0, 0, 50) and the image is 40 mm along +y from it
+    assert np.max(np.abs(p[1] - (0.0, 0.0, 0.0))) <= TOL_SAG
+    assert np.max(np.abs(p[2] - (0.0, 0.0, 50.0))) <= TOL_SAG
+    assert np.max(np.abs(p[5] - (0.0, 40.0, 50.0))) <= TOL_SAG
 
 
 # --- rendering (W6, offscreen): SURF 1 vertex pixel -----------------------------------------------

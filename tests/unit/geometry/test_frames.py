@@ -28,6 +28,7 @@ from optray.zmx.lexer import lex
 DATA = Path(__file__).parents[2] / "data"
 AC07 = tomllib.loads((DATA / "ac_constants.toml").read_text("utf8"))["ac07"]
 TOL = AC07["tol_frame_origin_mm"]
+FOCUS_TOL = 1e-9  # mm; OAP focus / chief-ray direction (frames compose ~10 float ops on O(100) mm)
 INF = math.inf
 
 
@@ -83,6 +84,8 @@ def assert_rigid(frames: list[Frame]) -> None:
 C_MPD = -1.153122908714379787e-02
 DY_MPD = -3.592102448428e01
 
+PS810_CLAP = Aperture("circ", 0.0, 12.7, 12.7, 0.0, 0.0, False)  # SURF 2 FLAP, SURF 3 CLAP (1.27E+1)
+
 FIXTURES: dict[str, LensSystem] = {
     "plate_coordbrk20": zt.build_system(
         [
@@ -133,8 +136,8 @@ FIXTURES: dict[str, LensSystem] = {
         [
             std(0, INF),
             std(1, 5.0),
-            std(2, 3.862088, glass_name="N-BK7", is_stop=True),
-            std(3, 10.0, before=scbd(tx=3.883)),
+            std(2, 3.862088, glass_name="N-BK7", is_stop=True, apertures=(PS810_CLAP,)),
+            std(3, 10.0, before=scbd(tx=3.883), apertures=(PS810_CLAP,)),
             std(4, 0.0, before=scbd(tx=-3.883)),
         ]
     ),
@@ -165,6 +168,15 @@ def test_hand_built_fixture_matches_zmx_file(name):
         assert s.kind == kws.get("TYPE", ("STANDARD",))[0]
         assert s.thickness == float(kws["DISZ"][0])
         assert s.is_mirror == (kws.get("GLAS", ("",))[0] == "MIRROR")
+        assert s.curv == float(kws["CURV"][0])
+        assert s.conic == float(kws.get("CONI", ("0",))[0])
+        if "CLAP" in kws or "FLAP" in kws:  # FLAP has no inner radius (D20 contract mapping)
+            obdc = [float(v) for v in kws.get("OBDC", ("0", "0"))]
+            clap = [float(v) for v in kws.get("CLAP", kws.get("FLAP"))]
+            r_min = clap[0] if "CLAP" in kws else 0.0
+            assert s.apertures == (Aperture("circ", r_min, clap[1], clap[1], obdc[0], obdc[1], False),)
+        else:
+            assert s.apertures == ()
         if s.kind == "COORDBRK":
             assert s.parm_dense(6) == tuple(float(kws[f"PARM{i}"][1]) for i in range(1, 7))
         if "SCBD" in kws:
@@ -338,6 +350,14 @@ def test_surface_zero_decenters_keep_surface_one_pre_frame_at_origin():
     np.testing.assert_allclose(o_post + 5.0 * r_post[:, 2], 0.0, atol=TOL)
 
 
+@pytest.mark.parametrize("rule", SCBD_AFTER_RULES)
+def test_scbd_on_surface_zero_is_ignored(rule):
+    before = scbd(dx=1.0, dy=-2.0, tx=10.0, ty=-5.0)
+    plain = surface_frames(zt.build_system([std(0, 5.0), std(1, 1.0), std(2, 0.0)]), scbd_after=rule)
+    with_scbd = surface_frames(zt.build_system([std(0, 5.0, before=before), std(1, 1.0), std(2, 0.0)]), scbd_after=rule)
+    assert with_scbd == plain
+
+
 # --- fixture geometry ----------------------------------------------------------------
 
 
@@ -382,6 +402,15 @@ def test_mirror_fold(rule):
     assert vertex_s_mm(FIXTURES["mirror_fold"]) == [-INF, 0.0, 50.0, 50.0, 50.0, 90.0]
 
 
+def test_infinite_disz_after_a_fold_keeps_residual_axis_components_zero():
+    # Two 45 deg tilts make the axis exactly -y only up to a ~6e-17 z residue; inf * 6e-17 must not leak into z.
+    system = zt.build_system(
+        [std(0, INF), std(1, 50.0), cb(2, tx=45.0), mirror(3, 0.0), cb(4, tx=45.0, thickness=INF), std(5, 0.0)]
+    )
+    origin = org(surface_frames(system)[5])
+    assert origin.tolist() == [0.0, -INF, 50.0]
+
+
 def _oap_focus_and_hit(vertex: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Parabola (conic −1) with vertex frame = identity rotation at ``vertex``: the axial
     chief ray (global y = 0) hits at local y = −vertex_y and reflects to the focus."""
@@ -399,9 +428,9 @@ def test_mpd124_keep_puts_image_at_the_oap_focus_normal_to_the_chief_ray():
     assert_frame(frames[3], rx(-45), image)
     assert_frame(frames[4], rx(-45), image)
     focus, hit = _oap_focus_and_hit(vertex)
-    assert np.linalg.norm(org(frames[4]) - focus) < 1e-9
+    assert np.linalg.norm(org(frames[4]) - focus) < FOCUS_TOL
     chief = (focus - hit) / np.linalg.norm(focus - hit)
-    np.testing.assert_allclose(chief, -rot(frames[4])[:, 2], atol=1e-9)
+    np.testing.assert_allclose(chief, -rot(frames[4])[:, 2], atol=FOCUS_TOL)
     s = vertex_s_mm(FIXTURES["MPD124-M01"])
     assert s[:3] == [-INF, 0.0, 76.199999999999989]
     assert s[3] == s[4] == 76.199999999999989 + 43.360512242138306
@@ -413,7 +442,7 @@ def test_mpd124_restore_moves_image_off_the_focus():
     assert_frame(frames[2], np.eye(3), vertex)
     assert_frame(frames[3], rx(-45), (0.0, 0.0, 76.199999999999989 - 43.360512242138306))
     focus, _ = _oap_focus_and_hit(vertex)
-    assert np.linalg.norm(org(frames[4]) - focus) == pytest.approx(-DY_MPD, abs=1e-9)
+    assert np.linalg.norm(org(frames[4]) - focus) == pytest.approx(-DY_MPD, abs=FOCUS_TOL)
 
 
 def test_ps810_both_rules():

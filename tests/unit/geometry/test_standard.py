@@ -12,6 +12,12 @@ from optray.contracts.zmx_types import Surface
 from optray.geometry.sag.standard import normal, plane_sag, sag
 
 TOL = 1e-9
+UNIT_TOL = 1e-14  # unit-normal components: a few ulp of O(1) values
+PARABOLA_TOL = 1e-13  # mm; c<=0.05 paraboloid z and slope at r<=10
+CONIC_EQ_TOL = 1e-8  # conic-equation residual, R ~ 1e2 so terms are O(1e3)
+GRAD_FD_TOL = 1e-8  # central difference, h = 1e-5
+SYMMETRY_TOL = 1e-14  # mm; sag at (r, 0) vs (r/sqrt2, r/sqrt2)
+SPHERE_NORMAL_TOL = 1e-12  # normal vs direction to the centre
 
 
 def make_surface(curv, conic=0.0, kind="STANDARD") -> Surface:
@@ -48,9 +54,9 @@ def test_paraboloid_closed_form():
     x = np.linspace(-20, 20, 41)[:, None]
     y = np.linspace(-15, 15, 31)[None, :]
     z, gx, gy = sag(make_surface(c, -1.0), x, y)
-    assert np.max(np.abs(z - c * (x**2 + y**2) / 2)) < 1e-13
-    assert np.max(np.abs(gx - c * x)) < 1e-13
-    assert np.max(np.abs(gy - c * y)) < 1e-13
+    assert np.max(np.abs(z - c * (x**2 + y**2) / 2)) < PARABOLA_TOL
+    assert np.max(np.abs(gx - c * x)) < PARABOLA_TOL
+    assert np.max(np.abs(gy - c * y)) < PARABOLA_TOL
 
 
 def test_hyperbola_closed_form():
@@ -59,7 +65,7 @@ def test_hyperbola_closed_form():
     r = np.linspace(0, 60, 13)
     z, _, _ = sag(make_surface(c, k), r, 0 * r)
     # conic equation: (1+k) z² - 2 R z + r² = 0
-    assert np.max(np.abs((1 + k) * z**2 - 2 * R * z + r**2)) < 1e-8
+    assert np.max(np.abs((1 + k) * z**2 - 2 * R * z + r**2)) < CONIC_EQ_TOL
     assert np.all(np.isfinite(z))  # no domain limit for k < -1
 
 
@@ -73,8 +79,8 @@ def test_gradient_vs_finite_difference(c, k):
     _, gx, gy = sag(s, x, y)
     fx = (sag(s, x + h, y)[0] - sag(s, x - h, y)[0]) / (2 * h)
     fy = (sag(s, x, y + h)[0] - sag(s, x, y - h)[0]) / (2 * h)
-    assert np.max(np.abs(gx - fx)) < 1e-8
-    assert np.max(np.abs(gy - fy)) < 1e-8
+    assert np.max(np.abs(gx - fx)) < GRAD_FD_TOL
+    assert np.max(np.abs(gy - fy)) < GRAD_FD_TOL
 
 
 def test_flat_surface_curv_zero():
@@ -91,7 +97,7 @@ def test_vertex_and_symmetry():
     assert z[0] == 0 and gx[0] == 0 and gy[0] == 0
     za = sag(s, np.array([3.0]), np.array([4.0]))[0]
     zb = sag(s, np.array([-5.0]), np.array([0.0]))[0]
-    assert abs(za[0] - zb[0]) < 1e-14
+    assert abs(za[0] - zb[0]) < SYMMETRY_TOL
 
 
 def test_nan_beyond_sphere_hemisphere():
@@ -115,13 +121,13 @@ def test_normal_unit_and_direction():
     y = np.array([0.0, 3.0, 2.0])
     n = normal(s, x, y)
     assert n.shape == (3, 3)
-    assert np.allclose(np.linalg.norm(n, axis=-1), 1.0, atol=1e-14)
+    assert np.allclose(np.linalg.norm(n, axis=-1), 1.0, atol=UNIT_TOL)
     assert np.all(n[:, 2] > 0)
     assert np.allclose(n[0], [0, 0, 1])
     # perpendicular to the surface tangents
     _, gx, gy = sag(s, x, y)
-    assert np.allclose(np.sum(n * np.stack([np.ones(3), np.zeros(3), gx], -1), -1), 0, atol=1e-14)
-    assert np.allclose(np.sum(n * np.stack([np.zeros(3), np.ones(3), gy], -1), -1), 0, atol=1e-14)
+    assert np.allclose(np.sum(n * np.stack([np.ones(3), np.zeros(3), gx], -1), -1), 0, atol=UNIT_TOL)
+    assert np.allclose(np.sum(n * np.stack([np.zeros(3), np.ones(3), gy], -1), -1), 0, atol=UNIT_TOL)
 
 
 def test_sphere_normal_points_to_center():
@@ -131,7 +137,14 @@ def test_sphere_normal_points_to_center():
     z, _, _ = sag(s, x, y)
     n = normal(s, x, y)[0]
     to_center = np.array([-6.0, -8.0, R - z[0]]) / R
-    assert np.allclose(n, to_center, atol=1e-12)
+    assert np.allclose(n, to_center, atol=SPHERE_NORMAL_TOL)
+
+
+def test_normal_is_finite_at_the_conic_rim():
+    s = make_surface(0.25)  # R = 4 (c, c² and r² exact in binary): q = 0 at r = 4, the surface is vertical
+    n = normal(s, np.array([4.0, 0.0, -4.0]), np.array([0.0, 4.0, 0.0]))
+    assert np.isfinite(n).all()
+    assert np.allclose(n, [[-1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [1.0, 0.0, 0.0]], atol=UNIT_TOL)
 
 
 @pytest.mark.parametrize("kind", ["COORDBRK", "PARAXIAL"])

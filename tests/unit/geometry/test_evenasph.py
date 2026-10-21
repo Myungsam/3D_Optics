@@ -1,8 +1,7 @@
-"""EVENASPH sag/normal/intersection (plan M2, AC-7 tolerances from ac_constants [ac07])."""
+"""EVENASPH sag/normal (intersection belongs to the W2 tracer; plan M2, AC-7 tolerances from ac_constants [ac07])."""
 
 from __future__ import annotations
 
-import time
 import tomllib
 from decimal import Decimal, getcontext
 from pathlib import Path
@@ -11,12 +10,17 @@ import numpy as np
 import pytest
 
 from optray.contracts import zmx_types as zt
-from optray.contracts.optics_types import RayFailure
 from optray.contracts.zmx_types import Surface
-from optray.geometry.sag.evenasph import intersect, normal, sag
+from optray.geometry.sag.evenasph import normal, sag
 
 AC07 = tomllib.loads((Path(__file__).parents[2] / "data" / "ac_constants.toml").read_text("utf8"))["ac07"]
 SAG_TOL = AC07["tol_vertex_on_sag_mm"]
+UNIT_TOL = 1e-14  # unit-normal norm/components: a few ulp of O(1) values
+NORM_TOL = 1e-15  # |n| = 1 after normalisation
+CLOSED_FORM_TOL = 1e-13  # mm; paraboloid vs c r^2/2 at r <= 25
+SPHERE_TOL = 1e-12  # mm; sag vs R - sqrt(R^2 - r^2) (cancellation at r << R)
+PARM_TOL = 1e-12  # mm; eight-term sag vs 60-digit reference
+GRAD_FD_TOL = 1e-8  # central difference, h = 1e-5: truncation + roundoff
 
 
 def make_surface(curv, conic, parm=(), semi_diameter=50.0) -> Surface:
@@ -47,14 +51,14 @@ def test_paraboloid_closed_form():
     x = np.linspace(-20, 20, 41)[:, None]
     y = np.linspace(-15, 15, 31)[None, :]
     expected = c * (x**2 + y**2) / 2
-    assert np.max(np.abs(sag(s, x, y)[0] - expected)) < 1e-13
+    assert np.max(np.abs(sag(s, x, y)[0] - expected)) < CLOSED_FORM_TOL
 
 
 def test_sphere_closed_form():
     s = make_surface(0.01, 0.0)
     r = np.array([0.0, 10.0, 50.0])
     R = 100.0
-    assert np.allclose(sag(s, r, 0 * r)[0], R - np.sqrt(R * R - r * r), atol=1e-12)
+    assert np.allclose(sag(s, r, 0 * r)[0], R - np.sqrt(R * R - r * r), atol=SPHERE_TOL)
 
 
 @pytest.mark.parametrize("h", [0.0, 1.0, 10.0, 30.0, 42.5])
@@ -72,7 +76,7 @@ def test_all_eight_parm_terms():
     s = make_surface(0.01, -0.5, parm)
     h = 7.0
     ref = ref_sag_decimal(s.curv, s.conic, list(parm), h)
-    assert abs(float(sag(s, np.array([h]), np.array([0.0]))[0][0]) - ref) < 1e-12
+    assert abs(float(sag(s, np.array([h]), np.array([0.0]))[0][0]) - ref) < PARM_TOL
 
 
 def test_normal_vs_finite_difference():
@@ -82,60 +86,25 @@ def test_normal_vs_finite_difference():
     fx = (sag(AL, x + e, y)[0] - sag(AL, x - e, y)[0]) / (2 * e)
     fy = (sag(AL, x, y + e)[0] - sag(AL, x, y - e)[0]) / (2 * e)
     _, gx, gy = sag(AL, x, y)
-    assert np.max(np.abs(gx - fx)) < 1e-8 and np.max(np.abs(gy - fy)) < 1e-8
+    assert np.max(np.abs(gx - fx)) < GRAD_FD_TOL and np.max(np.abs(gy - fy)) < GRAD_FD_TOL
     n = normal(AL, x, y)
-    assert np.allclose(np.linalg.norm(n, axis=-1), 1.0, atol=1e-15)
+    assert np.allclose(np.linalg.norm(n, axis=-1), 1.0, atol=NORM_TOL)
     ref = np.stack([-fx, -fy, np.ones_like(fx)], -1)
     ref /= np.linalg.norm(ref, axis=-1, keepdims=True)
-    assert np.max(np.abs(n - ref)) < 1e-8
+    assert np.max(np.abs(n - ref)) < GRAD_FD_TOL
 
 
-def _rays(n, rng, tilt=0.2, span=35.0):
-    pos = np.zeros((n, 3))
-    pos[:, :2] = rng.uniform(-span, span, (n, 2))
-    pos[:, 2] = -5.0
-    d = np.stack([rng.uniform(-tilt, tilt, n), rng.uniform(-tilt, tilt, n), np.ones(n)], -1)
-    return pos, d / np.linalg.norm(d, axis=-1, keepdims=True)
+def test_normal_is_finite_and_unit_at_the_conic_rim():
+    # sphere R = 4 (c, c² and r² exact in binary): q = 0 at r = 4, where dz/dr diverges
+    s = make_surface(0.25, 0.0, ((1, 1e-5),), semi_diameter=4.0)
+    with np.errstate(all="raise"):
+        n = normal(s, np.array([4.0, 0.0, -4.0]), np.array([0.0, 4.0, 0.0]))
+    assert np.isfinite(n).all()
+    assert np.allclose(np.linalg.norm(n, axis=-1), 1.0, atol=UNIT_TOL)
+    assert np.allclose(n[:, 2], 0.0, atol=UNIT_TOL)
+    assert np.allclose(n[:, :2], [[-1.0, 0.0], [0.0, -1.0], [1.0, 0.0]], atol=UNIT_TOL)
 
 
-def test_intersection_residual():
-    pos, d = _rays(5000, np.random.default_rng(2))
-    t, pts, fail = intersect(AL, pos, d)
-    ok = fail == RayFailure.OK
-    assert ok.mean() > 0.9
-    resid = np.abs(pts[ok, 2] - sag(AL, pts[ok, 0], pts[ok, 1])[0])
-    assert resid.max() <= 1e-9
-    assert np.allclose(pts[ok], pos[ok] + t[ok, None] * d[ok], atol=1e-12)
-
-
-def test_ray_beyond_semi_diameter_still_intersects():
-    """D20: semi_diameter is not a cut; only apertures clip."""
-    pos = np.array([[0.0, 0.0, -1.0], [60.0, 0.0, -1.0], [-45.0, 0.0, -1.0]])
-    d = np.tile([0.0, 0.0, 1.0], (3, 1))
-    _, pts, fail = intersect(AL, pos, d)
-    assert (fail == RayFailure.OK).all()
-    assert abs(pts[1, 2] - sag(AL, pts[1:2, 0], pts[1:2, 1])[0][0]) <= 1e-9
-
-
-def test_intersection_miss_imaginary_root():
+def test_sag_is_nan_outside_the_conic_domain():
     s = make_surface(0.1, 0.0, semi_diameter=100.0)  # R = 10, sphere exists only for r <= 10
-    pos = np.array([[12.0, 0.0, -1.0]])
-    _, _, fail = intersect(s, pos, np.array([[0.0, 0.0, 1.0]]))
-    assert fail[0] == RayFailure.MISSED
-
-
-def test_parallel_ray_is_miss():
-    _, _, fail = intersect(AL, np.array([[1.0, 0.0, -1.0]]), np.array([[1.0, 0.0, 0.0]]))
-    assert fail[0] != RayFailure.OK
-
-
-@pytest.mark.perf
-def test_timing_512_squared():
-    n = 512 * 512
-    pos, d = _rays(n, np.random.default_rng(3), tilt=0.05, span=40.0)
-    intersect(AL, pos[:1000], d[:1000])
-    t0 = time.perf_counter()
-    _, _, fail = intersect(AL, pos, d)
-    dt = time.perf_counter() - t0
-    print(f"intersect {n} rays: {dt:.3f} s, ok={np.mean(fail == 0):.3f}")
-    assert dt < 2.0
+    assert np.isnan(sag(s, np.array([12.0]), np.array([0.0]))[0]).all()
