@@ -20,8 +20,10 @@ from optray.contracts.wave_types import (
 from optray.wave.pilot import (
     RouteStep,
     apply_abcd,
+    asm_region_s_mm,
     debye_criterion_rad,
     fresnel_eps_rad,
+    in_region_s_mm,
     is_in,
     near_caustic_warning,
     out_route,
@@ -347,13 +349,52 @@ def test_debye_needs_a_converging_leg():
     assert [k for k, _, _ in _steps(r)] == ["fresnel", "fresnel"]
 
 
-def test_astigmatic_asm_region_spans_both_waists_padded_by_tighter_zr():
-    p = _pilot(w0=(0.05, 0.3), sw=(10.0, -40.0), s=-200.0)
-    zr_t = min(p.zR_mm)
-    assert zr_t == pytest.approx(_zr(0.05))
+def test_astigmatic_asm_region_pads_each_axis_by_its_own_zr():
+    """Review I2 R3 M1: the region is the union of both near fields, so no concentric leg starts or
+    ends inside the Rayleigh range of the wide axis (padding by the tighter zR left y at 0.25 zR_y)."""
+    p = _pilot(w0=(0.05, 0.1), sw=(10.0, -40.0), s=-200.0)
+    zr_x, zr_y = p.zR_mm
+    assert (zr_x, zr_y) == pytest.approx((_zr(0.05), _zr(0.1)))
+    assert asm_region_s_mm(p) == pytest.approx((-40.0 - zr_y, 10.0 + zr_x))
+    assert -40.0 - zr_y < -40.0 - zr_x  # the old lower edge (tighter zR) lay inside y's near field
     r = segment_route(p, 400.0, BIG_THETA)
-    _assert_steps(r, [("concentric", -200.0, -40.0 - zr_t), ("asm", -40.0 - zr_t, 10.0 + zr_t), ("concentric", 10.0 + zr_t, 200.0)])
+    _assert_steps(
+        r,
+        [("concentric", -200.0, -40.0 - zr_y), ("asm", -40.0 - zr_y, 10.0 + zr_x), ("concentric", 10.0 + zr_x, 200.0)],
+    )
     _assert_out_legs_keep_their_side(p, r)
+    for st in r.steps:
+        if st.kind == "concentric":
+            for s in (st.s_from_mm, st.s_to_mm):
+                for sw, zr in zip(p.s_waist_mm, p.zR_mm, strict=True):
+                    assert abs(s - sw) >= zr * (1.0 - BOUNDARY_REL)
+
+
+# Review I2 R3 H1: x waist 50 mm (zR 1), y waist 51.5 mm (zR 0.6), λ 0.5 µm. The POP in region is
+# [50.9, 51.0]; the zR⁻²-weighted waist plane 51.103 lies outside it.
+H1_WL_UM = 0.5
+H1_Q = (complex(0.95, 1.0), complex(-0.55, 0.6))  # Q at s = 50.95: (s − s_waist_i) + i·zR_i
+H1_S0 = 50.95
+
+
+def test_astigmatic_fresnel_route_clamps_the_waist_plane_into_the_in_region():
+    p = PilotState(np.diag(H1_Q), H1_S0, 1.0, H1_WL_UM, IDENTITY_FRAME)
+    lo, hi = in_region_s_mm(p)
+    assert (lo, hi) == pytest.approx((50.9, 51.0))
+    w = waist_plane_s_mm(p)
+    assert w > hi  # outside the in region: the old in_out ASM leg ran 50.95 -> 51.103 past s1 = 51.1001
+    r = segment_route(p, 0.1501, SMALL_THETA)
+    assert r.case == "in_out" and r.out_route == "fresnel"
+    _assert_steps(r, [("asm", H1_S0, hi), ("fresnel", hi, H1_S0 + 0.1501)])
+    assert r.waist_s_mm == pytest.approx(w)  # the cached plane is unchanged
+    back = segment_route(propagate(p, 1.55), -1.55, SMALL_THETA)
+    assert back.case == "out_in"
+    _assert_steps(back, [("fresnel", H1_S0 + 1.55, hi), ("asm", hi, H1_S0)])
+    lower = segment_route(propagate(p, -0.05), -2.0, SMALL_THETA)  # weighted waist above: clamp to hi
+    assert lower.case == "in_out" and _steps(lower)[0][2] == pytest.approx(hi)
+    for st in (*r.steps, *back.steps, *lower.steps):
+        if st.kind == "asm":
+            assert is_in(p, st.s_from_mm) and is_in(p, st.s_to_mm)
 
 
 @pytest.mark.parametrize("s0", [-300.0, -100.0, -12.0, -5.0, 0.0, 7.0, 15.0, 120.0])

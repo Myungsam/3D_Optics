@@ -67,6 +67,9 @@ class SegmentRoute:
     - Fresnel-valid ``out`` cases go through the pilot waist plane ``waist_s_mm``:
       ``in_out`` = asm s0→w, fresnel w→s1; ``out_in`` = fresnel s0→w, asm w→s1;
       ``out_out`` = fresnel s0→w, fresnel w→s1 (also when the waist is virtual, outside the span).
+      For ``in_out`` / ``out_in`` the ASM leg ends inside the POP ``in`` region, so ``w`` is the waist
+      plane clamped into :func:`in_region_s_mm` (review I2 R3 H1: an astigmatic weighted waist plane
+      can lie outside it, and the ASM leg then overshoots ``s1``). Stigmatic: ``w = waist_s_mm``.
     - Fresnel-invalid ``out`` cases never put a reference centre (a pilot waist) inside one
       ``concentric`` / ``element_a2`` leg (review R5). The segment is cut at the ASM region of
       :func:`asm_region_s_mm` (``|s − s_waist| ≤ zR`` for a stigmatic pilot): out legs outside it use
@@ -200,7 +203,12 @@ def segment_route(
     if route == "fresnel":
         first: StepKind = "asm" if case == "in_out" else "fresnel"
         second: StepKind = "asm" if case == "out_in" else "fresnel"
-        steps = (RouteStep(first, s0, w), RouteStep(second, w, s1))
+        if case != "out_out":
+            in_lo, in_hi = in_region_s_mm(pilot)
+            w_leg = min(max(w, in_lo), in_hi)
+        else:
+            w_leg = w
+        steps = (RouteStep(first, s0, w_leg), RouteStep(second, w_leg, s1))
     else:
         steps = _split_at_region(route, s0, s1, lo, hi, residual_nyquist_ok)
         warnings = (
@@ -215,16 +223,27 @@ def segment_route(
 def asm_region_s_mm(pilot: PilotState) -> tuple[float, float]:
     """``(lo, hi)``: the planes a Fresnel-invalid route crosses with ASM instead of an out leg.
 
-    Stigmatic: ``s_waist ∓ zR``, exactly the POP ``in`` region (D8). Astigmatic: all axis waists,
-    padded on each side by the tighter (smallest) Rayleigh range ``zR_t``:
-    ``[min_i s_waist_i − zR_t, max_i s_waist_i + zR_t]``. It contains the POP ``in`` region (both axes
-    in), and every out leg outside it ends at least ``zR_t`` from every axis waist, so the concentric
-    radii ``R_i = s − s_waist_i`` keep their sign and never reach 0 on any axis. The price: an ASM leg
-    between separated astigmatic waists can be POP ``out`` on one axis, which ASM reports as
-    ``pop_case_mismatch``.
+    Stigmatic: ``s_waist ∓ zR``, exactly the POP ``in`` region (D8). Astigmatic: the union of the
+    per-axis near fields and the span between them, ``[min_i(s_waist_i − zR_i), max_i(s_waist_i + zR_i)]``
+    (each axis padded by its own Rayleigh range). It contains the POP ``in`` region (both axes in), and
+    every out leg outside it is at least ``zR_i`` from the waist of every axis ``i``: the concentric
+    radii ``R_i = s − s_waist_i`` keep their sign, and no concentric leg runs inside the near field of
+    either axis, where the pilot radius ``s − s_waist_i`` is far from the true wavefront radius
+    (review I2 R3 M1: padding by the tighter zR only left the wide axis 2 mm from its waist with
+    ``zR = 20 mm``, 3-9× the error of one ASM leg). The price: an ASM leg between separated astigmatic
+    waists can be POP ``out`` on one axis (pop4 widens its window for that).
     """
-    sw, zr_t = pilot.s_waist_mm, min(pilot.zR_mm)
-    return min(sw) - zr_t, max(sw) + zr_t
+    sw, zr = pilot.s_waist_mm, pilot.zR_mm
+    return min(s - z for s, z in zip(sw, zr, strict=True)), max(s + z for s, z in zip(sw, zr, strict=True))
+
+
+def in_region_s_mm(pilot: PilotState) -> tuple[float, float]:
+    """``(lo, hi)``: the POP ``in`` region, where both axes satisfy ``|s − s_waist_i| ≤ zR_i`` (D8).
+
+    ``lo > hi`` when the per-axis near fields do not overlap (no plane is ``in``).
+    """
+    sw, zr = pilot.s_waist_mm, pilot.zR_mm
+    return max(s - z for s, z in zip(sw, zr, strict=True)), min(s + z for s, z in zip(sw, zr, strict=True))
 
 
 def _split_at_region(
