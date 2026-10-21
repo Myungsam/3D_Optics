@@ -214,8 +214,9 @@ class ManifestEntry:
 
 @runtime_checkable
 class LensIndex(Protocol):
-    """``archive/manifest`` index over both vendor manifests; duplicate ZMX paths are dropped
-    (6,503 rows -> 6,500 entries). ``search`` ≤ 50 ms (AC-20)."""
+    """``archive/manifest`` index over both vendor manifests (the W1 registry's "ManifestIndex");
+    duplicate ZMX paths are dropped (6,503 rows -> 6,500 entries). ``search`` ≤ 50 ms (AC-20);
+    a row's file is ``entry.zmx_path``."""
 
     def search(self, term: str, limit: int = 50) -> list[ManifestEntry]: ...
 
@@ -339,6 +340,57 @@ class SessionProtocol(Protocol):
     def close(self) -> None: ...
 
 
+# --- GUI panels (W1 registry ask 6) --------------------------------------------------
+
+PanelName = Literal[
+    "side_view", "section_view", "profile_view", "source_panel", "lens_browser", "mask_tab", "lens_data_tab"
+]
+S_PANELS: tuple[str, ...] = ("side_view", "section_view", "profile_view")
+"""Panels that show the z cursor and implement :class:`SPanel`."""
+
+
+class SignalLike(Protocol):
+    """The part of a Qt ``SignalInstance`` the contract relies on (no Qt import here)."""
+
+    def connect(self, slot: Callable[..., object]) -> object: ...
+
+    def emit(self, *args: object) -> None: ...
+
+
+@runtime_checkable
+class SessionPanel(Protocol):
+    """A QWidget panel hosted by ``gui/main_window``. Panel-specific dependencies (presets, lens
+    index, mask loader) are bound into its factory with ``functools.partial``."""
+
+    def set_session(self, session: SessionProtocol) -> None:
+        """Attach (or replace) the session; the panel refreshes from it and drops results whose
+        generation is older than ``session.generation``."""
+        ...
+
+
+@runtime_checkable
+class SPanel(SessionPanel, Protocol):
+    """Panel with the shared z cursor (AC-11 GUI, AC-23).
+
+    ``current_s_changed`` emits ``float`` s (mm, D19) when the user moves the cursor;
+    ``main_window`` forwards it to ``set_current_s`` of the other S panels. ``set_current_s``
+    does not re-emit, so there are no loops.
+    """
+
+    current_s_changed: SignalLike
+
+    @property
+    def current_s(self) -> float: ...
+
+    def set_current_s(self, s_mm: float) -> None: ...
+
+
+class PanelFactory(Protocol):
+    """Builds one panel; ``main_window`` receives ``Mapping[PanelName, PanelFactory]``."""
+
+    def __call__(self, parent: object | None = None) -> SessionPanel: ...
+
+
 # --- Entry points (V6.6) ---------------------------------------------------------
 
 _SAG_KINDS = ("STANDARD", "EVENASPH", "ODDASPHE", "TOROIDAL")
@@ -348,8 +400,9 @@ ENTRYPOINTS: MappingProxyType[str, str] = MappingProxyType(
         # ZMX
         "load_zmx": "optray.zmx.load:load_zmx",
         "zmx.parse_header": "optray.zmx.parser:parse_header",
-        "zmx.parse_common": "optray.zmx.parser:parse_common",
-        **{f"zmx.surface.{k}": f"optray.zmx.surfaces.{k.lower()}:parse" for k in _SAG_KINDS},
+        "zmx.parse_common": "optray.zmx.surfaces.standard:parse_common",
+        **{f"zmx.surface.{k}": f"optray.zmx.surfaces.{k.lower()}:parse_kind" for k in _SAG_KINDS},
+        "zmx.surface.COORDBRK": "optray.zmx.surfaces.coordbrk_scbd:parse_kind",
         "zmx.parse_decenters": "optray.zmx.surfaces.coordbrk_scbd:parse_decenters",
         "zmx.coordbrk_decenter": "optray.zmx.surfaces.coordbrk_scbd:coordbrk_decenter",
         # glass
@@ -364,10 +417,13 @@ ENTRYPOINTS: MappingProxyType[str, str] = MappingProxyType(
         "aperture_mask": "optray.geometry.apertures:aperture_mask",
         "trace": "optray.trace.tracer:trace",
         "aim_chief_ray": "optray.trace.aiming:aim_chief_ray",
-        "paraxial_element": "optray.optics.paraxial_element:paraxial_ray_map",
+        "paraxial_element.abcd": "optray.optics.paraxial_element:abcd",
+        "paraxial_element.deflect": "optray.optics.paraxial_element:deflect",
+        "paraxial_element.operator": "optray.optics.paraxial_element:operator",
         # paraxial
         "element_matrices": "optray.paraxial.reduced:element_matrices",
-        "element_matrices_e1": "optray.paraxial.mondal:element_matrices_e1",
+        "element_matrices_e1": "optray.paraxial.mondal:element_matrices",
+        "mondal_to_reduced": "optray.paraxial.mondal:to_reduced",
         "cardinal_points": "optray.paraxial.cardinal:cardinal_points",
         "conjugate": "optray.paraxial.cardinal:conjugate",
         "parabasal_matrices": "optray.paraxial.parabasal:parabasal_matrices",
@@ -391,6 +447,15 @@ ENTRYPOINTS: MappingProxyType[str, str] = MappingProxyType(
         # engine and archive
         "session": "optray.engine.session:Session",
         "lens_index": "optray.archive.manifest:open_lens_index",
+        # GUI panel factories (classes; extra dependencies bound by app.main)
+        "gui.side_view": "optray.gui.side_view:SideView",
+        "gui.section_view": "optray.gui.section_view:SectionView",
+        "gui.profile_view": "optray.gui.profile_view:ProfileView",
+        "gui.source_panel": "optray.gui.source_panel:SourcePanel",
+        "gui.lens_browser": "optray.gui.lens_browser:LensBrowser",
+        "gui.mask_tab": "optray.gui.tabs.mask_tab:MaskTab",
+        "gui.lens_data_tab": "optray.gui.tabs.lens_data_tab:LensDataTab",
+        "gui.main_window": "optray.gui.main_window:MainWindow",
     }
 )
 """``"module:attribute"`` for every contract Fn/factory (V6.6); test-first lanes resolve
@@ -400,4 +465,8 @@ implementations only through these names.
 - ``surface_op.*`` names a ``SurfaceOperatorFactory``; ``wave_pipeline`` a
   ``WavePipelineFactory``; ``session`` a zero-argument ``SessionProtocol`` constructor;
   ``lens_index`` an ``OpenLensIndexFn``.
-- ``sag.*`` names a ``SagFn``; ``zmx.*`` the parser stage Fns of ``zmx_types``."""
+- ``sag.*`` names a ``SagFn`` (the SurfaceKind registry the tracer dispatches on); ``zmx.*`` the
+  parser stage Fns of ``zmx_types``.
+- ``paraxial_element.*``: ``ParaxialAbcdFn``, ``ParaxialElementFn``, ``ParaxialOperatorFn``;
+  ``mondal_to_reduced``: ``ToReducedFn``.
+- ``gui.*`` names a panel class usable as a ``PanelFactory`` (after binding extra dependencies)."""
