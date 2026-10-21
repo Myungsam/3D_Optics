@@ -433,4 +433,7 @@ class Scheduler:
                 live = [j for j in self._jobs if j._running]
             for j in live:
                 if j._heartbeat(now):
-                    self._hb_pool.submit(j._drain)
+                    try:
+                        self._hb_pool.submit(j._drain)
+                    except RuntimeError:  # pool shut down between the check and submit: drain here instead
+                        j._drain()
