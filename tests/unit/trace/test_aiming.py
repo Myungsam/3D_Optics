@@ -415,6 +415,33 @@ def test_mpd124_chief_ray_passes_the_decentred_aperture_centre_unvignetted():
     ap = system.surfaces[system.stop_index].apertures[0]
     chief = aim_chief_ray(system, (0.0, 0.0, 0.0), 0.55, glass, target_local=(ap.dx, ap.dy))
     traced = trace(system, chief, glass)
-    assert traced.fail_reason[0] != RayFailure.VIGNETTED
+    assert traced.fail_reason[0] == RayFailure.OK
+    assert traced.valid[0]
     hit = _local_stop_hit(system, glass, chief)
-    np.testing.assert_allclose(hit, [ap.dx, ap.dy], atol=1e-9)
+    np.testing.assert_allclose(hit, [ap.dx, ap.dy], atol=RESIDUAL_TOL_MM)
+
+
+def _count_aiming_traces(monkeypatch) -> list[int]:
+    calls: list[int] = []
+
+    def counting(system, rays, glass, **kw):
+        calls.append(len(rays.pos))
+        return trace(system, rays, glass, **kw)
+
+    monkeypatch.setattr(aiming, "trace", counting)
+    return calls
+
+
+def test_newton_is_seeded_at_the_target_for_an_infinite_object(monkeypatch):
+    """A flat system is linear in the launch position: seeded at ``target_local`` the first ray is already
+    on it (one single-ray trace, no Jacobian); seeded at the vertex it would need Newton steps."""
+    system = zt.build_system([std(0, INF), std(1, 50.0, is_stop=True), std(2)])
+    calls = _count_aiming_traces(monkeypatch)
+    aim_chief_ray(system, (0.0, 5.0, 0.0), 0.55, AirGlass(3), target_local=(2.0, 3.0))
+    assert calls == [1]
+
+
+def test_unreachable_target_error_names_the_target():
+    system = zt.build_system([std(0, INF), std(1, 5.0, curv=0.2, is_stop=True), std(2)])
+    with pytest.raises(ValueError, match=r"target_local=\(50\.0, 0\.0\)"):
+        aim_chief_ray(system, (0.0, 0.0, 0.0), 0.55, AirGlass(3), target_local=(50.0, 0.0))

@@ -38,6 +38,20 @@ ANALYTIC_TOL = PB["tol_cyl45_vs_analytic"]
 """Analytic 4×4 oracles (cyl45, tilted plate, thin lens): central differences are exact to ~1e-10 there."""
 SEED_TOL = 1e-12
 """Same chief, different trace start: identical rays up to round-off."""
+BASIS_TOL = 1e-12
+"""Orthonormality / right-handedness / mirror rule of the transported bases: double-precision round-off."""
+START_BASIS_TOL = 1e-15
+"""An on-axis chief returns the global axes exactly."""
+FOCUS_POSITION_TOL_MM = 1e-6
+"""Traced reflected-chief focus vs the parent focus: the aperture-centre chief is aimed to 1e-9 mm."""
+WAIST_REL_TOL = 1e-9
+"""Analytic Gaussian waist behind a thin lens: Q propagation is exact up to round-off."""
+BFL_REL_TOL = 1e-3
+"""LA1131 pilot waist vs the vertex back distance built from the spec (BFL is quoted to 0.1 mm of 46.3)."""
+GAP_ATOL = 1e-14
+Q_ABCD_ATOL = 1e-12
+Q_SYMMETRY_ATOL = 1e-8
+"""propagate_Q keeps Q symmetric only to the 1e-8 symplectic gate of the matrix it is given."""
 
 J = np.block([[np.zeros((2, 2)), np.eye(2)], [-np.eye(2), np.zeros((2, 2))]])
 _X, _Y = [0, 2], [1, 3]  # reduced (position, n·u) indices of each axis
@@ -208,7 +222,22 @@ def test_mpd124_coddington_foci_equal_the_reflected_focal_length():
     hit, d = chief.pos[mirror, 0], chief.dir[mirror, 0]
     vertex = np.array(surface_frames(_system(part))[mirror].matrix)[:3, 3]
     focus = vertex + np.array([0.0, 0.0, 1.0 / (2.0 * _system(part).surfaces[mirror].curv)])
-    np.testing.assert_allclose(hit + f_t * d, focus, atol=1e-6)
+    np.testing.assert_allclose(hit + f_t * d, focus, atol=FOCUS_POSITION_TOL_MM)
+
+
+def test_mpd124_coddington_foci_through_the_aimed_chief_on_the_aperture_centre():
+    """The GUI path: ``aim_chief_ray(target_local=(ap.dx, ap.dy))`` on the stop's clear-aperture centre."""
+    part = PB["coddington_part"]
+    system = _system(part)
+    ap = system.surfaces[system.stop_index].apertures[0]
+    chief = trace(system, aim_chief_ray(system, (0.0, 0.0, 0.0), _wl(part), _glass(), target_local=(ap.dx, ap.dy)), _glass())
+    assert chief.valid[0]
+    mirror = next(s.index for s in system.surfaces if s.is_mirror)
+    m = _mats(part, chief)[mirror - chief.start_surface]
+    n_out = _glass().indices(system, _wl(part))[mirror]
+    tol = PB["tol_coddington"]
+    assert _focus(m[np.ix_(_X, _X)], n_out) == pytest.approx(PB["coddington_rfl_mm"], abs=tol)
+    assert _focus(m[np.ix_(_Y, _Y)], n_out) == pytest.approx(PB["coddington_rfl_mm"], abs=tol)
 
 
 # --- gate: cyl45 against the analytic 4×4 --------------------------------------------------------------
@@ -280,10 +309,10 @@ def test_mirror_basis_follows_the_lead_rule(part, how, field):
     normal /= np.linalg.norm(normal)
     x_new = b_in[0] - 2.0 * (b_in[0] @ normal) * normal
     z_new = chief.dir[mirror.index - chief.start_surface + 1, 0]
-    np.testing.assert_allclose(b_out[0], x_new, atol=1e-12)
-    np.testing.assert_allclose(b_out[1], np.cross(z_new, x_new), atol=1e-12)
+    np.testing.assert_allclose(b_out[0], x_new, atol=BASIS_TOL)
+    np.testing.assert_allclose(b_out[1], np.cross(z_new, x_new), atol=BASIS_TOL)
     y_reflected = b_in[1] - 2.0 * (b_in[1] @ normal) * normal
-    np.testing.assert_allclose(b_out[1], -y_reflected, atol=1e-12)
+    np.testing.assert_allclose(b_out[1], -y_reflected, atol=BASIS_TOL)
 
 
 def test_each_surface_traces_the_decided_ray_count(monkeypatch):
@@ -310,16 +339,27 @@ def test_tangent_bases_are_right_handed_and_continuous(part, how, field):
     assert len(bases) == dirs.shape[0] - 1
     for j, (b_in, b_out) in enumerate(bases):
         for b, d in ((b_in, dirs[j]), (b_out, dirs[j + 1])):
-            np.testing.assert_allclose(b @ b.T, np.eye(2), atol=1e-12)
-            np.testing.assert_allclose(b @ d, 0.0, atol=1e-12)
-            np.testing.assert_allclose(np.cross(b[0], b[1]), d, atol=1e-12)
+            np.testing.assert_allclose(b @ b.T, np.eye(2), atol=BASIS_TOL)
+            np.testing.assert_allclose(b @ d, 0.0, atol=BASIS_TOL)
+            np.testing.assert_allclose(np.cross(b[0], b[1]), d, atol=BASIS_TOL)
         if j + 1 < len(bases):
             assert np.array_equal(b_out, bases[j + 1][0])
 
 
 def test_on_axis_chief_keeps_the_global_axes():
     b_in, _ = tangent_bases(_system("LA1131"), _aimed("LA1131"))[0]
-    np.testing.assert_allclose(b_in, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], atol=1e-15)
+    np.testing.assert_allclose(b_in, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], atol=START_BASIS_TOL)
+
+
+@pytest.mark.parametrize("tilt_rad", [1e-3, 1e-5, 1e-7])
+def test_start_basis_stays_orthonormal_for_a_chief_close_to_minus_z(tilt_rad):
+    from optray.paraxial.parabasal import _initial_basis
+
+    d = np.array([math.sin(tilt_rad), 0.0, -math.cos(tilt_rad)])
+    b = _initial_basis(d)
+    np.testing.assert_allclose(b @ b.T, np.eye(2), atol=BASIS_TOL)
+    np.testing.assert_allclose(b @ d, 0.0, atol=BASIS_TOL)
+    np.testing.assert_allclose(np.cross(b[0], b[1]), d, atol=BASIS_TOL)
 
 
 # --- jacobian_seed indexing --------------------------------------------------------------------------
@@ -366,7 +406,7 @@ def test_d18_converging_f100_lens_focuses_at_plus_100():
     out = PilotState(propagate_Q(pilot.Q, m), 0.0, 1.0, wl, IDENTITY_FRAME)
     z_r = math.pi * w0 * w0 / (wl * 1e-3)
     for s_waist in out.s_waist_mm:
-        assert s_waist == pytest.approx(f / (1.0 + (f / z_r) ** 2), rel=1e-9)
+        assert s_waist == pytest.approx(f / (1.0 + (f / z_r) ** 2), rel=WAIST_REL_TOL)
         assert s_waist > 0.0
     assert np.all(np.diag(np.linalg.inv(out.Q).real) < 0.0)  # n/R < 0: converging (D18)
 
@@ -386,7 +426,7 @@ def test_d18_la1131_pilot_waist_downstream_matches_the_reduced_chain():
     for s_waist in out.s_waist_mm:
         assert s_waist == pytest.approx(s_last - q_ref.real, rel=PB["tol_rel_vs_2x2"])
         assert s_waist > float(chief.pos[1, 0, 2])  # downstream of the lens
-        assert s_waist == pytest.approx(bfl_vertex, rel=1e-3)
+        assert s_waist == pytest.approx(bfl_vertex, rel=BFL_REL_TOL)
 
 
 # --- propagate_Q --------------------------------------------------------------------------------------
@@ -396,7 +436,7 @@ def test_propagate_q_free_space_adds_d_over_n():
     q = np.array([[2.0 + 3.0j, 0.5], [0.5, -1.0 + 4.0j]])
     gap = np.eye(4)
     gap[:2, 2:] = 7.0 / 1.5 * np.eye(2)
-    np.testing.assert_allclose(propagate_Q(q, gap), q + 7.0 / 1.5 * np.eye(2), atol=1e-14)
+    np.testing.assert_allclose(propagate_Q(q, gap), q + 7.0 / 1.5 * np.eye(2), atol=GAP_ATOL)
 
 
 def test_propagate_q_general_matrix_matches_the_abcd_law_and_stays_symmetric():
@@ -405,8 +445,8 @@ def test_propagate_q_general_matrix_matches_the_abcd_law_and_stays_symmetric():
     q = np.array([[10.0 + 50.0j, 1.0 + 2.0j], [1.0 + 2.0j, -4.0 + 30.0j]])
     a, b, c, d = m[:2, :2], m[:2, 2:], m[2:, :2], m[2:, 2:]
     out = propagate_Q(q, m)
-    np.testing.assert_allclose(out @ (c @ q + d), a @ q + b, atol=1e-12)
-    np.testing.assert_allclose(out, out.T, atol=1e-8)
+    np.testing.assert_allclose(out @ (c @ q + d), a @ q + b, atol=Q_ABCD_ATOL)
+    np.testing.assert_allclose(out, out.T, atol=Q_SYMMETRY_ATOL)
     assert out.dtype == np.complex128
 
 

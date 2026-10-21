@@ -1,6 +1,11 @@
 """Transverse basis carried along a chief ray (lead decision; shared by ``paraxial/parabasal`` and the
 a1/a2 surface operators ``wave/surface_op/{thin,inverse_aim}``).
 
+The start basis for a chief direction d (``initial_basis``) is the minimal rotation taking global +z to d
+applied to the global x axis (an on-axis chief keeps the global axes); travelling −z it is a half turn
+about x. Near −z the Rodrigues term divides by ``1 + d·z``, so ``e_x`` is re-orthogonalised against d
+(Gram–Schmidt) and ``e_y = d × e_x`` keeps the pair orthonormal (fix-i3-paraxial).
+
 A transverse basis is a (2, 3) array of rows ``(e_x, e_y)`` in global coordinates, orthonormal and
 right-handed about the chief direction d (``e_x × e_y = d``). Across one surface, d → d′:
 
@@ -20,7 +25,12 @@ from numpy.typing import NDArray
 
 F64 = NDArray[np.float64]
 
-__all__ = ["min_rotation", "transport_basis"]
+__all__ = ["HALF_TURN_TOL", "initial_basis", "min_rotation", "transport_basis"]
+
+HALF_TURN_TOL = 1e-12
+"""``1 + d·z`` at or below this takes the half-turn start basis."""
+_Z = np.array([0.0, 0.0, 1.0])
+_GLOBAL_X = np.array([[1.0, 0.0, 0.0]])
 
 
 def min_rotation(rows: F64, d: F64, d2: F64) -> F64:
@@ -32,6 +42,17 @@ def min_rotation(rows: F64, d: F64, d2: F64) -> F64:
     if 1.0 + c <= 0.0:
         raise ValueError("direction reversal: the minimal rotation is undefined")
     return c * rows + np.cross(a, rows) + np.outer(rows @ a, a) / (1.0 + c)
+
+
+def initial_basis(d: F64) -> F64:
+    """Start basis (2, 3) for the unit chief direction ``d`` (module docstring)."""
+    if 1.0 + float(d @ _Z) <= HALF_TURN_TOL:  # travelling −z: half turn about x
+        ex = _GLOBAL_X[0]
+    else:
+        ex = min_rotation(_GLOBAL_X, _Z, d)[0]
+    ex = ex - float(ex @ d) * d
+    ex = ex / np.linalg.norm(ex)
+    return np.stack([ex, np.cross(d, ex)])
 
 
 def transport_basis(basis: F64, d: F64, d2: F64, is_mirror: bool) -> F64:

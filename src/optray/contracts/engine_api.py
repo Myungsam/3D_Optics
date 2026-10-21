@@ -326,7 +326,9 @@ class SessionProtocol(Protocol):
         plane: SideViewPlane = "yz",
     ) -> SideViewData:
         """``fields`` are object-plane (x, y) in mm for a finite object, field angles in degrees
-        for an object at infinity; the wavelength is the source's (F-gui-12)."""
+        for an object at infinity; the wavelength is the source's (F-gui-12).
+        v1.7: a ``meridional`` fan needs an odd ``n_rays`` (it always contains the chief ray); an even
+        value raises ``ValueError``. Field angles must be below 90 degrees."""
         ...
 
     def lens_data(self) -> LensDataView: ...
