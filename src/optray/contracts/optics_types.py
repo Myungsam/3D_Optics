@@ -259,7 +259,8 @@ class ConjugateFn(Protocol):
 
 
 class ParabasalMatricesFn(Protocol):
-    """``paraxial/parabasal.parabasal_matrices``: central differences (8 rays), ``eps = (mm, rad)``.
+    """``paraxial/parabasal.parabasal_matrices``: central differences with Richardson extrapolation at
+    eps and eps/2 (16 rays; v1.7, CCR parabasal), ``eps = (mm, rad)``.
 
     Returns one **refraction-only** reduced 4×4 per traced surface, mapping the input tangent
     plane to the output tangent plane at the chief-ray intersection; entry j is surface

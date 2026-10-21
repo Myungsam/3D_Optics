@@ -647,7 +647,7 @@ tol_rel_wz_e1_vs_e2 = 1e-9
 source = "plan M3b L491-501, R6 L1018, RC-2 L1038 (eps = (1e-3, 1e-5))"
 eps_position_mm = 1e-3
 eps_direction_rad = 1e-5
-n_rays = 8
+n_rays = 16  # source: lead decision 2026-10-22 (CCR parabasal): Richardson at eps and eps/2; 8-ray central differences give 2.4e-8 on 45-089 > max_symplectic_norm
 axisymmetric_parts = ["LA1131", "45-089", "AL100200G"]
 tol_rel_vs_2x2 = 1e-6
 max_offdiag = 1e-7
