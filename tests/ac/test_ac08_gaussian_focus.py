@@ -14,7 +14,11 @@ w(Δ) = w0′·√(1 + (Δ/zR′)²). For zR_in ≫ f this is w0′ = λf/(πw) 
 2. MPD124-M01 45° OAP (ac08.MPD124), surface_model "ray": collimated w = 2 mm parallel to the parent axis,
    λ = 0.55 µm. The focusing length is RFL = 2·f_p/(1 + cos 45°) = 50.8 mm, giving 4.447 µm in x (sagittal) and
    y (tangential, the fold plane is y-z). The parent focal length f_p = 43.36 mm is a trap (3.796 µm, −15 %).
-   k·w⁴/(8·RFL³) ≈ 0.17 rad < DEBYE_THRESHOLD_RAD, so this focus is on the Fresnel side.
+   The focus is NOT on the Fresnel side: the criterion k·a⁴/(8z³) must use the field support a ≈ 2w
+   ([ac08.MPD124].field_support_over_w), which gives ≈ 2.79 rad > 0.5 (the 1/e² radius a = w gives 0.17 and
+   wrongly suggests Fresnel). An in-test Fresnel transfer of the exact focusing sphere confirms it: the ISO
+   radius comes out ≈ 9 % too large, outside tol_rel. The route name is not part of the contract, so only the
+   oracle facts and the resulting waist are asserted.
 3. D18 sign check: a converging element must focus downstream at +f (+RFL), not upstream. The radius must be
    minimal at the oracle waist and grow to √2·w0′ one Rayleigh range away.
 
@@ -35,7 +39,7 @@ import pytest
 
 from optray.contracts.engine_api import ENTRYPOINTS
 from optray.contracts.source_imaging_types import LaserSource
-from optray.contracts.wave_types import DEBYE_THRESHOLD_RAD, GridSpec
+from optray.contracts.wave_types import DEBYE_THRESHOLD_RAD, FRESNEL_VALIDITY_MAX_RAD, GridSpec
 from optray.contracts.zmx_types import build_system, make_surface, paraxial_surface
 
 _DATA = Path(__file__).resolve().parents[1] / "data"
@@ -53,6 +57,10 @@ _PARAXIAL_REF_CASE = _PARAXIAL_CASES[0]
 # MPD124 fold plane is y-z (SCBD decentre in y, COORDBRK tilt about x): x is sagittal, y tangential
 _MPD124_AXES = [("x", M["numerics_w0_sagittal_um"]), ("y", M["numerics_w0_tangential_um"])]
 _AXIS = {"x": 0, "y": 1}
+# In-test single-FFT Fresnel transfer to the MPD124 focus (design inputs, not tolerances): N samples over a
+# window of ±FRESNEL_CHECK_HALF_W input radii; the focal pitch λ·RFL/L is then ≈ 0.87 µm, ≈ 5 px per w0′.
+FRESNEL_CHECK_N = 2048
+FRESNEL_CHECK_HALF_W = 8.0
 
 
 def _resolve(key: str):
@@ -174,11 +182,63 @@ def test_mpd124_oracle_uses_rfl_not_parent_focal_length():
 
 @pytest.mark.ac("AC-8")
 @pytest.mark.wip
-def test_mpd124_focus_is_on_fresnel_side_of_debye_criterion():
+def test_mpd124_criterion_with_the_field_support_is_beyond_fresnel_validity():
+    # [ac08.MPD124].debye_criterion_rad, tol_rel_criterion; a = field_support_over_w · w_in_mm, z = rfl_mm
     k_per_mm = 2.0 * math.pi / (M["lambda_um"] * 1e-3)
-    criterion = k_per_mm * M["w_in_mm"] ** 4 / (8.0 * M["rfl_mm"] ** 3)  # k·a⁴/(8z³), a = beam radius
-    assert round(criterion, 2) == pytest.approx(M["fresnel_criterion_rad"])
-    assert criterion < DEBYE_THRESHOLD_RAD
+    a_mm = M["field_support_over_w"] * M["w_in_mm"]
+    criterion = k_per_mm * a_mm**4 / (8.0 * M["rfl_mm"] ** 3)  # k·a⁴/(8z³)
+    assert _rel(criterion, M["debye_criterion_rad"]) <= M["tol_rel_criterion"]
+    assert criterion > DEBYE_THRESHOLD_RAD
+    assert criterion > FRESNEL_VALIDITY_MAX_RAD
+
+
+_FRESNEL_FOCUS: dict[str, float] = {}
+
+
+def _fresnel_focus_iso_radius_mm(exact_sphere: bool) -> float:
+    """ISO radius at RFL of the w_in Gaussian with a converging phase, by one paraxial Fresnel transfer.
+
+    ``exact_sphere=False``: parabolic phase (cancels the transfer's chirp exactly, the Fourier-optics focus).
+    ``exact_sphere=True``: the exact sphere a ray-model mirror produces; Fresnel sees its non-parabolic part
+    k·(√(r² + z²) − z − r²/2z) as spherical aberration.
+    """
+    key = "sphere" if exact_sphere else "parabola"
+    if key not in _FRESNEL_FOCUS:
+        wl_mm, z, w = M["lambda_um"] * 1e-3, M["rfl_mm"], M["w_in_mm"]
+        k = 2.0 * math.pi / wl_mm
+        n = FRESNEL_CHECK_N
+        window = 2.0 * FRESNEL_CHECK_HALF_W * w
+        c = (np.arange(n) - n // 2) * (window / n)
+        r2 = c[None, :] ** 2 + c[:, None] ** 2
+        residual = -k * (np.sqrt(r2 + z * z) - z) + k * r2 / (2.0 * z) if exact_sphere else 0.0
+        u = np.exp(-r2 / w**2) * np.exp(1j * residual)
+        focal = np.abs(np.fft.fftshift(np.fft.fft2(np.fft.ifftshift(u)))) ** 2
+        pitch = wl_mm * z / window
+        coords = (np.arange(n) - n // 2) * pitch
+        radii = []
+        for profile in (focal.sum(axis=0), focal.sum(axis=1)):
+            p = profile / profile.sum()
+            mean = np.sum(p * coords)
+            radii.append(2.0 * math.sqrt(np.sum(p * (coords - mean) ** 2)))
+        _FRESNEL_FOCUS[key] = float(np.mean(radii))
+    return _FRESNEL_FOCUS[key]
+
+
+@pytest.mark.ac("AC-8")
+@pytest.mark.wip
+def test_fresnel_transfer_of_a_parabolic_phase_reproduces_the_rfl_waist():
+    # Oracle self-check of the in-test Fresnel transfer: the parabolic focus is w0′ = λ·RFL/(πw), ac08.tol_rel
+    _, w0_mm, _ = _focus_oracle(M["lambda_um"], M["w_in_mm"], M["rfl_mm"])
+    assert _rel(_fresnel_focus_iso_radius_mm(exact_sphere=False), w0_mm) <= TOL
+
+
+@pytest.mark.ac("AC-8")
+@pytest.mark.wip
+def test_fresnel_transfer_of_the_mpd124_exact_sphere_misses_the_waist_tolerance():
+    # Why MPD124 is not on the Fresnel side: Fresnel-propagating the exact sphere gives ≈ +9 % at RFL (> ac08.tol_rel;
+    # still ≈ +3 % at its own best focus, scratch r9_mpd124.py)
+    _, w0_mm, _ = _focus_oracle(M["lambda_um"], M["w_in_mm"], M["rfl_mm"])
+    assert _fresnel_focus_iso_radius_mm(exact_sphere=True) / w0_mm - 1.0 > TOL
 
 
 @pytest.mark.ac("AC-8")

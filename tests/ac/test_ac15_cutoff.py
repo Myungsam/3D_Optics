@@ -366,11 +366,23 @@ def test_incoherent_mtf_fit_gives_cutoff_two_na_over_lambda(incoherent_case):
     assert fit.x == pytest.approx(fc0, rel=INC["tol_rel_cutoff"])  # [ac15.incoherent] tol_rel_cutoff
 
 
+def _source_lattice_bounds() -> tuple[int, int]:
+    """(points strictly inside, points inside or on) the sigma NA / lambda disc on the 1/L lattice: 11,277 and 11,289
+    for the [ac15.cost] radius 60 lattice steps, around the plan's "about 11,300" (n_source_points)."""
+    radius_over_spacing = COST["source_disc_radius_lpmm"] / COST["source_spacing_lpmm"]
+    return _lattice_count(radius_over_spacing, strict=True), _lattice_count(radius_over_spacing, strict=False)
+
+
 def test_incoherent_abbe_sum_uses_the_full_one_over_L_source_lattice(incoherent_case):
     # [ac15.cost] source_spacing 1/L, disc radius sigma NA / lambda: about n_source_points (11,300)
-    radius_over_spacing = COST["source_disc_radius_lpmm"] / COST["source_spacing_lpmm"]
-    min_points = _lattice_count(radius_over_spacing, strict=True)
+    min_points, _ = _source_lattice_bounds()
     assert min(incoherent_case["n_points"].values()) >= min_points
+
+
+def test_incoherent_abbe_sum_uses_no_points_beyond_the_source_disc(incoherent_case):
+    # Upper bound: no finer lattice and no points outside sigma NA / lambda (at most the 11,289 rim-inclusive count)
+    _, max_points = _source_lattice_bounds()
+    assert max(incoherent_case["n_points"].values()) <= max_points
 
 
 def test_2d_crossed_grating_matches_1d_reduction_in_x(stationarity_case):

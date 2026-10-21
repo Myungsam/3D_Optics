@@ -26,9 +26,18 @@ the chief ray, with the Coddington tilted-interface rules (P = (n' cos t' - n co
 tangential ``n' cos^2 t' / q' = n cos^2 t / q - P``, sagittal ``n' / q' = n / q - P``, free space ``q' = q + L``;
 ``w = sqrt(-lambda0 / (pi n Im(1/q)))`` (Siegman, D18). On axis (t = 0) this is the plain ABCD q law. In the tilted
 variant the beam axis is global z through the SURF 1 vertex, so the incidence angle at the sphere vertex is the
-tilt; the plano exit face sees the refracted angle. The field frame's x/y orientation is not fixed by the contract,
-so the tilted variant compares the sorted (min, max) radii with the sorted (sagittal, tangential) oracle.
-At 1 deg the tangential radius at BFL+-zR moves by ~1.9 %, nearly the whole budget, hence the tilted oracle.
+tilt; the plano exit face sees the refracted angle.
+
+Source axis assumption: the contract places the source on the unfolded s axis with s = 0 at the SURF 1 vertex
+(``LaserSource.waist_s_mm``, D19) but does not say which direction that axis has when SURF 1 itself is a COORDBRK.
+The test assumes the source keeps the global z axis (it lies upstream of the break, so the break tilts the lens,
+not the beam); a contract note is requested in ``ccr/fix-ac-numerics.md``.
+
+The field frame's x/y orientation is not fixed by the contract, so the tilted variant compares the sorted
+(min, max) radii with the sorted (sagittal, tangential) oracle. At 1 deg the tangential radius at BFL+-zR moves by
+~1.9 %, just under the 2 % budget, so a pipeline that ignored the tilt would still pass that comparison. A separate
+test therefore requires the measured astigmatic split (principal axes of the intensity second moments, so the frame
+orientation does not matter) to be at least [ac11].min_tilt_split_fraction of the oracle split at BFL+-zR.
 """
 
 from __future__ import annotations
@@ -60,6 +69,15 @@ _MODELS = C["surface_models"]
 _TILT_DEG = C["tilt_variant_deg"]
 _PLANES = ["inside_lens", "after_exit", *C["s_relative_planes"]]
 _VARIANTS = {"on_axis": 0.0, "tilt": _TILT_DEG}
+_MIN_SPLIT_FRACTION = C["min_tilt_split_fraction"]  # ac11.min_tilt_split_fraction
+_SPLIT_PLANES = ["BFL-zR", "BFL+zR"]  # where the 1 deg tilt moves the tangential radius most
+# Self-check of _principal_radii (design inputs): N samples over +-_CHECK_HALF_W radii, axes rotated off the grid.
+# A Gaussian sampled at >= 25 px per radius over +-5 w has second moments exact to ~1e-12, so _CHECK_RTOL only
+# has to resolve a split far below the ~1.9 % tested; it is not an AC tolerance.
+_CHECK_N = 256
+_CHECK_HALF_W = 5.0
+_CHECK_ROTATION_DEG = 30.0
+_CHECK_RTOL = 1e-6
 
 _IMAGE_S_FACTOR = 1.25  # image surface moved to 1.25 x (2 EFL) so every plane is inside s_range (not a tolerance)
 _CACHE_TIMEOUT_S = 300.0  # hang guard for the session cache build; latency is AC-18's job (not a tolerance)
@@ -79,7 +97,7 @@ def _resolve(key: str):
 
 
 def _n_glass(name: str, wl_um: float) -> float:
-    """Sellmeier (formula 2) evaluation of the fixture record, coefficients [c0, B1, C1, B2, C2, B3, C3]."""
+    """Sellmeier (formula 2: n^2 = 1 + c0 + sum B_i l^2 / (l^2 - C_i)) of the fixture record [c0, B1, C1, B2, C2, B3, C3]."""
     import json
 
     records = json.loads((_DATA / "glass_fixture.json").read_text(encoding="utf-8"))
@@ -87,7 +105,7 @@ def _n_glass(name: str, wl_um: float) -> float:
     assert rec["formula"] == "formula 2", rec["formula"]
     c = rec["coefficients"]
     l2 = wl_um * wl_um
-    return float(np.sqrt(1.0 + sum(c[i] * l2 / (l2 - c[i + 1]) for i in (1, 3, 5))))
+    return float(np.sqrt(1.0 + c[0] + sum(c[i] * l2 / (l2 - c[i + 1]) for i in (1, 3, 5))))
 
 
 def _fixture_prescription() -> dict[int, dict[str, object]]:
@@ -193,6 +211,27 @@ def _iso_radius_intensity(intensity: np.ndarray, dx: float, dy: float) -> tuple[
     px, py = i.sum(axis=0) / total, i.sum(axis=1) / total
     cx, cy = (px * x).sum(), (py * y).sum()
     return 2.0 * float(np.sqrt((px * (x - cx) ** 2).sum())), 2.0 * float(np.sqrt((py * (y - cy) ** 2).sum()))
+
+
+def _principal_radii(intensity: np.ndarray, dx: float, dy: float) -> tuple[float, float]:
+    """(min, max) 2*sigma radii along the principal axes of the intensity second-moment matrix (any frame rotation)."""
+    i = np.asarray(intensity, dtype=float)
+    ny, nx = i.shape
+    x = ((np.arange(nx) - nx // 2) * dx)[None, :]
+    y = ((np.arange(ny) - ny // 2) * dy)[:, None]
+    p = i / i.sum()
+    cx, cy = (p * x).sum(), (p * y).sum()
+    sxx = (p * (x - cx) ** 2).sum()
+    syy = (p * (y - cy) ** 2).sum()
+    sxy = (p * (x - cx) * (y - cy)).sum()
+    lo, hi = np.linalg.eigvalsh(np.array([[sxx, sxy], [sxy, syy]]))
+    return 2.0 * float(np.sqrt(lo)), 2.0 * float(np.sqrt(hi))
+
+
+def _split(radii) -> float:
+    """Astigmatic split max/min - 1 of a radius pair."""
+    lo, hi = np.sort(np.asarray(radii, dtype=float))
+    return float(hi / lo - 1.0)
 
 
 # --- systems under test ------------------------------------------------------------
@@ -320,6 +359,33 @@ def test_oracle_focus_radius_is_the_diffraction_limited_waist():
     assert w_focus == pytest.approx(_LAMBDA_UM * 1e-3 * efl / (np.pi * _W_MM), rel=_TOL)
 
 
+@pytest.mark.ac("AC-11")
+@pytest.mark.wip
+@pytest.mark.parametrize("plane", _SPLIT_PLANES)
+def test_oracle_tilt_split_is_inside_the_radius_tolerance_so_a_separate_split_check_is_needed(plane):
+    # Premise of the split tests: the on-axis radii already match the tilted oracle within tol_rel.
+    s = _plane_s(plane)
+    on_axis = np.array(_oracle_radii(0.0, s))
+    tilted = np.sort(_oracle_radii(_TILT_DEG, s))
+    assert 0.0 < _split(tilted) < _TOL
+    assert np.max(np.abs(on_axis / tilted - 1.0)) <= _TOL
+
+
+@pytest.mark.ac("AC-11")
+@pytest.mark.wip
+def test_principal_radii_recover_the_split_of_a_rotated_elliptical_gaussian():
+    # Oracle self-check of the frame-independent split measurement: an analytic elliptical Gaussian whose
+    # axes are rotated off the grid axes, with the oracle's BFL+zR (sagittal, tangential) radii.
+    w_a, w_b = np.sort(_oracle_radii(_TILT_DEG, _plane_s("BFL+zR")))
+    c = (np.arange(_CHECK_N) - _CHECK_N // 2) * (2.0 * _CHECK_HALF_W * w_b / _CHECK_N)
+    x, y = np.meshgrid(c, c)
+    ang = np.radians(_CHECK_ROTATION_DEG)
+    u, v = x * np.cos(ang) + y * np.sin(ang), -x * np.sin(ang) + y * np.cos(ang)
+    intensity = np.exp(-2.0 * (u**2 / w_a**2 + v**2 / w_b**2))
+    measured = _principal_radii(intensity, c[1] - c[0], c[1] - c[0])
+    np.testing.assert_allclose(measured, (w_a, w_b), rtol=_CHECK_RTOL)
+
+
 # --- pipeline: wave section vs ideal ABCD/q section --------------------------------------
 
 
@@ -349,6 +415,21 @@ def test_wave_and_ideal_section_radii_agree_on_the_same_grid(model, variant, pla
     wave = np.asarray(_resolve("second_moment_radius")(field))
     ideal = np.asarray(_iso_radius_intensity(cache.ideal_at(s), field.dx, field.dy))
     np.testing.assert_allclose(_measured(variant, wave), _measured(variant, ideal), rtol=_TOL)
+
+
+_SPLIT_CASES = [(m, p, k) for m in _MODELS for p in _SPLIT_PLANES for k in ("wave", "ideal")]
+
+
+@pytest.mark.ac("AC-11")
+@pytest.mark.wip
+@pytest.mark.parametrize(("model", "plane", "kind"), _SPLIT_CASES, ids=[f"{m}-{p}-{k}" for m, p, k in _SPLIT_CASES])
+def test_tilted_section_shows_the_astigmatic_split_of_the_q_trace(model, plane, kind):
+    # [ac11].min_tilt_split_fraction x oracle split; an ignored COORDBRK tilt gives a split of ~0
+    cache, field, s = _section(model, "tilt", plane)
+    intensity = np.abs(np.asarray(field.u)) ** 2 if kind == "wave" else cache.ideal_at(s)
+    measured = _split(_principal_radii(intensity, field.dx, field.dy))
+    expected = _split(_oracle_radii(_TILT_DEG, s))
+    assert measured >= _MIN_SPLIT_FRACTION * expected, f"{kind} split {measured:.4%} vs oracle {expected:.4%}"
 
 
 @pytest.mark.ac("AC-11")
