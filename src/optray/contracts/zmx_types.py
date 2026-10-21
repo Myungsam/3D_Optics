@@ -162,6 +162,8 @@ REJECT_MESSAGES: MappingProxyType[RejectReason, str] = MappingProxyType(
 
 ZIP_INNER_USED_WARNING = "ZIP 내부 ZMX 사용: {inner_name}"
 """D6: a ZIP whose inner ``.zmx`` (case-insensitive; first by sorted name) loads gives ok=True plus this."""
+ZIP_MULTIPLE_INNER_WARNING = "ZIP 내부 ZMX 여러 개: {inner} 사용 (첫 번째, 이름순)"
+"""D6: several inner ``.zmx`` files; ``inner`` is the one used, the first in case-insensitive name order."""
 MULTI_CONFIG_WARNING = "다중 구성 파일: 저장된 구성만 사용"
 """F-lexer-9: trailer ``MNUM n`` with n > 1. Only the stored SURF blocks are used; not a reject."""
 PARM_IGNORED_WARNING = "무시: PARM {i} (SURF {n})"

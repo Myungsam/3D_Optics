@@ -79,9 +79,15 @@ DiagnosticKey = Literal[
     "n_holes",
     "pop_case",
     "route",
+    "band_limit_fx_per_mm",
+    "band_limit_fy_per_mm",
+    "nyquist_fx_per_mm",
+    "nyquist_fy_per_mm",
+    "pad",
 ]
 """Keys of ``PropResult.diagnostics`` (F-asm-10). Values are float; ``pop_case`` and ``route``
-are indices into ``get_args(PopCase)`` / ``get_args(OutRoute)``."""
+are indices into ``get_args(PopCase)`` / ``get_args(OutRoute)``. ASM (v1.1b): ``band_limit_f*_per_mm``
+(Matsushima limit), ``nyquist_f*_per_mm`` (0.5/d), ``pad`` (padding factor as float)."""
 
 WarningCode = Literal[
     "near_caustic",
