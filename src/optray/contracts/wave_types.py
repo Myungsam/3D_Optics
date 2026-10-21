@@ -124,8 +124,8 @@ GRID_N_DEFAULT = 512
 GRID_N_PREVIEW = 256
 GRID_N_MAX = 2048
 
-# full-tier rays per axis of the inverse-aimed operator; v1.7: implementations default to 64 (preview
-# tier, inverse_aim.DEFAULT_N_RAYS) and take n_rays=A2_GRID for the full tier
+# full-tier rays per axis of the inverse-aimed operator; v1.7: by tier, 64 up to GRID_N_PREVIEW and
+# A2_GRID above it (inverse_aim.n_rays_for_grid; SurfaceOperatorFactory n_rays=None)
 A2_GRID = 128
 A2_NEWTON_MAX_ITER = 8
 A2_NEWTON_TOL_MM = 1e-9
@@ -413,6 +413,8 @@ class SurfaceOperatorFactory(Protocol):
       ``s = out_s_mm``; outside the traversed span -> ``ValueError``.
     - The result's ``field.s_mm`` is the output plane; ``chief`` must cover every traversed surface.
     - Without ``jacobian_seed`` the operator seeds itself by finite differences (RC-3).
+    - v1.7: ``n_rays=None`` picks the ray grid per call by tier (64 up to ``GRID_N_PREVIEW``, else
+      ``A2_GRID``); an explicit value overrides it. Operators without rays ignore it.
     """
 
     def __call__(
@@ -425,7 +427,7 @@ class SurfaceOperatorFactory(Protocol):
         *,
         end_surface_index: int | None = None,
         out_s_mm: float | None = None,
-        n_rays: int = A2_GRID,
+        n_rays: int | None = None,
         jacobian_seed: JacobianSeed | None = None,
     ) -> SurfaceOperator: ...
 

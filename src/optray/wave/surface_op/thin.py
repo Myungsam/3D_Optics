@@ -43,7 +43,6 @@ from optray.contracts.engine_api import ENTRYPOINTS
 from optray.contracts.glass_types import GlassProvider
 from optray.contracts.optics_types import Frame, TraceResult
 from optray.contracts.wave_types import (
-    A2_GRID,
     Field,
     JacobianSeed,
     Medium,
@@ -230,7 +229,7 @@ def build_operator(
     *,
     end_surface_index: int | None = None,
     out_s_mm: float | None = None,
-    n_rays: int = A2_GRID,
+    n_rays: int | None = None,
     jacobian_seed: JacobianSeed | None = None,
 ) -> SurfaceOperator:
     """``SurfaceOperatorFactory`` of the a1 thin element (single surface only).

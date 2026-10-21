@@ -1405,7 +1405,7 @@
           ],
           "kind": "protocol",
           "methods": {
-            "__call__": "(self, system: LensSystem, glass: GlassProvider, chief: TraceResult, surface_index: int, wl_um: float, end_surface_index: int | None = None, out_s_mm: float | None = None, n_rays: int = 128, jacobian_seed: JacobianSeed | None = None) -> SurfaceOperator"
+            "__call__": "(self, system: LensSystem, glass: GlassProvider, chief: TraceResult, surface_index: int, wl_um: float, end_surface_index: int | None = None, out_s_mm: float | None = None, n_rays: int | None = None, jacobian_seed: JacobianSeed | None = None) -> SurfaceOperator"
           }
         },
         "WavePipeline": {

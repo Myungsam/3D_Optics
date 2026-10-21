@@ -588,7 +588,7 @@ def test_build_system_signature():
 def test_surface_operator_factory_has_jacobian_seed():
     params = {n: (k, d) for n, k, d in _params(wt.SurfaceOperatorFactory)}
     assert params["jacobian_seed"] == (KO, None)
-    assert params["n_rays"] == (KO, 128)
+    assert params["n_rays"] == (KO, None)  # v1.7: ray grid by tier
 
 
 def test_field_cache_methods():
