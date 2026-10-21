@@ -181,7 +181,8 @@ def test_csv_output(tmp_path: Path) -> None:
 
 def test_provider_registry_default() -> None:
     assert {"gaussian-asm", "field-cache"} <= set(br.PROVIDERS)
-    assert br.build_parser().get_default("provider") in br.PROVIDERS
+    assert br.build_parser().get_default("provider") == ["field-cache"]
+    assert {"field-cache", "session"} <= set(br.PROVIDERS)
 
 
 # --- 17-z sweep and the FieldCache-backed provider --------------------------------------------
@@ -311,3 +312,129 @@ def test_resolve_wave_pipeline_is_lazy_and_reports_missing_module() -> None:
     with pytest.raises(RuntimeError, match="not importable"):
         br.resolve_wave_pipeline("optray.no_such_module_xyz:WavePipeline")
     assert br.resolve_wave_pipeline("optray.config:data_root") is data_root
+
+
+# --- sweep placement, enforce on stand-ins, session provider ------------------------------------
+
+
+def test_sweep_positions_include_extras_and_stay_17() -> None:
+    zs = br.sweep_positions(-50.0, 50.0, extra=[2.5, 9.0])
+    assert len(zs) == 17 and zs[0] == -50.0 and zs[-1] == 50.0
+    assert 2.5 in zs and 9.0 in zs and list(zs) == sorted(zs)
+    assert len(br.sweep_positions(0.0, 1.0, extra=[0.5] * 40)) == 17
+
+
+def test_la1131_sweep_covers_the_glass_and_spans_first_to_last_surface() -> None:
+    from optray.glass.catalog import default_glass_provider
+    from optray.zmx.load import load_zmx
+
+    res = load_zmx(br.resolve_lens("LA1131"), glass=default_glass_provider())
+    assert res.ok and res.system is not None
+    first, last, mids = br.surface_sweep_s(res.system)
+    assert first == 0.0 and last > first and len(mids) == 1
+    assert first < mids[0] < first + res.system.surfaces[1].thickness + 1e-9  # inside the lens glass
+    zs = br.sweep_positions(first, last, mids)
+    assert zs[0] == first and zs[-1] == last and mids[0] in zs
+    inside = [z for z in zs if first < z < first + res.system.surfaces[1].thickness]
+    assert inside
+
+
+def test_provider_sweep_s_is_used_when_available() -> None:
+    class P(FakeProvider):
+        def sweep_s(self) -> np.ndarray:
+            return np.array([1.0, 2.0])
+
+    p = P()
+    br.measure_section(p, n=8, repeats=2, passes=1, warmup=0, render=None)
+    assert p.queried == [1.0, 2.0]
+
+
+def test_enforce_fails_on_stand_in_gated_metric_even_when_it_passes() -> None:
+    fast = br.PassesResult((br.Stats(1, 0.001, 0.002, 0.003),))
+    gated = br.Metric("rebuild_256", 256, 1, fast, 0.2, stand_in=True)
+    assert gated.ok and br.enforce_failed([gated])
+    assert not br.enforce_failed([br.Metric("rebuild_256", 256, 1, fast, 0.2, stand_in=False)])
+    assert not br.enforce_failed([br.Metric("section", 8, 1, fast, None, stand_in=True)])  # not gated
+
+
+def test_main_enforce_exits_nonzero_on_stand_in(monkeypatch: pytest.MonkeyPatch) -> None:
+    fast = br.PassesResult((br.Stats(1, 0.001, 0.002, 0.003),))
+    monkeypatch.setattr(br, "run", lambda args, provider=None: [br.Metric("rebuild_256", 256, 1, fast, 0.2, True)])
+    assert br.main([]) == 0
+    assert br.main(["--enforce"]) == 1
+
+
+class _FakeSession:
+    def __init__(self) -> None:
+        self.calls: list[float] = []
+        self.grid = None
+        self.closed = False
+        self.gen = 0
+        self.system = None
+
+    def open_lens(self, path):  # noqa: ANN001, ANN201
+        from types import SimpleNamespace
+
+        return SimpleNamespace(ok=True, message="", system=None, path=path)
+
+    def set_grid(self, grid):  # noqa: ANN001, ANN201
+        self.grid = grid
+        self.gen += 1
+        return self.gen
+
+    def cache_status(self):  # noqa: ANN201
+        from optray.contracts.engine_api import CacheStatus
+
+        return CacheStatus(self.gen, "ready")
+
+    def s_range(self) -> tuple[float, float]:
+        return (-10.0, 30.0)
+
+    def section_at(self, s_mm, *, tier="auto"):  # noqa: ANN001, ANN201
+        from types import SimpleNamespace
+
+        self.calls.append(s_mm)
+        return SimpleNamespace(wave=np.full((4, 4), s_mm))
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_session_provider_makes_two_section_calls_per_move_and_waits_for_ready() -> None:
+    ses = _FakeSession()
+    p = br.SessionProvider("LA1131", factory=lambda: ses)
+    assert p.stand_in is False
+    p.rebuild(256)
+    assert (ses.grid.n, ses.grid.preview_n, ses.grid.auto_promote) == (256, 256, False)
+    assert p.s_range() == (-10.0, 30.0)
+    img = p.section(3.0)
+    assert ses.calls == [3.0, 3.0] and img.shape == (4, 4) and img.dtype == np.float32
+    p.close()
+    assert ses.closed
+
+
+def test_session_provider_fails_on_a_failed_build() -> None:
+    from optray.contracts.engine_api import CacheStatus
+
+    ses = _FakeSession()
+    ses.cache_status = lambda: CacheStatus(ses.gen, "failed", "boom")  # type: ignore[method-assign]
+    p = br.SessionProvider("LA1131", factory=lambda: ses)
+    with pytest.raises(RuntimeError, match="boom"):
+        p.rebuild(16)
+
+
+def test_run_labels_each_provider_and_closes_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    from optray.glass.catalog import default_glass_provider
+    from optray.zmx.load import load_zmx
+
+    ses = _FakeSession()
+    ses.system = load_zmx(br.resolve_lens("LA1131"), glass=default_glass_provider()).system
+    monkeypatch.setitem(br.PROVIDERS, "session", lambda lens: br.SessionProvider(lens, factory=lambda: ses))
+    args = br.parse_args(
+        ["--provider", "session", "--repeats", "1", "--passes", "1", "--warmup", "0", "--sweeps", "1", "--n", "16"]
+    )
+    metrics = br.run(args)
+    assert {m.provider for m in metrics} == {"session"} and ses.closed
+    assert len(ses.calls) % 2 == 0
+    glass_mid = br.surface_sweep_s(ses.system)[2][0]
+    assert glass_mid in ses.calls  # the sweep reached the lens glass

@@ -3,11 +3,12 @@
 Run with ``uv run pytest --perf -m perf`` on an idle machine, never while other lanes run. Every
 test here carries ``perf`` (wall-clock asserts).
 
-W4 has no imager yet (``image_mask`` is W5), so one Abbe point is measured by its dominant,
-already-built part: ``FieldCache.at(out_s)`` of the real ``ENTRYPOINTS['wave_pipeline']`` on the
-512^2 cache (surface operators reused, one transform per query). That is a LOWER bound of the
-4-6 FFT point of the plan; the end-to-end per-point cost is asserted by
-``tests/ac/test_ac19_progressive.py::test_cost_per_abbe_point_within_limit`` once W5 lands. Lens,
+W4 has no imager yet (``image_mask`` is W5), so this times a PROXY: ``FieldCache.at(s)`` of the
+real ``ENTRYPOINTS['wave_pipeline']`` on the 512^2 cache at uniformly random s over the whole
+cache range (upstream free space included; one transform per query, surface operators reused).
+It is neither an Abbe point (4-6 FFTs) nor the in-glass worst case, so it is not the verdict; the
+end-to-end per-point cost is asserted by
+``tests/ac/test_ac19_progressive.py::test_cost_per_abbe_point_within_limit``. Lens,
 grid and limit come from ``tests/data/ac_constants.toml`` ([ac18].parts, [ac19]).
 """
 
