@@ -1,0 +1,31 @@
+part,vendor,quantity,value_mm,ref_lambda_um,kind,tol_rel_mfr,source,note
+LA1131,thorlabs,efl,49.8,0.5876,nominal,0.01,thorlabs/Optics/Optical_Elements/Lenses/Spherical_Singlet_Lenses/Plano-Convex_Spherical_Lenses/N-BK7_Plano-Convex/N-BK7_Uncoated/LA1131/LA1131.pdf,
+LA1131,thorlabs,bfl,46.3,0.5876,nominal,,thorlabs/Optics/Optical_Elements/Lenses/Spherical_Singlet_Lenses/Plano-Convex_Spherical_Lenses/N-BK7_Plano-Convex/N-BK7_Uncoated/LA1131/LA1131.pdf,bf (REF)
+LA1002,thorlabs,efl,149.5,0.5876,nominal,0.01,thorlabs/Optics/Optical_Elements/Lenses/Spherical_Singlet_Lenses/Plano-Convex_Spherical_Lenses/N-BK7_Plano-Convex/N-BK7_Uncoated/LA1002/LA1002.pdf,
+LA1002,thorlabs,bfl,141.1,0.5876,nominal,,thorlabs/Optics/Optical_Elements/Lenses/Spherical_Singlet_Lenses/Plano-Convex_Spherical_Lenses/N-BK7_Plano-Convex/N-BK7_Uncoated/LA1002/LA1002.pdf,
+LA1608,thorlabs,efl,74.8,0.5876,nominal,0.01,thorlabs/Optics/Optical_Elements/Lenses/Spherical_Singlet_Lenses/Plano-Convex_Spherical_Lenses/N-BK7_Plano-Convex/N-BK7_Uncoated/LA1608/LA1608.pdf,
+LA1608,thorlabs,bfl,72,0.5876,nominal,,thorlabs/Optics/Optical_Elements/Lenses/Spherical_Singlet_Lenses/Plano-Convex_Spherical_Lenses/N-BK7_Plano-Convex/N-BK7_Uncoated/LA1608/LA1608.pdf,
+LA4148,thorlabs,efl,50.2,0.5876,nominal,0.01,thorlabs/Optics/Optical_Elements/Lenses/Spherical_Singlet_Lenses/Plano-Convex_Spherical_Lenses/UV_Fused_Silica_Plano-Convex/UV_Fused_Silica_Uncoated/LA4148/LA4148.pdf,
+LA4148,thorlabs,bfl,46.2,0.5876,nominal,,thorlabs/Optics/Optical_Elements/Lenses/Spherical_Singlet_Lenses/Plano-Convex_Spherical_Lenses/UV_Fused_Silica_Plano-Convex/UV_Fused_Silica_Uncoated/LA4148/LA4148.pdf,
+LA4249,thorlabs,efl,10,0.5876,nominal,0.01,thorlabs/Optics/Optical_Elements/Lenses/Spherical_Singlet_Lenses/Plano-Convex_Spherical_Lenses/UV_Fused_Silica_Plano-Convex/UV_Fused_Silica_Uncoated/LA4249/LA4249.pdf,
+LA4249,thorlabs,bfl,8.5,0.5876,nominal,,thorlabs/Optics/Optical_Elements/Lenses/Spherical_Singlet_Lenses/Plano-Convex_Spherical_Lenses/UV_Fused_Silica_Plano-Convex/UV_Fused_Silica_Uncoated/LA4249/LA4249.pdf,
+AC254-100-A,thorlabs,efl,100.1,0.5876,nominal,0.01,thorlabs/Optics/Optical_Elements/Lenses/Achromatic_Lenses/Cemented_Achromatic_Doublets/400_-_700_nm_Unmounted_Achromatic_Doublets/AC254-100-A/AC254-100-A.pdf,
+AC254-100-A,thorlabs,bfl,97.2,0.5876,nominal,,thorlabs/Optics/Optical_Elements/Lenses/Achromatic_Lenses/Cemented_Achromatic_Doublets/400_-_700_nm_Unmounted_Achromatic_Doublets/AC254-100-A/AC254-100-A.pdf,BFL (REF). 3파장 486.1/587.6/656.3 중 587.6 사용
+AL100200G,thorlabs,efl,200,0.532,nominal,0.01,thorlabs/Optics/Optical_Elements/Lenses/Aspheric_Lenses/Diffraction-Limited_Aspheres/AL100200G/AL100200G.pdf,"PDF의 A6는 6.696119e-13이지만 ZMX PARM 3(A6)는 6.9611893658e-13 (자릿수 전치, 약 4% 차이). ZMX 값을 사용"
+AL100200G,thorlabs,wd,187.5,0.532,nominal_ref,,thorlabs/Optics/Optical_Elements/Lenses/Aspheric_Lenses/Diffraction-Limited_Aspheres/AL100200G/AL100200G.pdf,WD (REF). 정점에서 초점까지로 가정
+AL75150G,thorlabs,efl,150,0.532,nominal,0.01,thorlabs/Optics/Optical_Elements/Lenses/Aspheric_Lenses/Diffraction-Limited_Aspheres/AL75150G/AL75150G.pdf,회귀 행. ZMX NAME의 f 값은 신뢰하지 않음
+AL75150G,thorlabs,wd,140.1,0.532,nominal_ref,,thorlabs/Optics/Optical_Elements/Lenses/Aspheric_Lenses/Diffraction-Limited_Aspheres/AL75150G/AL75150G.pdf,WD (REF)
+AL2550G,thorlabs,efl,50,0.532,nominal,0.01,thorlabs/Optics/Optical_Elements/Lenses/Aspheric_Lenses/Diffraction-Limited_Aspheres/AL2550G/AL2550G.pdf,
+AL2550G,thorlabs,wd,46.2,0.532,nominal_ref,,thorlabs/Optics/Optical_Elements/Lenses/Aspheric_Lenses/Diffraction-Limited_Aspheres/AL2550G/AL2550G.pdf,
+AL50100G,thorlabs,efl,100,0.532,nominal,0.01,thorlabs/Optics/Optical_Elements/Lenses/Aspheric_Lenses/Diffraction-Limited_Aspheres/AL50100G/AL50100G.pdf,
+AL50100G,thorlabs,wd,93.6,0.532,nominal_ref,,thorlabs/Optics/Optical_Elements/Lenses/Aspheric_Lenses/Diffraction-Limited_Aspheres/AL50100G/AL50100G.pdf,
+AL1225G,thorlabs,efl,25,0.532,nominal,0.01,thorlabs/Optics/Optical_Elements/Lenses/Aspheric_Lenses/Diffraction-Limited_Aspheres/AL1225G/AL1225G.pdf,
+AL1225G,thorlabs,wd,22.5,0.532,nominal_ref,,thorlabs/Optics/Optical_Elements/Lenses/Aspheric_Lenses/Diffraction-Limited_Aspheres/AL1225G/AL1225G.pdf,
+354060,thorlabs,efl,9.6,0.633,nominal,0.01,thorlabs/Optics/Optical_Elements/Lenses/Aspheric_Lenses/Molded_Aspheric_Lenses/Glass_Aspheres_Infinite_Conjugate_Uncoated/354060/354060.pdf,"proxy 유리 D-ZK3M (EFFECTIVE FOCAL LENGTH, N-BK7 레이저 창 포함). test_proxy_efl 용"
+C220TMD-A,thorlabs,efl,11,0.633,nominal,0.01,thorlabs/Optics/Optical_Elements/Lenses/Aspheric_Lenses/Molded_Aspheric_Lenses/Glass_Aspheres_Infinite_Conjugate_A_Coated/C220TMD-A/C220TMD-A.pdf,proxy 유리 D-ZK3M (BK7 창 포함). test_proxy_efl 용
+C240TMD-A,thorlabs,efl,8,0.78,nominal,0.01,thorlabs/Optics/Optical_Elements/Lenses/Aspheric_Lenses/Molded_Aspheric_Lenses/Glass_Aspheres_Infinite_Conjugate_A_Coated/C240TMD-A/C240TMD-A.pdf,proxy 유리 D-ZK3M (BK7 창 포함). 도면 f는 ZMX NAME과 동일 (8.00). test_proxy_efl 용
+AL72512-E1,thorlabs,efl,12.7,4,nominal,,thorlabs/Optics/Optical_Elements/Lenses/Aspheric_Lenses/Polished_Aspheres/ZnSe_Aspheres/AL72512-E1/AL72512-E1.pdf,proxy 유리 ZNSE @4 um. 공차 PDF에 없음. test_proxy_efl 용
+AL72512-E1,thorlabs,wd,9.9,4,nominal_ref,,thorlabs/Optics/Optical_Elements/Lenses/Aspheric_Lenses/Polished_Aspheres/ZnSe_Aspheres/AL72512-E1/AL72512-E1.pdf,WD (REF)
+45-089,edmundoptics,efl,6,0.5876,nominal,,edmundoptics/Optics/Optical_Lenses/Achromatic_Lenses/45-089/45-089.zmx:6,PDF 없음. NOTE 'LENS ACH 3 X 6' (EFL 6 mm). 공차 미상
+45-089,edmundoptics,bfl,4.3455,0.5876,self_consistency,,edmundoptics/Optics/Optical_Lenses/Achromatic_Lenses/45-089/45-089.zmx:60,SURF 3 DISZ 4.3455217039572123 (마지막 굴절면 뒤 두께). 허용치 ±0.01%
+AL100200G,thorlabs,wd,187.4963,0.532,self_consistency,,thorlabs/Optics/Optical_Elements/Lenses/Aspheric_Lenses/Diffraction-Limited_Aspheres/AL100200G/AL100200G.zmx:115,SURF 2 DISZ 187.49632606588858. 허용치 ±0.01%
