@@ -17,6 +17,7 @@ from optray.contracts.glass_types import GlassRangeError
 from optray.contracts.zmx_types import REJECT_MESSAGES, RejectReason
 
 _CONSTANTS = Path(__file__).resolve().parents[1] / "data" / "ac_constants.toml"
+_KNOWN_RANGE_ERRORS = Path(__file__).resolve().parents[1] / "data" / "ac01_known_range_errors.csv"
 _SCBD_LINE = re.compile(r"^\s*SCBD\s", re.MULTILINE)
 _TYPE_MSG = re.compile(r"TYPE (\w+) \(SURF \d+\)")
 _GLASS_MSG = re.compile(r"유리 미해결: (\S+) \(SURF \d+\)")
@@ -201,20 +202,37 @@ def test_no_glass_resolution_errors(batch):
     assert _reasons(batch)[RejectReason.GLASS_UNRESOLVED] == _const()["n_glass_resolution_errors"]
 
 
-def test_no_glass_range_errors_at_active_wavelengths(batch):
-    # [ac01].n_glass_range_errors_active_wl: every ok system's glasses have an index at every active wavelength
+def _known_range_errors() -> set[tuple[str, str, float, str]]:
+    """(vendor, part, wl_um, wl_role) rows of tests/data/ac01_known_range_errors.csv (user decision 2026-10-22)."""
+    with _KNOWN_RANGE_ERRORS.open(encoding="utf-8", newline="") as fh:
+        rows = list(csv.DictReader(line for line in fh if not line.startswith("#")))
+    known = {(r["vendor"], r["part"], float(r["wl_um"]), r["wl_role"]) for r in rows}
+    assert len(known) == len(rows), "duplicate rows in ac01_known_range_errors.csv"
+    return known
+
+
+def test_glass_range_errors_at_active_wavelengths_match_known_list(batch):
+    # [ac01].n_glass_range_errors_active_wl / n_glass_range_errors_primary_wl: every ok system is indexed at
+    # every active wavelength; the GlassRangeErrors must be exactly the documented list (a new error or a
+    # vanished one fails). A file that lists the same wavelength twice (primary and secondary) has two rows.
     provider = _resolve("default_glass_provider")()
-    failures = []
+    found = set()
     for r in batch:
         res = r["result"]
         if res is None or not res.ok or res.system is None:
             continue
-        for wl in res.system.wavelengths_um:
+        for i, wl in enumerate(res.system.wavelengths_um):
             try:
                 provider.indices(res.system, wl)
-            except GlassRangeError as exc:
-                failures.append(f"{r['vendor']}/{r['part']} @ {wl} um: {exc}")
-    assert len(failures) == _const()["n_glass_range_errors_active_wl"], "\n".join(failures)
+            except GlassRangeError:
+                role = "primary" if i == res.system.primary_wl_index else "secondary"
+                found.add((r["vendor"], r["part"], wl, role))
+    known = _known_range_errors()
+    new, vanished = sorted(found - known), sorted(known - found)
+    assert not new and not vanished, f"new range errors: {new}\nvanished (still listed): {vanished}"
+    c = _const()
+    assert len(found) == c["n_glass_range_errors_active_wl"]
+    assert sum(1 for row in found if row[3] == "primary") == c["n_glass_range_errors_primary_wl"]
 
 
 def test_rejected_results_carry_reason_and_korean_message(batch):
