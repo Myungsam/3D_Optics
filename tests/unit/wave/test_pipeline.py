@@ -20,6 +20,7 @@ from optray.contracts.wave_types import (
     InputFieldPipeline,
     InputPlane,
     PropResult,
+    ReplayableFieldCache,
     pilot_from_waist,
 )
 from optray.contracts.wave_types import WavePipeline as WavePipelineProtocol
@@ -957,6 +958,120 @@ def test_input_field_off_the_plane_is_rejected(la1131, glass, defect):
     }[defect]
     with pytest.raises(ValueError, match="input_field"):
         _cache(la1131, glass, source, preview=defect == "tier", input_field=given)
+
+
+def _tem00_input(plane, w, waist_s, wl_um=WL_UM):
+    """TEM00 of waist ``w`` at ``waist_s`` on the input plane (``plane`` representation) and its pilot."""
+    x, y = _plane_coords(plane)
+    pilot = pilot_from_waist((w, w), (waist_s, waist_s), plane.s_mm, plane.n, wl_um, plane.frame)
+    q_inv = 1.0 / complex(pilot.Q[0, 0])
+    u = np.exp(-0.5j * pilot.k0_per_mm * (x * x + y * y) * q_inv).astype(np.complex64)
+    return Field(u, plane.dx_mm, plane.dy_mm, wl_um, plane.n, plane.s_mm, "plane", None, None, plane.frame), pilot
+
+
+def _tilted(field, sin_x):
+    """``field`` tilted by direction cosine ``sin_x`` along the frame x axis (phase −k0·x·sinθ, D18)."""
+    x, _ = _plane_coords(pl._plane_of(field))
+    u = (field.u * np.exp(-1j * field.k0_per_mm * field.n * sin_x * x)).astype(np.complex64)
+    return dataclasses.replace(field, u=u)
+
+
+def _centroid(field):
+    inten = np.abs(field.u.astype(np.complex128)) ** 2
+    x, y = _plane_coords(pl._plane_of(field))
+    total = inten.sum()
+    return float((inten * x).sum() / total), float((inten * y).sum() / total)
+
+
+def _replay_cases(glass, la1131):
+    """(cache, own input, planes): source-built plane wave and point source, a C1 laser into a PARAXIAL lens."""
+    plane_wave = PlaneWaveSource(WL_UM, 8.0)
+    cases = []
+    for model in ("ray", "thin"):
+        cache = _cache(la1131, glass, plane_wave, model)
+        cases.append((cache, _disc_input(cache.plane, 4.0)[0], (-30.0, -3.0, 0.0, 2.67, 5.34, 30.0, 46.0, 60.0)))
+    point = PointSource(WL_UM, (0.0, 0.0), 40.0, 0.05)
+    cache = _cache(la1131, glass, point, "thin", preview=True)
+    own = cache._pieces[1].start[0]  # the exact sphere on the first operator's input plane
+    cases.append((cache, own, (0.0, 2.67, 5.34, 30.0)))
+    system, source = _paraxial(100.0, 150.0), _laser(1.0, -10.0)
+    plane = pl.WavePipeline(system, glass, source, GRID).input_plane()
+    given = _tem00_input(plane, 1.0, -10.0)
+    cache = _cache(system, glass, source, input_field=given)
+    cases.append((cache, given[0], (-20.0, -10.0, 0.0, 50.0, 99.0, 99.9, 100.0, 150.0, 160.0)))
+    return cases
+
+
+def test_replay_of_the_build_input_equals_at(la1131, glass):
+    """C2: the build's own input replayed through the frozen chain is at(s), bit for bit, on every kind of plane:
+    before the source plane (extrapolated), the source plane, a gap, the glass (element interior), just after an
+    element, the pilot-waist anchor of a focus segment, the range end and past it."""
+    assert isinstance(_cache(la1131, glass, PlaneWaveSource(WL_UM, 8.0), "thin", preview=True), ReplayableFieldCache)
+    for cache, own, planes in _replay_cases(glass, la1131):
+        for s in planes:
+            a, b = cache.at(s), cache.replay(own, s)
+            np.testing.assert_array_equal(b.u, a.u, err_msg=f"s = {s}")
+            assert (b.s_mm, b.dx, b.dy, b.representation, b.frame) == (a.s_mm, a.dx, a.dy, a.representation, a.frame)
+            assert not any("replay" in text for _, text in cache.replay_warnings()), (s, cache.replay_warnings())
+    paraxial = _replay_cases(glass, la1131)[-1][0]
+    assert any(isinstance(p, pl._Segment) and p.waist is not None for p in paraxial._pieces)  # 99.x use the waist
+
+
+def _paraxial_laser(glass, f_mm=100.0, w=1.0):
+    """C1 build of a TEM00 (waist w on the source plane s = −10) into an f PARAXIAL lens, and its input."""
+    system, source = _paraxial(f_mm, 1.5 * f_mm), _laser(w, -10.0)
+    given = _tem00_input(pl.WavePipeline(system, glass, source, GRID).input_plane(), w, -10.0)
+    return _cache(system, glass, source, input_field=given), given[0]
+
+
+def test_tilted_beam_replay_shifts_the_paraxial_focus_by_f_theta(glass):
+    """C2: the TEM00 tilted by sinθ, replayed on the on-axis build of an f = 100 mm PARAXIAL lens, lands on the same
+    grid at x = f·sinθ in the focal plane (the chief of a tilted beam from the source plane: 10·θ at the lens, then
+    θ − 10θ/f), and at x = 40·sinθ on the lens side (s = 30, before the lens); y unchanged, power kept, no warning.
+    The shift is half the focal spot w0′ = λf/(πw), inside the frozen focus window (±3 w0′)."""
+    f_mm, w = 100.0, 1.0
+    cache, own = _paraxial_laser(glass, f_mm, w)
+    w0 = WL_UM * 1e-3 * f_mm / (math.pi * w)
+    sin_x = 0.5 * w0 / f_mm
+    for s, shift in ((f_mm, f_mm * sin_x), (-5.0, 5.0 * sin_x), (50.0, (10.0 + 50.0 * (1.0 - 10.0 / f_mm)) * sin_x)):
+        out, on_axis = cache.replay(_tilted(own, sin_x), s), cache.at(s)
+        assert (out.u.shape, out.dx, out.dy, out.frame) == (on_axis.u.shape, on_axis.dx, on_axis.dy, on_axis.frame)
+        cx, cy = _centroid(out)
+        assert cx - _centroid(on_axis)[0] == pytest.approx(shift, rel=FOCUS_TOL_REL), s
+        assert abs(cy) < 1e-3 * shift
+        assert _power(out) == pytest.approx(_power(own), rel=POWER_TOL_REL)
+        assert not any(code == "nyquist" for code, _ in cache.replay_warnings()), (s, cache.replay_warnings())
+
+
+def test_tilt_past_the_frozen_grid_warns_nyquist(glass):
+    """C2: (a) a plane-wave focus window follows the on-axis Airy spot (fresnel2 waist grid ±14 µm), so a tilt that
+    moves the spot 40 µm leaves it: power is lost out of the frozen window and replay warns nyquist; (b) an input
+    tilt stepping the phase by 0.6π per pixel is past the π/2 rule on the input grid itself. An untilted replay is
+    clean again."""
+    cache = _cache(_paraxial(100.0, 150.0), glass, PlaneWaveSource(WL_UM, 10.0))
+    own = _disc_input(cache.plane, 5.0)[0]
+    cache.replay(_tilted(own, 4e-4), 100.0)
+    assert any(code == "nyquist" and "전력 손실" in text for code, text in cache.replay_warnings())
+    laser, tem00 = _paraxial_laser(glass)
+    laser.replay(_tilted(tem00, 0.3 * WL_UM * 1e-3 / tem00.dx), -5.0)
+    assert any(code == "nyquist" and "기울기" in text for code, text in laser.replay_warnings())
+    laser.replay(tem00, 100.0)
+    assert not any(code == "nyquist" for code, _ in laser.replay_warnings())
+
+
+def test_replay_rejects_what_it_cannot_reproduce(la1131, glass):
+    """C2: an analytic TEM00 source leg has no pop4 call to replay (build with input_field instead); a field off
+    the input plane is rejected; a point source has no field before its input plane."""
+    with pytest.raises(ValueError, match="input_field"):
+        laser = _cache(la1131, glass, _laser(1.0), preview=True)
+        laser.replay(laser.at(laser.s_range()[0]), 10.0)
+    cache = _cache(la1131, glass, PlaneWaveSource(WL_UM, 8.0), "thin", preview=True)
+    own = _disc_input(cache.plane, 4.0)[0]
+    with pytest.raises(ValueError, match="input plane"):
+        cache.replay(dataclasses.replace(own, dx=2.0 * own.dx), 10.0)
+    point = _cache(la1131, glass, PointSource(WL_UM, (0.0, 0.0), 40.0, 0.05), "thin", preview=True)
+    with pytest.raises(ValueError, match="before the input plane"):
+        point.replay(point._pieces[1].start[0], -20.0)
 
 
 def test_led_sources_are_rejected_with_an_input_field(la1131, glass):
