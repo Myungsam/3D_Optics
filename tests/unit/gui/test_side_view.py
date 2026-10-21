@@ -1,34 +1,67 @@
-"""SideView widget tests (pytest-qt, offscreen). Data built from contract dataclasses only."""
+"""SideView widget tests (pytest-qt, offscreen). Data built from contract v1 dataclasses only."""
 from __future__ import annotations
 
 import time
 
 import numpy as np
 import pytest
+from PySide6 import QtCore
+from PySide6.QtTest import QTest
 
-from optray.contracts.engine_api import SideViewData, SurfaceOutline
-from optray.contracts.optics_types import Frame
+from optray.contracts.engine_api import BeamEnvelope, SideViewData, SurfaceOutline
+from optray.contracts.optics_types import Frame, RayFailure
 from optray.gui.side_view import SideView
 
 
-def _frame(z: float) -> Frame:
-    return Frame(((1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 1.0, z), (0.0, 0.0, 0.0, 1.0)))
+def _frame(x: float, z: float) -> Frame:
+    return Frame(((1.0, 0.0, 0.0, x), (0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 1.0, z), (0.0, 0.0, 0.0, 1.0)))
 
 
-def make_data(n_surf: int = 2, n_rays: int = 11, pitch: float = 10.0) -> SideViewData:
-    zs = [pitch * i for i in range(n_surf)]
-    y = np.linspace(-5, 5, 41)
+def make_data(n_surf: int = 2, n_rays: int = 11, pitch: float = 10.0, generation: int = 1, folded: bool = False,
+              envelope: bool = True) -> SideViewData:
+    """Surfaces at s = 0, pitch, ...; with ``folded`` the global z turns back after surface 0 (mirror)."""
+    s_v = [pitch * i for i in range(n_surf)]
+    z_v = [0.0 if not folded else (0.0 if i == 0 else -pitch * i) for i in range(n_surf)]
+    h = np.linspace(-5, 5, 65)
     outlines = tuple(
-        SurfaceOutline(i, np.stack([np.zeros_like(y), y, z + 0.02 * y**2 * (-1) ** i], axis=1)) for i, z in enumerate(zs)
+        SurfaceOutline(
+            index=i,
+            points=np.stack([np.zeros_like(h), h, z_v[i] + 0.0 * h], axis=1),
+            points_sh=np.stack([s_v[i] + 0.02 * h**2 * (-1) ** i, h], axis=1),
+            semi_diameter_mm=5.0,
+        )
+        for i in range(n_surf)
     )
-    y0 = np.linspace(-4, 4, n_rays)
-    zcol = np.array([-5.0] + zs)
+    s0 = -10.0
+    scol = np.array([s0] + s_v)
+    h0 = np.linspace(-4, 4, n_rays)
+    ray_sh = np.zeros((n_rays, n_surf + 1, 2))
+    ray_sh[..., 0] = scol
+    ray_sh[..., 1] = h0[:, None] * (1 - 0.05 * np.arange(n_surf + 1))
     paths = np.zeros((n_rays, n_surf + 1, 3))
-    for j in range(n_surf + 1):
-        paths[:, j, 2] = zcol[j]
-        paths[:, j, 1] = y0 * (1 - 0.05 * j)
-    return SideViewData(outlines, tuple(_frame(z) for z in zs), tuple(zs), paths,
-                        np.ones(n_rays, bool), (0.0, zs[-1]))
+    paths[..., 1] = ray_sh[..., 1]
+    paths[..., 2] = np.array([s0] + z_v)
+    polys = ()
+    if n_surf > 1:
+        a, b = outlines[0].points_sh, outlines[1].points_sh
+        polys = (np.vstack([a, b[::-1], a[:1]]),)
+    env = BeamEnvelope(s_mm=np.linspace(s0, s_v[-1], 512), w_x_mm=np.full(512, 3.0), w_y_mm=np.full(512, 2.0)) if envelope else None
+    return SideViewData(
+        outlines=outlines,
+        vertex_frames=tuple(_frame(0.0, z) for z in z_v),
+        vertex_s_mm=tuple(s_v),
+        ray_paths=paths,
+        ray_sh=ray_sh,
+        ray_valid=np.ones(n_rays, bool),
+        ray_field=(np.arange(n_rays) % 2).astype(np.int64),
+        ray_fail_surface=np.full(n_rays, -1, np.int64),
+        ray_fail_reason=np.zeros(n_rays, np.int8),
+        gap_media=("N-BK7", None)[:n_surf] + (None,) * max(0, n_surf - 2),
+        element_polygons=polys,
+        envelope=env,
+        s_range=(s0, s_v[-1]),
+        generation=generation,
+    )
 
 
 @pytest.fixture
@@ -42,41 +75,109 @@ def view(qtbot):
 def test_axis_labels(view):
     assert view.getAxis("bottom").labelText == "z (mm)"
     assert view.getAxis("left").labelText == "y (mm)"
+    d = make_data()
+    d.plane = "xz"
+    view.set_data(d)
+    assert view.getAxis("left").labelText == "x (mm)"
 
 
 def test_item_counts(view):
-    view.set_data(make_data(), glass_gaps=(True,))
+    view.set_data(make_data())
     c = view.item_counts()
-    assert c == dict(outlines=2, ray_batch=1, envelope=2, fills=2)
+    assert c == dict(outlines=2, polygons=1, ray_batches=2, envelope=3, fail_markers=0)
+    view.set_data(make_data(envelope=False, generation=2))
+    assert view.item_counts()["envelope"] == 0
+
+
+def test_failed_rays_marked(view):
+    d = make_data()
+    d.ray_valid[3] = False
+    d.ray_fail_surface[3] = 1
+    d.ray_fail_reason[3] = RayFailure.VIGNETTED
+    d.ray_sh[3, 2:] = np.nan
+    view.set_data(d)
+    assert view.item_counts()["fail_markers"] == 1
 
 
 def test_cursor_signal_and_clamp(view, qtbot):
     view.set_data(make_data())
     with qtbot.waitSignal(view.cursorMoved, timeout=1000) as sig:
-        view._cursor.setValue(4.0)  # same call a mouse drag makes
+        view._cursor.setValue(4.0)
     assert sig.args[0] == pytest.approx(4.0, abs=1e-9)
     with qtbot.waitSignal(view.cursorMoved, timeout=1000) as sig:
         view._cursor.setValue(99.0)
-    assert sig.args[0] == pytest.approx(10.0)
+    assert sig.args[0] == pytest.approx(10.0)  # clamped to s_range
     assert view.cursor_s() == pytest.approx(10.0)
-    assert view._cursor.value() == pytest.approx(10.0)
-    view.set_cursor_s(3.0)
-    assert view._cursor.value() == pytest.approx(3.0)
+    view.set_cursor_s(-99.0)
+    assert view.cursor_s() == pytest.approx(-10.0)
+    assert view._cursor.value() == pytest.approx(-10.0)
 
 
-def test_cursor_unclamped(view, qtbot):
+def test_mouse_drag_moves_cursor(view, qtbot):
+    """AC-23: a real press-move-release on the cursor line emits cursorMoved with the right s."""
+    view.show()
+    qtbot.waitExposed(view)
     view.set_data(make_data())
-    view.set_clamp(False)
-    with qtbot.waitSignal(view.cursorMoved) as sig:
-        view._cursor.setValue(99.0)
-    assert sig.args[0] == pytest.approx(99.0)
+    view.set_cursor_s(0.0)
+    vb = view.plotItem.vb
+    vp = view.viewport()
+
+    def px(s: float) -> QtCore.QPoint:
+        sc = vb.mapViewToScene(QtCore.QPointF(s, 0.0))
+        return view.mapFromScene(sc)
+
+    got: list[float] = []
+    view.cursorMoved.connect(got.append)
+    QTest.mouseMove(vp, px(0.0))
+    QTest.mousePress(vp, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, px(0.0))
+    for s in np.linspace(0.0, 6.0, 8):
+        QTest.mouseMove(vp, px(float(s)))
+        qtbot.wait(5)
+    QTest.mouseRelease(vp, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, px(6.0))
+    assert got, "drag emitted no cursorMoved"
+    assert view.cursor_s() == pytest.approx(6.0, abs=0.15)  # one pixel is ~0.03 mm here
+    assert got[-1] == pytest.approx(view.cursor_s(), abs=1e-9)
+    # drag far past the end: clamped to s_range, not beyond
+    QTest.mousePress(vp, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, px(view.cursor_s()))
+    QTest.mouseMove(vp, px(view.cursor_s()) + QtCore.QPoint(3000, 0))
+    QTest.mouseRelease(vp, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, px(view.cursor_s()) + QtCore.QPoint(3000, 0))
+    assert view.cursor_s() <= 10.0 + 1e-9
+
+
+def test_folded_system_uses_s_not_z(view):
+    """Folded: global z turns back while s keeps increasing; the cursor and outlines stay on s."""
+    d = make_data(n_surf=4, folded=True)
+    zs = [f.matrix[2][3] for f in d.vertex_frames]
+    assert np.all(np.diff(d.vertex_s_mm) > 0) and not np.all(np.diff(zs) > 0)
+    view.set_data(d)
+    view.set_cursor_s(25.0)
+    assert view._cursor.value() == pytest.approx(25.0)  # no z remapping
+    outline_x = [o.points_sh[:, 0].mean() for o in d.outlines]
+    assert outline_x == pytest.approx(list(d.vertex_s_mm), abs=0.3)
+
+
+def test_stale_generation_dropped(view):
+    assert view.set_data(make_data(generation=5))
+    assert not view.set_data(make_data(n_surf=3, generation=4))
+    assert view.item_counts()["outlines"] == 2
+    assert view.set_data(make_data(n_surf=3, generation=6))
+    assert view.item_counts()["outlines"] == 3
+
+
+def test_non_finite_vertex_s_ignored(view):
+    d = make_data()
+    d.vertex_s_mm = (-np.inf,) + d.vertex_s_mm[1:]
+    view.set_data(d)  # widget never reads vertex_s_mm for drawing; must not raise
+    view.set_cursor_s(0.0)
+    view.grab()
 
 
 def test_redraw_timing(view):
     d = make_data(n_surf=10, n_rays=50)
     view.set_data(d)
     best = 1e9
-    for _ in range(5):
+    for g in range(5):
+        d.generation = 2 + g
         t = time.perf_counter()
         view.set_data(d)
         view.grab()
@@ -86,12 +187,22 @@ def test_redraw_timing(view):
 
 def test_empty_and_invalid(view):
     view.set_data(None)
-    view.set_data(SideViewData((), (), (), np.zeros((0, 0, 3)), np.zeros(0, bool), (0.0, 1.0)))
-    d = make_data()
+    d0 = make_data()
+    empty = SideViewData(
+        outlines=(), vertex_frames=(), vertex_s_mm=(), ray_paths=np.zeros((0, 0, 3)), ray_sh=np.zeros((0, 0, 2)),
+        ray_valid=np.zeros(0, bool), ray_field=np.zeros(0, np.int64), ray_fail_surface=np.zeros(0, np.int64),
+        ray_fail_reason=np.zeros(0, np.int8), gap_media=(), element_polygons=(), envelope=None, s_range=(0.0, 1.0),
+        generation=1,
+    )
+    view.set_data(empty)
+    assert d0 is not None
+    d = make_data(generation=3)
     d.ray_valid[:] = False
+    d.ray_sh[:] = np.nan
     view.set_data(d)
-    d2 = make_data()
-    d2.ray_paths[3, 1:, :] = np.nan
-    d2.ray_valid[3] = False
+    d2 = make_data(generation=4)
+    d2.ray_sh[3, 1:] = np.nan
+    d2.ray_fail_surface[3] = 0
     view.set_data(d2)
+    view.set_data(None)
     view.grab()
