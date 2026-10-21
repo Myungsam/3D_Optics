@@ -82,6 +82,22 @@ same cache bit for bit. Two differences: a laser's gap to the first operator is 
 TEM00 leg holds for TEM00 only), and for a point source the s range starts on the input plane (there is no
 field behind it, ``ValueError`` as behind the point).
 
+Replay (contract v1.9 C2, ``ReplayableFieldCache``)
+---------------------------------------------------
+:meth:`PipelineCache.replay` runs another input on the same input plane (:attr:`PipelineCache.plane`) through
+the frozen build (isoplanatic reuse, plan l.195): every free segment with the build's start window, pilot and
+route (θ_max as bound, the Debye criterion the build's own anchor field gives), every operator with the build's
+input pilot, re-reference, envelope window and Nyquist refinements, and the plane at ``out_s_mm`` from the
+same anchor as :meth:`~PipelineCache.at`. Nothing re-adapts (no reroutes, no window fitting), so the build's
+own input gives ``at(s)`` bit for bit and every replay lands on the grid of ``at(s)`` (a pop4 leg that adapts
+its ASM window differently is put back on the build's grid; a different pitch stays and is reported).
+``replay_warnings()`` holds the calls' own warnings plus ``nyquist`` when the input's mean tilt steps the phase
+by more than ``NYQUIST_GRADIENT_LIMIT`` per pixel, when a free segment keeps less power than the build's own
+call (the tilted beam left a frozen window, e.g. the fresnel2 focus grid that follows the on-axis spot), or
+when putting a field back on the build's grid drops power. A laser cache whose source leg is the analytic
+TEM00 has no pop4 call to replay (``ValueError``: build it with ``input_field``); a point source has no field
+before its input plane.
+
 Window and grid
 ---------------
 - N = ``grid.n`` (full) or ``grid.preview_n`` (preview); pitch ``grid.dx_mm``/``dy_mm`` when given,
@@ -157,6 +173,7 @@ from optray.contracts.wave_types import (
     APERTURE_SUPERSAMPLE,
     ENERGY_LOSS_WARN_REL,
     FIELD_DTYPE,
+    NYQUIST_GRADIENT_LIMIT,
     CancelToken,
     Field,
     GridSpec,
@@ -333,9 +350,20 @@ class _Segment:
     notes: tuple[WaveWarning, ...] = ()  # grid adaptations of this segment (apply to every plane in it)
     end_warnings: tuple[WaveWarning, ...] = ()  # the build call over the whole segment (its end plane)
     waist_warnings: tuple[WaveWarning, ...] = ()  # the call that produced the waist anchor
+    analytic: bool = False  # the TEM00 source leg (no pop4 call to replay)
+    waist_call_d: float | None = None  # the waist anchor came from its own call over this path (None: segment extras)
 
     def path(self, s: float) -> float:
         return 0.0 if self.hi <= self.lo else (s - self.lo) * self.length / (self.hi - self.lo)
+
+    def frozen(self, anchor: tuple[Field, PilotState], ds: float) -> Callable[..., PropResult]:
+        """``prop`` with the route frozen to the build's field for a call of ``ds`` from ``anchor``: θ_max is bound
+        already, and the Debye criterion is the one pop4 estimates from the build's anchor field (0 when it gives
+        none, the same route), so another input on the same plane takes the same legs."""
+        if getattr(self.prop, "debye_rad", 0.0) is not None:
+            return self.prop
+        est = debye_estimate_rad(anchor[0], anchor[1], ds)
+        return replace(self.prop, debye_rad=0.0 if est is None else est)  # type: ignore[type-var]
 
 
 @dataclass(eq=False)
@@ -352,6 +380,28 @@ class _Interior:
 
 
 Piece = _Segment | _Interior
+
+
+@dataclass(eq=False)
+class _OpStep:
+    """One operator of the build, frozen for :meth:`PipelineCache.replay`: the input preparation (re-reference to
+    ``ref_q``, window ``shape``, ``n_up`` 2× refinements) and the operator, with the build's input pilot."""
+
+    end_label: float
+    pilot: PilotState
+    ref_q: NDArray[np.complex128] | None
+    shape: tuple[int, int]
+    n_up: int
+    call: Callable[[Field, PilotState], PropResult]
+    interior: _Interior | None = None
+
+    def prepare(self, field: Field) -> Field:
+        if self.ref_q is not None:
+            field = _as_sphere_quad(field, self.ref_q)
+        field = _pad_to(field, self.shape)
+        for _ in range(self.n_up):
+            field = _upsample2(field)
+        return field
 
 
 @dataclass(frozen=True)
@@ -397,8 +447,12 @@ class PipelineCache:
         self.waist_s_mm = waist_s_mm
         self.floor_s_mm: float | None = None  # a point source: nothing behind the emitter plane
         self.located: tuple[tuple[float, WaveWarning], ...] = ()  # (label, warning) of a surface, from it on
+        self.plane: InputPlane | None = None  # where the build's input field lies (replay inputs too)
+        self.plane_wl_um = math.nan
+        self.chain: tuple[_Segment | _OpStep, ...] = ()  # the frozen build, source to image (replay)
         self._lru: OrderedDict[float, tuple[Field, PilotState, tuple[WaveWarning, ...]]] = OrderedDict()
         self._lock = threading.Lock()
+        self._replay_warnings: list[WaveWarning] = []
 
     def s_range(self) -> tuple[float, float]:
         return self._range
@@ -447,13 +501,17 @@ class PipelineCache:
 
     # --- queries ------------------------------------------------------------------------------------
 
-    def _query(self, s_mm: float) -> tuple[Field, PilotState, tuple[WaveWarning, ...]]:
+    def _snap(self, s_mm: float) -> float:
+        """``s_mm`` checked (finite, not behind a point source) and snapped to a range end within ``S_TOL_MM``."""
         if not math.isfinite(s_mm):
             raise ValueError(f"s must be finite, got {s_mm!r}")
         if self.floor_s_mm is not None and s_mm < self.floor_s_mm - S_TOL_MM:
             raise ValueError(f"s = {s_mm} mm lies behind the point source at s = {self.floor_s_mm} mm")
         lo, hi = self._range
-        s = lo if abs(s_mm - lo) <= S_TOL_MM else hi if abs(s_mm - hi) <= S_TOL_MM else float(s_mm)
+        return lo if abs(s_mm - lo) <= S_TOL_MM else hi if abs(s_mm - hi) <= S_TOL_MM else float(s_mm)
+
+    def _query(self, s_mm: float) -> tuple[Field, PilotState, tuple[WaveWarning, ...]]:
+        s = self._snap(s_mm)
         key = s
         with self._lock:
             hit = self._lru.get(key)
@@ -498,6 +556,133 @@ class PipelineCache:
             res = piece.prop(*piece.start, d - piece.origin_d, piece.medium)
         field, pilot = _relabel(res.field, res.pilot, s)
         return field, pilot, (*piece.prior, *local, *res.warnings)
+
+    # --- replay (contract v1.9 C2) ------------------------------------------------------------------
+
+    def replay(self, field_in: Field, out_s_mm: float) -> Field:
+        """``field_in`` (on :attr:`plane`) through the frozen build to ``out_s_mm`` (module docstring, "Replay")."""
+        s = self._snap(out_s_mm)
+        if self.plane is None or not self.chain:
+            raise ValueError("replay: this cache has no frozen build")
+        if isinstance(self.chain[0], _Segment) and self.chain[0].analytic:
+            raise ValueError("replay: the laser source leg is analytic TEM00; build with input_field (C1) to replay")
+        bad = _off_plane(field_in, self.plane, self.plane_wl_um)
+        if bad:
+            raise ValueError(f"replay: field_in does not lie on the input plane ({', '.join(bad)} differ)")
+        if s < self.plane.s_mm - S_TOL_MM and self.floor_s_mm is not None:
+            raise ValueError(f"replay: s = {s} mm lies before the input plane at s = {self.plane.s_mm} mm")
+        notes: list[WaveWarning] = []
+        _tilt_note(field_in, notes)
+        ref = self.at(s)  # the build's section: the grid the replay lands on (LRU-cached for repeated s)
+        target, at_end = self._piece(s)
+        field = field_in
+        out: Field | None = None
+        for step in self.chain:
+            if isinstance(step, _Segment):
+                if step is target:
+                    out = self._replay_in_segment(step, field, s, at_end, ref, notes)
+                    break
+                field = self._replay_segment(step, field, notes)[0]
+                continue
+            prepared = step.prepare(field)
+            if step.interior is not None and step.interior is target:
+                res = target.build(target.a2_s(s))(prepared, step.pilot)  # type: ignore[union-attr]
+                notes.extend(res.warnings)
+                out = replace(res.field, s_mm=s)
+                break
+            res = step.call(prepared, step.pilot)
+            notes.extend(res.warnings)
+            field = replace(res.field, s_mm=step.end_label)
+        assert out is not None  # every s has a piece of the chain (the backward point leg is excluded above)
+        out = _onto(out, ref, notes, f"s = {s:.6g} mm")
+        with self._lock:
+            self._replay_warnings = list(dict.fromkeys(notes))
+        return out
+
+    def replay_warnings(self) -> list[WaveWarning]:
+        with self._lock:
+            return list(self._replay_warnings)
+
+    @staticmethod
+    def _replay_segment(seg: _Segment, field: Field, notes: list[WaveWarning]) -> tuple[Field, PropResult | None]:
+        """The whole segment as the build ran it (start window, frozen route); the end field relabelled."""
+        if seg.length <= 0.0:
+            return replace(field, s_mm=seg.hi), None
+        f = _onto(field, seg.start[0], notes, f"s = {seg.lo:.6g} mm")
+        res = seg.frozen(seg.start, seg.length)(f, seg.start[1], seg.length, seg.medium)
+        _pop_notes(res, f, seg.start[0], seg.end[0], notes)
+        return replace(res.field, s_mm=seg.hi), res
+
+    def _replay_in_segment(
+        self, seg: _Segment, field: Field, s: float, at_end: bool, ref: Field, notes: list[WaveWarning]
+    ) -> Field:
+        """The plane ``s`` inside ``seg`` from the anchor ``at`` uses (segment start or pilot-waist field)."""
+        if at_end:
+            return replace(self._replay_segment(seg, field, notes)[0], s_mm=s)
+        f = _onto(field, seg.start[0], notes, f"s = {seg.lo:.6g} mm")
+        d = seg.path(s)
+        if abs(d - seg.origin_d) <= S_TOL_MM:
+            return replace(f, s_mm=s)
+        anchor, f_anchor = seg.start, f
+        if seg.waist is not None and abs(d - seg.waist_d) < abs(d - seg.origin_d):
+            if seg.waist_call_d is None:  # the anchor is the waist extra of the whole-segment call
+                f_anchor = self._replay_segment(seg, field, notes)[1].extras["waist"]  # type: ignore[union-attr]
+            else:
+                res = seg.frozen(seg.start, seg.waist_call_d)(f, seg.start[1], seg.waist_call_d, seg.medium)
+                _pop_notes(res, f, seg.start[0], seg.waist[0], notes)
+                f_anchor = res.field
+            anchor, d = seg.waist, d - seg.waist_d
+        else:
+            d -= seg.origin_d
+        res = seg.frozen(anchor, d)(f_anchor, anchor[1], d, seg.medium)
+        _pop_notes(res, f_anchor, anchor[0], ref, notes)
+        return replace(res.field, s_mm=s)
+
+
+def _onto(field: Field, ref: Field, notes: list[WaveWarning], where: str) -> Field:
+    """``field`` on the build's grid ``ref`` of the same plane: as it is when it matches, centred zero-padding or
+    cropping at the same pitch (``nyquist`` when the crop drops more than ``ENERGY_LOSS_WARN_REL``), else kept on
+    its own grid with a ``nyquist`` note."""
+    if field.u.shape == ref.u.shape and field.dx == ref.dx and field.dy == ref.dy:
+        return field
+    if not (math.isclose(field.dx, ref.dx, rel_tol=1e-12) and math.isclose(field.dy, ref.dy, rel_tol=1e-12)):
+        notes.append(("nyquist", f"replay {where}: 격자 간격 {field.dx:.3g} mm가 빌드 {ref.dx:.3g} mm와 다름"))
+        return field
+    p = _power(field)
+    out = replace(_pad_to(field, ref.u.shape), dx=ref.dx, dy=ref.dy)
+    if p > 0.0 and 1.0 - _power(out) / p > ENERGY_LOSS_WARN_REL:
+        notes.append(("nyquist", f"replay {where}: 고정 창 밖 전력 {1.0 - _power(out) / p:.3g}"))
+    return out
+
+
+def _pop_notes(res: PropResult, f_in: Field, ref_in: Field, ref_out: Field, notes: list[WaveWarning]) -> None:
+    """A replayed free segment's warnings, plus ``nyquist`` when it keeps less power than the build's own call
+    (``ref_in`` to ``ref_out``) by more than ``ENERGY_LOSS_WARN_REL``: the input left the frozen window."""
+    notes.extend(res.warnings)
+    p_in, p_ref = _power(f_in), _power(ref_in)
+    if p_in <= 0.0 or p_ref <= 0.0:
+        return
+    ratio, build = _power(res.field) / p_in, _power(ref_out) / p_ref
+    if ratio < build - ENERGY_LOSS_WARN_REL:
+        notes.append(("nyquist", f"replay: 고정 격자 창 밖으로 전력 손실 (P_out/P_in {ratio:.4f}, 빌드 {build:.4f})"))
+
+
+def _tilt_note(field: Field, notes: list[WaveWarning]) -> None:
+    """``nyquist`` when the input's mean tilt (power-spectrum centroid) steps the phase by more than
+    ``NYQUIST_GRADIENT_LIMIT`` per pixel: the frozen windows downstream (a Fresnel focus keeps ``1/pad`` of
+    its alias period) no longer hold the tilted beam."""
+    spec = np.abs(np.fft.fft2(np.asarray(field.u, np.complex128))) ** 2
+    total = float(spec.sum())
+    if total <= 0.0:
+        return
+    ny, nx = field.u.shape
+    steps = (
+        abs(float((spec.sum(axis=0) * np.fft.fftfreq(nx)).sum()) / total),
+        abs(float((spec.sum(axis=1) * np.fft.fftfreq(ny)).sum()) / total),
+    )
+    step = 2.0 * math.pi * max(steps)  # rad per pixel
+    if step > NYQUIST_GRADIENT_LIMIT:
+        notes.append(("nyquist", f"replay 입력 기울기: 위상 {step:.2f} rad/px > π/2 (고정 격자)"))
 
 
 # --- pipeline -----------------------------------------------------------------------------------------
@@ -756,29 +941,35 @@ class _Build:
 
     def _apply(
         self, op: _Op, field: Field, pilot: PilotState, seed: Callable[[int], F64] | None
-    ) -> tuple[PropResult, Field]:
-        """Run one operator (window envelope, Nyquist reroute); returns the result and the input it used."""
+    ) -> tuple[PropResult, Field, _OpStep]:
+        """Run one operator (window envelope, Nyquist reroute); returns the result, the input it used and the
+        frozen step for replay."""
         model = self.pipe.surface_model
         fixed = op.kind in ("paraxial", "aperture") or model == "thin"
+        call = self._operator(op, seed)
+        ref_q = None
         if fixed or (model == "hybrid" and op.first == op.end):  # a1 may run: fold its phase into ref_Q
-            field = _as_sphere_quad(field, np.asarray(pilot.Q))
-        if fixed:
-            return self._operator(op, seed)(field, pilot), field
-        field = self._fit_envelope(op, field, pilot)
-        res = self._operator(op, seed)(field, pilot)
+            ref_q = np.asarray(pilot.Q)
+            field = _as_sphere_quad(field, ref_q)
+        if not fixed:
+            field = self._fit_envelope(op, field, pilot)
+        shape, n_up = field.u.shape, 0
+        res = call(field, pilot)
         while (
-            self.pipe.grid.auto_promote
+            not fixed
+            and self.pipe.grid.auto_promote
             and res.diagnostics.get("nyquist_ratio", 0.0) > 1.0
             and 2 * max(field.u.shape) <= self.cap
         ):
             self._check_cancel()
             ratio = res.diagnostics["nyquist_ratio"]
             field = _upsample2(field)
+            n_up += 1
             self.warnings.append(
                 ("grid_promoted", f"면 {op.first}..{op.end}: Nyquist 비 {ratio:.2f} → 격자 N {field.u.shape[1]}")
             )
-            res = self._operator(op, seed)(field, pilot)
-        return res, field
+            res = call(field, pilot)
+        return res, field, _OpStep(self.labels[op.end], pilot, ref_q, shape, n_up, call)  # type: ignore[arg-type]
 
     def _fit_envelope(self, op: _Op, field: Field, pilot: PilotState) -> Field:
         """Zero-pad the window to the a2 ray envelope on the element's output plane (module docstring). The rays
@@ -896,7 +1087,8 @@ class _Build:
             return _Segment(lo, hi, 0.0, medium, prop, start, _relabel(field, pilot, hi), prior=prior)
         if analytic is not None:  # exact everywhere: no reroute, no waist anchor
             res = analytic(field, pilot, length, medium)
-            return _Segment(lo, hi, length, medium, analytic, start, _relabel(res.field, res.pilot, hi), prior=prior)
+            end = _relabel(res.field, res.pilot, hi)
+            return _Segment(lo, hi, length, medium, analytic, start, end, prior=prior, analytic=True)
         field, focus_note = self._fit_fresnel_focus(field, pilot, length, bind)
         res = prop(field, pilot, length, medium)
         notes: list[WaveWarning] = [] if focus_note is None else [focus_note]
@@ -939,6 +1131,7 @@ class _Build:
             out = seg.prop(field, pilot, d_w, seg.medium)
             waist = (out.field, out.pilot)
             seg.waist_warnings = out.warnings
+            seg.waist_call_d = d_w
         seg.waist, seg.waist_d = waist, waist[0].s_mm - pilot.s_mm
         self.waists.append(seg.lo + seg.waist_d * (seg.hi - seg.lo) / seg.length)
 
@@ -974,27 +1167,14 @@ class _Build:
     # --- input field (contract v1.9 C1) -------------------------------------------------------------
 
     def input_plane(self) -> InputPlane:
-        field, _ = self._source(self._prepare(), self.chief)
-        return InputPlane(field.s_mm, field.frame, field.n, field.dx, field.dy, field.u.shape)  # type: ignore[arg-type]
+        return _plane_of(self._source(self._prepare(), self.chief)[0])
 
     def _input(self, built: Field) -> tuple[Field, PilotState]:
         """The caller's ``input_field`` after checking it lies on the source-built field's plane and grid."""
         field, pilot = self.pipe.input_field  # type: ignore[misc]
-        frame_err = np.max(np.abs(np.asarray(field.frame.matrix) - np.asarray(built.frame.matrix)))
-        defects = {
-            "shape": field.u.shape != built.u.shape,
-            "dx/dy": not (
-                math.isclose(field.dx, built.dx, rel_tol=1e-12) and math.isclose(field.dy, built.dy, rel_tol=1e-12)
-            ),
-            "s_mm": abs(field.s_mm - built.s_mm) > S_TOL_MM,
-            "frame": not frame_err <= FRAME_MATCH_TOL,
-            "n": field.n != built.n,
-            "wl0_um": field.wl0_um != self.wl,
-            "pilot s_mm/n/wl0_um": (
-                abs(pilot.s_mm - field.s_mm) > S_TOL_MM or pilot.n != field.n or pilot.wl0_um != field.wl0_um
-            ),
-        }
-        bad = [name for name, off in defects.items() if off]
+        bad = _off_plane(field, _plane_of(built), self.wl)
+        if abs(pilot.s_mm - field.s_mm) > S_TOL_MM or pilot.n != field.n or pilot.wl0_um != field.wl0_um:
+            bad.append("pilot s_mm/n/wl0_um")
         if bad:
             tier = "preview" if self.preview else "full"
             raise ValueError(f"input_field does not lie on the {tier}-tier input plane ({', '.join(bad)} differ)")
@@ -1028,6 +1208,7 @@ class _Build:
         bind: dict[str, float | None] = {"theta_max_rad": None, "debye_rad": None}
         analytic = self._gauss_prop if isinstance(self.pipe.source, LaserSource) and not given else None
         pieces: list[Piece] = []
+        chain: list[_Segment | _OpStep] = []  # the frozen build for replay: segments and operators in order
         for op in self.ops:
             self._check_cancel()
             if op.kind == "aperture" and not self._clips(op.first, cur, cur_station):
@@ -1037,9 +1218,11 @@ class _Build:
             pieces.append(seg)
             f_in, p_in = seg.end
             seed = (lambda i: mats[i - start_surface]) if self._seed_ok(f_in, op.first) else None
-            res, used = self._apply(op, f_in, p_in, seed)
+            res, used, step = self._apply(op, f_in, p_in, seed)
+            chain += [seg, step]
             if op.end != op.first:  # element input: everything so far plus this element's grid adaptations
-                pieces.append(self._interior(op, (used, p_in), seed, tuple(self.warnings)))
+                step.interior = self._interior(op, (used, p_in), seed, tuple(self.warnings))
+                pieces.append(step.interior)
             self.warnings.extend(res.warnings)
             if op.end != op.first:
                 self._near_caustic(op, p_in, mats)
@@ -1055,6 +1238,7 @@ class _Build:
                 bind = {"theta_max_rad": None, "debye_rad": None}
         self._check_cancel()
         pieces.append(self._gap(cur, cur_label, cur_station, self.last, bind, analytic))
+        chain.append(pieces[-1])
         point = isinstance(self.pipe.source, PointSource)
         if point and given:
             s0 = field.s_mm  # nothing is known about the planes between the point and the input plane
@@ -1071,6 +1255,7 @@ class _Build:
             tuple(self.waists),
         )
         cache.floor_s_mm = s0 if point else None
+        cache.plane, cache.plane_wl_um, cache.chain = _plane_of(field), self.wl, tuple(chain)
         cache.located = tuple((self.labels[k], w) for k, w in self.located)
         cache.warnings = tuple(dict.fromkeys((*(w for _, w in self.located), *cache.warnings)))
         return cache
@@ -1155,6 +1340,26 @@ class _Build:
             sj = math.copysign(1.0, float(self.chief.dir[j - 1, 0] @ fj[:3, 2]))
             gaps.append(_GlassGap(k, j, fk, fj, sk, sj, _radius(self.surfaces[k]), _radius(self.surfaces[j])))
         return tuple(gaps)
+
+
+def _plane_of(field: Field) -> InputPlane:
+    return InputPlane(field.s_mm, field.frame, field.n, field.dx, field.dy, field.u.shape)  # type: ignore[arg-type]
+
+
+def _off_plane(field: Field, plane: InputPlane, wl_um: float) -> list[str]:
+    """Names of the field properties that differ from ``plane`` (and the build wavelength)."""
+    frame_err = np.max(np.abs(np.asarray(field.frame.matrix) - np.asarray(plane.frame.matrix)))
+    defects = {
+        "shape": field.u.shape != plane.shape,
+        "dx/dy": not (
+            math.isclose(field.dx, plane.dx_mm, rel_tol=1e-12) and math.isclose(field.dy, plane.dy_mm, rel_tol=1e-12)
+        ),
+        "s_mm": abs(field.s_mm - plane.s_mm) > S_TOL_MM,
+        "frame": not frame_err <= FRAME_MATCH_TOL,
+        "n": field.n != plane.n,
+        "wl0_um": field.wl0_um != wl_um,
+    }
+    return [name for name, off in defects.items() if off]
 
 
 def _radius(surface: Surface) -> float:
