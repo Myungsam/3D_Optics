@@ -2,11 +2,16 @@
 
 Everything goes through the GlassProvider built via ``ENTRYPOINTS["default_glass_provider"]``.
 Tolerances and reference values come from ``tests/data/ac_constants.toml`` ``[ac04]``.
+
+Plan l.780 also asks for ``resolution_report.csv`` unresolved = 0. That M1 deliverable does not exist
+yet, so AC-1 ``test_no_glass_resolution_errors`` (``n_glass_resolution_errors = 0`` over the whole
+archive) stands in for it until the report is produced at gate I2.
 """
 
 from __future__ import annotations
 
 import importlib
+import json
 import tomllib
 from pathlib import Path
 
@@ -41,20 +46,25 @@ def _index(provider, name: str, wl_um: float) -> float:
     return provider.index(provider.resolve(name), wl_um)
 
 
-def _oracle_index(record, wl_um: float) -> float:
-    """Independent evaluation of the YAML dispersion formula (refractiveindex.info definitions)."""
-    c = record.coefficients
+# The pinned dispersion data: tests/data/glass_fixture.json is extracted from the raw YAML at
+# GLASS_DB_COMMIT, independently of the provider under test (F-glass-9). The alias targets below are
+# the DB entries the plan names for each Zemax name (aliases.toml targets, plan l.218-233).
+_FIXTURE_PATH = Path(__file__).resolve().parents[1] / "data" / "glass_fixture.json"
+_FIXTURE = {e["record"]["name"]: e for e in json.loads(_FIXTURE_PATH.read_text(encoding="utf-8"))}
+_PINNED_ENTRY = {"F_SILICA": "SiO2", "CAF2": "CaF2", "ZNSE": "ZnSe-Connolly"}  # Zemax name -> fixture record name
+
+
+def _oracle_index(entry: dict, wl_um: float) -> float:
+    """Independent evaluation of the pinned YAML dispersion formula (refractiveindex.info definitions)."""
+    rec = entry["record"]
+    c = rec["coefficients"]
     lam2 = wl_um**2
-    if record.formula == "formula 1":  # Sellmeier: n^2 = 1 + c0 + sum c_i l^2 / (l^2 - c_{i+1}^2)
+    if rec["formula"] == "formula 1":  # Sellmeier: n^2 = 1 + c0 + sum c_i l^2 / (l^2 - c_{i+1}^2)
         n2 = 1.0 + c[0] + sum(c[i] * lam2 / (lam2 - c[i + 1] ** 2) for i in range(1, len(c) - 1, 2))
-    elif record.formula == "formula 2":  # Sellmeier-2: denominators are c_{i+1} (not squared)
+    elif rec["formula"] == "formula 2":  # Sellmeier-2: denominators are c_{i+1} (not squared)
         n2 = 1.0 + c[0] + sum(c[i] * lam2 / (lam2 - c[i + 1]) for i in range(1, len(c) - 1, 2))
-    elif record.formula in ("tabulated n", "tabulated nk"):
-        wl = np.array([p[0] for p in record.tabulated])
-        n = np.array([p[1] for p in record.tabulated])
-        return float(np.interp(wl_um, wl, n))
-    else:  # pragma: no cover - the AC-4 crystals use formula 1/2 or a table
-        raise AssertionError(f"oracle has no implementation for {record.formula}")
+    else:  # pragma: no cover - the AC-4 crystals use formula 1/2
+        raise AssertionError(f"oracle has no implementation for {rec['formula']}")
     return float(np.sqrt(n2))
 
 
@@ -89,24 +99,33 @@ def test_n_baf10_nd_matches_catalog_value():
 # --- crystals / specials against the DB's own formula or table (A8) ---------------------------
 
 
+def test_db_self_value_glasses_are_all_pinned():
+    assert set(AC04["db_self_values"]["glasses"]) == set(_PINNED_ENTRY)
+
+
 @pytest.mark.parametrize("name", AC04["db_self_values"]["glasses"])  # [ac04.db_self_values].glasses
+def test_db_self_value_glass_resolves_to_pinned_db_file_and_coefficients(name):
+    entry = _FIXTURE[_PINNED_ENTRY[name]]
+    record = _provider().resolve(name).record
+    assert record is not None
+    assert record.db_path == entry["record"]["db_path"]
+    assert list(record.coefficients) == entry["record"]["coefficients"]
+
+
+@pytest.mark.parametrize("name", AC04["db_self_values"]["glasses"])
 def test_db_self_value_glass_matches_independent_formula_at_nd(name):
     provider = _provider()
-    resolution = provider.resolve(name)
-    assert resolution.record is not None
-    expected = _oracle_index(resolution.record, LAMBDA_D)
-    assert abs(provider.index(resolution, LAMBDA_D) - expected) <= TOL
+    expected = _oracle_index(_FIXTURE[_PINNED_ENTRY[name]], LAMBDA_D)
+    assert abs(_index(provider, name, LAMBDA_D) - expected) <= TOL
 
 
 @pytest.mark.parametrize("name", AC04["db_self_values"]["glasses"])
 def test_db_self_value_glass_matches_independent_formula_at_mid_range(name):
     provider = _provider()
-    resolution = provider.resolve(name)
-    assert resolution.record is not None
-    lo, hi = resolution.record.wl_range_um
+    entry = _FIXTURE[_PINNED_ENTRY[name]]
+    lo, hi = entry["record"]["wl_range_um"]
     wl = 0.5 * (lo + hi)
-    expected = _oracle_index(resolution.record, wl)
-    assert abs(provider.index(resolution, wl) - expected) <= TOL
+    assert abs(_index(provider, name, wl) - _oracle_index(entry, wl)) <= TOL
 
 
 # --- match_type reporting ---------------------------------------------------------------------

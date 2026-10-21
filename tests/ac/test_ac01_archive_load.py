@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from optray.contracts.glass_types import GlassRangeError
 from optray.contracts.zmx_types import RejectReason
 
 _CONSTANTS = Path(__file__).resolve().parents[1] / "data" / "ac_constants.toml"
@@ -93,8 +94,19 @@ def test_every_manifest_row_yields_a_load_result(batch):
     assert all(r["result"] is not None for r in batch)
 
 
+def test_ok_plus_rejected_equals_manifest_rows(batch):
+    # [ac01] invariant: n_ok + n_rejected == n_manifest_rows (every row is accepted or rejected, none lost)
+    c = _const()
+    assert c["n_ok"] + c["n_rejected"] == c["n_manifest_rows"]
+    n_ok = sum(1 for r in batch if r["result"] is not None and r["result"].ok)
+    n_rej = sum(1 for r in batch if r["result"] is not None and not r["result"].ok)
+    assert n_ok + n_rej == len(batch)
+
+
 def test_ok_count_matches_provisional_n_ok(batch):
-    # [ac01].n_ok (provisional until the M1 resolution_report at I2)
+    # [ac01].n_ok is provisional: OQ-3 (supplement or reject the 87 files with missing glass) and the
+    # M1 resolution_report at gate I2 fix the final value, so n_ok / n_rejected / n_glass_resolution_errors
+    # change together with the OQ-3 decision (plan l.776, l.957).
     n_ok = sum(1 for r in batch if r["result"] is not None and r["result"].ok)
     assert n_ok == _const()["n_ok"]
 
@@ -169,6 +181,22 @@ def test_no_file_rejected_for_scbd_flags(batch):
 def test_no_glass_resolution_errors(batch):
     # [ac01].n_glass_resolution_errors
     assert _reasons(batch)[RejectReason.GLASS_UNRESOLVED] == _const()["n_glass_resolution_errors"]
+
+
+def test_no_glass_range_errors_at_active_wavelengths(batch):
+    # [ac01].n_glass_range_errors_active_wl: every ok system's glasses have an index at every active wavelength
+    provider = _resolve("default_glass_provider")()
+    failures = []
+    for r in batch:
+        res = r["result"]
+        if res is None or not res.ok or res.system is None:
+            continue
+        for wl in res.system.wavelengths_um:
+            try:
+                provider.indices(res.system, wl)
+            except GlassRangeError as exc:
+                failures.append(f"{r['vendor']}/{r['part']} @ {wl} um: {exc}")
+    assert len(failures) == _const()["n_glass_range_errors_active_wl"], "\n".join(failures)
 
 
 def test_rejected_results_carry_reason_and_korean_message(batch):

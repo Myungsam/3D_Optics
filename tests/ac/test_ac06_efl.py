@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from optray.contracts.engine_api import ENTRYPOINTS
+from optray.contracts.zmx_types import NAME_MISMATCH_WARNING
 
 pytestmark = [pytest.mark.ac("AC-6"), pytest.mark.wip]
 
@@ -24,6 +25,16 @@ _CONSTANTS = tomllib.loads((_TESTS / "data" / "ac_constants.toml").read_text(enc
 _AC06 = _CONSTANTS["ac06"]
 _PARTS = tuple(k for k, v in _AC06.items() if isinstance(v, dict))  # [ac06.<part>] tables
 _NAME_F = re.compile(r"\bf\s*=\s*([0-9.]+)\s*mm", re.IGNORECASE)
+# NAME_MISMATCH_WARNING (contract v1.3) as a regex; {stated:g}/{efl:g} are floats, {rel:.1%} a percentage
+_NUM = r"[-+]?[0-9.]+(?:e[-+]?[0-9]+)?"
+_NAME_MISMATCH_RE = re.compile(
+    re.escape(NAME_MISMATCH_WARNING)
+    .replace(re.escape("{stated:g}"), _NUM)
+    .replace(re.escape("{efl:g}"), _NUM)
+    .replace(re.escape("{rel:.1%}"), r"[0-9.]+%")
+)
+# The requested wavelength is echoed back unchanged, so equality up to float round-off is the contract
+_WL_ECHO_REL = 1e-12
 
 
 def _rows() -> list[dict[str, str]]:
@@ -72,7 +83,7 @@ def test_computed_value_matches_nominal_row_within_tolerance(row):
 
 def test_csv_rows_cover_every_ac06_part_and_kind():
     assert {r["part"] for r in _ROWS} == set(_PARTS)
-    assert {r["kind"] for r in _ROWS} == {"nominal", "nominal_ref", "self_consistency"}
+    assert {r["kind"] for r in _ROWS} == set(_AC06["kinds"])  # [ac06].kinds
 
 
 @pytest.mark.parametrize("part", _PARTS)
@@ -143,31 +154,43 @@ def test_45_089_bfl_equals_last_disz_within_self_consistency_tolerance():
 def test_cardinal_result_reports_requested_wavelength_and_y_axis(part):
     wl = _AC06[part]["ref_wl_um"]
     card = _cardinal(part, wl)
-    assert card.wl_um == pytest.approx(wl, rel=1e-12)
+    assert card.wl_um == pytest.approx(wl, rel=_WL_ECHO_REL)
     assert card.axis == "y"
 
 
 def _name_mismatch_warnings(part: str) -> list[str]:
-    """Independent oracle: NAME ``f = ... mm`` is used for warnings only (plan l.811)."""
-    t = _AC06[part]
-    system = _load(part).system
-    match = _NAME_F.search(system.name)
-    if match is None:
-        return []
-    name_f = float(match.group(1))
-    efl = _cardinal(part, t["ref_wl_um"]).efl_mm
-    if abs(name_f - efl) / efl > _AC06["name_mismatch_warn_rel"]:
-        return [f"{part}: NAME f = {name_f} mm vs computed EFL {efl:.3f} mm"]
-    return []
+    """The NAME-mismatch warnings ``load_zmx`` itself reports (contract v1.3, plan l.811)."""
+    return [w for w in _load(part).warnings if _NAME_MISMATCH_RE.fullmatch(w)]
 
 
-def test_name_mismatch_warning():
+def test_name_mismatch_premise_al100200g_name_carries_the_copy_error():
+    # Premise check only: the NAME regex is NOT the oracle for the warning count below
     t = _AC06["AL100200G"]
     system = _load("AL100200G").system
-    # the ZMX NAME carries the copy error f = 150 (constants: name_f_mm)
     assert float(_NAME_F.search(system.name).group(1)) == pytest.approx(t["name_f_mm"])
+
+
+def test_name_mismatch_warning_template_regex_accepts_formatted_text():
+    text = NAME_MISMATCH_WARNING.format(stated=150.0, efl=200.0, rel=0.25)
+    assert _NAME_MISMATCH_RE.fullmatch(text)
+
+
+def test_name_mismatch_warning_reported_by_load_zmx_for_copy_error_lens():
+    t = _AC06["AL100200G"]
     assert len(_name_mismatch_warnings("AL100200G")) == t["n_name_mismatch_warnings"]
 
 
+def test_name_mismatch_warning_mentions_stated_and_computed_efl():
+    (warning,) = _name_mismatch_warnings("AL100200G")
+    efl = _cardinal("AL100200G", _AC06["AL100200G"]["ref_wl_um"]).efl_mm
+    stated = _AC06["AL100200G"]["name_f_mm"]
+    # the contract does not say which focal length the percentage is relative to: accept either
+    candidates = {
+        NAME_MISMATCH_WARNING.format(stated=stated, efl=efl, rel=abs(stated - efl) / abs(ref)) for ref in (efl, stated)
+    }
+    assert warning in candidates
+
+
 def test_name_matching_regression_lens_produces_no_warning():
+    # AL75150G: NAME f = 150 matches the paraxial EFL, so load_zmx reports zero NAME warnings
     assert _name_mismatch_warnings("AL75150G") == []

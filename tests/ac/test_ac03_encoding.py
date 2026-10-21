@@ -31,6 +31,8 @@ with (Path(__file__).resolve().parents[1] / "data" / "ac_constants.toml").open("
 EOLS = {"CRLF": "\r\n", "LF": "\n"}
 EOL_NAMES = tuple(AC03["line_ending_variants"])  # [ac03].line_ending_variants
 ENC_SET = ("enc_ascii_lf", "enc_utf8bom_crlf", "enc_utf16le_bom")  # compared with enc_ascii_crlf
+# [ac06.AL100200G].surf1_curv_per_mm is quoted to 10 significant digits, so compare to 1e-9 relative
+CURV_REL_TOL = 1e-9
 TRANSLITERATE = {"λ": "lambda", "μ": "u", "µ": "u"}
 
 
@@ -166,3 +168,17 @@ def test_ascii_resave_of_al100200g_differs_from_original_only_in_name(kor_tmp_pa
 def test_resaved_variants_keep_surface_count_and_wavelengths(kor_tmp_path):
     variant, reference = _resaved_and_reference(kor_tmp_path, LEGACY_SRC, "utf-16le-bom", "CRLF", False)
     assert (len(variant.surfaces), variant.wavelengths_um) == (len(reference.surfaces), reference.wavelengths_um)
+
+
+def test_al100200g_decoded_literals_anchor_the_loader():
+    # Equality between encodings alone could hold for two equally wrong decodes: pin the decoded content
+    # to the fixture text itself (surface count, active wavelength) and to [ac06.AL100200G].surf1_curv_per_mm.
+    text = _fixture_text(UTF16_SRC)
+    n_surf_blocks = sum(1 for ln in text.splitlines() if ln.startswith("SURF "))
+    first_wavm = next(ln.split() for ln in text.splitlines() if ln.startswith("WAVM 1 "))
+    system = _load(ZMX_DIR / f"{UTF16_SRC}.zmx")
+    assert len(system.surfaces) == n_surf_blocks
+    assert system.wavelengths_um == pytest.approx((float(first_wavm[2]),))
+    surf1 = next(sf for sf in system.surfaces if sf.index == 1)
+    expected_curv = tomllib.loads((ZMX_DIR.parent / "ac_constants.toml").read_text("utf-8"))["ac06"]["AL100200G"]
+    assert surf1.curv == pytest.approx(expected_curv["surf1_curv_per_mm"], rel=CURV_REL_TOL)

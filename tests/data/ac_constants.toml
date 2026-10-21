@@ -156,8 +156,8 @@ tol_rel_nominal = 0.005                    # stricter than manufacturer ±1% on 
 tol_rel_self_consistency = 0.0001
 name_mismatch_warn_rel = 0.05
 nominal_csv = "tests/data/nominal_values.csv"
-nominal_csv_columns = ["part", "quantity", "value", "ref_wl_um", "kind", "source"]
-kinds = ["nominal", "nominal-ref", "self-consistency"]
+nominal_csv_columns = ["part", "vendor", "quantity", "value_mm", "ref_lambda_um", "kind", "tol_rel_mfr", "source", "note"]
+kinds = ["nominal", "nominal_ref", "self_consistency"]
 
 [ac06.LA1131]
 source = "plan L782, F11 L34 (LA1131.pdf: DESIGN WAVELENGTH 587.6 nm, f = 49.8 ±1%, bf = 46.3 REF)"
@@ -176,7 +176,7 @@ ref_wl_um = 0.532
 efl_mm = 200.0
 efl_kind = "nominal"
 wd_mm = 187.5
-wd_kind = "nominal-ref"                    # assumed vertex-to-focus
+wd_kind = "nominal_ref"                    # assumed vertex-to-focus
 expected_efl_mm = 200.000
 expected_bfl_mm = 187.496
 surf2_disz_mm = 187.4963                   # self-consistency, tol_rel_self_consistency
@@ -195,7 +195,7 @@ efl_mm = 6.0
 efl_kind = "nominal"
 expected_efl_mm = 6.0035
 bfl_mm = 4.3455
-bfl_kind = "self-consistency"              # tol_rel_self_consistency
+bfl_kind = "self_consistency"              # tol_rel_self_consistency
 
 [ac06.AL75150G]
 source = "plan L782 (regression row, value from its own PDF), F16 L35"
