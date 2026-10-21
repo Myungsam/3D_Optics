@@ -43,6 +43,13 @@ def tiers(preview_n: int, full_n: int, shape=(4, 4)):
             yield acc
 
 
+def assert_single_terminal(ups: list[ProgressUpdate]) -> ProgressUpdate:
+    """Exactly one done update, last; earlier ones (heartbeats or progress) are not done."""
+    assert ups and ups[-1].done
+    assert sum(u.done for u in ups) == 1
+    return ups[-1]
+
+
 def run(sched, make_iter, kind="led"):
     sink = Sink()
     sched.submit(kind, 1, progressive_job(make_iter), sink)
@@ -114,7 +121,8 @@ def test_iterator_error_gives_failed_terminal(sched):
 
 def test_empty_iterator_is_done(sched):
     ups = run(sched, lambda tok: iter(()))
-    assert len(ups) == 1 and ups[0].done and not ups[0].failed and ups[0].progress == 1.0
+    last = assert_single_terminal(ups)
+    assert not last.failed and not last.cancelled and last.progress == 1.0
 
 
 def test_token_is_passed_to_the_factory(sched):
@@ -155,3 +163,30 @@ def test_protocol_only_accumulator(sched):
     ups = run(sched, make)
     imgs = [u for u in ups if u.image is not None and not u.done]
     assert [u.n_done for u in imgs] == [1, 2] and ups[-1].done
+
+
+def test_slow_first_batch_heartbeats_precede_single_terminal(sched):
+    """Force the slow path: the first next() blocks until the scheduler has sent a heartbeat."""
+    cond = threading.Condition()
+    beats: list[ProgressUpdate] = []
+
+    class BeatSink(Sink):
+        def __call__(self, upd: ProgressUpdate) -> None:
+            super().__call__(upd)
+            with cond:
+                beats.append(upd)
+                cond.notify_all()
+
+    def slow(tok):
+        with cond:
+            assert cond.wait_for(lambda: any(not u.done for u in beats), timeout=_WAIT)
+        return iter(())
+
+    sink = BeatSink()
+    sched.submit("led", 1, progressive_job(slow), sink)
+    assert sink.done.wait(_WAIT)
+    ups = sink.updates
+    assert len(ups) >= 2
+    last = assert_single_terminal(ups)
+    assert not last.failed and not last.cancelled and last.progress == 1.0
+    assert all(u.image is None for u in ups[:-1])
