@@ -13,8 +13,8 @@ from optray.contracts.zmx_types import (
     SurfaceGeometry,
     Token,
     UnsupportedZmx,
-    parse_number,
 )
+from optray.zmx.surfaces.numeric import finite_number, index_number
 
 _ZERNIKE_COEF_FIRST = 3
 
@@ -27,7 +27,7 @@ def _malformed(block: SurfaceBlock, tok: Token) -> UnsupportedZmx:
 def _number(block: SurfaceBlock, tok: Token, field: int) -> float:
     fields = tok.numeric_fields
     try:
-        return parse_number(fields[field])
+        return finite_number(fields[field])
     except (ValueError, IndexError):
         raise _malformed(block, tok) from None
 
@@ -39,7 +39,7 @@ def _indexed(block: SurfaceBlock, keyword: str) -> tuple[tuple[int, float], ...]
         if tok.keyword != keyword:
             continue
         try:
-            index = int(parse_number(tok.numeric_fields[0]))
+            index = index_number(tok.numeric_fields[0])
         except (ValueError, IndexError):
             raise _malformed(block, tok) from None
         found[index] = _number(block, tok, 1)

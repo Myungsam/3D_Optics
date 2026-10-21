@@ -19,8 +19,8 @@ from optray.contracts.zmx_types import (
     SurfaceGeometry,
     Token,
     UnsupportedZmx,
-    parse_number,
 )
+from optray.zmx.surfaces.numeric import finite_number, index_number
 
 _DECENTER_KEYWORDS = ("SCBD", "SCAD")
 
@@ -35,7 +35,7 @@ def _numbers(token: Token, count: int) -> tuple[float, ...]:
     if len(fields) < count:
         raise _malformed(token)
     try:
-        return tuple(parse_number(f) for f in fields[:count])
+        return tuple(finite_number(f) for f in fields[:count])
     except ValueError:
         raise _malformed(token) from None
 
@@ -75,13 +75,20 @@ def parse_kind(block: SurfaceBlock) -> SurfaceGeometry:
     xdat: dict[int, float] = {}
     curv = conic = 0.0
     for token in block.tokens:
-        if token.keyword == "CURV":
+        if token.keyword == "TYPE":
+            if not token.fields or token.fields[0].upper() != "COORDBRK":
+                raise _malformed(token)
+        elif token.keyword == "CURV":
             curv = _numbers(token, 1)[0]
         elif token.keyword == "CONI":
             conic = _numbers(token, 1)[0]
         elif token.keyword in ("PARM", "XDAT"):
-            idx, value = _numbers(token, 2)
-            (parm if token.keyword == "PARM" else xdat)[int(idx)] = value
+            _, value = _numbers(token, 2)
+            try:
+                idx = index_number(token.numeric_fields[0])
+            except ValueError:
+                raise _malformed(token) from None
+            (parm if token.keyword == "PARM" else xdat)[idx] = value
     _order_flag(parm.get(6, 0.0), block.index)
     return SurfaceGeometry(
         kind="COORDBRK",

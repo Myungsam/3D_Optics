@@ -57,11 +57,17 @@ def _wavelengths(doc: ZmxDocument) -> tuple[float, ...]:
     wl = [_number(t, _field(t, 1)) for t in rows]
     ftyp = doc.header_first("FTYP")
     if ftyp is not None and len(ftyp.fields) >= 4:
-        return tuple(wl[: _active_count(doc, len(wl))])
-    # Legacy FTYP without a count field: all rows except trailing placeholders.
-    while len(wl) > 1 and wl[-1] == _PLACEHOLDER_WL_UM:
-        wl.pop()
-    return tuple(wl)
+        active = wl[: _active_count(doc, len(wl))]
+    else:
+        # Legacy FTYP without a count field: all rows except trailing placeholders.
+        while len(wl) > 1 and wl[-1] == _PLACEHOLDER_WL_UM:
+            wl.pop()
+        active = wl
+    # Inactive slots may hold 0; only active wavelengths must be positive and finite.
+    for t, value in zip(rows, active, strict=False):
+        if not (math.isfinite(value) and value > 0.0):
+            raise _malformed(t.line_no)
+    return tuple(active)
 
 
 def _note(doc: ZmxDocument) -> str:
@@ -107,14 +113,19 @@ def parse_header(doc: ZmxDocument) -> ZmxHeader:
     pwav = doc.header_first("PWAV")
     primary = 0
     if pwav is not None:
-        primary = int(_number(pwav, _field(pwav, 0))) - 1
+        pwav_value = _number(pwav, _field(pwav, 0))
+        if not math.isfinite(pwav_value) or pwav_value != int(pwav_value):
+            raise _malformed(pwav.line_no)
+        primary = int(pwav_value) - 1
         if not 0 <= primary < len(wavelengths):
             raise _malformed(pwav.line_no)
 
     enpd_tok = doc.header_first("ENPD")
     enpd = _number(enpd_tok, _field(enpd_tok, 0)) if enpd_tok else None
-    if enpd is not None and not math.isfinite(enpd):
+    if enpd is not None and not (math.isfinite(enpd) and enpd >= 0.0):
         raise _malformed(enpd_tok.line_no)  # type: ignore[union-attr]
+    if enpd == 0.0:
+        enpd = None  # Zemax writes ENPD 0 when the entrance pupil is not set (28 archive files)
 
     gcat_tok = doc.header_first("GCAT")
     name_tok = doc.header_first("NAME")

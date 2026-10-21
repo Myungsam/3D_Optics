@@ -8,7 +8,21 @@ from pathlib import Path
 from optray.contracts.engine_api import ManifestEntry
 from optray.util.paths import long_path
 
-_EDMUND_MARKER = re.compile(r"^.*[\\/]edmundoptics[\\/]", re.IGNORECASE)
+_DRIVE = re.compile(r"^(?:[A-Za-z]:|[\\/])")
+
+
+def _rebase(base: Path, vendor: str, raw: str, fallback_dir: str) -> Path:
+    """``raw`` ZmxPath under ``base``. A path recorded on another machine (drive letter or root)
+    is cut at the vendor folder; without that marker it falls back to ``fallback_dir`` plus the
+    last two components (part folder, file), so ``/`` never discards ``base``."""
+    rel = raw.strip().replace("\\", "/")
+    if _DRIVE.match(rel):
+        marked = re.sub(rf"^.*/{vendor}/", "", rel, flags=re.IGNORECASE)
+        if marked != rel:
+            rel = marked
+        else:
+            rel = "/".join([fallback_dir.replace("\\", "/"), *rel.split("/")[-2:]])
+    return base / rel
 
 
 class LensIndexImpl:
@@ -26,15 +40,17 @@ class LensIndexImpl:
 
     def search(self, term: str, limit: int = 50) -> list[ManifestEntry]:
         needle = term.strip().lower()
-        out: list[ManifestEntry] = []
         if limit <= 0:
-            return out
+            return []
+        # Rank 0 exact part, 1 part prefix, 2 other substring hit; stable within a rank.
+        buckets: tuple[list[ManifestEntry], list[ManifestEntry], list[ManifestEntry]] = ([], [], [])
         for entry, key in zip(self._entries, self._keys, strict=True):
-            if needle in key:
-                out.append(entry)
-                if len(out) >= limit:
-                    break
-        return out
+            if needle not in key:
+                continue
+            part = key.partition("\n")[0]
+            rank = 0 if part == needle else 1 if part.startswith(needle) else 2
+            buckets[rank].append(entry)
+        return [*buckets[0], *buckets[1], *buckets[2]][:limit]
 
 
 def _read_rows(csv_path: Path) -> list[dict[str, str]]:
@@ -49,7 +65,7 @@ def _thorlabs_entries(root: Path) -> list[ManifestEntry]:
             "thorlabs",
             r["PartNumber"].strip(),
             r["CategoryPath"].strip(),
-            base / r["ZmxPath"].strip().replace("\\", "/"),
+            _rebase(base, "thorlabs", r["ZmxPath"], r["CategoryPath"]),
         )
         for r in _read_rows(base / "download_manifest.csv")
     ]
@@ -59,13 +75,12 @@ def _edmund_entries(root: Path) -> list[ManifestEntry]:
     base = root / "edmundoptics"
     entries = []
     for r in _read_rows(base / "download_manifest.csv"):
-        rel = _EDMUND_MARKER.sub("", r["ZmxPath"].strip()).replace("\\", "/")
         entries.append(
             ManifestEntry(
                 "edmundoptics",
                 r["PartNumber"].strip(),
                 r["RelativePath"].strip(),
-                base / rel,
+                _rebase(base, "edmundoptics", r["ZmxPath"], r["RelativePath"].strip()),
             )
         )
     return entries

@@ -15,6 +15,7 @@ from optray.contracts.zmx_types import (
     SurfaceBlock,
     UnsupportedZmx,
 )
+from optray.zmx.decode import decode as decode_bytes
 from optray.zmx.lexer import lex
 from optray.zmx.surfaces.standard import parse_common, parse_kind
 
@@ -22,12 +23,8 @@ DATA = Path(__file__).resolve().parents[2] / "data" / "zmx"
 
 
 def decode(name: str) -> DecodedText:
-    raw = (DATA / f"{name}.zmx").read_bytes()
-    if raw.startswith(b"\xff\xfe"):
-        return DecodedText(raw.decode("utf-16"), "utf-16-le-bom")
-    if raw.startswith(b"\xef\xbb\xbf"):
-        return DecodedText(raw[3:].decode("utf-8"), "utf-8-bom")
-    return DecodedText(raw.decode("latin-1"), "ascii")
+    path = DATA / f"{name}.zmx"
+    return decode_bytes(path.read_bytes(), path)
 
 
 def surf(name: str, n: int) -> SurfaceBlock:
@@ -223,3 +220,13 @@ def test_infinity_thickness_and_defaults():
         True,
         False,
     )
+
+
+# --- R1 L2 / L5 --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("line", ["PARM INFINITY 1", "PARM 1.5 1", "PARM -1 1", "PARM 2 INFINITY", "XDAT INFINITY 1", "CURV 1e999", "CONI INFINITY"])
+def test_non_finite_or_bad_index_malformed(line):
+    with pytest.raises(UnsupportedZmx) as exc:
+        parse_kind(block(line))
+    assert exc.value.reason is RejectReason.MALFORMED

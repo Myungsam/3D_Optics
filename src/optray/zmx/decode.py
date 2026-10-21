@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import zipfile
+import zlib
 from pathlib import Path
 
 from optray.contracts.zmx_types import (
@@ -22,6 +23,7 @@ from optray.contracts.zmx_types import (
 
 _UTF16_LE_BOM = b"\xff\xfe"
 _UTF8_BOM = b"\xef\xbb\xbf"
+_ZIP_READ_ERRORS = (zipfile.BadZipFile, RuntimeError, NotImplementedError, zlib.error, OSError, EOFError)
 _TEXT_CONTROLS = frozenset(b"\t\n\v\f\r")
 
 
@@ -48,8 +50,11 @@ def _decode_zip(data: bytes, path: Path | str) -> DecodedText:
     if not members:
         raise _reject(RejectReason.ZIP_NO_ZMX)
     inner_name = members[0]
-    with zipfile.ZipFile(io.BytesIO(data)) as zf:
-        inner = zf.read(inner_name)
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            inner = zf.read(inner_name)
+    except _ZIP_READ_ERRORS:  # corrupt, encrypted or unsupported-compression member
+        raise _reject(RejectReason.ZIP_NO_ZMX) from None
     if inner[:2] == ZIP_MAGIC:
         raise _reject(RejectReason.ZIP_NO_ZMX)  # no nested archives
     decoded = _decode(inner, f"{path}!{inner_name}", allow_zip=False)
@@ -74,7 +79,10 @@ def _decode(data: bytes, path: Path | str, allow_zip: bool) -> DecodedText:
         raise _reject(RejectReason.UNKNOWN_BINARY, header_hex=data[:4].hex().upper())
     if data.isascii():
         return DecodedText(data.decode("ascii"), "ascii")
-    return DecodedText(data.decode("cp1252", errors="replace"), "cp1252")
+    try:
+        return DecodedText(data.decode("utf-8"), "utf-8")  # BOM-less UTF-8; strict, else legacy
+    except UnicodeDecodeError:
+        return DecodedText(data.decode("cp1252", errors="replace"), "cp1252")
 
 
 def decode(data: bytes, path: Path | str) -> DecodedText:

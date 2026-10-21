@@ -14,6 +14,7 @@ from optray.contracts.zmx_types import (
     UnsupportedZmx,
     ZmxDocument,
 )
+from optray.zmx.decode import decode as decode_bytes
 from optray.zmx.lexer import lex
 from optray.zmx.parser import parse_header
 
@@ -21,9 +22,8 @@ DATA = Path(__file__).resolve().parents[2] / "data" / "zmx"
 
 
 def load(name: str) -> ZmxDocument:
-    raw = (DATA / f"{name}.zmx").read_bytes()
-    text = raw.decode("utf-16") if raw.startswith(b"\xff\xfe") else raw.decode("latin-1")
-    return lex(DecodedText(text, "test"))
+    path = DATA / f"{name}.zmx"
+    return lex(decode_bytes(path.read_bytes(), path))
 
 
 def doc_from(text: str) -> ZmxDocument:
@@ -152,3 +152,36 @@ def test_defaults_without_enpd_gcat_name() -> None:
 def test_finite_object_thickness() -> None:
     text = MINIMAL.replace("DISZ INFINITY", "DISZ 100.5")
     assert parse_header(doc_from(text)).object_thickness == pytest.approx(100.5)
+
+
+# --- R1 L4 -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "WAVM 1 0 1\n",
+        "WAVM 1 -0.55 1\n",
+        "WAVM 1 INFINITY 1\n",
+        "WAVM 1 1e999 1\n",
+        "WAVM 1 0.55 1\nPWAV 1.5\n",
+        "WAVM 1 0.55 1\nPWAV INFINITY\n",
+        "WAVM 1 0.55 1\nENPD -4\n",
+        "WAVM 1 0.55 1\nENPD INFINITY\n",
+    ],
+)
+def test_bad_header_numbers_malformed(header: str) -> None:
+    with pytest.raises(UnsupportedZmx) as exc:
+        parse_header(doc_from(header + "SURF 0\nDISZ 1\nSURF 1\nDISZ 1\n"))
+    assert exc.value.reason is RejectReason.MALFORMED
+
+
+def test_inactive_zero_wavelength_slot_accepted() -> None:
+    header = "FTYP 0 0 1 0 0 0\nWAVM 1 0.55 1\nWAVM 2 0 1\n"
+    h = parse_header(doc_from(header + "SURF 0\nDISZ 1\nSURF 1\nDISZ 1\n"))
+    assert h.wavelengths_um == (0.55,)
+
+
+def test_enpd_zero_means_unset() -> None:
+    h = parse_header(doc_from("WAVM 1 0.55 1\nENPD 0\nSURF 0\nDISZ 1\nSURF 1\nDISZ 1\n"))
+    assert h.enpd_mm is None
