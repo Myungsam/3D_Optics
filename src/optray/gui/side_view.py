@@ -11,7 +11,7 @@ import numpy as np
 import pyqtgraph as pg
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from optray.contracts.engine_api import SideViewData
+from optray.contracts.engine_api import SessionProtocol, SideViewData
 
 # Per-field ray colours: distinguishable on both backgrounds.
 _THEMES = {
@@ -42,10 +42,11 @@ def _polygon_item(poly: np.ndarray, brush: QtGui.QColor, pen: QtGui.QPen) -> QtW
 
 
 class SideView(pg.PlotWidget):
-    cursorMoved = QtCore.Signal(float)  # s in mm (unfolded path coordinate, D19)
+    current_s_changed = QtCore.Signal(float)  # user moved the cursor; s in mm (unfolded path coordinate, D19)
 
     def __init__(self, parent: QtWidgets.QWidget | None = None) -> None:
         super().__init__(parent)
+        self._session: SessionProtocol | None = None
         self._data: SideViewData | None = None
         self._generation = -1
         self._s_range = (0.0, 1.0)
@@ -56,7 +57,7 @@ class SideView(pg.PlotWidget):
         self._fail_item = pg.ScatterPlotItem(symbol="x", size=9)
         self._cursor = pg.InfiniteLine(angle=90, movable=True)
         self._cursor.sigPositionChanged.connect(self._on_line_moved)
-        self.setLabel("bottom", "z (mm)")
+        self.setLabel("bottom", "s (mm)")
         self.setLabel("left", "y (mm)")
         self.showGrid(x=True, y=True, alpha=0.15)
         self.setMenuEnabled(False)
@@ -169,14 +170,32 @@ class SideView(pg.PlotWidget):
             fail_markers=len(self._fail_item.getData()[0]),
         )
 
-    def set_cursor_s(self, s_mm: float, *, emit: bool = False) -> None:
+    def set_session(self, session: SessionProtocol) -> None:
+        """Attach (or replace) the session and redraw from ``session.side_view()``."""
+        self._session = session
+        self._generation = -1  # a replacement session may count generations from scratch
+        self.refresh()
+
+    def refresh(self) -> None:
+        """Re-fetch the side view; results older than ``session.generation`` are dropped."""
+        session = self._session
+        if session is None:
+            return
+        if session.system is None:
+            self.set_data(None)
+            return
+        data = session.side_view()
+        if data.generation >= session.generation:
+            self.set_data(data)
+
+    @property
+    def current_s(self) -> float:
+        return self._s
+
+    def set_current_s(self, s_mm: float) -> None:
+        """Move the cursor (clamped to s_range) without emitting ``current_s_changed``."""
         self._s = self._clamped(s_mm)
         self._move_line(self._s)
-        if emit:
-            self.cursorMoved.emit(self._s)
-
-    def cursor_s(self) -> float:
-        return self._s
 
     # -- internals ----------------------------------------------------------------
     def _move_line(self, s: float) -> None:
@@ -190,11 +209,11 @@ class SideView(pg.PlotWidget):
             lo, hi = 0.0, 1.0
         self._s_range = (lo, hi)
         self._cursor.setBounds(self._s_range)  # also keeps mouse drags inside s_range
-        self.set_cursor_s(self._s)
+        self.set_current_s(self._s)
 
     def _clamped(self, s: float) -> float:
         return min(max(s, self._s_range[0]), self._s_range[1])
 
     def _on_line_moved(self) -> None:
         self._s = self._clamped(float(self._cursor.value()))
-        self.cursorMoved.emit(self._s)
+        self.current_s_changed.emit(self._s)

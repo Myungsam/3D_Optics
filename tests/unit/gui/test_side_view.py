@@ -8,7 +8,7 @@ import pytest
 from PySide6 import QtCore
 from PySide6.QtTest import QTest
 
-from optray.contracts.engine_api import BeamEnvelope, SideViewData, SurfaceOutline
+from optray.contracts.engine_api import BeamEnvelope, SessionPanel, SideViewData, SPanel, SurfaceOutline
 from optray.contracts.optics_types import Frame, RayFailure
 from optray.gui.side_view import SideView
 
@@ -73,7 +73,7 @@ def view(qtbot):
 
 
 def test_axis_labels(view):
-    assert view.getAxis("bottom").labelText == "z (mm)"
+    assert view.getAxis("bottom").labelText == "s (mm)"
     assert view.getAxis("left").labelText == "y (mm)"
     d = make_data()
     d.plane = "xz"
@@ -101,24 +101,24 @@ def test_failed_rays_marked(view):
 
 def test_cursor_signal_and_clamp(view, qtbot):
     view.set_data(make_data())
-    with qtbot.waitSignal(view.cursorMoved, timeout=1000) as sig:
+    with qtbot.waitSignal(view.current_s_changed, timeout=1000) as sig:
         view._cursor.setValue(4.0)
     assert sig.args[0] == pytest.approx(4.0, abs=1e-9)
-    with qtbot.waitSignal(view.cursorMoved, timeout=1000) as sig:
+    with qtbot.waitSignal(view.current_s_changed, timeout=1000) as sig:
         view._cursor.setValue(99.0)
     assert sig.args[0] == pytest.approx(10.0)  # clamped to s_range
-    assert view.cursor_s() == pytest.approx(10.0)
-    view.set_cursor_s(-99.0)
-    assert view.cursor_s() == pytest.approx(-10.0)
+    assert view.current_s == pytest.approx(10.0)
+    view.set_current_s(-99.0)
+    assert view.current_s == pytest.approx(-10.0)
     assert view._cursor.value() == pytest.approx(-10.0)
 
 
 def test_mouse_drag_moves_cursor(view, qtbot):
-    """AC-23: a real press-move-release on the cursor line emits cursorMoved with the right s."""
+    """AC-23: a real press-move-release on the cursor line emits current_s_changed with the right s."""
     view.show()
     qtbot.waitExposed(view)
     view.set_data(make_data())
-    view.set_cursor_s(0.0)
+    view.set_current_s(0.0)
     vb = view.plotItem.vb
     vp = view.viewport()
 
@@ -127,21 +127,21 @@ def test_mouse_drag_moves_cursor(view, qtbot):
         return view.mapFromScene(sc)
 
     got: list[float] = []
-    view.cursorMoved.connect(got.append)
+    view.current_s_changed.connect(got.append)
     QTest.mouseMove(vp, px(0.0))
     QTest.mousePress(vp, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, px(0.0))
     for s in np.linspace(0.0, 6.0, 8):
         QTest.mouseMove(vp, px(float(s)))
         qtbot.wait(5)
     QTest.mouseRelease(vp, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, px(6.0))
-    assert got, "drag emitted no cursorMoved"
-    assert view.cursor_s() == pytest.approx(6.0, abs=0.15)  # one pixel is ~0.03 mm here
-    assert got[-1] == pytest.approx(view.cursor_s(), abs=1e-9)
+    assert got, "drag emitted no current_s_changed"
+    assert view.current_s == pytest.approx(6.0, abs=0.15)  # one pixel is ~0.03 mm here
+    assert got[-1] == pytest.approx(view.current_s, abs=1e-9)
     # drag far past the end: clamped to s_range, not beyond
-    QTest.mousePress(vp, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, px(view.cursor_s()))
-    QTest.mouseMove(vp, px(view.cursor_s()) + QtCore.QPoint(3000, 0))
-    QTest.mouseRelease(vp, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, px(view.cursor_s()) + QtCore.QPoint(3000, 0))
-    assert view.cursor_s() <= 10.0 + 1e-9
+    QTest.mousePress(vp, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, px(view.current_s))
+    QTest.mouseMove(vp, px(view.current_s) + QtCore.QPoint(3000, 0))
+    QTest.mouseRelease(vp, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, px(view.current_s) + QtCore.QPoint(3000, 0))
+    assert view.current_s <= 10.0 + 1e-9
 
 
 def test_folded_system_uses_s_not_z(view):
@@ -150,7 +150,7 @@ def test_folded_system_uses_s_not_z(view):
     zs = [f.matrix[2][3] for f in d.vertex_frames]
     assert np.all(np.diff(d.vertex_s_mm) > 0) and not np.all(np.diff(zs) > 0)
     view.set_data(d)
-    view.set_cursor_s(25.0)
+    view.set_current_s(25.0)
     assert view._cursor.value() == pytest.approx(25.0)  # no z remapping
     outline_x = [o.points_sh[:, 0].mean() for o in d.outlines]
     assert outline_x == pytest.approx(list(d.vertex_s_mm), abs=0.3)
@@ -168,7 +168,7 @@ def test_non_finite_vertex_s_ignored(view):
     d = make_data()
     d.vertex_s_mm = (-np.inf,) + d.vertex_s_mm[1:]
     view.set_data(d)  # widget never reads vertex_s_mm for drawing; must not raise
-    view.set_cursor_s(0.0)
+    view.set_current_s(0.0)
     view.grab()
 
 
@@ -206,3 +206,57 @@ def test_empty_and_invalid(view):
     view.set_data(d2)
     view.set_data(None)
     view.grab()
+
+
+class _FakeSession:
+    """Minimal SessionProtocol.side_view provider (MockSession is still v0)."""
+
+    def __init__(self, generation: int = 1, has_system: bool = True) -> None:
+        self.generation = generation
+        self.system = object() if has_system else None
+        self.calls = 0
+
+    def side_view(self, n_rays: int = 11) -> SideViewData:
+        self.calls += 1
+        return make_data(n_rays=n_rays, generation=self.generation)
+
+
+def test_protocol_conformance(view):
+    assert isinstance(view, SessionPanel)
+    assert isinstance(view, SPanel)
+    assert type(view).__name__ == "SideView"
+    assert isinstance(SideView(parent=None), SPanel)
+
+
+def test_set_current_s_does_not_emit(view, qtbot):
+    view.set_data(make_data())
+    got: list[float] = []
+    view.current_s_changed.connect(got.append)
+    view.set_current_s(4.0)
+    qtbot.wait(20)
+    assert got == [] and view.current_s == pytest.approx(4.0)
+    view.set_current_s(99.0)
+    assert view.current_s == pytest.approx(10.0) and got == []
+
+
+def test_set_session_draws_and_drops_stale(view):
+    sess = _FakeSession(generation=3)
+    view.set_session(sess)
+    assert view.item_counts()["outlines"] == 2 and sess.calls == 1
+    newer = _FakeSession(generation=1)  # replacement session restarts its counter
+    view.set_session(newer)
+    assert newer.calls == 1 and view.item_counts()["outlines"] == 2
+    sess.generation = 9  # data fetched is gen 9 == session gen: accepted
+    view.set_session(sess)
+    stale = _FakeSession(generation=5)
+    view.set_session(stale)
+    stale.generation = 7
+    stale.side_view = lambda n_rays=11: make_data(n_surf=3, generation=5)  # type: ignore[method-assign]
+    view.refresh()  # data gen 5 < session gen 7: dropped
+    assert view.item_counts()["outlines"] == 2
+
+
+def test_set_session_without_system_clears(view):
+    view.set_session(_FakeSession())
+    view.set_session(_FakeSession(has_system=False))
+    assert view.item_counts()["outlines"] == 0
