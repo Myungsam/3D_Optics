@@ -48,7 +48,7 @@ from optray.wave.surface_op import inverse_aim, thin
 
 __all__ = ["HybridOperator", "build_operator"]
 
-SUPPORT_SIGMA = 3.0  # probe half-width in rms radii (per axis) of the intensity
+SUPPORT_SIGMA = 5.0  # probe half-width in rms radii (per axis) of the intensity
 MIN_SUPPORT_PX = 2.0  # probe half-width floor in input pixels
 
 F64 = NDArray[np.float64]
