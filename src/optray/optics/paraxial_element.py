@@ -38,14 +38,19 @@ def deflect(
     surface: Surface, pos_local: NDArray[np.float64], dir_local: NDArray[np.float64], n: float
 ) -> NDArray[np.float64]:
     """Directions after the thin lens, local frame: ``n*t' = n*t - h/f``, then renormalised.
-    A direction in the lens plane (``dz = 0``) has no slope and raises ``ValueError``."""
+
+    The slopes are taken along the propagation (Zemax convention, lead decision on R2 M4): for a ray
+    travelling local -z, as after a mirror, ``t = d_xy/|dz|``, so f > 0 converges in either direction,
+    as in ``paraxial.cardinal`` and the element OPL ``-rho^2/(2f)``. A direction in the lens plane
+    (``dz = 0``) has no slope and raises ``ValueError``."""
     inv_f = 1.0 / _focal_length(surface)
     d = np.asarray(dir_local, dtype=np.float64)
     h = np.asarray(pos_local, dtype=np.float64)[:, :2]
     dz = d[:, 2]
     if np.any(dz == 0.0):
         raise ValueError(f"PARAXIAL surface {surface.index}: ray direction parallel to the lens plane")
-    t = d[:, :2] / dz[:, None] - h * (inv_f / n)
+    # local-z slopes; t' - t = -sign(dz)*h/(n f) is -h/(n f) in the propagation-oriented frame
+    t = d[:, :2] / dz[:, None] - h * (np.sign(dz)[:, None] * inv_f / n)
     out = np.empty_like(d)
     out[:, :2] = t
     out[:, 2] = 1.0

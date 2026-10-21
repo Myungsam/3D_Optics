@@ -3,20 +3,29 @@
 The chief ray is the ray from the object point that hits the STOP surface's local origin.
 
 - Finite object (``SURF 0`` DISZ finite): ``obj_point_mm`` is the global object point (x, y, z). The
-  launch direction is the unknown: two tangent-plane coordinates around the straight line to the stop
-  origin.
-- Object at infinity: ``obj_point_mm`` is read as ``(field_x_deg, field_y_deg, ignored)``. The ray
-  direction is fixed, ``∝ (tan hx, tan hy, 1)`` (Zemax field angles), and the unknown is the launch
-  position on the global plane ``z = 0`` (the SURF 1 pre-SCBD vertex plane, D19).
+  unknown is an aim point in mm on the plane through the stop centre normal to the straight line
+  from the object, so the forward-difference step is well scaled at any object distance (an object
+  1e9 mm away is a valid stand-in for infinity). The returned ray starts at ``obj_point_mm``; launched
+  from D mm away, a unit direction resolves the ray at the lens to about D·eps only.
+  A virtual object (behind SURF 1, negative DISZ) gives a ray travelling +z whose line passes through
+  the object point; the trace then has a negative path from the object to SURF 1 (R2 L2).
+- Object at infinity: ``obj_point_mm`` is read as ``(field_x_deg, field_y_deg, ignored)``, each
+  field angle in (−90, 90) deg. The ray direction is fixed, ``∝ (tan hx, tan hy, 1)`` (Zemax field
+  angles), and the unknown is the launch position on the global plane ``z = 0`` (the SURF 1
+  pre-SCBD vertex plane, D19).
 
 The residual is the traced hit on the stop, in the stop's local x, y. It is solved by damped Newton
-with a forward-difference Jacobian (one batched ``trace`` call per iteration). Failure raises
-``ValueError`` with the reason; nothing is returned for an unaimed ray.
+with a forward-difference Jacobian (one batched ``trace`` call per iteration). Aiming is geometric:
+it traces a copy of the system without apertures (R2 M3, lead option 1), so an aperture before (or
+at) the stop that vignettes the chief ray does not stop aiming; the caller's trace of the returned ray
+reports ``VIGNETTED`` with the surface in ``fail_surface``. Failure raises ``ValueError`` with the
+reason; nothing is returned for an unaimed ray.
 """
 
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 from numpy.typing import NDArray
@@ -34,7 +43,9 @@ AIM_TOL_MM = 1e-9
 AIM_MAX_ITER = 40
 """Damped Newton iterations (the undamped operator budget of 8 is not enough near rim vignetting)."""
 FD_STEP = 1e-6
-"""Forward-difference step: dimensionless tangent-plane direction coordinate, or mm for the launch position."""
+"""Forward-difference step on the unknowns, mm (aim point or launch position)."""
+FIELD_LIMIT_DEG = 90.0
+"""Field angles of an object at infinity must satisfy ``|h| < FIELD_LIMIT_DEG`` (tan is pi-periodic)."""
 BACKTRACK_HALVINGS = 12
 _PERTURB = np.array([[0.0, 0.0], [FD_STEP, 0.0], [0.0, FD_STEP]])
 
@@ -54,8 +65,8 @@ def aim_chief_ray(
 ) -> RayBundle:
     """AimChiefRayFn: one ray (N = 1) from ``obj_point_mm`` through the stop centre.
 
-    Raises ``ValueError`` when the stop has no finite frame, no ray reaches the stop, the Jacobian is
-    singular, or the residual does not fall below ``AIM_TOL_MM``.
+    Raises ``ValueError`` when the stop has no finite frame, a field angle is outside (−90, 90) deg,
+    no ray reaches the stop, the Jacobian is singular, or the residual does not fall below ``AIM_TOL_MM``.
     """
     stop = system.stop_index
     if stop < 1:
@@ -69,6 +80,8 @@ def aim_chief_ray(
         raise ValueError(f"obj_point_mm must be three numbers (x, y, z), got {obj_point_mm!r}")
 
     if math.isinf(system.surfaces[0].thickness):
+        if not (abs(obj[0]) < FIELD_LIMIT_DEG and abs(obj[1]) < FIELD_LIMIT_DEG):
+            raise ValueError(f"field angle must lie in (-90, 90) deg, got ({obj[0]}, {obj[1]})")
         d0 = np.array([math.tan(math.radians(obj[0])), math.tan(math.radians(obj[1])), 1.0])
         d0 /= np.linalg.norm(d0)
         p0 = np.array([origin[0], origin[1], 0.0])
@@ -76,6 +89,8 @@ def aim_chief_ray(
 
         def launch(u: F64) -> tuple[F64, F64]:
             return p0 + u[0] * e1 + u[1] * e2, d0
+
+        start = launch
     else:
         if not np.isfinite(obj[2]):
             raise ValueError(f"finite object needs a finite z, got {obj_point_mm!r}")
@@ -84,16 +99,25 @@ def aim_chief_ray(
         if norm == 0.0:
             raise ValueError("object point coincides with the stop centre")
         d0 /= norm
+        sense = -1.0 if d0[2] < 0.0 else 1.0  # virtual object: still travel +z
         e1, e2 = _orthonormal_pair(d0)
 
         def launch(u: F64) -> tuple[F64, F64]:
-            d = d0 + u[0] * e1 + u[1] * e2
-            return obj, d / np.linalg.norm(d)
+            """Aim point on the stop-centre plane (traced from there: no D·eps loss) and direction."""
+            aim = origin + u[0] * e1 + u[1] * e2
+            d = aim - obj
+            return aim, d * (sense / np.linalg.norm(d))
+
+        def start(u: F64) -> tuple[F64, F64]:
+            return obj, launch(u)[1]
+
+    # geometric chief ray: apertures do not take part in aiming (module doc)
+    free = replace(system, surfaces=tuple(replace(s, apertures=()) for s in system.surfaces))
 
     def residual(us: F64) -> tuple[F64, list[RayFailure]]:
         """Stop-local (x, y) per trial u (NaN where the ray never reaches the stop), failure reasons."""
         starts, dirs = zip(*(launch(u) for u in us), strict=True)
-        res = trace(system, RayBundle(np.array(starts), np.array(dirs), wl_um, surface_index=0), glass)
+        res = trace(free, RayBundle(np.array(starts), np.array(dirs), wl_um, surface_index=0), glass)
         hit = res.pos[stop]  # row k is surface k when start_surface = 1
         local = (hit - origin) @ rot[:, :2]
         reasons = [RayFailure(int(r)) for r in res.fail_reason]
@@ -127,5 +151,5 @@ def aim_chief_ray(
         if float(np.hypot(*r)) > AIM_TOL_MM:
             raise ValueError(f"chief-ray aiming did not converge: residual {np.hypot(*r):.3e} mm at the stop")
 
-    pos, direction = launch(u)
+    pos, direction = start(u)
     return RayBundle(pos=pos[None, :].copy(), dir=direction[None, :].copy(), wl_um=wl_um, surface_index=0)

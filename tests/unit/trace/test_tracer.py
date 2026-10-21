@@ -131,9 +131,10 @@ def test_start_surface_out_of_range_raises(start):
         trace(system, bundle([[0, 0, -1.0]], [[0, 0, 1.0]]), FakeGlass((1.0,) * 4), start_surface=start)
 
 
-def test_non_unit_directions_raise():
+@pytest.mark.parametrize("bad", [(0.0, 0.0, 2.0), (math.nan, 0.0, 1.0), (0.0, math.inf, 1.0)])
+def test_non_unit_or_non_finite_directions_raise(bad):
     system, glass = one_surface(std(1, 10.0))
-    rays = RayBundle(pos=np.zeros((1, 3)), dir=np.array([[0.0, 0.0, 2.0]]), wl_um=0.55)
+    rays = RayBundle(pos=np.zeros((1, 3)), dir=np.array([bad]), wl_um=0.55)
     with pytest.raises(ValueError, match="unit"):
         trace(system, rays, glass)
 
@@ -190,9 +191,61 @@ def test_grazing_rim_hits_within_a_micron_of_the_equator_are_found():
     for kind in ("STANDARD", "EVENASPH"):
         system, glass = one_surface(zt.make_surface(1, kind, curv=0.1, thickness=50.0))
         res = trace(system, bundle(p, [0.0, 0.0, 1.0]), glass)
-        assert (res.fail_reason[:2] == RayFailure.OK).all(), kind
+        assert (res.fail_reason == RayFailure.OK).all(), kind
         z = 10.0 - np.sqrt(100.0 - r * r)
-        np.testing.assert_allclose(res.pos[1][:2, 2], z[:2], rtol=0, atol=1e-9)
+        np.testing.assert_allclose(res.pos[1][:, 2], z, rtol=0, atol=GRAZING_Z_TOL_MM)
+
+
+GRAZING_Z_TOL_MM = 1e-9
+"""Hit z of an axis-parallel ray at r = R − ε: the sag itself is only known to ~eps·R·dz/dr (dz/dr ≈ 2e3)."""
+C_45089_S1 = 0.242130750605327
+"""45-089 SURF 1 curvature, R = 4.13 mm (tests/data/zmx/45-089.zmx)."""
+
+
+def vertex_sheet_root(p, d, radius):
+    """Line–sphere root on the vertex sheet z ≤ R of a sphere with its vertex at the origin (NaN if none)."""
+    center = np.array([0.0, 0.0, radius])
+    with np.errstate(invalid="ignore"):
+        t1 = sphere_root(p, d, center, radius, near=True)
+        t2 = sphere_root(p, d, center, radius, near=False)
+    on1 = (p + t1[:, None] * d)[:, 2] <= radius
+    on2 = (p + t2[:, None] * d)[:, 2] <= radius
+    return np.where(on1, t1, np.where(on2, t2, np.nan))
+
+
+def test_oblique_near_rim_hit_on_a_steep_sphere_converges():
+    """R2 M1 repro: 45-089 SURF 1 at 20 deg from y0 = −5.6331. The seed is the exact root, but the vertical
+    residual z − sag stalls at 5e-12 (slope 1.5e4); the step along the ray is 1e-15 mm."""
+    system, glass = one_surface(std(1, 10.0, curv=C_45089_S1))
+    th = math.radians(20.0)
+    p = np.array([[0.0, -5.6331, 0.0]])
+    d = np.array([[0.0, math.sin(th), math.cos(th)]])
+    res = trace(system, bundle(p, d), glass)
+    assert res.fail_reason.tolist() == [RayFailure.OK]
+    t = vertex_sheet_root(p, d, 1.0 / C_45089_S1)
+    np.testing.assert_allclose(res.pos[1], p + t[:, None] * d, rtol=0, atol=ROOT_TOL_MM)
+
+
+@pytest.mark.parametrize("kind", ["STANDARD", "EVENASPH"])
+@pytest.mark.parametrize("radius", [1.0 / C_45089_S1, 10.0, 50.0])
+def test_oblique_rays_lose_no_real_hit_near_the_rim(kind, radius):
+    """R2 rimnc.py: 200k rays at ±40 deg over ±1.6 R lost 3 / 5 / 28 real hits as NO_CONVERGENCE."""
+    system, glass = one_surface(zt.make_surface(1, kind, curv=1.0 / radius, thickness=10.0))
+    rng = np.random.default_rng(3)
+    n = 200_000
+    ang = np.radians(rng.uniform(-40.0, 40.0, n))
+    d = np.stack([np.zeros(n), np.sin(ang), np.cos(ang)], axis=1)
+    p = np.stack([np.zeros(n), rng.uniform(-1.6 * radius, 1.6 * radius, n), np.zeros(n)], axis=1)
+    res = trace(system, bundle(p, d), glass)
+    t = vertex_sheet_root(p, d, radius)
+    real = np.isfinite(t)
+    assert real.sum() == 129293
+    reason = res.fail_reason
+    assert not (real & (reason == RayFailure.NO_CONVERGENCE)).any()
+    assert not (real & (reason == RayFailure.MISSED)).any()
+    assert not (~real & (reason == RayFailure.OK)).any()
+    hit = res.pos[1][real]
+    np.testing.assert_allclose(np.linalg.norm(hit - (0.0, 0.0, radius), axis=1), radius, rtol=0, atol=ROOT_TOL_MM)
 
 
 def test_ray_past_the_rim_is_missed_and_later_rows_are_nan():
@@ -212,6 +265,45 @@ def test_asphere_ray_outside_the_sag_domain_is_missed_not_unconverged():
     p = np.array([[0.0, 10.5, -1.0], [0.0, 1.0, -1.0], [0.0, 8.0, -1.0]])
     res = trace(system, bundle(p, d), glass)
     assert res.fail_reason.tolist() == [RayFailure.MISSED, RayFailure.OK, RayFailure.MISSED]
+
+
+def test_asphere_ray_with_no_real_root_is_missed():
+    """R2 L1: sag 0.025 r² − 1e-4 r⁴ peaks at 1.5625 (r² = 125) and then falls; a ray along +y at z = 3
+    never meets it although the base paraboloid has a root, so Newton runs and finds no bracket."""
+    s = zt.make_surface(1, "EVENASPH", curv=0.05, conic=-1.0, parm=((2, -1e-4),), thickness=50.0)
+    system, glass = one_surface(s)
+    p = np.array([[0.0, 0.0, 3.0], [0.0, 0.0, 1.0]])
+    res = trace(system, bundle(p, [0.0, 1.0, 0.0]), glass)
+    # both rays end MISSED: the first at SURF 1 (no root), the control (z = 1) only at the image plane it runs parallel to
+    assert res.fail_reason.tolist() == [RayFailure.MISSED, RayFailure.MISSED]
+    assert res.fail_surface.tolist() == [1, 2]
+    y = res.pos[1, 1, 1]  # z = 1 is reached where 0.025 y² − 1e-4 y⁴ = 1
+    assert 0.025 * y**2 - 1e-4 * y**4 == pytest.approx(1.0, abs=ROOT_TOL_MM)
+
+
+def test_newton_evaluates_each_point_once(monkeypatch):
+    """R2 L5: one sag evaluation per Newton step (the old domain check re-evaluated every trial point)."""
+    seen = []
+    real_sag_fn = tracer._sag_fn
+
+    def counting(kind):
+        sag = real_sag_fn(kind)
+
+        def wrapped(surface, x, y):
+            if surface.index == 1:
+                seen.append(np.column_stack([x, y]))
+            return sag(surface, x, y)
+
+        return wrapped
+
+    monkeypatch.setattr(tracer, "_sag_fn", counting)
+    s = zt.make_surface(1, "EVENASPH", curv=AL_C, conic=AL_K, parm=tuple(enumerate(AL_ALPHAS, 1)), thickness=50.0)
+    system, glass = one_surface(s)
+    p, d = random_rays(500, 4, x=10.0, y=42.0, z0=-10.0, max_deg=20.0)
+    assert trace(system, bundle(p, d), glass).valid.all()
+    points = np.concatenate(seen)
+    assert len(seen) > 1
+    assert len(np.unique(points, axis=0)) == len(points)
 
 
 def test_ray_travelling_minus_z_hits_the_vertex_hemisphere():
@@ -577,6 +669,70 @@ def test_paraxial_converging_lens_focuses_at_plus_f_with_the_element_opl():
     rho2 = 1.25 * h * h
     np.testing.assert_allclose(res.opl[1], 2.0 - rho2 / (2.0 * f), atol=OPL_TOL_MM)  # element OPL −r²/(2f)
     np.testing.assert_allclose(res.opl[2], 2.0 - rho2 / (2.0 * f) + np.sqrt(f * f + rho2), atol=OPL_TOL_MM)
+
+
+def test_paraxial_lens_after_a_mirror_converges_like_cardinal():
+    """R2 M4 (lead decision, Zemax): f > 0 converges after a mirror too. Flat mirror at z = 30, PARAXIAL
+    f = 100 at z = 10 in mirror space (DISZ −100): focus 100 mm along the reflected direction, z = −90."""
+    from optray.paraxial.cardinal import cardinal_points
+
+    f = 100.0
+    system = zt.build_system(
+        [std(0, INF), std(1, 30.0), std(2, -20.0, is_mirror=True), zt.paraxial_surface(3, f, -f), std(4)]
+    )
+    glass = FakeGlass((1.0,) * 5)
+    card = cardinal_points(system, 0.55, glass, "y")
+    assert card.efl_mm == pytest.approx(f, rel=1e-12) and card.bfl_mm == pytest.approx(f, rel=1e-12)
+    h = np.array([0.0, 1.0, 2.0, -1.5])
+    p = np.stack([0.5 * h, h, np.full_like(h, -1.0)], axis=1)
+    res = trace(system, bundle(p, [0.0, 0.0, 1.0], wl_um=0.55), glass)
+    assert res.valid.all()
+    np.testing.assert_allclose(res.pos[4][:, :2], 0.0, atol=1e-12)
+    np.testing.assert_allclose(res.pos[4][:, 2], 10.0 - f, atol=1e-12)
+    # element OPL −r²/(2f) has the same (converging) sign as the deflection: 31 + 20 to the lens, then to the focus
+    rho2 = 1.25 * h * h
+    np.testing.assert_allclose(res.opl[3], 51.0 - rho2 / (2.0 * f), atol=OPL_TOL_MM)
+    np.testing.assert_allclose(res.opl[4], 51.0 - rho2 / (2.0 * f) + np.sqrt(f * f + rho2), atol=OPL_TOL_MM)
+    # equal OPL across the beam up to the thin-lens r⁴/(8f³) term of the −r²/(2f) element
+    assert np.ptp(res.opl[4]) <= np.max(rho2) ** 2 / (8.0 * f**3)
+
+
+def test_coordbrk_inside_glass_keeps_the_glass_medium():
+    """R2 Q1 (lead decision, Zemax): a COORDBRK inherits the previous medium. A zero-tilt break inside an
+    N-BK7 lens must trace exactly like the same lens without it."""
+    from optray.contracts.glass_types import GlassRecord
+    from optray.glass.catalog import GlassCatalog
+
+    record = GlassRecord(
+        name="N-BK7",
+        catalog="SCHOTT",
+        db_path="specs/schott/optical/N-BK7.yml",
+        formula="conrady",
+        coefficients=(N_BK7_D, 0.0, 0.0),
+        wl_range_um=(0.3, 2.5),
+        birefringent=False,
+    )
+    glass = GlassCatalog(lambda: [record])
+    plain = zt.build_system(
+        [std(0, INF), std(1, 10.0, curv=0.05, glass_name="N-BK7"), std(2, 30.0, curv=-0.02), std(3)]
+    )
+    broken = zt.build_system(
+        [
+            std(0, INF),
+            std(1, 4.0, curv=0.05, glass_name="N-BK7"),
+            cb(2, thickness=6.0),
+            std(3, 30.0, curv=-0.02),
+            std(4),
+        ]
+    )
+    assert glass.indices(broken, 0.55)[2] == pytest.approx(N_BK7_D)
+    p, d = random_rays(200, 9, x=3.0, y=6.0, z0=-5.0, max_deg=10.0)
+    a = trace(plain, bundle(p, d, wl_um=0.55), glass)
+    b = trace(broken, bundle(p, d, wl_um=0.55), glass)
+    assert a.valid.all() and b.valid.all()
+    np.testing.assert_allclose(b.pos[[0, 1, 3, 4]], a.pos, rtol=0, atol=ROOT_TOL_MM)
+    np.testing.assert_allclose(b.dir[[0, 1, 3, 4]], a.dir, rtol=0, atol=ANGLE_TOL)
+    np.testing.assert_allclose(b.opl[[0, 1, 3, 4]], a.opl, rtol=0, atol=OPL_TOL_MM)
 
 
 def test_paraxial_infinite_focal_length_is_a_plain_plane():
