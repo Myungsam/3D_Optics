@@ -13,11 +13,12 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import NDArray
 
-from optray.contracts.optics_types import RayFailure
+from optray.contracts.optics_types import (
+    INTERSECT_MAX_ITER,
+    INTERSECT_TOL_MM,
+    RayFailure,
+)
 from optray.contracts.zmx_types import Surface
-
-NEWTON_TOL_MM = 1e-12
-NEWTON_MAX_ITER = 30
 
 F64 = NDArray[np.float64]
 
@@ -46,33 +47,28 @@ def _sag_dzds(surface: Surface, s: F64) -> tuple[F64, F64]:
     return z + poly, dz + dpoly
 
 
-def sag(surface: Surface, x: F64, y: F64) -> F64:
+def sag(surface: Surface, x: F64, y: F64) -> tuple[F64, F64, F64]:
+    """SagFn (F-geom-1): (z, ∂z/∂x, ∂z/∂y); NaN outside the conic domain."""
     x, y = np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float))
-    return _sag_dzds(surface, x * x + y * y)[0]
-
-
-def sag_gradient(surface: Surface, x: F64, y: F64) -> tuple[F64, F64]:
-    """(∂z/∂x, ∂z/∂y)."""
-    x, y = np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float))
-    dz = _sag_dzds(surface, x * x + y * y)[1]
-    return 2.0 * x * dz, 2.0 * y * dz
+    z, dz = _sag_dzds(surface, x * x + y * y)
+    return z, 2.0 * x * dz, 2.0 * y * dz
 
 
 def normal(surface: Surface, x: F64, y: F64) -> F64:
     """Unit normal (..., 3) of F = z - sag(x, y), pointing toward +z."""
-    gx, gy = sag_gradient(surface, x, y)
+    _, gx, gy = sag(surface, x, y)
     n = np.stack([-gx, -gy, np.ones_like(gx)], axis=-1)
     return n / np.linalg.norm(n, axis=-1, keepdims=True)
 
 
 def intersect(
-    surface: Surface, pos: F64, dir: F64, *, tol: float = NEWTON_TOL_MM, max_iter: int = NEWTON_MAX_ITER
+    surface: Surface, pos: F64, dir: F64, *, tol: float = INTERSECT_TOL_MM, max_iter: int = INTERSECT_MAX_ITER
 ) -> tuple[F64, F64, NDArray[np.int8]]:
     """Intersect rays ``pos + t·dir`` (local frame, (N, 3)) with the surface.
 
     Newton on f(t) = z(t) - sag(x(t), y(t)) starting at the vertex plane z = 0.
     Returns (t, hit points (N, 3), fail codes (N,) of ``RayFailure``). Rays with a
-    non-finite iterate or r > semi_diameter at the solution are ``MISSED``; rays
+    non-finite iterate (no real root) are ``MISSED`` (D20: no semi-diameter cut); rays
     that do not reach ``tol`` are ``NO_CONVERGENCE``. t/points are NaN on failure.
     """
     pos = np.atleast_2d(np.asarray(pos, float))
@@ -99,7 +95,6 @@ def intersect(
     bad = ~np.isfinite(t) | ~np.isfinite(resid)
     fail[bad] = RayFailure.MISSED
     fail[~bad & (resid > max(tol, 1e-11) * 10)] = RayFailure.NO_CONVERGENCE
-    fail[~bad & (fail == 0) & (np.hypot(x, y) > surface.semi_diameter)] = RayFailure.MISSED
     t = np.where(fail == 0, t, np.nan)
     pts = np.stack([x, y, oz + t * dz], axis=-1)
     pts[fail != 0] = np.nan
