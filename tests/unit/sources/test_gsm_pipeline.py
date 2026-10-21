@@ -303,3 +303,27 @@ def test_real_mode0_is_the_basis_beam_with_input_power(la1131, glass):
     assert second_moment_radius(f_in)[0] == pytest.approx(1.0 / math.sqrt(1.2), rel=0.02)
     for s in (-5.0, 30.0):
         assert _power(cache.base.at(s)) == pytest.approx(p_in, rel=0.02)
+
+
+def test_real_sum_focus_radius_matches_m2_embedded_abcd_and_conserves_power(la1131, glass):
+    """LA1131, w = 1 mm, M² = 1.2: the replayed mode sum against the M²-embedded pilot Gaussian (ideal_at)."""
+    from optray.geometry.frames import vertex_s_mm  # noqa: PLC0415
+
+    m2 = 1.2
+    laser = LaserSource(WL_UM, (1.0, 1.0), -20.0, (m2, m2))
+    cache = GsmPipeline(la1131, glass, laser, GridSpec(n=256, preview_n=128, n_max=512)).build_cache()
+    p_in = _power(cache.field0)
+    s = vertex_s_mm(la1131)[-1] - 0.01  # last s of the build, ~2.5 mm before the paraxial focus
+    for s_q in (s - 4.0, s):
+        f = cache.at(s_q)
+        w_sum = second_moment_radius(f)[0]
+        w_ideal = second_moment_radius(replace(f, u=np.sqrt(cache.ideal_at(s_q)).astype(FIELD_DTYPE)))[0]
+        assert w_sum == pytest.approx(w_ideal, rel=0.03)
+        assert w_sum / second_moment_radius(cache.base.at(s_q))[0] == pytest.approx(math.sqrt(m2), rel=0.03)
+        assert _power(f) == pytest.approx(p_in, rel=0.01)
+    for mode, field_in in zip(cache.modes[1:], cache._fields, strict=True):
+        out = cache.base.replay(field_in, s)
+        assert _power(out) == pytest.approx(p_in, rel=0.01), (mode.m, mode.n)
+        assert cache.warnings_at(s) != cache.base.warnings_at(s)  # replay notes (wider modes) reach the section
+    codes = {code for code, _ in cache.warnings_at(s)}
+    assert codes <= {"nyquist", "energy_loss", "window"}
