@@ -17,19 +17,19 @@ meets a coarser axis is rebuilt from the area-mean amplitude and the area-mean i
 phase slope inside a target pixel. An intensity array (explicit ``dx``/``dy``) returns an
 intensity array.
 
-``tier="preview"`` targets ``grid.preview_n`` samples per axis at the pitch that keeps the
-``grid.n`` window; ``"auto"``/``"full"`` target ``grid.n``. ``grid.dx_mm``/``dy_mm`` of ``None``
-keep the source pitch.
+``tier="preview"`` targets ``grid.preview_n`` samples per axis, ``"full"`` ``grid.n``, both at
+``grid.dx_mm``/``dy_mm`` (``None`` keeps the source pitch). The contract gives an intensity array
+no pitch: it is taken to lie on ``dx``/``dy`` when passed, else on ``grid.dx_mm``/``dy_mm``.
 """
 
 from __future__ import annotations
 
 import dataclasses
+from typing import Literal
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from optray.contracts.engine_api import SectionTier
 from optray.contracts.wave_types import Field, GridSpec
 
 _PITCH_RTOL = 1e-9  # pitches equal within this are "the same" (identity operator)
@@ -47,14 +47,11 @@ def _axis_operator(n_out: int, n_in: int, d_out: float, d_in: float) -> NDArray[
 
 
 def _target(
-    grid: GridSpec, tier: SectionTier, dx_s: float, dy_s: float
+    grid: GridSpec, tier: Literal["preview", "full"], dx_s: float, dy_s: float
 ) -> tuple[int, float, float]:
     dx = dx_s if grid.dx_mm is None else grid.dx_mm
     dy = dy_s if grid.dy_mm is None else grid.dy_mm
-    n = grid.preview_n if tier == "preview" else grid.n
-    if tier == "preview" and n != grid.n:
-        dx, dy = dx * grid.n / n, dy * grid.n / n
-    return n, dx, dy
+    return (grid.preview_n if tier == "preview" else grid.n), dx, dy
 
 
 def _apply(ry: NDArray, rx: NDArray, a: NDArray) -> NDArray:
@@ -65,10 +62,10 @@ def resample_to_grid(
     src: Field | ArrayLike,
     grid: GridSpec,
     *,
-    tier: SectionTier = "auto",
+    tier: Literal["preview", "full"] = "full",
     dx: float | None = None,
     dy: float | None = None,
-) -> Field | NDArray[np.float32]:
+) -> Field | NDArray[np.float64]:
     """Resample ``src`` onto ``grid`` (square ``n × n``), chief-centred and power-preserving.
 
     ``src`` is a :class:`Field` (returned as a Field with the same ``s_mm``, ``frame``, ``n``,
@@ -80,12 +77,13 @@ def resample_to_grid(
         u = src.u
         dx_s, dy_s = src.dx, src.dy
     else:
-        if dx is None or dy is None:
-            raise ValueError("an intensity input needs dx and dy")
         u = np.asarray(src)
         if u.ndim != 2:
             raise ValueError("an intensity input must be 2-D")
-        dx_s, dy_s = float(dx), float(dy)
+        dx_s = float(dx if dx is not None else grid.dx_mm if grid.dx_mm is not None else 0.0)
+        dy_s = float(dy if dy is not None else grid.dy_mm if grid.dy_mm is not None else 0.0)
+        if dx_s <= 0 or dy_s <= 0:
+            raise ValueError("an intensity input needs dx/dy, or a grid with dx_mm/dy_mm")
     ny, nx = u.shape
     n, dx_t, dy_t = _target(grid, tier, dx_s, dy_s)
     ry = _axis_operator(n, ny, dy_t, dy_s)
@@ -93,7 +91,7 @@ def resample_to_grid(
 
     if not is_field:
         out = _apply(ry, rx, u.astype(np.float64))
-        return np.clip(out, 0.0, None).astype(np.float32)
+        return np.clip(out, 0.0, None)
 
     coarser = dx_t > dx_s * (1 + _PITCH_RTOL) or dy_t > dy_s * (1 + _PITCH_RTOL)
     ry32, rx32 = ry.astype(np.float32), rx.astype(np.float32)

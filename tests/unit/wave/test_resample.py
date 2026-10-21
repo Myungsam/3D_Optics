@@ -99,10 +99,12 @@ def test_intensity_in_intensity_out():
     inten = np.abs(_gauss(1048, d_in, d_in, 0.4)) ** 2
     out = resample_to_grid(inten, GridSpec(n=1024, dx_mm=d_out, dy_mm=d_out), dx=d_in, dy=d_in)
     assert isinstance(out, np.ndarray) and out.shape == (1024, 1024)
-    assert out.dtype == np.float32
+    assert out.dtype == np.float64
     assert _power(out, d_out, d_out) == pytest.approx(_power(inten, d_in, d_in), rel=POWER_RTOL)
     with pytest.raises(ValueError):
         resample_to_grid(inten, GridSpec(n=64))
+    same = resample_to_grid(inten, GridSpec(n=1048, dx_mm=d_in, dy_mm=d_in))
+    np.testing.assert_allclose(same, inten, atol=1e-9)
 
 
 def test_equal_pitch_is_identity_crop():
@@ -111,10 +113,9 @@ def test_equal_pitch_is_identity_crop():
     np.testing.assert_allclose(out.u, src.u[32:96, 32:96], atol=1e-6)
 
 
-def test_preview_tier_keeps_window():
-    src = _field(_gauss(256, 4e-3, 4e-3, 0.2), 4e-3, 4e-3)
-    g = GridSpec(n=256, preview_n=64, dx_mm=4e-3, dy_mm=4e-3)
+def test_preview_tier_uses_preview_n():
+    src = _field(_gauss(256, 4e-3, 4e-3, 0.1), 4e-3, 4e-3)
+    g = GridSpec(n=256, preview_n=128, dx_mm=4e-3, dy_mm=4e-3)
     out = resample_to_grid(src, g, tier="preview")
-    assert out.u.shape == (64, 64)
-    assert out.dx == pytest.approx(16e-3)
+    assert out.u.shape == (128, 128) and out.dx == 4e-3
     assert _power(out.u, out.dx, out.dy) == pytest.approx(_power(src.u, 4e-3, 4e-3), rel=POWER_RTOL)
