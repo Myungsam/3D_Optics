@@ -1,0 +1,71 @@
+# 유리 보충 데이터 (plan §2.3(d) 5단계, OQ-3).
+# refractiveindex.info DB에 없는 유리를 제조사 공개 데이터시트로 보충한다.
+# 각 항목은 GlassRecord 모양이다. 출처 없는 값은 넣지 않는다 (계수를 지어내지 않음).
+# 구조: entries[] (GlassRecord 필드 + source{url, accessed, document} + confidence), unresolved[].
+# formula/coefficients/wl_range_um 의미는 optray.contracts.glass_types.GlassRecord 를 따른다.
+
+entries:
+  - name: ECO550
+    catalog: LIGHTPATH
+    db_path: supplement/LIGHTPATH/ECO550
+    formula: tabulated n
+    coefficients: []
+    wl_range_um: [0.365, 1.970]
+    # (파장 um, n). 데이터시트의 n_i ... n_1970 표를 파장 오름차순으로 옮겼다.
+    tabulated:
+      - [0.365, 1.633]
+      - [0.405, 1.624]
+      - [0.436, 1.618]
+      - [0.480, 1.612]
+      - [0.486, 1.611]
+      - [0.546, 1.606]
+      - [0.588, 1.603]
+      - [0.589, 1.603]
+      - [0.633, 1.600]
+      - [0.644, 1.600]
+      - [0.656, 1.599]
+      - [0.707, 1.597]
+      - [0.768, 1.595]
+      - [0.852, 1.593]
+      - [1.014, 1.590]
+      - [1.060, 1.589]
+      - [1.129, 1.588]
+      - [1.530, 1.579]
+      - [1.970, 1.578]
+    birefringent: false
+    source:
+      document: "LightPath ECO-550 Glass Datasheet 603500 (Revised 5/13), 'Refractive Indices' table"
+      url: https://www.edmundoptics.com/viewdocument/ECO-550.pdf
+      accessed: 2026-10-21
+    confidence: >-
+      중간. 제조사(LightPath) 데이터시트 표를 그대로 옮겼다(nd 1.603, vd 50.02; 몰딩 후 값).
+      표는 소수 셋째 자리까지라 분산식 피팅이 아니며 선형 보간한다. 문서는 Edmund Optics 사이트의
+      사본이므로 LightPath 최신판과 대조하지 않았다. nd/vd 가 ZMX GLAS 줄과 일치하는지는 소비 lane에서 확인한다.
+
+# 신뢰할 만한 계수를 찾지 못한 유리. 계수를 지어내지 않는다.
+# 이 유리를 쓰는 ZMX는 load 오류가 되거나 §2.3(d) 7단계 모델 유리(GLAS 줄 nd/vd)로 간다.
+unresolved:
+  - name: ECO550_E
+    searched: "웹 검색 'LightPath ECO-550E/ECO-550M glass datasheet'. ECO-550 데이터시트만 나옴. _E 변형 자료 없음."
+    note: "ECO550과 같은 유리인지 확인 불가. 같게 볼지는 glass-aliases lane/사용자 결정(proxy)."
+  - name: ECO550M
+    searched: "위와 같음. ECO-550M 데이터시트 없음."
+    note: "위와 같음."
+  - name: SLW-1.8
+    searched: "웹 검색 'LightPath SLW-1.8 molded glass datasheet refractive index'. 해당 데이터시트 없음."
+    note: "굴절률 1.8 대 성형유리로 추정만 가능. 근거 없어 미기재."
+  - name: BAFN11
+    searched: "웹 검색 'Schott BAFN11 ...'. 어떤 Schott 문서에도 BAFN11 항목 없음. 같은 DB에 hoya/BAF11이 있다."
+    note: "후보 proxy는 hoya BAF11 (plan 233행). 계수는 보충하지 않는다."
+  - name: SK5
+    searched: "웹 검색 'Schott SK5 ... Sellmeier'. 구형 SK5 계수는 못 찾음. N-SK5 데이터시트(nd 1.58913, vd 61.27)만 확인."
+    note: "DB에 specs/schott/optical/N-SK5가 있다. alias(N-SK5) 후보는 glass-aliases lane 소관."
+  - name: VIG06
+    searched: "웹 검색 'Vitron VIG06 chalcogenide ... datasheet'. VIG06 자료 없음 (Vitron IG2~IG6만 DB에 있음)."
+    note: "ZMX GLAS 줄 nd=2.7947 이 있으면 7단계 모델 유리 후보."
+  - name: PTFE
+    searched: "웹 검색 'PTFE refractive index Sellmeier'. 가시광 분산식 출처 없음(THz 1.43, UV 피팅뿐)."
+    note: "가시광 분산 근거 없음. 7단계 모델 유리나 load 오류."
+  - name: FD10
+    searched: "웹 검색 'Hoya FD10 Sellmeier'. 구형 FD10 자료 없음. DB에 hoya E-FD10(formula 3)이 있으나 같은 유리라는 근거 없음."
+    note: "후보 proxy는 hoya E-FD10. 계수는 보충하지 않는다."
