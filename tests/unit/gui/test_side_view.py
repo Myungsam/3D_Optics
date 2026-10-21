@@ -172,6 +172,7 @@ def test_non_finite_vertex_s_ignored(view):
     view.grab()
 
 
+@pytest.mark.perf
 def test_redraw_timing(view):
     d = make_data(n_surf=10, n_rays=50)
     view.set_data(d)
