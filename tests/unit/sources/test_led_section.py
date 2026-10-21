@@ -1,10 +1,13 @@
 """Unit tests for sources/led_section.py (isoplanatic LED convolution, contract v1.9 C1/C2/C3/C5).
 
-The real C1/C2 pipeline (lane pilot-m2) and ``resample_to_grid`` (lane resample) are not merged yet, so
-the section tests run against in-test fakes with the same signatures: ``_FakePipeline`` is an analytic
-PARAXIAL lens (optional stop at the lens) followed by an angular-spectrum (Fresnel-exact) leg on the
-input grid, and ``_nn_resample`` is a nearest-neighbour ``resample_to_grid``. Test grids use the fake's
-own pitch so the fake resample is an exact crop. AC-13 is the end-to-end check on the real modules.
+``resample_to_grid`` (C3) and the pipeline's ``input_field``/``input_plane`` (C1) are real; ``replay``
+(C2, lane pilot-m2 P2) is not merged yet. Two stand-ins carry the C2 signature until it is:
+
+- ``_FakePipeline``: an analytic PARAXIAL lens (optional stop at the lens) followed by an angular-spectrum
+  (Fresnel-exact) leg on the input grid, for the bulk of the tests (fast, any anamorphic lens).
+- ``_replay_by_rebuild``: the real ``WavePipeline`` whose ``replay(field, s)`` rebuilds the pipeline with
+  ``input_field=(field, on-axis pilot)`` and returns ``at(s)``; slower, so only the coherent-limit set-up
+  runs on it here. AC-13 is the end-to-end check once P2 lands.
 """
 
 from __future__ import annotations
@@ -32,6 +35,7 @@ from optray.contracts.wave_types import (
     sphere_exact_phase,
 )
 from optray.contracts.zmx_types import PARAXIAL_FOCAL_PARM, build_system, make_surface, paraxial_surface
+from optray.glass.catalog import default_glass_provider
 from optray.sources import led_section as mod
 from optray.sources.led_section import (
     LED_MAX_NA,
@@ -41,6 +45,9 @@ from optray.sources.led_section import (
     measure_j_eff,
     point_field,
 )
+from optray.wave.metrics import second_moment_radius
+from optray.wave.pipeline import WavePipeline
+from optray.wave.resample import resample_to_grid
 
 # --- fakes (C1 InputFieldPipeline, C2 ReplayableFieldCache, C3 resample_to_grid) -------------------
 
@@ -127,24 +134,73 @@ class _FakePipeline:
         return _FakeCache(self, plane, preview)
 
 
-def _nn_resample(field: Field, grid: GridSpec, *, tier="full") -> Field:
-    n = grid.preview_n if tier == "preview" else grid.n
-    scale = grid.n / n
-    dx = (field.dx if grid.dx_mm is None else grid.dx_mm) * scale
-    dy = (field.dy if grid.dy_mm is None else grid.dy_mm) * scale
-    ny, nx = field.u.shape
-    ix = np.rint((np.arange(n) - n // 2) * dx / field.dx).astype(int) + nx // 2
-    iy = np.rint((np.arange(n) - n // 2) * dy / field.dy).astype(int) + ny // 2
-    okx, oky = (ix >= 0) & (ix < nx), (iy >= 0) & (iy < ny)
-    u = np.zeros((n, n), dtype=FIELD_DTYPE)
-    u[np.ix_(oky, okx)] = field.u[np.ix_(iy[oky], ix[okx])]
-    return dataclasses.replace(field, u=u, dx=dx, dy=dy)
+class _RebuildCache:
+    """C2 stand-in over a real cache: ``replay`` = a fresh build with ``input_field=(field, pilot)``."""
+
+    def __init__(self, cache, rebuild, preview: bool) -> None:
+        self.cache, self.rebuild, self.is_preview = cache, rebuild, preview
+        self.replays = 0
+
+    def replay(self, field_in: Field, out_s_mm: float) -> Field:
+        self.replays += 1
+        return self.rebuild(field_in).build_cache(None, self.is_preview).at(out_s_mm)
+
+    def replay_warnings(self):
+        return []
+
+    def at(self, s_mm):
+        return self.cache.at(s_mm)
+
+    def warnings_at(self, s_mm):
+        return self.cache.warnings_at(s_mm)
+
+    def medium_mask(self, s_mm):
+        return self.cache.medium_mask(s_mm)
+
+    def ideal_at(self, s_mm):
+        return self.cache.ideal_at(s_mm)
+
+    def s_range(self):
+        return self.cache.s_range()
 
 
-def _run(system, led, s_mm, grid, patches=(3, 3), *, pitch, fy=None, preview=False, cancel=None):
-    factory = functools.partial(_FakePipeline, pitch=pitch, fy=fy)
+class _RebuildPipeline:
+    def __init__(self, pipe, rebuild) -> None:
+        self.pipe, self.rebuild = pipe, rebuild
+
+    def input_plane(self, preview=False):
+        return self.pipe.input_plane(preview)
+
+    def build_cache(self, cancel=None, preview=False):
+        return _RebuildCache(self.pipe.build_cache(cancel, preview), self.rebuild, preview)
+
+
+def _replay_by_rebuild(factory):
+    """Wrap a real C1 ``WavePipelineFactory`` so its caches replay by rebuilding (until P2)."""
+
+    def make(system, glass, source, grid, surface_model="ray", *, input_field=None):
+        pipe = factory(system, glass, source, grid, surface_model, input_field=input_field)
+        if input_field is None:
+            return pipe
+        pilot = input_field[1]
+
+        def rebuild(field):
+            return factory(system, glass, source, grid, surface_model, input_field=(field, pilot))
+
+        return _RebuildPipeline(pipe, rebuild)
+
+    return make
+
+
+def _run(system, led, s_mm, grid, patches=(3, 3), *, pitch=None, fy=None, preview=False, cancel=None, real=False):
+    if real:
+        factory = _replay_by_rebuild(WavePipeline)
+        glass = default_glass_provider()
+    else:
+        factory = functools.partial(_FakePipeline, pitch=pitch, fy=fy)
+        glass = None
     return mod._led_iter(
-        system, None, led, s_mm, grid, patches, cancel, preview=preview, factory=factory, resample=_nn_resample
+        system, glass, led, s_mm, grid, patches, cancel, preview=preview, factory=factory, resample=resample_to_grid
     )
 
 
@@ -442,6 +498,40 @@ def test_zero_size_emitter_gives_the_point_image_unblurred():
     assert _rel_l2(image, _coh_section(0.0, (3, 3))) < 1e-6  # every patch is the same point, J columns zero
 
 
+# --- real C1 pipeline (WavePipeline input_field) with the rebuild replay ----------------------------
+
+
+def _real_coh_grid():
+    w0 = _COH_WL * 1e-3 / (math.pi * _COH_THETA)
+    dx = (0.1 + 3.0 * w0) / (_COH_N // 2)  # AC-13's window: |A|·0.2/2 + 3 w
+    return GridSpec(n=_COH_N, dx_mm=dx, dy_mm=dx, auto_promote=False), w0
+
+
+def test_point_field_passes_the_real_pipeline_input_check_and_focuses_at_2f():
+    led = _coh_led(0.0)
+    source = PointSource(_COH_WL, (0.0, 0.0), _COH_D, cone_na(_coh_system(), led))
+    glass = default_glass_provider()
+    plane = WavePipeline(_coh_system(), glass, source, GridSpec(n=_COH_N)).input_plane(False)
+    given = point_field(plane, led, _COH_WL, (0.0, 0.0))
+    cache = WavePipeline(_coh_system(), glass, source, GridSpec(n=_COH_N), input_field=given).build_cache()
+    w0 = _COH_WL * 1e-3 / (math.pi * _COH_THETA)
+    np.testing.assert_allclose(second_moment_radius(cache.at(_COH_D)), [w0, w0], rtol=0.02)
+    off = (dataclasses.replace(given[0], s_mm=plane.s_mm + 1.0), given[1])
+    with pytest.raises(ValueError, match="input_field"):
+        WavePipeline(_coh_system(), glass, source, GridSpec(n=_COH_N), input_field=off).build_cache()
+
+
+def test_real_pipeline_coherent_limit_and_emitter_sum():
+    grid, w0 = _real_coh_grid()
+    small = _cached(("real", 0.001), lambda: _section(_coh_system(), _coh_led(0.001), _COH_D, grid, real=True))
+    assert _rel_l2(small, _gauss(_COH_N, grid.dx_mm, w0)) < 0.02
+    size = 0.05
+    pts = ((np.arange(16) + 0.5) / 16 - 0.5) * size
+    explicit = sum(_gauss(_COH_N, grid.dx_mm, w0, -xp, -yp) for xp in pts for yp in pts)
+    image = _cached(("real", size), lambda: _section(_coh_system(), _coh_led(size), _COH_D, grid, real=True))
+    assert _rel_l2(image, explicit) <= 0.03
+
+
 # --- progressive iterator (C5) ------------------------------------------------------------------------
 
 
@@ -525,7 +615,7 @@ def test_pipeline_without_input_field_support_is_rejected():
         None,
         preview=False,
         factory=_Old,
-        resample=_nn_resample,
+        resample=resample_to_grid,
     )
     with pytest.raises(TypeError, match="v1.9 C1"):
         next(it)
