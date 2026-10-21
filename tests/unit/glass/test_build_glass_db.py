@@ -111,3 +111,35 @@ def test_committed_glass_db_is_fresh_and_backs_the_default_provider():
     assert proc.returncode == 0, proc.stdout + proc.stderr
     res = default_glass_provider().resolve("ECO550", gcat=("LIGHTPATH",))
     assert res.step.name == "SUPPLEMENT"
+
+
+def test_glass_db_provider_resolves_like_parts_and_supplement(tmp_path):
+    """The built DB and the raw parts + supplement give identical resolutions (I2 R1 LOW-11)."""
+    import tomllib
+
+    from optray.glass.catalog import default_glass_provider
+
+    raw = tmp_path / "glass"
+    shutil.copytree(GLASS_DIR, raw, ignore=shutil.ignore_patterns("glass_db.json"))
+    db, parts = default_glass_provider(GLASS_DIR), default_glass_provider(raw)
+    aliases = tomllib.loads((GLASS_DIR / "aliases.toml").read_text(encoding="utf-8"))
+    names = sorted({a["name"] for a in aliases["alias"] if not a.get("wildcard")})
+    names += ["N-BK7", "SF10", "CAF2", "ECO550", "BAF2", "D-ZK3M", "PTFE", "MIRROR"]
+    for gcat in [(), ("SCHOTT",), ("INFRARED",), ("CDGM", "SCHOTT"), ("MISC",), ("LIGHTPATH",)]:
+        for name in names:
+            a, b = db.resolve(name, gcat=gcat), parts.resolve(name, gcat=gcat)
+            key_a = (a.step, a.match_type, a.record.db_path if a.record else None, a.warnings)
+            key_b = (b.step, b.match_type, b.record.db_path if b.record else None, b.warnings)
+            assert key_a == key_b, (name, gcat)
+
+
+def test_glass_db_rejects_unknown_origin(tmp_path):
+    from optray.glass.catalog import default_glass_provider
+
+    root = tmp_path / "glass"
+    shutil.copytree(GLASS_DIR, root)
+    rows = json.loads((root / "glass_db.json").read_text(encoding="utf-8"))
+    rows[0]["origin"] = "mystery"
+    (root / "glass_db.json").write_text(json.dumps(rows), encoding="utf-8")
+    with pytest.raises(ValueError, match="origin"):
+        default_glass_provider(root)

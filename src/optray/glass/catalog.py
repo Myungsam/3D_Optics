@@ -326,6 +326,9 @@ def _load_records(parts_dir: Path) -> list[GlassRecord]:
 def _load_glass_db(path: Path) -> tuple[list[GlassRecord], list[GlassRecord]]:
     """``glass_db.json`` (scripts/build_glass_db.py) split into (catalog records, supplement records)."""
     rows = json.loads(path.read_text(encoding="utf-8"))
+    unknown = sorted({str(r.get("origin")) for r in rows if r.get("origin", "parts") not in ("parts", "supplement")})
+    if unknown:
+        raise ValueError(f"{path}: 알 수 없는 origin {unknown} (parts 또는 supplement 만 허용)")
     records = [_record(path, r) for r in rows if r.get("origin", "parts") == "parts"]
     supplement = [_record(path, r) for r in rows if r.get("origin") == "supplement"]
     return records, supplement
