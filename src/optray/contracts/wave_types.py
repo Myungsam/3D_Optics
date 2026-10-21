@@ -46,6 +46,11 @@ Units, grid and frames
 - ``Field.u`` is complex64 with shape ``(ny, nx)``, indexed ``u[iy, ix]``; the chief ray
   (frame origin) is at pixel ``(ny // 2, nx // 2)``.
 - ``s`` is the unfolded chief-ray path coordinate, 0 at the SURF 1 vertex (D19).
+- v1.8 label rule (W4, CCR wave-pipeline 1): every plane through the chief-ray hit of surface k (its
+  input and output tangent planes) is labelled ``s = vertex_s_mm[k] + z_k``, z_k the local z of the
+  hit in surface k's frame (the side-view display rule). Between consecutive stations (source plane
+  and hits) s is affine in the chief path length, so labels never jump and every hit plane sits on
+  the traced hit. The label equals the unfolded path when the chief meets the vertices.
 - ``frame`` (Field and PilotState): origin on the chief ray at ``s_mm``, local z along the
   chief ray. A propagator moves the origin by ``ds`` along local z (column 2) and sets
   ``s_mm += ds`` (F-asm-4).
@@ -201,7 +206,7 @@ class Field:
     dy: float
     wl0_um: float  # vacuum wavelength
     n: float  # medium index
-    s_mm: float  # unfolded chief-ray path coordinate (D19)
+    s_mm: float  # s label (D19; v1.8 label rule in the module docstring)
     representation: Representation
     ref_Q: NDArray[np.complex128] | None  # 2×2 reduced Q, for sphere_quad
     ref_R: tuple[float, float] | None  # signed sphere radii (x, y), for sphere_exact / pupil_dc
@@ -452,7 +457,13 @@ class FieldCache(Protocol):
 
     def at(self, s_mm: float) -> Field:
         """Field at ``s_mm``. At exactly a surface's s it is the field just AFTER that surface
-        (post-operator, post-aperture) (v1.2, CCR ac13-led-coherent 2)."""
+        (post-operator, post-aperture) (v1.2, CCR ac13-led-coherent 2). v1.8: outside ``s_range()``
+        the first and last free segments are extrapolated along the chief ray; the session clamps."""
+        ...
+
+    def warnings_at(self, s_mm: float) -> list[WaveWarning]:
+        """v1.8 (CCR engine-session 1): warnings of the build that apply to the section at ``s_mm``
+        (operators and propagators from the source up to that plane)."""
         ...
 
     def medium_mask(self, s_mm: float) -> NDArray[np.bool_]: ...
@@ -466,7 +477,8 @@ class FieldCache(Protocol):
 
 @runtime_checkable
 class WavePipeline(Protocol):
-    """``wave/pipeline.WavePipeline``; constructed via ``engine_api.WavePipelineFactory``."""
+    """``wave/pipeline.WavePipeline``; constructed via ``engine_api.WavePipelineFactory``.
+    v1.8: ``build_cache`` raises ``concurrent.futures.CancelledError`` when ``cancel`` is set."""
 
     def build_cache(self, cancel: CancelToken | None = None, preview: bool = False) -> FieldCache: ...
 

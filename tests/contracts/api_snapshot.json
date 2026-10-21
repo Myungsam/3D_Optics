@@ -1238,7 +1238,8 @@
             "at": "(self, s_mm: float) -> Field",
             "ideal_at": "(self, s_mm: float) -> NDArray[np.float64]",
             "medium_mask": "(self, s_mm: float) -> NDArray[np.bool_]",
-            "s_range": "(self) -> tuple[float, float]"
+            "s_range": "(self) -> tuple[float, float]",
+            "warnings_at": "(self, s_mm: float) -> list[WaveWarning]"
           }
         },
         "GridSpec": {

@@ -243,6 +243,9 @@ class _FakeCache:
     def ideal_at(self, s_mm: float):  # noqa: ANN201
         return np.ones((self.n, self.n))
 
+    def warnings_at(self, s_mm: float) -> list:
+        return []
+
     def s_range(self) -> tuple[float, float]:
         return (-5.0, 45.0)
 
