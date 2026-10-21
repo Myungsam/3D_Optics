@@ -17,7 +17,7 @@ import pytest
 from optray.contracts.engine_api import ENTRYPOINTS
 from optray.contracts.zmx_types import NAME_MISMATCH_WARNING
 
-pytestmark = [pytest.mark.ac("AC-6"), pytest.mark.wip]
+pytestmark = [pytest.mark.ac("AC-6")]  # wip removed at I2
 
 _TESTS = Path(__file__).resolve().parents[1]
 _ZMX_DIR = _TESTS / "data" / "zmx"
@@ -184,11 +184,9 @@ def test_name_mismatch_warning_mentions_stated_and_computed_efl():
     (warning,) = _name_mismatch_warnings("AL100200G")
     efl = _cardinal("AL100200G", _AC06["AL100200G"]["ref_wl_um"]).efl_mm
     stated = _AC06["AL100200G"]["name_f_mm"]
-    # the contract does not say which focal length the percentage is relative to: accept either
-    candidates = {
-        NAME_MISMATCH_WARNING.format(stated=stated, efl=efl, rel=abs(stated - efl) / abs(ref)) for ref in (efl, stated)
-    }
-    assert warning in candidates
+    # contract v1.3: rel = ||stated| - |efl|| / |efl| (relative to the computed EFL)
+    rel = abs(abs(stated) - abs(efl)) / abs(efl)
+    assert warning == NAME_MISMATCH_WARNING.format(stated=stated, efl=efl, rel=rel)
 
 
 def test_name_matching_regression_lens_produces_no_warning():

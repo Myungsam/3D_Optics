@@ -22,7 +22,7 @@ import pytest
 from optray.contracts.engine_api import ENTRYPOINTS
 from optray.contracts.zmx_types import LensSystem
 
-pytestmark = [pytest.mark.ac("AC-3"), pytest.mark.wip]
+pytestmark = [pytest.mark.ac("AC-3")]  # wip removed at I2
 
 ZMX_DIR = Path(__file__).resolve().parents[1] / "data" / "zmx"
 with (Path(__file__).resolve().parents[1] / "data" / "ac_constants.toml").open("rb") as _fh:

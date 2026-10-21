@@ -19,7 +19,7 @@ with open(_TESTS / "data" / "ac_constants.toml", "rb") as _f:
     _AC = tomllib.load(_f)["ac02"]
 _CASES = _AC["cases"]  # [ac02.cases]
 
-pytestmark = [pytest.mark.ac("AC-2"), pytest.mark.wip]
+pytestmark = [pytest.mark.ac("AC-2")]  # wip removed at I2
 
 
 def _resolve(key: str):

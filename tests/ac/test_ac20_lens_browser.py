@@ -43,7 +43,6 @@ def _all_entries(index: LensIndex) -> list[ManifestEntry]:
 
 
 @pytest.mark.ac("AC-20")
-@pytest.mark.wip
 def test_index_has_6500_unique_entries(index):
     entries = _all_entries(index)
     assert len(entries) == N_ROWS  # [ac20].n_index_rows
@@ -51,14 +50,12 @@ def test_index_has_6500_unique_entries(index):
 
 
 @pytest.mark.ac("AC-20")
-@pytest.mark.wip
 def test_every_index_entry_file_exists(index):
     missing = [str(e.zmx_path) for e in _all_entries(index) if not Path(e.zmx_path).exists()]
     assert missing == [], f"{len(missing)} index entries point to missing files, first: {missing[:3]}"
 
 
 @pytest.mark.ac("AC-20")
-@pytest.mark.wip
 def test_index_entry_paths_are_absolute_under_data_root(index, data_root):
     root = Path(data_root).resolve()
     bad = [
@@ -70,7 +67,6 @@ def test_index_entry_paths_are_absolute_under_data_root(index, data_root):
 
 
 @pytest.mark.ac("AC-20")
-@pytest.mark.wip
 @pytest.mark.parametrize("term", TERMS)
 def test_search_finds_a_row_for_term(index, term):
     hits = index.search(term)
@@ -79,7 +75,6 @@ def test_search_finds_a_row_for_term(index, term):
 
 
 @pytest.mark.ac("AC-20")
-@pytest.mark.wip
 @pytest.mark.parametrize("term", TERMS)
 def test_search_completes_within_limit(index, term):
     times_ms = []
@@ -91,13 +86,11 @@ def test_search_completes_within_limit(index, term):
 
 
 @pytest.mark.ac("AC-20")
-@pytest.mark.wip
 def test_search_for_unknown_term_returns_empty(index):
     assert index.search("zz-no-such-part-zz") == []
 
 
 @pytest.mark.ac("AC-20")
-@pytest.mark.wip
 @pytest.mark.parametrize("term", TERMS)
 def test_selected_path_exists_and_loads(index, term):
     entry = next(e for e in index.search(term) if term.lower() in e.part.lower())

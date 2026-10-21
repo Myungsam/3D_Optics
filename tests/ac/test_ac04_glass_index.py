@@ -31,7 +31,7 @@ LAMBDA_C = AC04["lambda_C_um"]  # [ac04].lambda_C_um
 CATALOG = AC04["catalog_values"]  # [ac04.catalog_values]
 MATCH = AC04["match_type"]  # [ac04.match_type]
 
-pytestmark = [pytest.mark.ac("AC-4"), pytest.mark.wip]
+pytestmark = [pytest.mark.ac("AC-4")]  # wip removed at I2
 
 
 def _load(key: str):
