@@ -26,6 +26,17 @@ AC08 = tomllib.loads((Path(__file__).parents[2] / "data" / "ac_constants.toml").
 WL = AC08["paraxial"]["lambda_um"]
 TOL = AC08["tol_rel"]
 
+FLOAT_REL = 1e-12
+"""Relative round-off of a few complex float64 Möbius steps."""
+Q_CANCEL_REL = 1e-9
+"""Waist distance −Re Q after f³/(f² + zR²) cancellation: a few 1e-12 of zR²/f² ~ 1e3."""
+FAR_FIELD_APPROX_REL = 1e-3
+"""λf/(πw) drops the factor 1/√(1 + (f/zR)²): (f/zR)²/2 ≈ 2e-4 for the AC-8 cases."""
+M2_FAR_FIELD_APPROX_REL = 5e-3
+"""Same approximation for the embedded beam w/M (zR/M² ≈ 1.7 m, f = 100 mm): ≈ 1.8e-3."""
+FAR_FIELD_Z_REL = 1e-6
+"""w(z)/z vs θ at z = 1e7 mm: (zR/z)²/2 with zR ≈ 0.4 m, far below 1e-6."""
+
 
 def _focus(w_mm: float, f_mm: float, m2: float = 1.0) -> tuple[float, float]:
     q = q_from_waist(w_mm, WL, m2=m2)  # waist at the lens
@@ -39,10 +50,10 @@ def _focus(w_mm: float, f_mm: float, m2: float = 1.0) -> tuple[float, float]:
 def test_thin_lens_waist_matches_analytic(f: float, w: float) -> None:
     dist, w0 = _focus(w, f)
     zr = math.pi * w**2 / (WL * 1e-3)
-    assert w0 == pytest.approx(w / math.sqrt(1 + (zr / f) ** 2), rel=1e-12)  # exact
-    assert w0 == pytest.approx(WL * 1e-3 * f / (math.pi * w), rel=1e-3)  # λf/(πw)
+    assert w0 == pytest.approx(w / math.sqrt(1 + (zr / f) ** 2), rel=FLOAT_REL)  # exact
+    assert w0 == pytest.approx(WL * 1e-3 * f / (math.pi * w), rel=FAR_FIELD_APPROX_REL)  # λf/(πw)
     # waist sits just short of +f (behind the plane at +f): converging lens focuses at +f
-    assert dist == pytest.approx(-(f**3) / (f**2 + zr**2), rel=1e-9)
+    assert dist == pytest.approx(-(f**3) / (f**2 + zr**2), rel=Q_CANCEL_REL)
 
 
 def test_ac08_reference_value() -> None:
@@ -62,9 +73,9 @@ def test_free_space_matches_analytic() -> None:
     zr = math.pi * w0**2 / wl_mm
     for z in (-300.0, 0.0, 120.0, 1000.0):
         q = propagate_q(q_from_waist(w0, WL), free_space(z))
-        assert beam_radius(q, WL) == pytest.approx(w0 * math.sqrt(1 + (z / zr) ** 2), rel=1e-12)
+        assert beam_radius(q, WL) == pytest.approx(w0 * math.sqrt(1 + (z / zr) ** 2), rel=FLOAT_REL)
         if z:
-            assert curvature_radius(q) == pytest.approx(z * (1 + (zr / z) ** 2), rel=1e-12)
+            assert curvature_radius(q) == pytest.approx(z * (1 + (zr / z) ** 2), rel=FLOAT_REL)
     assert math.isinf(curvature_radius(q_from_waist(w0, WL)))
 
 
@@ -82,7 +93,7 @@ def test_glass_slab_reduced_distance() -> None:
     assert q1 == pytest.approx(q0 + d / n)
     # in-glass beam obeys zR = π·n·w0²/λ: w(d) = w0·sqrt(1 + (d/zR)²)
     zr = math.pi * n * w0**2 / (WL * 1e-3)
-    assert beam_radius(q1, WL) == pytest.approx(w0 * math.sqrt(1 + (d / zr) ** 2), rel=1e-12)
+    assert beam_radius(q1, WL) == pytest.approx(w0 * math.sqrt(1 + (d / zr) ** 2), rel=FLOAT_REL)
     # index only enters via d/n: equals vacuum propagation over d/n for the reduced Q
     assert q1 == pytest.approx(propagate_q(q0, free_space(d / n)))
 
@@ -102,15 +113,15 @@ def test_m2_scaling() -> None:
     zr = math.pi * w0**2 / (m2 * wl_mm)
     for z in (0.0, 200.0, 800.0):
         q = propagate_q(q_from_waist(w0, WL, m2=m2), free_space(z))
-        assert beam_radius(q, WL, m2=m2) == pytest.approx(w0 * math.sqrt(1 + (z / zr) ** 2), rel=1e-12)
+        assert beam_radius(q, WL, m2=m2) == pytest.approx(w0 * math.sqrt(1 + (z / zr) ** 2), rel=FLOAT_REL)
     # focused waist scales with M²: w0' = M²·λf/(π w)
     _, w0f = _focus(1.0, 100.0, m2=m2)
     zr_emb = math.pi * (1.0 / m2**0.5) ** 2 / (WL * 1e-3)  # embedded Gaussian: w/M
-    assert w0f == pytest.approx(m2**0.5 * (1.0 / m2**0.5) / math.sqrt(1 + (zr_emb / 100.0) ** 2), rel=1e-12)
-    assert w0f == pytest.approx(m2 * WL * 1e-3 * 100.0 / math.pi, rel=5e-3)  # M²λf/(πw)
+    assert w0f == pytest.approx(m2**0.5 * (1.0 / m2**0.5) / math.sqrt(1 + (zr_emb / 100.0) ** 2), rel=FLOAT_REL)
+    assert w0f == pytest.approx(m2 * WL * 1e-3 * 100.0 / math.pi, rel=M2_FAR_FIELD_APPROX_REL)  # M²λf/(πw)
     # divergence-waist product grows by M²: far-field half-angle θ = M²λ/(π w0)
     qf = propagate_q(q_from_waist(w0, WL, m2=m2), free_space(1e7))
-    assert beam_radius(qf, WL, m2=m2) / 1e7 == pytest.approx(m2 * wl_mm / (math.pi * w0), rel=1e-6)
+    assert beam_radius(qf, WL, m2=m2) / 1e7 == pytest.approx(m2 * wl_mm / (math.pi * w0), rel=FAR_FIELD_Z_REL)
 
 
 def test_consistent_with_pilot_state() -> None:
@@ -131,3 +142,14 @@ def test_propagate_q_rejects_bad_input() -> None:
         q_from_waist(1.0, WL, m2=0.5)
     with pytest.raises(ValueError):
         waist(1.0 - 1j, WL)
+
+
+def test_thin_lens_zero_focal_length_raises_value_error() -> None:
+    with pytest.raises(ValueError):
+        thin_lens(0.0)
+
+
+def test_propagate_q_singular_denominator_raises_value_error() -> None:
+    """C·Q + D = 0 (Q = −D/C) has no image; report it as ValueError, not ZeroDivisionError."""
+    with pytest.raises(ValueError):
+        propagate_q(2.0 + 0j, np.array([[1.0, 0.0], [-0.5, 1.0]]))

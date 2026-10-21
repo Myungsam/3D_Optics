@@ -37,11 +37,14 @@ def abcd(surface: Surface) -> NDArray[np.float64]:
 def deflect(
     surface: Surface, pos_local: NDArray[np.float64], dir_local: NDArray[np.float64], n: float
 ) -> NDArray[np.float64]:
-    """Directions after the thin lens, local frame: ``n*t' = n*t - h/f``, then renormalised."""
+    """Directions after the thin lens, local frame: ``n*t' = n*t - h/f``, then renormalised.
+    A direction in the lens plane (``dz = 0``) has no slope and raises ``ValueError``."""
     inv_f = 1.0 / _focal_length(surface)
     d = np.asarray(dir_local, dtype=np.float64)
     h = np.asarray(pos_local, dtype=np.float64)[:, :2]
     dz = d[:, 2]
+    if np.any(dz == 0.0):
+        raise ValueError(f"PARAXIAL surface {surface.index}: ray direction parallel to the lens plane")
     t = d[:, :2] / dz[:, None] - h * (inv_f / n)
     out = np.empty_like(d)
     out[:, :2] = t

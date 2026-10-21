@@ -11,6 +11,21 @@ from optray.optics.paraxial_element import abcd, deflect, operator
 WL_UM = 0.5
 K0 = 2 * math.pi / (WL_UM * 1e-3)
 
+FLOAT_REL = 1e-12
+"""Relative round-off of a few float64 operations (closed-form results)."""
+FLOAT_ABS = 1e-14
+"""Absolute round-off of O(0.1) slopes."""
+RAY_HEIGHT_ABS_MM = 1e-9
+"""Ray height at the focus after a 100 mm lever arm: ~1e-14 slope error × 1e2 mm, generously."""
+Q_CANCEL_REL = 1e-9
+"""Waist distance −Re Q after f/(1 + (f/zR)²) cancellation, a few 1e-12 of (zR/f)²."""
+PHASE_COMPLEX64_RAD = 1e-2
+"""complex64 rounding of a lens phase of up to ~50 rad in the tested window (≈ 3e-6 rad; wide margin)."""
+SPOT_SIZE_REL = 0.05
+"""Second-moment w from a 0.005 mm grid and a 1 mm z scan vs λf/(πw) (sampling, not physics)."""
+APERTURE_AREA_REL = 0.03
+"""Pixelated (0.1 mm) disc of radius 1 mm: one-pixel edge ramp perimeter error ≲ 3 %."""
+
 
 def _gauss_field(n_pix: int, d: float, w: float) -> Field:
     c = (np.arange(n_pix) - n_pix // 2) * d
@@ -52,7 +67,7 @@ def test_deflect_matches_formula():
     out = deflect(s, pos, d, n)
     assert np.allclose(np.linalg.norm(out, axis=1), 1.0)
     t_out = out[:, :2] / out[:, 2:3]
-    assert np.allclose(t_out, t_in - pos[:, :2] / (n * 100.0), atol=1e-14)
+    assert np.allclose(t_out, t_in - pos[:, :2] / (n * 100.0), atol=FLOAT_ABS)
     assert np.allclose(out[0], [0.0, 0.0, 1.0])
 
 
@@ -62,8 +77,8 @@ def test_deflect_collimated_ray_hits_focus():
     pos = np.array([[2.0, -3.0, 0.0]])
     out = deflect(s, pos, np.array([[0.0, 0.0, 1.0]]), 1.0)
     z_cross = -pos[0, 0] / (out[0, 0] / out[0, 2])
-    assert z_cross == pytest.approx(f, rel=1e-12)
-    assert pos[0, 1] + out[0, 1] / out[0, 2] * z_cross == pytest.approx(0.0, abs=1e-9)
+    assert z_cross == pytest.approx(f, rel=FLOAT_REL)
+    assert pos[0, 1] + out[0, 1] / out[0, 2] * z_cross == pytest.approx(0.0, abs=RAY_HEIGHT_ABS_MM)
 
 
 def test_deflect_infinite_focal_is_noop():
@@ -80,10 +95,10 @@ def test_pilot_abcd_mapping():
     op = operator(paraxial_surface(1, f, 0.0))
     res = op(_gauss_field(64, 0.1, 1.0), pilot)
     q_out = 1.0 / (1.0 / (1j * zr) - 1.0 / f)
-    assert np.allclose(res.pilot.Q, np.diag([q_out, q_out]), rtol=1e-12)
+    assert np.allclose(res.pilot.Q, np.diag([q_out, q_out]), rtol=FLOAT_REL)
     s_waist = res.pilot.s_waist_mm[0]
-    assert s_waist == pytest.approx(-q_out.real + 0.0, rel=1e-9)
-    assert s_waist == pytest.approx(f / (1 + (f / zr) ** 2), rel=1e-9)
+    assert s_waist == pytest.approx(-q_out.real + 0.0, rel=Q_CANCEL_REL)
+    assert s_waist == pytest.approx(f / (1 + (f / zr) ** 2), rel=Q_CANCEL_REL)
     assert res.pilot.s_mm == 0.0 and res.pilot.n == 1.0
 
 
@@ -112,7 +127,7 @@ def test_phase_is_plus_k_rho2_over_2f():
     expected = K0 * (c[None, :] ** 2 + c[:, None] ** 2) / (2 * f)
     ratio = out.u / field.u
     dphi = np.angle(ratio * np.exp(-1j * expected))
-    assert np.max(np.abs(dphi[20:44, 20:44])) < 1e-2  # complex64 rounding of a large phase
+    assert np.max(np.abs(dphi[20:44, 20:44])) <= PHASE_COMPLEX64_RAD
 
 
 def test_sign_converging_lens_focuses_at_plus_f():
@@ -132,7 +147,7 @@ def test_sign_converging_lens_focuses_at_plus_f():
     i = np.abs(_asm(u, d, z_best)[n_pix // 2, :]) ** 2
     c = (np.arange(n_pix) - n_pix // 2) * d
     w_meas = 2 * math.sqrt(np.sum(i * c**2) / np.sum(i))
-    assert w_meas == pytest.approx(WL_UM * 1e-3 * f / (math.pi * w), rel=0.05)
+    assert w_meas == pytest.approx(WL_UM * 1e-3 * f / (math.pi * w), rel=SPOT_SIZE_REL)
 
 
 def test_sphere_quad_reference_absorbs_lens_phase():
@@ -155,7 +170,7 @@ def test_aperture_mask_applied():
     assert abs(u[32, 32 + 15]) == 0.0  # r = 1.5
     assert abs(u[0, 0]) == 0.0
     area = np.sum(np.abs(u)) * 0.1**2  # transmission area
-    assert area == pytest.approx(math.pi, rel=0.03)
+    assert area == pytest.approx(math.pi, rel=APERTURE_AREA_REL)
 
 
 def test_field_not_mutated():
@@ -173,3 +188,25 @@ def test_pupil_dc_rejected():
     pilot = PilotState(np.eye(2) * 1j, 0.0, 1.0, WL_UM, IDENTITY_FRAME)
     with pytest.raises(ValueError):
         operator(paraxial_surface(1, 30.0, 0.0))(field, pilot)
+
+
+def test_deflect_rejects_ray_in_the_surface_plane():
+    """A direction with dz = 0 has no slope; it must raise, not return NaN/inf."""
+    s = paraxial_surface(1, 100.0, 0.0)
+    with pytest.raises(ValueError):
+        deflect(s, np.array([[1.0, 0.0, 0.0]]), np.array([[1.0, 0.0, 0.0]]), 1.0)
+
+
+@pytest.mark.parametrize("shape", [(7, 9), (8, 6)])
+def test_grid_centre_is_pixel_ny2_nx2(shape):
+    """Wave grid convention (contracts.wave_types, wave/metrics, asm padding): the frame origin is
+    pixel (ny // 2, nx // 2), x = (ix − nx // 2)·dx. The lens phase is zero there and symmetric."""
+    ny, nx = shape
+    d = 0.1
+    field = Field(np.ones(shape, np.complex64), d, d, WL_UM, 1.0, 0.0, "plane", None, None, IDENTITY_FRAME)
+    pilot = PilotState(np.eye(2) * 1j, 0.0, 1.0, WL_UM, IDENTITY_FRAME)
+    u = operator(paraxial_surface(1, 100.0, 0.0))(field, pilot).field.u
+    cy, cx = ny // 2, nx // 2
+    assert np.angle(u[cy, cx]) == 0.0
+    assert u[cy, cx + 1] == u[cy, cx - 1]
+    assert u[cy + 1, cx] == u[cy - 1, cx]

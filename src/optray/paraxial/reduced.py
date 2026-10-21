@@ -9,12 +9,12 @@ Indices are *signed* as in Zemax: a mirror flips the sign (``n′ = −n``), the
 index reported by ``GlassProvider.indices`` is multiplied by the running direction sign, and the
 negative DISZ after a mirror then gives a positive ``t/n``. ``s`` is the unfolded path
 coordinate (mm), 0 at the SURF 1 vertex (D19), increasing by ``|t|`` per gap. Surface 0 (the
-object plane) contributes no element; the last gap (image distance) is not returned.
+object plane) contributes no element; the image surface and the gap before it are returned
+(``paraxial.cardinal`` drops them).
 """
 
 from __future__ import annotations
 
-import importlib
 import math
 
 import numpy as np
@@ -22,11 +22,13 @@ import numpy as np
 from optray.contracts.glass_types import GlassProvider
 from optray.contracts.optics_types import AxisName, ElementMatrix
 from optray.contracts.zmx_types import LensSystem, Surface
+from optray.optics.paraxial_element import abcd
 
 
-def _axis_curvature(surface: Surface, axis: AxisName) -> float:
+def axis_curvature(surface: Surface, axis: AxisName) -> float:
     """Vertex curvature (1/mm) along ``axis``. TOROIDAL: ``curv`` is the y curve and PARM 1 the
-    x (rotation) radius, 0 meaning flat; every other kind uses ``curv`` for both axes."""
+    x (rotation) radius, 0 meaning flat; every other kind uses ``curv`` for both axes. Shared with
+    ``paraxial.mondal`` so the e1 and e2 element lists agree."""
     if surface.kind == "TOROIDAL" and axis == "x":
         radius = dict(surface.parm).get(1, 0.0)
         return 0.0 if radius == 0.0 else 1.0 / radius
@@ -62,10 +64,9 @@ def element_matrices(
         else:
             n_out = sign * media[i]
         if surface.kind == "PARAXIAL":
-            abcd = importlib.import_module("optray.optics.paraxial_element").abcd
             matrix = np.asarray(abcd(surface), dtype=np.float64)
         else:
-            matrix = _refraction((n_out - n_in) * _axis_curvature(surface, axis))
+            matrix = _refraction((n_out - n_in) * axis_curvature(surface, axis))
         out.append((f"S{i}", matrix, s))
         n_in = n_out
         if i < len(surfaces) - 1:

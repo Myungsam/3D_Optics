@@ -34,21 +34,27 @@ def free_space(d_mm: float, n: float = 1.0) -> NDArray[np.float64]:
 
 
 def thin_lens(f_mm: float) -> NDArray[np.float64]:
-    """Reduced thin-lens matrix ``[[1, 0], [−1/f, 1]]``."""
+    """Reduced thin-lens matrix ``[[1, 0], [−1/f, 1]]``; ``f = 0`` raises ``ValueError``."""
+    if f_mm == 0.0:
+        raise ValueError("thin lens focal length must be non-zero")
     return np.array([[1.0, 0.0], [-1.0 / f_mm, 1.0]])
 
 
 def propagate_q(q: complex, matrices: NDArray[np.float64] | Iterable[NDArray[np.float64]]) -> complex:
     """Apply reduced ABCD matrices in order (first element first) to the reduced ``Q``.
 
-    A single 2×2 array is one element; any other iterable is applied left to right.
+    A single 2×2 array is one element; any other iterable is applied left to right. A zero
+    denominator ``C·Q + D`` (Q mapped to infinity) raises ``ValueError``.
     """
     mats = [np.asarray(matrices)] if np.ndim(matrices) == 2 else [np.asarray(m) for m in matrices]
     out = complex(q)
     for m in mats:
         if m.shape != (2, 2):
             raise ValueError(f"ABCD matrix must be 2×2, got {m.shape}")
-        out = (m[0, 0] * out + m[0, 1]) / (m[1, 0] * out + m[1, 1])
+        den = m[1, 0] * out + m[1, 1]
+        if den == 0:
+            raise ValueError(f"C·Q + D = 0 for Q = {out}: the beam parameter maps to infinity")
+        out = (m[0, 0] * out + m[0, 1]) / den
     return complex(out)
 
 
