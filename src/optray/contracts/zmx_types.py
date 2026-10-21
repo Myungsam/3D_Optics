@@ -22,8 +22,8 @@ Load pipeline (stage owners)
 ----------------------------
 ``decode`` (EC03 -> ZIP -> BOM) -> ``lex`` (:class:`ZmxDocument`) ->
 :class:`HeaderParseFn` (``zmx/parser.py``) + per block
-:class:`SurfaceKindParseFn` (``zmx/surfaces/<kind>.py``),
-:class:`CommonSurfaceParseFn` (``zmx/parser.py``) and
+:class:`SurfaceKindParseFn` (``zmx/surfaces/<kind>.parse_kind``),
+:class:`CommonSurfaceParseFn` (``zmx/surfaces/standard.parse_common``, W1 registry C3) and
 :class:`DecenterParseFn` (``zmx/surfaces/coordbrk_scbd.py``) ->
 ``zmx/load.py`` assembles :class:`Surface`/:class:`LensSystem`. Stages raise
 :class:`UnsupportedZmx`; ``load_zmx`` turns it into a failed :class:`LoadResult`.
@@ -414,7 +414,9 @@ class SurfaceGeometry:
 @dataclass(frozen=True)
 class CommonSurfaceFields:
     """Kind-independent part of a surface from :class:`CommonSurfaceParseFn`: DISZ, GLAS,
-    DIAM, aperture keywords, STOP, stored-solve and ignored keywords, unknown-keyword rule."""
+    DIAM, aperture keywords, STOP, stored-solve and ignored keywords, unknown-keyword rule.
+    ``zmx/load.py`` (W2) combines it with :class:`SurfaceGeometry` and the decenters into a
+    :class:`Surface` built with every field explicit (F-geom-2)."""
 
     thickness: float
     glass_name: str | None
@@ -435,14 +437,15 @@ class HeaderParseFn(Protocol):
 
 
 class SurfaceKindParseFn(Protocol):
-    """``zmx/surfaces/{standard,evenasph,oddasphe,toroidal}.parse``. Raises ``UnsupportedZmx``
-    (TOROIDAL_PARAM, MALFORMED)."""
+    """``zmx/surfaces/{standard,evenasph,oddasphe,toroidal,coordbrk_scbd}.parse_kind``: TYPE, CURV,
+    CONI, PARM, XDAT only. Raises ``UnsupportedZmx`` (TOROIDAL_PARAM, MALFORMED)."""
 
     def __call__(self, block: SurfaceBlock) -> SurfaceGeometry: ...
 
 
 class CommonSurfaceParseFn(Protocol):
-    """``zmx/parser.parse_common``. Raises ``UnsupportedZmx`` (UNSUPPORTED_KEYWORD, MALFORMED)."""
+    """``zmx/surfaces/standard.parse_common``: every kind-independent keyword of any kind's block
+    (W1 registry C3). Raises ``UnsupportedZmx`` (UNSUPPORTED_KEYWORD, MALFORMED)."""
 
     def __call__(self, block: SurfaceBlock) -> CommonSurfaceFields: ...
 

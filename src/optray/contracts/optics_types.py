@@ -150,13 +150,26 @@ class SagFn(Protocol):
 
 
 class ParaxialElementFn(Protocol):
-    """``optics/paraxial_element`` ray map for PARAXIAL (D1): in the surface local frame,
+    """``optics/paraxial_element.deflect``: ray map for PARAXIAL (D1). In the surface local frame,
     ``n·t′ = n·t − h/f`` with t = (dx/dz, dy/dz), h = (x, y); returns renormalised directions.
     ``pos_local``/``dir_local`` are (N, 3); ``n`` is the (air) index on both sides."""
 
     def __call__(
         self, surface: Surface, pos_local: NDArray[np.float64], dir_local: NDArray[np.float64], n: float
     ) -> NDArray[np.float64]: ...
+
+
+class ParaxialAbcdFn(Protocol):
+    """``optics/paraxial_element.abcd``: reduced 2×2 ``[[1, 0], [−1/f, 1]]`` of a PARAXIAL surface
+    (identity for ``f = inf``). ``paraxial/reduced`` calls it lazily for PARAXIAL surfaces."""
+
+    def __call__(self, surface: Surface) -> NDArray[np.float64]: ...
+
+
+class ToReducedFn(Protocol):
+    """``paraxial/mondal.to_reduced``: e1 -> e2, ``M_e2 = diag(1, n_out)·M_e1·diag(1, 1/n_in)``."""
+
+    def __call__(self, M: NDArray[np.float64], n_in: float, n_out: float) -> NDArray[np.float64]: ...
 
 
 class SurfaceFramesFn(Protocol):
@@ -205,8 +218,8 @@ class AimChiefRayFn(Protocol):
 
 
 class ElementMatricesFn(Protocol):
-    """``paraxial/reduced.element_matrices`` (e2). ``paraxial/mondal.element_matrices_e1`` has the
-    same signature and returns the unreduced Mondal form for display."""
+    """``paraxial/reduced.element_matrices`` (e2). ``paraxial/mondal.element_matrices`` has the
+    same signature and returns the unreduced Mondal e1 form for display and cross-checks."""
 
     def __call__(
         self, system: LensSystem, wl_um: float, glass: GlassProvider, axis: AxisName

@@ -528,6 +528,12 @@ KO = inspect.Parameter.KEYWORD_ONLY
         (ot.ParabasalMatricesFn, "__call__",
          [("system", PK, E), ("chief", PK, E), ("wl_um", PK, E), ("glass", PK, E), ("eps", PK, (1e-3, 1e-5))]),
         (ot.PropagateQFn, "__call__", [("Q", PK, E), ("M4", PK, E)]),
+        (ot.ParaxialAbcdFn, "__call__", [("surface", PK, E)]),
+        (ot.ToReducedFn, "__call__", [("M", PK, E), ("n_in", PK, E), ("n_out", PK, E)]),
+        (wt.ParaxialOperatorFn, "__call__", [("surface", PK, E)]),
+        (ea.SessionPanel, "set_session", [("session", PK, E)]),
+        (ea.SPanel, "set_current_s", [("s_mm", PK, E)]),
+        (ea.PanelFactory, "__call__", [("parent", PK, None)]),
         (gt.ModelGlassFn, "__call__", [("nd", PK, E), ("vd", PK, E)]),
         (gt.IndexFormulaFn, "__call__", [("record", PK, E), ("wl_um", PK, E)]),
         (wt.WavePipeline, "build_cache", [("cancel", PK, None), ("preview", PK, False)]),
@@ -617,7 +623,10 @@ def test_entrypoints():
         "load_zmx", "default_glass_provider", "trace", "aim_chief_ray", "surface_frames", "aperture_mask",
         "element_matrices", "element_matrices_e1", "cardinal_points", "conjugate", "parabasal_matrices",
         "propagate_Q", "second_moment_radius", "gsm_modes", "led_section", "image_mask", "grating_mask",
-        "load_mask", "wave_pipeline", "session", "lens_index",
+        "load_mask", "wave_pipeline", "session", "lens_index", "mondal_to_reduced",
+        "paraxial_element.abcd", "paraxial_element.deflect", "paraxial_element.operator",
+        *(f"zmx.surface.{k}" for k in zt.ZMX_SURFACE_KINDS), "zmx.parse_header", "zmx.parse_common",
+        *(f"gui.{name}" for name in typing.get_args(ea.PanelName)), "gui.main_window",
         *(f"sag.{k}" for k in typing.get_args(zt.SurfaceKind)),
         *(f"propagator.{p}" for p in ("asm", "fresnel1", "fresnel2", "debye", "concentric", "pop4")),
         *(f"surface_op.{m}" for m in typing.get_args(wt.SurfaceModel)),
@@ -626,3 +635,49 @@ def test_entrypoints():
     for target in ea.ENTRYPOINTS.values():
         assert re.fullmatch(r"optray(\.[a-z0-9_]+)+:[A-Za-z_][A-Za-z0-9_]*", target), target
         assert not target.startswith("optray.contracts")
+
+
+def test_registry_pinned_names():
+    e = ea.ENTRYPOINTS
+    assert e["element_matrices"] == "optray.paraxial.reduced:element_matrices"
+    assert e["element_matrices_e1"] == "optray.paraxial.mondal:element_matrices"
+    assert e["mondal_to_reduced"] == "optray.paraxial.mondal:to_reduced"
+    assert e["zmx.parse_common"] == "optray.zmx.surfaces.standard:parse_common"
+    assert e["zmx.surface.COORDBRK"] == "optray.zmx.surfaces.coordbrk_scbd:parse_kind"
+    for part in ("abcd", "deflect", "operator"):
+        assert e[f"paraxial_element.{part}"] == f"optray.optics.paraxial_element:{part}"
+
+
+def test_panel_protocols():
+    assert set(ea.S_PANELS) <= set(typing.get_args(ea.PanelName))
+    assert len(typing.get_args(ea.PanelName)) == 7
+
+    class Sig:
+        def connect(self, slot):
+            return None
+
+        def emit(self, *args):
+            return None
+
+    class Panel:
+        current_s_changed = Sig()
+
+        def __init__(self):
+            self._s = 0.0
+
+        def set_session(self, session):
+            return None
+
+        @property
+        def current_s(self):
+            return self._s
+
+        def set_current_s(self, s_mm):
+            self._s = s_mm
+
+    class Plain:
+        def set_session(self, session):
+            return None
+
+    assert isinstance(Panel(), ea.SPanel) and isinstance(Panel(), ea.SessionPanel)
+    assert isinstance(Plain(), ea.SessionPanel) and not isinstance(Plain(), ea.SPanel)

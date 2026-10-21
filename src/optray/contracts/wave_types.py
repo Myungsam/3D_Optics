@@ -53,7 +53,7 @@ from numpy.typing import NDArray
 
 from optray.contracts.glass_types import GlassProvider
 from optray.contracts.optics_types import Frame, TraceResult
-from optray.contracts.zmx_types import LensSystem
+from optray.contracts.zmx_types import LensSystem, Surface
 
 Representation = Literal["plane", "sphere_exact", "sphere_quad", "pupil_dc"]
 """Reference the residual field is taken against:
@@ -367,6 +367,17 @@ class SurfaceOperatorFactory(Protocol):
         n_rays: int = A2_GRID,
         jacobian_seed: JacobianSeed | None = None,
     ) -> SurfaceOperator: ...
+
+
+class ParaxialOperatorFn(Protocol):
+    """``optics/paraxial_element.operator``: the ``SurfaceOperator`` of a PARAXIAL surface.
+
+    Input and output planes are the surface's local z = 0 plane. It multiplies by
+    ``exp(+i·k0·ρ²/(2f))`` (D18; ρ = field-plane point in the surface local frame) and by the
+    aperture mask, and maps the pilot with ``abcd``.
+    """
+
+    def __call__(self, surface: Surface) -> SurfaceOperator: ...
 
 
 @runtime_checkable
