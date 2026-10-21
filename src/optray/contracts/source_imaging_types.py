@@ -194,7 +194,7 @@ class LoadMaskFn(Protocol):
     """``imaging/mask.load_mask``: 8/16-bit or RGB image -> amplitude ``t = √(I/I_max)``, shape
     preserved, ``dx_mm = dy_mm = width_mm / nx`` (AC-17). v1.2 (CCR ac17-mask-io): row 0 of ``t``
     is the first image row of the file; RGB is reduced to luminance with
-    ``[ac17].luma_weights`` (Rec.601) before ``t = √(I/I_max)``."""
+    ``[ac17].luma_weights`` (Rec.709) before ``t = √(I/I_max)``."""
 
     def __call__(self, path: Path, width_mm: float) -> Mask: ...
 

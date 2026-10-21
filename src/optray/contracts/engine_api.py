@@ -456,6 +456,8 @@ ENTRYPOINTS: MappingProxyType[str, str] = MappingProxyType(
         "image_mask": "optray.imaging.imager:image_mask",
         "grating_mask": "optray.imaging.gratings:grating_mask",
         "load_mask": "optray.imaging.mask:load_mask",
+        "imaging.usaf_mask": "optray.imaging.usaf:usaf_mask",
+        "sources.presets": "optray.sources.presets:list_presets",
         # imaging analysis (v1.2, CCR ac14-2f2f)
         **{
             f"imaging.{name}": f"optray.imaging.analysis:{name}"

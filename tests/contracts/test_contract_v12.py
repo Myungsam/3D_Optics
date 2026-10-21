@@ -112,3 +112,14 @@ def test_sphere_exact_phase_matches_concentric_lane():
 def test_imaging_analysis_entrypoints():
     for name in ("centroid", "magnification", "contrast", "mtf_cutoff_fit"):
         assert ea.ENTRYPOINTS[f"imaging.{name}"] == f"optray.imaging.analysis:{name}"
+    assert ea.ENTRYPOINTS["imaging.usaf_mask"] == "optray.imaging.usaf:usaf_mask"
+    assert ea.ENTRYPOINTS["sources.presets"] == "optray.sources.presets:list_presets"
+
+
+def test_v12_entrypoints_resolve():
+    import importlib
+
+    keys = [k for k in ea.ENTRYPOINTS if k.startswith(("imaging.", "sources."))]
+    for key in keys:
+        module, _, attr = ea.ENTRYPOINTS[key].partition(":")
+        assert callable(getattr(importlib.import_module(module), attr)), key

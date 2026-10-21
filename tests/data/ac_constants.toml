@@ -525,7 +525,7 @@ mask_file = "마스크.png"
 formats = ["8bit", "16bit", "RGB"]
 tol_amplitude = 1e-6                       # t = sqrt(I/I_max)
 t_range = [0.0, 1.0]
-luma_weights = [0.299, 0.587, 0.114]       # source: ccr/ac17-mask-io.md 1 (Rec.601 R, G, B; row 0 = first image row)
+luma_weights = [0.2126, 0.7152, 0.0722]    # source: ccr/ac17-mask-io.md 1, lead I1 (Rec.709 R, G, B as in imaging/mask.py; row 0 = first image row)
 
 # ---------------------------------------------------------------------------
 # AC-18  Laser latency
