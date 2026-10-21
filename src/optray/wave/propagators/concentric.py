@@ -1,8 +1,10 @@
 """Concentric exact-sphere transfer, plan §2.3(b) RC-1 alternative 1 (M4 l.508–509).
 
 Used on ``out`` segments where the Fresnel validity check fails, i.e.
-``ε_F = k_m·|Δs|·sin⁴θ_max/8 > FRESNEL_VALIDITY_MAX_RAD`` (:func:`fresnel_validity`): short,
-steep segments such as the converging beam inside AL100200G (ε_F ≈ 17 rad).
+``ε_F = k_m·|Δs|·sin⁴θ_max/8 > FRESNEL_VALIDITY_MAX_RAD`` (:func:`optray.wave.pilot.fresnel_eps_rad`):
+short, steep segments such as the converging beam inside AL100200G (ε_F ≈ 17 rad). The route
+(``pilot.segment_route``) never hands it a segment that crosses a reference centre; the POP case it
+reports is the segment's actual one.
 
 Method
 ------
@@ -49,32 +51,22 @@ from scipy import ndimage
 from optray.contracts.optics_types import Frame
 from optray.contracts.wave_types import (
     FIELD_DTYPE,
-    INDEX_MATCH_TOL,
     NYQUIST_GRADIENT_LIMIT,
     Field,
     Medium,
     OutRoute,
     PilotState,
-    PopCase,
     PropResult,
     WaveWarning,
 )
+from optray.wave.pilot import fresnel_eps_rad
+from optray.wave.propagators._common import check_inputs, make_result
 
 SUPPORT_REL_INTENSITY = 1e-4  # θ_max and the Nyquist watch ignore pixels below this × peak
 RADIUS_ISOTROPY_REL = 1e-12  # |R_u − R_v| below this × |R| skips the principal-axis rotation
 RESAMPLE_ORDER = 3  # spline order for the principal-axis resampling of a rotated plane input
 
 _ROUTE = float(get_args(OutRoute).index("concentric"))
-_POP_CASE = float(get_args(PopCase).index("out_out"))
-
-
-def fresnel_validity(k_m_per_mm: float, ds_mm: float, sin_theta_max: float) -> float:
-    """RC-1 Fresnel error estimate ``ε_F = k_m·|Δs|·sin⁴θ_max/8`` (rad).
-
-    θ_max is the largest ray angle to the pilot axis in the segment. Fresnel is not used when
-    ``ε_F > FRESNEL_VALIDITY_MAX_RAD``; this module is then the default route.
-    """
-    return k_m_per_mm * abs(ds_mm) * sin_theta_max**4 / 8.0
 
 
 def _g(t2):
@@ -203,14 +195,15 @@ def _plane_residual(field: Field, pilot: PilotState, n: float):
 
 
 def _advance_frame(frame: Frame, ds: float, theta: float) -> Frame:
-    """Move the origin by ds along local z and rotate local x/y by θ about local z."""
-    m = np.array(frame.matrix, dtype=float)
-    m[:3, 3] += ds * m[:3, 2]
-    if theta != 0.0:
-        x, y = m[:3, 0].copy(), m[:3, 1].copy()
-        c, s = math.cos(theta), math.sin(theta)
-        m[:3, 0] = c * x + s * y
-        m[:3, 1] = -s * x + c * y
+    """``frame.translated_along_z(ds)`` (F-asm-4), then local x/y rotated by θ about local z."""
+    moved = frame.translated_along_z(ds)
+    if theta == 0.0:
+        return moved
+    m = np.array(moved.matrix, dtype=float)
+    x, y = m[:3, 0].copy(), m[:3, 1].copy()
+    c, s = math.cos(theta), math.sin(theta)
+    m[:3, 0] = c * x + s * y
+    m[:3, 1] = -s * x + c * y
     return Frame(tuple(tuple(float(e) for e in row) for row in m))
 
 
@@ -231,12 +224,9 @@ class ConcentricTransfer:
     workers: int | None = None
 
     def __call__(self, field: Field, pilot: PilotState, ds: float, medium: Medium) -> PropResult:
-        if abs(field.n - medium.n) > INDEX_MATCH_TOL:
-            raise ValueError(f"field index {field.n} does not match medium index {medium.n}")
+        check_inputs(field, pilot, ds, medium)
         if self.pad not in (1, 2):
             raise ValueError(f"pad must be 1 or 2, got {self.pad}")
-        if not math.isfinite(ds):
-            raise ValueError(f"ds must be finite, got {ds!r}")
         n = medium.n
         if field.representation == "sphere_exact":
             r1 = (float(field.ref_R[0]), float(field.ref_R[1]))
@@ -301,10 +291,9 @@ class ConcentricTransfer:
         new_pilot = PilotState(q, pilot.s_mm + ds, n, pilot.wl0_um, pilot_frame)
         diagnostics = {
             "route": _ROUTE,
-            "pop_case": _POP_CASE,
             "energy_ratio": energy_ratio,
             "theta_max_rad": math.asin(sin_theta),
-            "eps_F_rad": fresnel_validity(field.k0_per_mm * n, ds, sin_theta),
+            "eps_F_rad": fresnel_eps_rad(n, field.wl0_um, ds, math.asin(sin_theta)),
             "nyquist_ratio": nyquist_ratio,
             "band_limit_fx_per_mm": lu,
             "band_limit_fy_per_mm": lv,
@@ -312,7 +301,7 @@ class ConcentricTransfer:
             "nyquist_fy_per_mm": 0.5 / dy2,
             "pad": float(self.pad),
         }
-        return PropResult(new_field, new_pilot, diagnostics=diagnostics, warnings=tuple(warnings))
+        return make_result(new_field, new_pilot, pilot, ds, diagnostics, warnings)
 
 
 concentric = ConcentricTransfer()

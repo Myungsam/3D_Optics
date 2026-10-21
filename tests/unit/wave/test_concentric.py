@@ -9,6 +9,7 @@ import importlib
 import math
 import tomllib
 from pathlib import Path
+from typing import get_args
 
 import numpy as np
 import pytest
@@ -21,12 +22,13 @@ from optray.contracts.wave_types import (
     Field,
     Medium,
     PilotState,
+    PopCase,
     Propagator,
 )
+from optray.wave.pilot import fresnel_eps_rad
 from optray.wave.propagators.concentric import (
     ConcentricTransfer,
     concentric,
-    fresnel_validity,
     reference_opl,
     reference_phase,
 )
@@ -39,6 +41,12 @@ AC10 = _CONST["ac10"]
 WL_UM = 0.5875618
 WL_MM = WL_UM * 1e-3
 K0 = 2 * math.pi / WL_MM
+FORMULA_REL = 1e-12  # float round-off of the shared RC-1 formula (pilot.fresnel_eps_rad)
+
+
+def fresnel_validity(k_m, ds, sin_t):
+    """RC-1 ε_F through the shared pilot.fresnel_eps_rad, in (k_m, Δs, sinθ) form."""
+    return fresnel_eps_rad(k_m / K0, WL_UM, ds, math.asin(sin_t))
 
 # AL100200G-like glass segment (plan l.130-133): converging sphere inside the lens.
 N_GLASS = 1.5195
@@ -113,7 +121,7 @@ def test_fresnel_validity_formula_and_switch():
     k_m = K0 * N_GLASS
     sin_t = A_FILL / math.hypot(A_FILL, R1_GLASS)
     eps = fresnel_validity(k_m, T_GLASS, sin_t)
-    assert eps == pytest.approx(k_m * T_GLASS * sin_t**4 / 8, rel=1e-15)
+    assert eps == pytest.approx(k_m * T_GLASS * sin_t**4 / 8, rel=FORMULA_REL)
     assert fresnel_validity(k_m, -T_GLASS, sin_t) == eps  # |Δs|
     assert eps > FRESNEL_VALIDITY_MAX_RAD  # AL100200G glass segment must leave the Fresnel route
     assert fresnel_validity(k_m, T_GLASS, 0.01) < FRESNEL_VALIDITY_MAX_RAD
@@ -453,3 +461,12 @@ def test_rejects_bad_inputs():
     )
     with pytest.raises(ValueError, match="sphere_exact"):
         concentric(quad, pilot, 1.0, Medium(N_GLASS, None))
+
+
+def test_reports_the_actual_pop_case():
+    """The segment 0 → 10 with the waist at 50 (zR = 45) starts out and ends in: ``out_in``."""
+    f, _ = _small_sphere()
+    pilot = _pilot_waist((50.0, 50.0), (45.0, 45.0), n=N_GLASS)
+    res = concentric(f, pilot, 10.0, Medium(N_GLASS, None))
+    assert res.pop_case == "out_in"
+    assert get_args(PopCase)[int(res.diagnostics["pop_case"])] == "out_in"

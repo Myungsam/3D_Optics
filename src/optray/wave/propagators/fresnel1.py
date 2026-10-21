@@ -38,11 +38,9 @@ from typing import Literal
 import numpy as np
 import scipy.fft as sfft
 
-from optray.contracts.optics_types import Frame
 from optray.contracts.wave_types import (
     FIELD_DTYPE,
     FRESNEL_VALIDITY_MAX_RAD,
-    INDEX_MATCH_TOL,
     NYQUIST_GRADIENT_LIMIT,
     Field,
     Medium,
@@ -50,6 +48,8 @@ from optray.contracts.wave_types import (
     PropResult,
     WaveWarning,
 )
+from optray.wave.pilot import fresnel_eps_rad, is_in
+from optray.wave.propagators._common import check_inputs, make_result
 
 SUPPORT_REL = 1e-6  # pixels with |u|² below this fraction of the peak are ignored by the Nyquist watch
 EDGE_RAY_W = 1.5  # θ_max uses the ray at 1.5·w (all but exp(−4.5) of the intensity)
@@ -58,13 +58,6 @@ EDGE_RAY_W = 1.5  # θ_max uses the ray at 1.5·w (all but exp(−4.5) of the in
 def output_spacing(n_pad: int, d_mm: float, wl_m_mm: float, ds_mm: float) -> float:
     """Output sample spacing (mm) along one axis of a padded transform of size ``n_pad``."""
     return wl_m_mm * abs(ds_mm) / (n_pad * d_mm)
-
-
-def _translate(frame: Frame, ds: float) -> Frame:
-    """Move the frame origin by ``ds`` along its local z axis (F-asm-4)."""
-    m = np.array(frame.matrix, dtype=np.float64)
-    m[:3, 3] += ds * m[:3, 2]
-    return Frame(tuple(tuple(float(v) for v in row) for row in m))
 
 
 def _coords(n: int, d: float) -> np.ndarray:
@@ -106,13 +99,6 @@ def _max_w(pilot_q: np.ndarray, wl0_mm: float) -> float:
     return math.sqrt(wl0_mm / (math.pi * mu_min)) if mu_min > 0.0 else math.inf
 
 
-def _inside_rayleigh(pilot: PilotState) -> bool:
-    """POP ``in`` at ``pilot.s_mm``: both axes satisfy |s − s_waist_i| ≤ zR_i (D8)."""
-    return all(
-        abs(pilot.s_mm - sw) <= zr for sw, zr in zip(pilot.s_waist_mm, pilot.zR_mm, strict=True)
-    )
-
-
 @dataclass(frozen=True)
 class Fresnel1:
     """``Propagator`` for one single-step Fresnel transform.
@@ -135,10 +121,7 @@ class Fresnel1:
     def __call__(self, field: Field, pilot: PilotState, ds: float, medium: Medium) -> PropResult:
         if field.representation not in ("plane", "sphere_quad"):
             raise ValueError(f"Fresnel needs a 'plane' or 'sphere_quad' field, got {field.representation!r}")
-        if abs(field.n - medium.n) > INDEX_MATCH_TOL:
-            raise ValueError(f"field index {field.n} does not match medium index {medium.n}")
-        if not math.isfinite(ds):
-            raise ValueError(f"ds must be finite, got {ds!r}")
+        check_inputs(field, pilot, ds, medium)
 
         n = medium.n
         new_pilot = dataclasses.replace(
@@ -146,11 +129,11 @@ class Fresnel1:
             Q=np.asarray(pilot.Q, np.complex128) + (ds / n) * np.eye(2),
             s_mm=pilot.s_mm + ds,
             n=n,
-            frame=_translate(pilot.frame, ds),
+            frame=pilot.frame.translated_along_z(ds),
         )
         if ds == 0.0:
             same = dataclasses.replace(field, n=n)
-            return PropResult(same, new_pilot, diagnostics={"energy_ratio": 1.0, "pad": float(self.pad)})
+            return make_result(same, new_pilot, pilot, ds, {"energy_ratio": 1.0, "pad": float(self.pad)})
 
         k0 = field.k0_per_mm
         wl_m_mm = field.wl0_mm / n
@@ -165,7 +148,13 @@ class Fresnel1:
         if field.representation == "sphere_quad":
             q_inv = np.linalg.inv(np.asarray(field.ref_Q, np.complex128)).real
             a_in = a_in + 0.5 * (q_inv + q_inv.T)
-        nyquist = _chirp_ratio(a_in, k0, _support_box(u, field.dx, field.dy), field.dx, field.dy)
+            a_nyq = a_in
+        else:
+            # A plane field carries its own wavefront, estimated by the pilot's Re(Q⁻¹) (D10), on top
+            # of the kernel chirp; the transformed product must be sampled.
+            p_inv = np.linalg.inv(np.asarray(pilot.Q, np.complex128)).real
+            a_nyq = a_in + 0.5 * (p_inv + p_inv.T)
+        nyquist = _chirp_ratio(a_nyq, k0, _support_box(u, field.dx, field.dy), field.dx, field.dy)
         g = u * _quad_phase(a_in, k0, _coords(nx, field.dx), _coords(ny, field.dy))
 
         # Axis (ny//2, nx//2) lands on the padded centre and back (as in the ASM lane).
@@ -186,7 +175,7 @@ class Fresnel1:
 
         rep = self.output
         if rep == "auto":
-            rep = "plane" if _inside_rayleigh(new_pilot) else "sphere_quad"
+            rep = "plane" if is_in(new_pilot) else "sphere_quad"
         a_out = (n / ds) * np.eye(2)
         if rep == "plane":
             box = _support_box(out, dx_out, dy_out)
@@ -202,7 +191,7 @@ class Fresnel1:
 
         w_edge = _max_w(np.asarray(pilot.Q), field.wl0_mm) + _max_w(np.asarray(new_pilot.Q), field.wl0_mm)
         theta_max = math.atan(EDGE_RAY_W * w_edge / abs(ds))
-        eps_f = k0 * n * abs(ds) * math.sin(theta_max) ** 4 / 8.0
+        eps_f = fresnel_eps_rad(n, field.wl0_um, ds, theta_max)
 
         warnings: list[WaveWarning] = []
         if nyquist > 1.0:
@@ -223,7 +212,7 @@ class Fresnel1:
             representation=rep,
             ref_Q=ref_q,
             ref_R=None,
-            frame=_translate(field.frame, ds),
+            frame=field.frame.translated_along_z(ds),
         )
         diagnostics = {
             "energy_ratio": energy_ratio,
@@ -232,7 +221,7 @@ class Fresnel1:
             "eps_F_rad": eps_f,
             "pad": float(self.pad),
         }
-        return PropResult(new_field, new_pilot, diagnostics=diagnostics, warnings=tuple(warnings))
+        return make_result(new_field, new_pilot, pilot, ds, diagnostics, warnings)
 
 
 fresnel1 = Fresnel1()

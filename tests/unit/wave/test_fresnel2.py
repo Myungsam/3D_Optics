@@ -9,6 +9,7 @@ import pytest
 
 from optray.contracts.optics_types import IDENTITY_FRAME, Frame
 from optray.contracts.wave_types import Field, Medium, PilotState, Propagator, pilot_from_waist
+from optray.wave.pilot import segment_route, waist_plane_s_mm
 from optray.wave.propagators.fresnel2 import TwoStepFresnel, fresnel2, scaled_dft
 
 AC_CONSTANTS = Path(__file__).resolve().parents[2] / "data" / "ac_constants.toml"
@@ -187,6 +188,30 @@ def test_astigmatic_pilot_separate_waists():
     assert out.dx != pytest.approx(out.dy)
     ref = _gauss(N_F, out.dx, 250.0 - sw[0], 250.0 - sw[1], W0_F, dy=out.dy)
     assert _rel_err(_full(out), ref) < 1e-4
+    assert _power(out) == pytest.approx(_power(_field(full_in, DX_F, 0.0)), rel=TOL_P)
+
+
+FIELD_REL_ERR = 1e-4  # max |Δu|/max|u| vs the analytic beam, as in the stigmatic tests above
+ASTIG_W0 = (0.02, 0.04)  # zR ≈ (1.99, 7.94) mm: the weighted waist plane leans to the tight x axis
+ASTIG_SW = (100.0, 110.0)
+
+
+def test_astigmatic_waist_plane_is_the_pilot_canonical_plane():
+    """fresnel2 visits the zR⁻²-weighted waist plane of pilot.waist_plane_s_mm, the plane that
+    segment_route caches (review R5 MED), not the arithmetic mean of the two waists."""
+    pilot = _pilot(0.0, ASTIG_SW, ASTIG_W0)
+    s_m = waist_plane_s_mm(pilot)
+    assert s_m == pytest.approx(segment_route(pilot, 250.0, 0.0).waist_s_mm)
+    assert abs(s_m - 0.5 * sum(ASTIG_SW)) > 1.0
+    full_in = _gauss(N_F, DX_F, -ASTIG_SW[0], -ASTIG_SW[1], *ASTIG_W0)
+    res = fresnel2(_field(full_in, DX_F, 0.0, pilot), pilot, 250.0, Medium(1.0, None))
+    waist = res.extras["waist"]
+    assert waist.s_mm == pytest.approx(s_m, abs=1e-9)
+    want_w = _gauss(N_F, waist.dx, s_m - ASTIG_SW[0], s_m - ASTIG_SW[1], *ASTIG_W0, dy=waist.dy)
+    assert _rel_err(waist.u.astype(np.complex128), want_w) < FIELD_REL_ERR
+    out = res.field
+    want = _gauss(N_F, out.dx, 250.0 - ASTIG_SW[0], 250.0 - ASTIG_SW[1], *ASTIG_W0, dy=out.dy)
+    assert _rel_err(_full(out), want) < FIELD_REL_ERR
     assert _power(out) == pytest.approx(_power(_field(full_in, DX_F, 0.0)), rel=TOL_P)
 
 
