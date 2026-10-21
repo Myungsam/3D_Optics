@@ -1,0 +1,46 @@
+# Vendor data archives (read-only, ~190 GB). Keep only their AGENTS.md docs.
+/thorlabs/*
+!/thorlabs/AGENTS.md
+/edmundoptics/*
+!/edmundoptics/AGENTS.md
+/lightconversion/*
+!/lightconversion/AGENTS.md
+
+# Reference PDF (copyrighted book chapter)
+/Ray_and_Matrix_Optics.pdf
+
+# OMC operational state (specs/plans live here but are not versioned)
+/.omc/
+!/.omc/skills/
+
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+build/
+dist/
+
+# Simulation outputs and caches (keep large files off OneDrive sync)
+/output/
+/outputs/
+/cache/
+*.npy
+*.npz
+load_report*.csv
+resolution_report*.csv
+bench_*.csv
+
+# Downloaded raw glass DB (only the converted subset under data/glass/ is committed)
+/data/glass/raw/
+
+# OS / editor
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/
+.claude/settings.local.json
