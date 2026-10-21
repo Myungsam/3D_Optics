@@ -1,18 +1,11 @@
 """The only conftest: markers, options, shared fixtures, infra plugins."""
 from __future__ import annotations
 
-import importlib.util
-
 import pytest
 
 from optray import config
 
-# Infra plugins are owned by lane w0-ci; load each only if present.
-pytest_plugins = [
-    name
-    for name in ("tests._infra.worktree_guard", "tests._infra.semaphore")
-    if importlib.util.find_spec(name) is not None
-]
+pytest_plugins = ["tests._infra.worktree_guard", "tests._infra.semaphore"]
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
