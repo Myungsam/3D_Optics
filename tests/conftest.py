@@ -19,7 +19,8 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             continue
         skip = pytest.mark.skip(reason=f"needs --{flag}")
         for item in items:
-            if flag in item.keywords:
+            # item.keywords also holds parent directory names (tests/unit/archive/), so match the marker only.
+            if item.get_closest_marker(flag) is not None:
                 item.add_marker(skip)
 
 
