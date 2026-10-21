@@ -14,11 +14,15 @@ from pathlib import Path
 import pytest
 
 from optray.contracts.glass_types import GlassRangeError
-from optray.contracts.zmx_types import RejectReason
+from optray.contracts.zmx_types import REJECT_MESSAGES, RejectReason
 
 _CONSTANTS = Path(__file__).resolve().parents[1] / "data" / "ac_constants.toml"
 _SCBD_LINE = re.compile(r"^\s*SCBD\s", re.MULTILINE)
 _TYPE_MSG = re.compile(r"TYPE (\w+) \(SURF \d+\)")
+_GLASS_MSG = re.compile(r"유리 미해결: (\S+) \(SURF \d+\)")
+# Contract v1.4: only these reasons are "unsupported" and start with "미지원:" (GLASS_UNRESOLVED,
+# IO_ERROR and INTERNAL_ERROR have their own templates).
+_NOT_UNSUPPORTED = {RejectReason.GLASS_UNRESOLVED, RejectReason.IO_ERROR, RejectReason.INTERNAL_ERROR}
 
 pytestmark = [pytest.mark.archive, pytest.mark.ac("AC-1"), pytest.mark.wip]
 
@@ -71,6 +75,11 @@ def batch(data_root):
     return rows
 
 
+def _template_regex(reason: RejectReason) -> re.Pattern[str]:
+    """REJECT_MESSAGES template with every ``{field}`` as ``.+`` (D17: compare by fullmatch)."""
+    return re.compile(re.sub(r"\\{\w+\\}", ".+", re.escape(REJECT_MESSAGES[reason])))
+
+
 def _reasons(batch) -> collections.Counter:
     return collections.Counter(
         r["result"].reason for r in batch if r["result"] is not None and not r["result"].ok
@@ -104,9 +113,8 @@ def test_ok_plus_rejected_equals_manifest_rows(batch):
 
 
 def test_ok_count_matches_provisional_n_ok(batch):
-    # [ac01].n_ok is provisional: OQ-3 (supplement or reject the 87 files with missing glass) and the
-    # M1 resolution_report at gate I2 fix the final value, so n_ok / n_rejected / n_glass_resolution_errors
-    # change together with the OQ-3 decision (plan l.776, l.957).
+    # [ac01].n_ok: real I2 count after the user decision of 2026-10-22 (six missing names became proxies,
+    # PTFE stays unresolved), so n_ok / n_rejected / n_glass_resolution_errors move together.
     n_ok = sum(1 for r in batch if r["result"] is not None and r["result"].ok)
     assert n_ok == _const()["n_ok"]
 
@@ -139,7 +147,8 @@ def test_binary_rejects_match_n_reject_binary(batch):
     assert reasons[RejectReason.ZOS_BINARY] + reasons[RejectReason.UNKNOWN_BINARY] == _const()["n_reject_binary_ec03"]
 
 
-def test_reject_reasons_are_only_the_four_expected_groups(batch):
+def test_reject_reasons_are_only_the_expected_groups(batch):
+    # four structural groups (NSC, TYPE, ZIP, EC03) plus GLASS_UNRESOLVED, which is PTFE only
     expected = {
         RejectReason.MODE_NSC,
         RejectReason.UNSUPPORTED_TYPE,
@@ -147,13 +156,22 @@ def test_reject_reasons_are_only_the_four_expected_groups(batch):
         RejectReason.ZIP_INNER,
         RejectReason.ZOS_BINARY,
         RejectReason.UNKNOWN_BINARY,
+        RejectReason.GLASS_UNRESOLVED,
     }
     assert set(_reasons(batch)) <= expected
+    glass_names = set()
+    for r in batch:
+        res = r["result"]
+        if res is not None and not res.ok and res.reason == RejectReason.GLASS_UNRESOLVED:
+            match = _GLASS_MSG.fullmatch(res.message)
+            assert match, res.message
+            glass_names.add(match.group(1))
+    assert glass_names == set(_const()["glass_unresolved_names"])
 
 
 def test_type_reject_breakdown_matches_constants(batch):
     # [ac01.reject_type_breakdown]: BIRE (BIRE__IN + BIRE_OUT) / GRINSUR9 / BLACKBOX / FRESNELS / QED_TYPE
-    expected = _const()["reject_type_breakdown"]
+    expected = {k: v for k, v in _const()["reject_type_breakdown"].items() if k != "source"}
     counted: collections.Counter = collections.Counter()
     for r in batch:
         res = r["result"]
@@ -163,7 +181,7 @@ def test_type_reject_breakdown_matches_constants(batch):
         assert match, res.message
         name = match.group(1)
         counted["BIRE" if name.startswith("BIRE") else name] += 1
-    assert dict(counted) == dict(expected)
+    assert dict(counted) == expected
 
 
 def test_scbd_files_all_load_ok(batch):
@@ -205,7 +223,9 @@ def test_rejected_results_carry_reason_and_korean_message(batch):
         if res is not None and not res.ok:
             assert res.reason is not None, r["part"]
             assert res.system is None, r["part"]
-            assert res.message.startswith("미지원"), (r["part"], res.message)
+            assert _template_regex(res.reason).fullmatch(res.message), (r["part"], res.reason, res.message)
+            unsupported = res.reason not in _NOT_UNSUPPORTED
+            assert res.message.startswith("미지원: ") == unsupported, (r["part"], res.reason, res.message)
 
 
 def test_ok_results_carry_a_lens_system(batch):

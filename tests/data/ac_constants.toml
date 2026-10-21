@@ -20,23 +20,26 @@
 # ---------------------------------------------------------------------------
 [ac01]
 source = "plan L775-777 (AC-1), F2 L21-25, §2.3(d) L210-216, §3.2 L422, M1 L469, spec L79"
-status = "provisional"                     # 6,339 is provisional until M1 resolution_report (I2)
+# source: I2 archive run (scripts/batch_load_archive.py) after the user decision of 2026-10-22:
+# BAFN11, SK5, FD10, ECO550_E, ECO550M, VIG06 resolve as proxy aliases; PTFE stays unresolved.
+status = "final"                           # I2 real counts (6,339 was provisional before the M1 resolution_report)
 n_manifest_rows = 6500
-n_ok = 6339
-n_rejected = 161
+n_ok = 6334                                # 6,500 - 161 structural rejects - 5 PTFE
+n_rejected = 166                           # 161 structural (61 + 75 + 12 + 13) + 5 GLASS_UNRESOLVED
 n_reject_nsc = 61
 n_reject_type = 75
 n_reject_zip = 12
 n_reject_binary_ec03 = 13
 n_scbd_files_must_load = 155
-n_ok_without_scbd_support = 6184           # counterfactual, plan L422 / L976
-n_ok_mode_seq_supported = 6272             # breakdown of the 6,339 (F2)
+n_ok_without_scbd_support = 6179           # counterfactual n_ok - 155, plan L422 / L976
+n_ok_mode_seq_supported = 6267             # breakdown of the 6,334 (F2)
 n_ok_no_mode_line = 67                     # 66 legacy + 1 LA1116-AB (F4)
 n_text_parseable = 6475                    # 6,500 - 25 (binary + ZIP), plan L211
 n_missing_glass_files_max = 87             # 83 (9 names) + 4 ___BLANK nd = 0 placeholders
-n_missing_glass_files_named = 83
-n_blank_nd0_placeholders_max = 4           # 4 (glass agent) or 0 (Critic); settle at I2 (plan L1062)
-n_glass_resolution_errors = 0
+n_missing_glass_files_named = 83           # plan estimate; I2 real: 41 files before the 2026-10-22 decision, 5 after
+n_blank_nd0_placeholders_max = 4           # 4 (glass agent) or 0 (Critic); I2 real: no ___BLANK rejects
+n_glass_resolution_errors = 5              # PTFE only (Thorlabs LAT075/115/150/151/200 THz lenses)
+glass_unresolved_names = ["PTFE"]
 n_glass_range_errors_active_wl = 0
 n_exceptions = 0
 

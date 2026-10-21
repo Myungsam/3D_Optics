@@ -22,8 +22,11 @@ from pathlib import Path
 
 from optray.contracts.glass_types import GlassProvider
 from optray.contracts.zmx_types import (
+    NAME_MISMATCH_WARN_REL,
+    NAME_MISMATCH_WARNING,
     PARM_IGNORED_WARNING,
     PARM_INDICES_USED,
+    PICKUP_MISMATCH_WARNING,
     PICKUP_TOLERANCE,
     REJECT_MESSAGES,
     ZIP_INNER_USED_WARNING,
@@ -46,10 +49,6 @@ from optray.zmx.decode import decode, zip_zmx_members
 from optray.zmx.lexer import lex
 from optray.zmx.parser import parse_header
 from optray.zmx.surfaces import coordbrk_scbd, evenasph, oddasphe, standard, toroidal
-
-PICKUP_MISMATCH_WARNING = "픽업 불일치: {what} (SURF {surf}) 저장값 {stored:g}, 재계산 {computed:g}"
-"""A stored pickup (§3.2) that does not reproduce within ``PICKUP_TOLERANCE``; the stored value is
-kept. Loader-local text, like standard.py's ignored-keyword warning (contract constant candidate)."""
 
 CURV_PICKUP_SOLVE = "4"
 """``CURV value 4 <from> <scale> <offset> ""``: curvature pickup solve (archive: 19 lines, all reproduce)."""
@@ -76,6 +75,11 @@ def _reject(reason: RejectReason, surface_index: int | None = None, **fmt: objec
 
 def _failed(exc: UnsupportedZmx) -> LoadResult:
     return LoadResult(ok=False, system=None, message=exc.message, reason=exc.reason)
+
+
+def _detail(exc: BaseException) -> str:
+    """``IO_ERROR`` / ``INTERNAL_ERROR`` detail (v1.4): exception class and message on one line."""
+    return " ".join(f"{type(exc).__name__}: {exc}".split())
 
 
 def _kind_of(block: SurfaceBlock) -> str:
@@ -179,8 +183,14 @@ def _glass_warnings(
 
 def _name_mismatch(system: LensSystem, glass: GlassProvider) -> str | None:
     """NAME f vs paraxial EFL at the primary wavelength (v1.3); None when NAME has no f or the
-    EFL cannot be computed (glass range, no elements, afocal, COORDBRK geometry, ...)."""
-    if nominal.parse_name_focal_length(system.name) is None:
+    EFL cannot be computed (glass range, no elements, afocal, COORDBRK geometry, ...).
+
+    The contract rule is applied here rather than through ``nominal.check_name_mismatch``, which
+    also emits a Python ``NameMismatchWarning``: the loader reports through ``LoadResult.warnings``
+    only, and silencing that warning with ``warnings.catch_warnings`` is not thread-safe (the
+    scheduler loads lenses on worker threads)."""
+    stated = nominal.parse_name_focal_length(system.name)
+    if stated is None:
         return None
     from optray.paraxial.cardinal import cardinal_points
 
@@ -188,12 +198,12 @@ def _name_mismatch(system: LensSystem, glass: GlassProvider) -> str | None:
         efl = cardinal_points(system, system.wavelengths_um[system.primary_wl_index], glass, "y").efl_mm
     except Exception:  # noqa: BLE001 - "skip if the EFL cannot be computed" (lane row, v1.3)
         return None
-    if not math.isfinite(efl):
+    if not math.isfinite(efl) or efl == 0.0:
         return None
-    try:
-        return nominal.check_name_mismatch(system.name, efl)
-    except nominal.NameMismatchWarning as w:  # warnings filtered to "error": keep the message, never raise
-        return str(w)
+    rel = abs(abs(stated) - abs(efl)) / abs(efl)
+    if rel <= NAME_MISMATCH_WARN_REL:
+        return None
+    return NAME_MISMATCH_WARNING.format(stated=stated, efl=efl, rel=rel)
 
 
 def _load(data: bytes, path: Path, glass: GlassProvider) -> LoadResult:
@@ -240,13 +250,16 @@ def load_zmx(path: Path, *, glass: GlassProvider | None = None) -> LoadResult:
     message=REJECT_MESSAGES[reason].format(...))``.
 
     ``glass`` defaults to the process-wide ``default_glass_provider()``; tests inject their own.
-    A read error or an unexpected internal error maps to ``MALFORMED`` with line 0 (the contract
-    has no I/O reason).
+    A file that cannot be read (missing, a directory, no permission) is ``IO_ERROR``; any other
+    unexpected exception is ``INTERNAL_ERROR`` (v1.4).
     """
     is_zip = False
     try:
         path = Path(path)
-        data = path.read_bytes()
+        try:
+            data = path.read_bytes()
+        except OSError as exc:
+            return _failed(_reject(RejectReason.IO_ERROR, detail=_detail(exc)))
         is_zip = data[:2] == ZIP_MAGIC
         return _load(data, path, glass if glass is not None else _default_glass())
     except UnsupportedZmx as exc:
@@ -254,5 +267,5 @@ def load_zmx(path: Path, *, glass: GlassProvider | None = None) -> LoadResult:
             detail = exc.message.removeprefix("미지원: ")
             return _failed(_reject(RejectReason.ZIP_INNER, exc.surface_index, detail=detail))
         return _failed(exc)
-    except Exception:  # noqa: BLE001 - load_zmx never raises (LoadZmxFn)
-        return _failed(_reject(RejectReason.MALFORMED, line=0))
+    except Exception as exc:  # noqa: BLE001 - load_zmx never raises (LoadZmxFn)
+        return _failed(_reject(RejectReason.INTERNAL_ERROR, detail=_detail(exc)))
