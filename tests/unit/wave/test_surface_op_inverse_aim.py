@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib
 import math
 import tomllib
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -837,3 +838,20 @@ def test_default_ray_grid_follows_the_grid_tier(monkeypatch, n_grid, n_rays):
     lens.operator()(field, pilot)
     lens.operator(n_rays=MIN_RAYS_OVERRIDE)(field, pilot)
     assert shapes == [(n_rays, n_rays), (MIN_RAYS_OVERRIDE, MIN_RAYS_OVERRIDE)]
+
+
+def test_sibling_ignores_a_chief_block_behind_its_last_surface():
+    """I3 R2 N1: AL100200G with the chief vignetted at S2 (decentred 1 mm aperture); an output plane
+    inside the glass (after S1 only) never meets S2, so the sibling operator must not warn energy_loss."""
+    ap = zt.Aperture("circ", 0.0, 1.0, 1.0, 10.0, 0.0, False)
+    lens = _Lens("AL100200G", 1, OP["a2_vs_traced"]["lambda_um"])
+    surfaces = list(lens.system.surfaces)
+    surfaces[2] = replace(surfaces[2], apertures=(ap,))
+    system = replace(lens.system, surfaces=tuple(surfaces))
+    chief = _chief(system, lens.glass, 1, lens.frame, lens.wl_um)
+    assert not chief.valid[0]
+    field, pilot = lens.gaussian(1.0, 32, 4.0)
+    op = build_operator(
+        system, lens.glass, chief, 1, lens.wl_um, end_surface_index=2, out_s_mm=OUT_STEP_MM, n_rays=16
+    )
+    assert "energy_loss" not in _codes(op(field, pilot))

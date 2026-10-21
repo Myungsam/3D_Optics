@@ -22,7 +22,7 @@ tool = importlib.import_module("batch_semidiameter_oracle")
 def _row(part, within, vendor="thorlabs", surf=3):
     return {"part": part, "vendor": vendor, "path": f"{part}.zmx", "surf": surf, "kind": "STANDARD",
             "auto_diam_mm": 1.0, "traced_mm": 1.0, "ratio": 1.0, "within": within,
-            "ring_mm": 1.0, "ring_radius_mm": 1.0, "clipped": False}
+            "ring_mm": 1.0, "ring_radius_mm": 1.0, "clipped": False, "vers": "120928"}
 
 
 def test_within_tolerance_is_relative_with_an_absolute_floor():
@@ -113,8 +113,9 @@ def test_cylinder_lens_auto_diam_is_the_y_marginal_height_not_the_ring_maximum(d
     assert image["ring_radius_mm"] > 0.0
 
 
-def _stub_trace(monkeypatch, reasons_by_radius):
-    """Replace the pupil trace: ``reasons_by_radius(radius)`` -> the RayFailure of the first ray (OK = all pass)."""
+def _stub_trace(monkeypatch, reasons_by_radius, row=tool.RING_RAYS):
+    """Replace the pupil trace: ``reasons_by_radius(radius)`` -> the RayFailure of bundle row ``row`` (default: the
+    first fan ray; OK = all pass)."""
     from types import SimpleNamespace
 
     import numpy as np
@@ -125,7 +126,7 @@ def _stub_trace(monkeypatch, reasons_by_radius):
         n = len(bundle.pos)
         reason = reasons_by_radius(float(np.max(np.abs(bundle.pos))))
         fail = np.zeros(n, dtype=int)
-        fail[0] = int(reason)
+        fail[row] = int(reason)
         return SimpleNamespace(valid=fail == int(RayFailure.OK), fail_reason=fail)
 
     import optray.trace.tracer as tracer
@@ -146,3 +147,20 @@ def test_pupil_shrinks_only_on_vignetting(monkeypatch):
         tool.marginal_radius(system, None)
     _stub_trace(monkeypatch, lambda r: RayFailure.VIGNETTED)
     assert tool.marginal_radius(system, None) is None
+
+
+def test_a_vignetted_ring_ray_does_not_clip_or_exclude_when_the_fan_passes(monkeypatch):
+    from optray.contracts.optics_types import RayFailure
+
+    system = SimpleNamespace(enpd_mm=10.0, wavelengths_um=(0.55,), primary_wl_index=0)
+    _stub_trace(monkeypatch, lambda r: RayFailure.VIGNETTED, row=0)
+    assert tool.marginal_radius(system, None) == 5.0
+    _stub_trace(monkeypatch, lambda r: RayFailure.TIR, row=0)
+    assert tool.marginal_radius(system, None) == 5.0
+    _stub_trace(monkeypatch, lambda r: RayFailure.VIGNETTED if r > 3.0 else RayFailure.OK, row=tool.RING_RAYS + 1)
+    assert tool.marginal_radius(system, None) == pytest.approx(3.0, rel=1e-3)
+
+
+def test_report_rows_carry_the_zmx_version():
+    rows, _ = tool.evaluate_file(("thorlabs", "LA1131", ROOT / "tests" / "data" / "zmx" / "LA1131.zmx"))
+    assert "vers" in tool.COLUMNS and "vers" in rows[0]

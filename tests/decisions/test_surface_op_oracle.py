@@ -2,7 +2,7 @@
 
 Plan §2.3(a) l.76-101 and R14 l.835; I0 decisions D14 (factory planes) and D18 (phase = −k0·OPL,
 thin element ``exp(+i·k0·(n′ − n)·sag)``). Test-first: implementations are loaded lazily through
-``ENTRYPOINTS`` and every test is ``wip`` until the integration lane releases it at I3 (lead D2).
+``ENTRYPOINTS``; the tests were ``wip`` until the hybrid operator landed (released at I4, lead D2).
 Tolerances come from ``[operator]`` in ``tests/data/ac_constants.toml``.
 
 Oracle
@@ -33,6 +33,7 @@ import pytest
 from optray.contracts.engine_api import ENTRYPOINTS
 from optray.contracts.optics_types import INTERSECT_TOL_MM, RayBundle
 from optray.contracts.wave_types import (
+    ENERGY_LOSS_WARN_REL,
     GRID_N_DEFAULT,
     GRID_N_PREVIEW,
     INDEX_MATCH_TOL,
@@ -42,7 +43,7 @@ from optray.contracts.wave_types import (
 )
 from optray.contracts.zmx_types import make_surface
 
-pytestmark = [pytest.mark.ac("AC-11"), pytest.mark.wip]
+pytestmark = [pytest.mark.ac("AC-11")]
 
 
 def _load_operator_constants() -> dict:
@@ -389,6 +390,8 @@ def test_a2_vs_traced_wavefront():
     case = _filled_case(cfg)
     _, result = case.operate("surface_op.ray", jacobian_seed=case.parabasal_seed())
     assert case.error_vs_oracle_waves(result.field) <= cfg["tol_rms_waves"]
+    # I3 V2: the filled beam passes S1 unclipped, so the operator must keep its power.
+    assert abs(result.diagnostics["energy_ratio"] - 1.0) <= ENERGY_LOSS_WARN_REL
 
 
 def test_a1_negative_control():

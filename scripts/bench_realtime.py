@@ -11,8 +11,9 @@ without it ``section`` is reported but not gated. ``--enforce`` (exit 1 on a mis
 
 The section source is a :class:`SectionProvider`. W3 ships a stand-in (ASM propagation of a Gaussian
 on N², no lens, no interpolation: its numbers are a lower bound and a PASS is not the M4 verdict;
-output rows are flagged ``stand_in``); W4 swaps in the ``FieldCache``-backed provider through
-:data:`PROVIDERS`.
+output rows are flagged ``stand_in``); ``--provider field-cache`` times the real
+``ENTRYPOINTS['wave_pipeline']`` -> ``FieldCache.at`` path (not flagged). ``sweep17`` times whole
+17-position z-cursor sweeps from the first to the last surface (M4 exit l.514).
 Never run under pytest ``--perf``; the unit tests only cover the harness math and the CLI.
 """
 
@@ -32,6 +33,7 @@ from typing import Protocol
 import numpy as np
 
 SECTION_P95_LIMIT_S = 0.15
+SWEEP_POINTS = 17
 REBUILD_LIMITS_S = {256: 0.2, 512: 1.0}
 CSV_FIELDS = (
     "metric",
@@ -217,7 +219,69 @@ class GaussianAsmProvider:
         return out.real.astype(np.float32) ** 2 + out.imag.astype(np.float32) ** 2
 
 
-PROVIDERS: dict[str, Callable[[str], SectionProvider]] = {"gaussian-asm": GaussianAsmProvider}
+def resolve_wave_pipeline(target: str | None = None) -> Callable[..., object]:
+    """``ENTRYPOINTS['wave_pipeline']`` (a ``WavePipelineFactory``), resolved on demand: the module is
+    written by a parallel lane, so a missing one is a clear error here, not at import."""
+    import importlib
+
+    from optray.contracts.engine_api import ENTRYPOINTS
+
+    target = target or ENTRYPOINTS["wave_pipeline"]
+    module, attr = target.split(":")
+    try:
+        return getattr(importlib.import_module(module), attr)
+    except (ImportError, AttributeError) as exc:
+        raise RuntimeError(f"wave_pipeline entry point {target!r} is not importable: {exc}") from exc
+
+
+class FieldCacheProvider:
+    """The real workload: ``WavePipeline.build_cache`` (``rebuild``) and ``FieldCache.at`` (``section``).
+
+    A laser (M2 = 1, waist before SURF 1) at the lens' primary wavelength, a fixed ``n``x``n`` grid
+    (``auto_promote`` off, as in AC-18). ``factory`` is injectable for tests."""
+
+    stand_in = False
+    WAIST_S_MM = -50.0  # as in tests/ac/test_ac18_laser_latency.py
+    W0_MM = 1.0
+
+    def __init__(self, lens: str | Path, factory: Callable[..., object] | None = None) -> None:
+        from optray.contracts.source_imaging_types import LaserSource
+        from optray.glass.catalog import default_glass_provider
+        from optray.zmx.load import load_zmx
+
+        res = load_zmx(resolve_lens(str(lens)))
+        if not res.ok or res.system is None:
+            raise ValueError(f"cannot load {lens!r}: {res.message}")
+        self._system = res.system
+        self._glass = default_glass_provider()
+        wl = self._system.wavelengths_um[self._system.primary_wl_index]
+        self._source = LaserSource(wl, (self.W0_MM, self.W0_MM), self.WAIST_S_MM, (1.0, 1.0))
+        self._factory = factory if factory is not None else resolve_wave_pipeline()
+        self._cache = None
+
+    def rebuild(self, n: int) -> None:
+        from optray.contracts.wave_types import GRID_N_PREVIEW, GridSpec
+
+        grid = GridSpec(n=n, preview_n=min(GRID_N_PREVIEW, n), auto_promote=False)
+        pipeline = self._factory(self._system, self._glass, self._source, grid)
+        self._cache = pipeline.build_cache()  # type: ignore[attr-defined]
+
+    def s_range(self) -> tuple[float, float]:
+        if self._cache is None:
+            raise RuntimeError("rebuild() first")
+        return self._cache.s_range()
+
+    def section(self, s_mm: float) -> np.ndarray:
+        if self._cache is None:
+            raise RuntimeError("rebuild() first")
+        u = self._cache.at(float(s_mm)).u
+        return u.real.astype(np.float32) ** 2 + u.imag.astype(np.float32) ** 2
+
+
+PROVIDERS: dict[str, Callable[[str], SectionProvider]] = {
+    "gaussian-asm": GaussianAsmProvider,
+    "field-cache": FieldCacheProvider,
+}
 
 
 # --- render -----------------------------------------------------------------------------------
@@ -260,6 +324,11 @@ class Metric:
         return self.limit_s is None or self.result.median_p95 <= self.limit_s
 
 
+def sweep_positions(lo: float, hi: float) -> np.ndarray:
+    """The 17 z-cursor positions, evenly from ``lo`` to ``hi`` inclusive."""
+    return np.linspace(lo, hi, SWEEP_POINTS)
+
+
 def measure_section(
     provider: SectionProvider,
     n: int,
@@ -270,8 +339,7 @@ def measure_section(
     stand_in: bool = False,
 ) -> Metric:
     provider.rebuild(n)
-    lo, hi = provider.s_range()
-    zs = np.linspace(lo, hi, 17)
+    zs = sweep_positions(*provider.s_range())
     state = {"i": 0}
 
     def step() -> None:
@@ -284,6 +352,22 @@ def measure_section(
     name = "section_render" if render is not None else "section"
     limit = SECTION_P95_LIMIT_S if render is not None else None  # the gate is section + setImage
     return Metric(name, n, repeats, time_passes(step, repeats, passes, warmup), limit, stand_in)
+
+
+def measure_sweep(
+    provider: SectionProvider,
+    n: int,
+    sweeps: int,
+    passes: int,
+    warmup: int,
+    render: Callable[[np.ndarray], None] | None,
+    stand_in: bool = False,
+) -> Metric:
+    """Per-z latency over ``sweeps`` whole 17-position cursor sweeps (every position equally often)."""
+    if sweeps < 1:
+        raise ValueError("sweeps must be >= 1")
+    m = measure_section(provider, n, sweeps * SWEEP_POINTS, passes, warmup * SWEEP_POINTS, render, stand_in)
+    return Metric("sweep17_render" if render is not None else "sweep17", n, sweeps, m.result, m.limit_s, stand_in)
 
 
 def measure_rebuild(
@@ -315,6 +399,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--lens", default="LA1131", help="lens name or .zmx path")
     p.add_argument("--n", type=int, default=512, help="section grid size N (N x N)")
     p.add_argument("--repeats", type=int, default=30)
+    p.add_argument("--sweeps", type=int, default=2, help="17-z sweeps per pass for the sweep17 metric")
     p.add_argument("--passes", type=int, default=3, help="passes; the gate is the median of the per-pass p95")
     p.add_argument("--warmup", type=int, default=3)
     p.add_argument(
@@ -330,8 +415,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     args = build_parser().parse_args(argv)
-    if args.n < 8 or args.repeats < 1 or args.passes < 1 or args.warmup < 0:
-        raise SystemExit("--n >= 8, --repeats >= 1, --passes >= 1, --warmup >= 0 required")
+    if args.n < 8 or args.repeats < 1 or args.passes < 1 or args.warmup < 0 or args.sweeps < 1:
+        raise SystemExit("--n >= 8, --repeats >= 1, --passes >= 1, --warmup >= 0, --sweeps >= 1 required")
     return args
 
 
@@ -340,6 +425,7 @@ def run(args: argparse.Namespace, provider: SectionProvider | None = None) -> li
     render = OffscreenRenderer().render if args.headless_render else None
     stand_in = bool(getattr(provider, "stand_in", False))
     metrics = [measure_section(provider, args.n, args.repeats, args.passes, args.warmup, render, stand_in)]
+    metrics.append(measure_sweep(provider, args.n, args.sweeps, args.passes, args.warmup, render, stand_in))
     metrics += [
         measure_rebuild(provider, n, args.repeats, args.passes, args.warmup, stand_in) for n in sorted(REBUILD_LIMITS_S)
     ]

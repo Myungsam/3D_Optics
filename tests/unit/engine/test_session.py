@@ -1,0 +1,640 @@
+"""Real engine session (W4 engine-session): generations, cache rebuild, sections, side view, AC-22 model.
+
+The wave pipeline is replaced by an in-test fake (``_FakePipeline`` / ``_FakeCache``) that implements the
+``WavePipeline`` / ``FieldCache`` Protocols and is injected through ``Session(pipeline_factory=...)``.
+Everything else (ZMX loading, glass, side view, paraxial data) is the real merged code.
+"""
+
+from __future__ import annotations
+
+import gc
+import importlib
+import math
+import threading
+import time
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from optray.contracts.engine_api import (
+    ENVELOPE_MIN_SAMPLES,
+    S_CLAMPED_WARNING,
+    CacheStatus,
+    SessionProtocol,
+)
+from optray.contracts.optics_types import IDENTITY_FRAME
+from optray.contracts.source_imaging_types import (
+    LaserSource,
+    LedSource,
+    Mask,
+    PlaneWaveSource,
+    PointSource,
+    Spectrum,
+)
+from optray.contracts.wave_types import Field, FieldCache, GridSpec, WavePipeline
+from optray.contracts.zmx_types import build_system, make_surface, paraxial_surface
+from optray.engine import session as session_mod
+from optray.engine.session import Session
+from optray.geometry.frames import vertex_s_mm
+from optray.glass.catalog import default_glass_provider
+from optray.paraxial.cardinal import cardinal_points
+
+ZMX = Path(__file__).resolve().parents[2] / "data" / "zmx"
+LA1131 = ZMX / "LA1131.zmx"
+WL = 0.6328
+WAIT_S = 10.0
+
+
+# --- fake pipeline ---------------------------------------------------------------------------------
+
+
+class _FakeCache:
+    """Gaussian of radius ``w(s) = w0·(1 + |s|/100)`` on an n×n grid of pitch 8·w/n (FieldCache)."""
+
+    def __init__(self, source, grid: GridSpec, preview: bool, s_range: tuple[float, float], calls: list) -> None:
+        self.is_preview = preview
+        self._n = grid.preview_n if preview else grid.n
+        self._w0 = source.w0_mm[0] if isinstance(source, LaserSource) else 1.0
+        self._wl = getattr(source, "wl_um", WL)
+        self._range = s_range
+        self.calls = calls
+
+    def _w(self, s_mm: float) -> float:
+        return self._w0 * (1.0 + abs(s_mm) / 100.0)
+
+    def _xy(self, s_mm: float):
+        w = self._w(s_mm)
+        d = 8.0 * w / self._n
+        ax = (np.arange(self._n) - self._n // 2) * d
+        return ax[None, :], ax[:, None], d, w
+
+    def at(self, s_mm: float) -> Field:
+        self.calls.append(("at", s_mm))
+        x, y, d, w = self._xy(s_mm)
+        u = np.exp(-(x * x + y * y) / (w * w)).astype(np.complex64)
+        return Field(u, d, d, self._wl, 1.0, s_mm, "plane", None, None, IDENTITY_FRAME.translated_along_z(s_mm))
+
+    def ideal_at(self, s_mm: float) -> np.ndarray:
+        self.calls.append(("ideal_at", s_mm))
+        x, y, _, w = self._xy(s_mm)
+        return np.exp(-2.0 * (x * x + y * y) / (0.5 * w) ** 2)  # half the wave radius: tells them apart
+
+    def medium_mask(self, s_mm: float) -> np.ndarray:
+        self.calls.append(("medium_mask", s_mm))
+        return np.zeros((self._n, self._n), dtype=np.bool_)
+
+    def s_range(self) -> tuple[float, float]:
+        return self._range
+
+
+class _FakePipeline:
+    def __init__(self, factory: _FakeFactory, system, glass, source, grid, surface_model) -> None:
+        self.factory, self.system, self.source, self.grid, self.surface_model = (
+            factory, system, source, grid, surface_model,
+        )  # fmt: skip
+
+    def build_cache(self, cancel=None, preview: bool = False) -> FieldCache:
+        f = self.factory
+        f.tokens.append(cancel)
+        f.started.set()
+        gate = f.preview_gate if preview else f.full_gate
+        while not gate.wait(0.005):
+            if cancel is not None and cancel.is_cancelled():
+                f.cancelled_builds += 1
+                raise RuntimeError("cancelled")  # a cancelled job's error is never reported
+        if f.error is not None:
+            raise f.error
+        rng = f.s_range or (-1e3, vertex_s_mm(self.system)[-1])
+        return _FakeCache(self.source, self.grid, preview, rng, f.calls)
+
+
+class _FakeFactory:
+    """``WavePipelineFactory`` recording every pipeline; gates let a test hold a build."""
+
+    def __init__(self) -> None:
+        self.pipelines: list[_FakePipeline] = []
+        self.tokens: list = []
+        self.calls: list = []
+        self.started = threading.Event()
+        self.preview_gate = threading.Event()
+        self.full_gate = threading.Event()
+        self.preview_gate.set()
+        self.full_gate.set()
+        self.error: Exception | None = None
+        self.s_range: tuple[float, float] | None = None
+        self.cancelled_builds = 0
+
+    def __call__(self, system, glass, source, grid, surface_model="ray") -> WavePipeline:
+        p = _FakePipeline(self, system, glass, source, grid, surface_model)
+        self.pipelines.append(p)
+        return p
+
+
+# --- helpers ---------------------------------------------------------------------------------------
+
+
+def _laser(wl: float = WL, w0: float = 1.0, waist: float = -50.0) -> LaserSource:
+    return LaserSource(wl_um=wl, w0_mm=(w0, w0), waist_s_mm=waist, m2=(1.0, 1.0))
+
+
+def _led(distance: float = 80.0) -> LedSource:
+    return LedSource(
+        emitter_mm=(0.1, 0.1),
+        spectrum=Spectrum(center_um=0.53, fwhm_um=0.0),
+        pattern="lambertian",
+        pattern_param=1.0,
+        distance_mm=distance,
+    )
+
+
+def _thin_lens(f: float = 100.0, image: float = 200.0, object_mm: float = 100.0):
+    return build_system(
+        (
+            make_surface(0, thickness=object_mm),
+            paraxial_surface(1, f, image, aperture_radius_mm=10.0, is_stop=True),
+            make_surface(2),
+        ),
+        wavelengths_um=(WL,),
+        enpd_mm=8.0,
+    )
+
+
+def _wait_state(sess: Session, states: tuple[str, ...], gen: int | None = None) -> CacheStatus:
+    deadline = time.monotonic() + WAIT_S
+    while True:
+        st = sess.cache_status()
+        if st.state in states and (gen is None or st.generation == gen):
+            return st
+        assert time.monotonic() < deadline, f"cache stuck at {st}"
+        time.sleep(0.002)
+
+
+@pytest.fixture
+def fake() -> _FakeFactory:
+    return _FakeFactory()
+
+
+@pytest.fixture
+def sess(fake):
+    s = Session(pipeline_factory=fake)
+    yield s
+    s.close()
+
+
+@pytest.fixture
+def lens_sess(sess):
+    sess.set_system(_thin_lens())
+    sess.set_source(_laser())
+    _wait_state(sess, ("ready",), sess.generation)
+    return sess
+
+
+# --- construction and generations ------------------------------------------------------------------
+
+
+def test_no_arg_constructor_satisfies_session_protocol():
+    s = Session()
+    try:
+        assert isinstance(s, SessionProtocol)
+        assert s.generation == 0
+        assert s.system is None and s.source is None and s.zmx_defaults() is None
+        assert s.cache_status() == CacheStatus(0, "idle", s.cache_status().message)
+    finally:
+        s.close()
+
+
+def test_entrypoint_names_the_session_class():
+    from optray.contracts.engine_api import ENTRYPOINTS
+
+    mod, attr = ENTRYPOINTS["session"].split(":")
+    assert mod == "optray.engine.session" and getattr(session_mod, attr) is Session
+
+
+def test_every_setter_bumps_and_returns_a_strictly_increasing_generation(sess):
+    gens = [
+        sess.set_system(_thin_lens()),
+        sess.set_source(_laser()),
+        sess.set_grid(GridSpec(n=128, preview_n=64)),
+        sess.set_surface_model("thin"),
+        sess.set_object_distance(250.0),
+        sess.rebuild_cache(),
+    ]
+    assert gens == list(range(1, 7))
+    assert sess.generation == 6
+    assert sess.open_lens(LA1131).ok
+    assert sess.generation == 7  # never resets across open_lens
+
+
+def test_failed_open_lens_keeps_state_and_generation(sess):
+    sess.set_system(_thin_lens())
+    gen, system = sess.generation, sess.system
+    res = sess.open_lens(ZMX / "no_such_lens.zmx")
+    assert not res.ok
+    assert sess.generation == gen and sess.system is system
+
+
+def test_concurrent_setters_submit_only_increasing_generations(sess, monkeypatch):
+    submitted: list[int] = []
+    real_submit = sess._scheduler.submit
+
+    def spy(kind, generation, fn, on_progress, **kw):
+        submitted.append(generation)
+        return real_submit(kind, generation, fn, on_progress, **kw)
+
+    monkeypatch.setattr(sess._scheduler, "submit", spy)
+    sess.set_system(_thin_lens())
+
+    def hammer(k: int) -> None:
+        for i in range(25):
+            sess.set_source(_laser(w0=1.0 + 0.01 * (k * 25 + i)))
+
+    threads = [threading.Thread(target=hammer, args=(k,)) for k in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert submitted == sorted(set(submitted))  # strictly increasing
+    assert submitted[-1] == sess.generation
+    _wait_state(sess, ("ready",), sess.generation)
+
+
+# --- open_lens / SourceDefaults (AC-22 model) -------------------------------------------------------
+
+
+def test_open_lens_seeds_defaults_and_a_laser_filling_the_entrance_pupil(sess):
+    res = sess.open_lens(LA1131)
+    assert res.ok, res.message
+    system = sess.system
+    d = sess.zmx_defaults()
+    assert d.wl_um == system.wavelengths_um[system.primary_wl_index] == pytest.approx(0.5876)
+    assert math.isinf(d.object_distance_mm)
+    assert d.beam_diameter_mm == system.enpd_mm
+    src = sess.source
+    assert isinstance(src, LaserSource)
+    assert src.wl_um == d.wl_um and src.w0_mm == (d.beam_diameter_mm / 2.0,) * 2 and src.m2 == (1.0, 1.0)
+    assert sess.paraxial().wl_um == d.wl_um and math.isinf(sess.paraxial().object_distance_mm)
+
+
+def test_open_lens_resets_source_and_object_distance(sess):
+    sess.open_lens(LA1131)
+    defaults = sess.zmx_defaults()
+    sess.set_source(_laser(wl=1.064))
+    sess.set_object_distance(500.0)
+    assert sess.zmx_defaults() == defaults  # overrides never touch the defaults
+    sess.open_lens(LA1131)
+    assert sess.source.wl_um == defaults.wl_um
+    assert math.isinf(sess.paraxial().object_distance_mm)
+
+
+def test_set_system_seeds_a_default_source_only_when_none_is_set(sess):
+    sess.set_system(_thin_lens())
+    assert isinstance(sess.source, LaserSource) and sess.source.w0_mm == (4.0, 4.0)  # ENPD 8
+    custom = _laser(w0=0.3)
+    sess.set_source(custom)
+    sess.set_system(_thin_lens(f=50.0))
+    assert sess.source is custom
+    assert sess.zmx_defaults().object_distance_mm == 100.0
+
+
+def test_default_laser_without_enpd_uses_the_fallback_radius(sess):
+    system = replace(_thin_lens(), enpd_mm=None)
+    sess.set_system(system)
+    assert sess.source.w0_mm == (session_mod.DEFAULT_W0_MM,) * 2
+    assert sess.zmx_defaults().beam_diameter_mm is None
+
+
+def test_led_and_point_sources_sync_the_object_distance_last_write_wins(sess):
+    sess.set_system(_thin_lens())
+    sess.set_source(_led(distance=80.0))
+    assert sess.paraxial().object_distance_mm == 80.0
+    sess.set_object_distance(120.0)
+    assert sess.source.distance_mm == 120.0
+    sess.set_source(PointSource(wl_um=WL, xy_mm=(0.0, 0.0), distance_mm=60.0, na=0.05))
+    assert sess.paraxial().object_distance_mm == 60.0
+
+
+def test_laser_keeps_its_waist_and_distance_drives_only_paraxial(sess):
+    sess.set_system(_thin_lens())
+    las = _laser(waist=-30.0)
+    sess.set_source(las)
+    sess.set_object_distance(300.0)
+    assert sess.source is las
+    p = sess.paraxial()
+    assert p.object_distance_mm == 300.0
+    assert p.image_s_mm == pytest.approx(1.0 / (1.0 / 100.0 - 1.0 / 300.0), rel=1e-9)  # thin lens at s = 0
+    assert sess.system.surfaces[0].thickness == 100.0  # the system itself is unchanged
+
+
+def test_paraxial_matches_cardinal_points_for_la1131_at_infinity(sess):
+    sess.open_lens(LA1131)
+    p = sess.paraxial()
+    card = cardinal_points(sess.system, p.wl_um, default_glass_provider(), "y")
+    assert p.image_s_mm == pytest.approx(card.hp_s_mm + card.efl_mm, abs=1e-9)
+    assert p.magnification == 0.0
+
+
+def test_lens_data_uses_session_wavelength_and_object_distance(sess):
+    sess.open_lens(LA1131)
+    sess.set_source(_laser(wl=1.064))
+    sess.set_object_distance(400.0)
+    view = sess.lens_data()
+    assert len(view.rows) == len(sess.system.surfaces)
+    assert view.rows[0].thickness_mm == 400.0
+    assert view.paraxial.wl_um == 1.064
+    assert view.rows[1].glass == "N-BK7" and view.rows[1].n_primary == pytest.approx(1.5066, abs=1e-3)
+
+
+def test_queries_without_a_lens_are_value_errors(sess):
+    for call in (sess.s_range, sess.paraxial, sess.lens_data, sess.side_view, lambda: sess.section_at(0.0)):
+        with pytest.raises(ValueError, match="no lens"):
+            call()
+
+
+# --- cache rebuild ------------------------------------------------------------------------------
+
+
+def test_rebuild_reports_preview_then_full_for_its_generation(sess, fake):
+    sess.set_system(_thin_lens())
+    sess.set_source(_laser())
+    seen: list[CacheStatus] = []
+    done = threading.Event()
+
+    def on_status(st: CacheStatus) -> None:
+        seen.append(st)
+        if st.state == "ready":
+            done.set()
+
+    gen = sess.rebuild_cache(on_status)
+    assert done.wait(WAIT_S)
+    assert [s.state for s in seen] == ["building_preview", "preview_ready", "building_full", "ready"]
+    assert {s.generation for s in seen} == {gen}
+    assert sess.cache_status().state == "ready" and sess.cache_status().generation == gen
+    p = fake.pipelines[-1]
+    assert p.source == _laser() and p.surface_model == "ray" and p.grid == sess._grid
+
+
+def test_setters_schedule_a_rebuild_with_the_new_inputs(sess, fake):
+    sess.set_system(_thin_lens())
+    sess.set_source(_laser())
+    sess.set_grid(GridSpec(n=128, preview_n=64))
+    gen = sess.set_surface_model("thin")
+    _wait_state(sess, ("ready",), gen)
+    p = fake.pipelines[-1]
+    assert p.grid.n == 128 and p.surface_model == "thin"
+
+
+def test_pipeline_gets_the_session_object_distance(sess, fake):
+    sess.set_system(_thin_lens())
+    gen = sess.set_source(_led(distance=80.0))
+    assert sess.cache_status() == CacheStatus(gen, "idle", sess.cache_status().message)  # LED: no laser cache
+    gen = sess.set_source(PointSource(wl_um=WL, xy_mm=(0.0, 0.0), distance_mm=60.0, na=0.05))
+    _wait_state(sess, ("ready",), gen)
+    assert fake.pipelines[-1].system.surfaces[0].thickness == 60.0
+
+
+def test_new_generation_cancels_the_running_build(sess, fake):
+    sess.set_system(_thin_lens())
+    _wait_state(sess, ("ready",), sess.generation)
+    fake.preview_gate.clear()
+    fake.started.clear()
+    sess.set_source(_laser())
+    assert fake.started.wait(WAIT_S)
+    token = fake.tokens[-1]
+    gen = sess.set_source(_laser(w0=2.0))
+    assert token.is_cancelled()
+    fake.preview_gate.set()
+    st = _wait_state(sess, ("ready",), gen)
+    assert st.generation == gen
+    assert fake.pipelines[-1].source.w0_mm == (2.0, 2.0)
+
+
+def test_cancel_none_cancels_the_build(sess, fake):
+    sess.set_system(_thin_lens())
+    _wait_state(sess, ("ready",), sess.generation)
+    fake.preview_gate.clear()
+    fake.started.clear()
+    gen = sess.set_source(_laser())
+    assert fake.started.wait(WAIT_S)
+    sess.cancel(None)
+    _wait_state(sess, ("cancelled",), gen)
+    with pytest.raises(RuntimeError, match="cancelled"):
+        sess.section_at(0.0)
+
+
+def test_failed_build_is_reported_and_section_raises(sess, fake):
+    fake.error = ZeroDivisionError("bad grid")
+    sess.set_system(_thin_lens())
+    gen = sess.set_source(_laser())
+    st = _wait_state(sess, ("failed",), gen)
+    assert "ZeroDivisionError: bad grid" in st.message
+    with pytest.raises(RuntimeError, match="bad grid"):
+        sess.section_at(10.0)
+
+
+def test_unresolvable_pipeline_entrypoint_fails_the_build_not_the_setter(monkeypatch):
+    def resolve(key: str):
+        assert key == "wave_pipeline"
+        return importlib.import_module("optray.wave.no_such_pipeline").WavePipeline
+
+    monkeypatch.setattr(session_mod, "_resolve", resolve)
+    s = Session()
+    try:
+        s.set_system(_thin_lens())
+        gen = s.set_source(_laser())
+        st = _wait_state(s, ("failed",), gen)
+        assert "ModuleNotFoundError" in st.message
+    finally:
+        s.close()
+
+
+def test_dropping_the_session_cancels_its_build(fake):
+    s = Session(pipeline_factory=fake)
+    s.set_system(_thin_lens())
+    _wait_state(s, ("ready",), s.generation)
+    fake.preview_gate.clear()
+    fake.started.clear()
+    s.set_source(_laser())
+    assert fake.started.wait(WAIT_S)
+    token = fake.tokens[-1]
+    del s
+    gc.collect()
+    assert token.is_cancelled()
+    fake.preview_gate.set()
+
+
+def test_close_is_idempotent_and_stops_scheduling(fake):
+    s = Session(pipeline_factory=fake)
+    s.set_system(_thin_lens())
+    s.close()
+    s.close()
+    n = len(fake.pipelines)
+    s.set_source(_laser())  # state still updates, nothing is scheduled
+    time.sleep(0.05)
+    assert len(fake.pipelines) == n  # no new build after close
+    assert s.source == _laser()
+
+
+# --- section_at ---------------------------------------------------------------------------------
+
+
+def test_section_at_full_tier_after_ready(lens_sess, fake):
+    res = lens_sess.section_at(50.0)
+    assert not res.is_preview
+    assert res.wave.shape == res.ideal.shape == res.medium_mask.shape == (512, 512)
+    assert res.wave.dtype == np.float64 and res.medium_mask.dtype == np.bool_
+    assert res.generation == lens_sess.generation and res.s_mm == 50.0 and res.warnings == ()
+    w = 1.5  # fake radius at s = 50
+    assert res.dx_mm == pytest.approx(8.0 * w / 512)
+    assert res.radius_wave_mm == pytest.approx((w, w), rel=1e-3)
+    assert res.radius_ideal_mm == pytest.approx((0.5 * w, 0.5 * w), rel=1e-3)
+    assert res.frame == IDENTITY_FRAME.translated_along_z(50.0)
+
+
+def test_section_at_preview_tier_and_full_before_it_exists(sess, fake):
+    sess.set_system(_thin_lens())
+    fake.full_gate.clear()
+    gen = sess.set_source(_laser())
+    _wait_state(sess, ("building_full",), gen)
+    for tier in ("auto", "full", "preview"):
+        res = sess.section_at(10.0, tier=tier)
+        assert res.is_preview and res.wave.shape == (256, 256)
+    fake.full_gate.set()
+    _wait_state(sess, ("ready",), gen)
+    assert sess.section_at(10.0, tier="preview").is_preview
+    assert not sess.section_at(10.0, tier="auto").is_preview
+
+
+def test_section_at_waits_for_the_preview_of_the_current_generation(sess, fake):
+    sess.set_system(_thin_lens())
+    fake.preview_gate.clear()
+    gen = sess.set_source(_laser())
+    threading.Timer(0.1, fake.preview_gate.set).start()
+    t0 = time.perf_counter()
+    res = sess.section_at(10.0)
+    assert time.perf_counter() - t0 >= 0.05
+    assert res.generation == gen  # the preview, or the full cache if it followed at once
+
+
+def test_section_at_a_surface_s_is_passed_unchanged_post_surface_convention(lens_sess, fake):
+    s_surface = vertex_s_mm(lens_sess.system)[1]  # the thin lens at s = 0
+    fake.calls.clear()
+    res = lens_sess.section_at(s_surface)
+    assert res.s_mm == s_surface
+    assert ("at", s_surface) in fake.calls and ("ideal_at", s_surface) in fake.calls
+    assert ("medium_mask", s_surface) in fake.calls
+
+
+def test_section_at_clamps_to_s_range_with_warning(lens_sess):
+    lo, hi = lens_sess.s_range()
+    res = lens_sess.section_at(hi + 5.0)
+    assert res.s_mm == hi and ("s_clamped", S_CLAMPED_WARNING) in res.warnings
+    res = lens_sess.section_at(lo - 1e3)
+    assert res.s_mm == lo and ("s_clamped", S_CLAMPED_WARNING) in res.warnings
+
+
+def test_section_at_also_clamps_to_the_cache_range(sess, fake):
+    fake.s_range = (-20.0, 150.0)
+    sess.set_system(_thin_lens())
+    gen = sess.set_source(_laser())
+    _wait_state(sess, ("ready",), gen)
+    assert sess.s_range() == (-50.0, 200.0)
+    res = sess.section_at(180.0)
+    assert res.s_mm == 150.0 and res.warnings == (("s_clamped", S_CLAMPED_WARNING),)
+
+
+def test_dark_section_gets_nan_radii_not_an_error(lens_sess, monkeypatch):
+    cache = lens_sess._full
+    monkeypatch.setattr(cache, "ideal_at", lambda s: np.zeros((512, 512)))
+    res = lens_sess.section_at(10.0)
+    assert all(math.isnan(r) for r in res.radius_ideal_mm)
+
+
+def test_led_source_has_no_section_cache(sess):
+    sess.set_system(_thin_lens())
+    sess.set_source(_led())
+    with pytest.raises(ValueError, match="LED"):
+        sess.section_at(10.0)
+
+
+# --- s_range and side view ------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("source", "start"),
+    [(_laser(waist=-50.0), -50.0), (_laser(waist=-3.0), -10.0), (_led(80.0), -80.0), (PlaneWaveSource(WL, 5.0), -40.0)],
+)
+def test_s_range_follows_the_source_plane_rule(sess, source, start):
+    sess.set_system(_thin_lens())
+    sess.set_source(source)
+    assert sess.s_range() == (start, 200.0)
+    assert sess.side_view().s_range == sess.s_range()
+
+
+def test_side_view_carries_generation_and_rejects_even_meridional_fans(sess):
+    sess.open_lens(LA1131)
+    sv = sess.side_view()
+    assert sv.generation == sess.generation
+    assert sv.ray_valid.all() and sv.ray_paths.shape == (11, len(sess.system.surfaces), 3)
+    with pytest.raises(ValueError, match="odd n_rays"):
+        sess.side_view(n_rays=10)
+    with pytest.raises(ValueError):
+        sess.side_view(n_rays=3, fields=((0.0, 90.0),))
+
+
+def test_side_view_uses_the_session_object_distance(sess):
+    sess.open_lens(LA1131)
+    sess.set_source(_led(distance=150.0))
+    sv = sess.side_view(n_rays=5)
+    assert sv.vertex_s_mm[0] == -150.0
+    assert np.allclose(sv.ray_paths[:, 0, 2], -150.0)  # every ray starts on the LED
+    assert sv.envelope is None
+
+
+def test_laser_envelope_matches_an_independent_gaussian_q_trace(sess):
+    f, w0 = 100.0, 1.0
+    sess.set_system(_thin_lens(f=f, image=200.0))
+    sess.set_source(_laser(w0=w0, waist=0.0))  # waist on the lens
+    env = sess.side_view().envelope
+    assert env is not None and env.s_mm.size >= ENVELOPE_MIN_SAMPLES
+    assert env.s_mm[0] == sess.s_range()[0] and env.s_mm[-1] == sess.s_range()[1]
+    lam = WL * 1e-3
+    zr = math.pi * w0 * w0 / lam
+
+    def w_oracle(s: float) -> float:
+        q = complex(s, zr) if s < 0.0 else 1.0 / (1.0 / complex(0.0, zr) - 1.0 / f) + s
+        return math.sqrt(-lam / (math.pi * (1.0 / q).imag))
+
+    for k in range(0, env.s_mm.size, 37):
+        s = float(env.s_mm[k])
+        assert env.w_x_mm[k] == pytest.approx(w_oracle(s), rel=1e-9)
+        assert env.w_y_mm[k] == pytest.approx(w_oracle(s), rel=1e-9)
+    w_focus = lam * f / (math.pi * w0) / math.sqrt(1.0 + (f / zr) ** 2)
+    s_focus = f / (1.0 + (f / zr) ** 2)
+    _, wy = session_mod.laser_envelope(sess.system, default_glass_provider(), sess.source, np.array([s_focus]))
+    assert float(wy[0]) == pytest.approx(w_focus, rel=1e-9)
+    assert float(env.w_y_mm.min()) >= w_focus
+
+
+def test_anamorphic_laser_envelope_has_separate_axes(sess):
+    sess.set_system(_thin_lens())
+    sess.set_source(LaserSource(wl_um=WL, w0_mm=(1.0, 0.5), waist_s_mm=-20.0, m2=(1.0, 2.0)))
+    env = sess.side_view().envelope
+    k = int(np.searchsorted(env.s_mm, -20.0))
+    assert env.w_x_mm[k] == pytest.approx(1.0, rel=1e-3)
+    assert env.w_y_mm[k] == pytest.approx(0.5, rel=1e-3)
+
+
+# --- W5 placeholders, cancel, close --------------------------------------------------------------
+
+
+def test_led_section_and_mask_imaging_are_value_errors_until_w5(lens_sess):
+    def cb(_upd):  # never called
+        raise AssertionError
+
+    with pytest.raises(ValueError, match="W5"):
+        lens_sess.start_led_section(10.0, cb)
+    mask = Mask(t=np.ones((8, 8)), dx_mm=0.01, dy_mm=0.01)
+    with pytest.raises(ValueError, match="W5"):
+        lens_sess.start_mask_imaging(mask, 10.0, cb)
