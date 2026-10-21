@@ -322,7 +322,8 @@ def test_reject_messages_match_ac2():
 def test_message_punctuation_d17():
     allowed = {"—", "–", "µ"}
     texts = [*zt.REJECT_MESSAGES.values(), gt.GLASS_RANGE_MESSAGE, zt.ZIP_INNER_USED_WARNING,
-             zt.MULTI_CONFIG_WARNING, zt.PARM_IGNORED_WARNING, ea.S_CLAMPED_WARNING]
+             zt.MULTI_CONFIG_WARNING, zt.PARM_IGNORED_WARNING, zt.ZIP_MULTIPLE_INNER_WARNING,
+             ea.S_CLAMPED_WARNING]
     for text in texts:
         for ch in text:
             if ord(ch) < 128 or "가" <= ch <= "힣":  # ASCII or Hangul syllables
@@ -335,6 +336,14 @@ def test_warning_templates():
     assert zt.ZIP_INNER_USED_WARNING.format(inner_name="A.ZMX") == "ZIP 내부 ZMX 사용: A.ZMX"
     assert zt.MULTI_CONFIG_WARNING == "다중 구성 파일: 저장된 구성만 사용"
     assert zt.PARM_IGNORED_WARNING.format(i=0, n=3) == "무시: PARM 0 (SURF 3)"
+    assert (
+        zt.ZIP_MULTIPLE_INNER_WARNING.format(inner="a.ZMX") == "ZIP 내부 ZMX 여러 개: a.ZMX 사용 (첫 번째, 이름순)"
+    )
+
+
+def test_generation_monotonic_documented():
+    doc = inspect.getdoc(ea.SessionProtocol.generation)
+    assert "strictly increasing" in doc and "open_lens" in doc and "never resets" in doc
 
 
 def test_error_types():

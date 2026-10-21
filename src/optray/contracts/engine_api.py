@@ -46,6 +46,8 @@ from optray.contracts.wave_types import (
 from optray.contracts.zmx_types import LensSystem, LoadResult, SurfaceKind
 
 Generation = int
+"""Strictly increasing for the lifetime of a session object, including across ``open_lens``;
+it never resets. Widgets rely on this to drop stale results."""
 
 CacheState = Literal["idle", "building_preview", "preview_ready", "building_full", "ready", "failed", "cancelled"]
 ProgressKind = Literal["cache", "led", "mask"]
@@ -160,6 +162,8 @@ class SideViewData:
     - ``s_range`` equals ``SessionProtocol.s_range()``: [ray start s, last-surface s].
     - Clipping: ``ray_fail_reason == RayFailure.VIGNETTED`` plus ``ray_fail_surface`` (F-gui-9).
     - Segments are straight in both the global and the (s, h) representation.
+    - ``generation``: generation is strictly increasing for the lifetime of a session object,
+      including across open_lens; it never resets.
     """
 
     outlines: tuple[SurfaceOutline, ...]
@@ -175,7 +179,7 @@ class SideViewData:
     element_polygons: tuple[NDArray[np.float64], ...]  # closed (M, 2) (s, h) per glass element, rims included
     envelope: BeamEnvelope | None  # None for LED
     s_range: tuple[float, float]
-    generation: Generation
+    generation: Generation  # session generation it was computed for; strictly increasing, never resets
     plane: SideViewPlane = "yz"
 
 
@@ -261,7 +265,10 @@ class SessionProtocol(Protocol):
     def source(self) -> Source | None: ...
 
     @property
-    def generation(self) -> Generation: ...
+    def generation(self) -> Generation:
+        """Current generation. It is strictly increasing for the lifetime of a session object,
+        including across ``open_lens``; it never resets. Widgets rely on this to drop stale results."""
+        ...
 
     def open_lens(self, path: Path) -> LoadResult:
         """Load a ZMX and reset source, object distance and wavelength to its defaults."""
