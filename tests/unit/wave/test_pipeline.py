@@ -1,0 +1,468 @@
+"""Wave pipeline and field cache (wave/pipeline.py): operator routing, D19 labels, windows, reroutes, cache."""
+
+import dataclasses
+import math
+import sys
+import types
+from concurrent.futures import CancelledError
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from optray.contracts.engine_api import ENTRYPOINTS
+from optray.contracts.source_imaging_types import LaserSource, LedSource, PlaneWaveSource, PointSource, Spectrum
+from optray.contracts.wave_types import FieldCache, GridSpec, PropResult
+from optray.contracts.wave_types import WavePipeline as WavePipelineProtocol
+from optray.contracts.zmx_types import build_system, make_surface, paraxial_surface
+from optray.geometry.frames import surface_frames, vertex_s_mm
+from optray.glass.catalog import default_glass_provider
+from optray.paraxial.parabasal import tangent_bases
+from optray.wave import pipeline as pl
+from optray.wave.metrics import second_moment_radius
+from optray.wave.propagators.pop4 import Pop4
+from optray.wave.surface_op import inverse_aim, thin
+
+DATA = Path(__file__).resolve().parents[2] / "data" / "zmx"
+GRID = GridSpec(n=128, preview_n=64, n_max=512)  # small grids keep the unit tests fast
+WL_UM = 0.6328
+# numerics-only tolerances (no AC key)
+FOCUS_TOL_REL = 0.02  # Gaussian waist vs λf/(πw) on the 128² test grid
+POWER_TOL_REL = 1e-3  # lossless pipeline (no aperture reached), float32 fields
+FRAME_TOL = 1e-9  # frame origins and axes vs the traced chief ray
+LABEL_TOL_MM = 1e-9
+
+
+@pytest.fixture(scope="module")
+def glass():
+    return default_glass_provider()
+
+
+def _load(part):
+    result = pl._resolve("load_zmx")(DATA / f"{part}.zmx")
+    assert result.ok, result.message
+    return result.system
+
+
+def _laser(w=1.0, waist_s=0.0):
+    return LaserSource(WL_UM, (w, w), waist_s, (1.0, 1.0))
+
+
+def _paraxial(f_mm, length_mm, aperture=None):
+    kw = {} if aperture is None else {"aperture_radius_mm": aperture}
+    return build_system(
+        [make_surface(0, thickness=math.inf), paraxial_surface(1, f_mm, length_mm, **kw), make_surface(2)],
+        wavelengths_um=(WL_UM,),
+    )
+
+
+def _power(field):
+    return float(np.sum(np.abs(field.u.astype(np.complex128)) ** 2)) * field.dx * field.dy
+
+
+def _cache(system, glass, source, model="ray", grid=GRID, preview=False, **kw):
+    return pl.WavePipeline(system, glass, source, grid, model, **kw).build_cache(preview=preview)
+
+
+@pytest.fixture(scope="module")
+def la1131():
+    return _load("LA1131")
+
+
+@pytest.fixture(scope="module")
+def la1131_ray(la1131, glass):
+    return _cache(la1131, glass, _laser(1.0))
+
+
+def _fake_module(monkeypatch, name, **attrs):
+    module = types.ModuleType(name)
+    for key, value in attrs.items():
+        setattr(module, key, value)
+    monkeypatch.setitem(sys.modules, name, module)
+    return module
+
+
+# --- contract and entry points ----------------------------------------------------------------------
+
+
+def test_entrypoint_resolves_to_the_pipeline_and_the_cache_is_a_field_cache(la1131, glass):
+    module, attr = ENTRYPOINTS["wave_pipeline"].split(":")
+    assert (module, attr) == (pl.__name__, "WavePipeline")
+    pipe = pl.WavePipeline(la1131, glass, _laser(), GRID)
+    assert isinstance(pipe, WavePipelineProtocol)
+    cache = pipe.build_cache(preview=True)
+    assert isinstance(cache, FieldCache)
+    assert cache.is_preview and cache.at(0.0).u.shape[1] >= GRID.preview_n
+
+
+def test_led_sources_and_unknown_models_are_rejected(la1131, glass):
+    led = LedSource((1.0, 1.0), Spectrum(0.53, 0.03), "lambertian", 1.0, 50.0)
+    with pytest.raises(ValueError, match="LED"):
+        pl.WavePipeline(la1131, glass, led, GRID)
+    with pytest.raises(ValueError, match="surface_model"):
+        pl.WavePipeline(la1131, glass, _laser(), GRID, "exact")  # type: ignore[arg-type]
+
+
+def test_cancelled_build_raises(la1131, glass):
+    class Cancelled:
+        def is_cancelled(self):
+            return True
+
+    with pytest.raises(CancelledError):
+        pl.WavePipeline(la1131, glass, _laser(), GRID).build_cache(Cancelled())
+
+
+# --- s range and labels (D19) -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("source", "start"),
+    [(_laser(1.0, 0.0), -10.0), (_laser(1.0, -50.0), -50.0), (PlaneWaveSource(WL_UM, 4.0), None)],
+    ids=["laser_waist_at_vertex", "laser_waist_upstream", "plane_wave"],
+)
+def test_s_range_follows_the_side_view_source_rule(la1131, glass, source, start):
+    vs = vertex_s_mm(la1131)
+    expected = min(-0.2 * vs[-1], -10.0) if start is None else start
+    assert _cache(la1131, glass, source, "thin", preview=True).s_range() == pytest.approx((expected, vs[-1]))
+
+
+def test_field_at_a_surface_label_is_the_field_after_that_surface(la1131_ray):
+    n_glass = la1131_ray.at(2.67).n
+    assert n_glass > 1.5
+    assert la1131_ray.at(-1e-3).n == 1.0
+    assert la1131_ray.at(0.0).n == pytest.approx(n_glass)  # just after S1: in the glass
+    assert la1131_ray.at(5.34).n == 1.0  # just after S2: in air
+    for s in (-10.0, -3.0, 0.0, 2.67, 5.34, 20.0, 49.0):
+        assert la1131_ray.at(s).s_mm == pytest.approx(s, abs=LABEL_TOL_MM)
+
+
+def test_off_vertex_hit_is_labelled_by_vertex_s_plus_local_z(glass):
+    """MPD124: the chief meets the OAP 7.44 mm before its vertex plane; the mirror plane is vs + local z,
+    which is also the unfolded chief path from the SURF 1 vertex (68.76 mm)."""
+    system = _load("MPD124-M01")
+    build = pl._Build(pl.WavePipeline(system, glass, LaserSource(0.55, (2.0, 2.0), 0.0, (1.0, 1.0)), GRID), None, True)
+    cache = build.run()
+    frames = [np.asarray(f.matrix) for f in surface_frames(system)]
+    vs = vertex_s_mm(system)
+    hit = build.chief.pos[2, 0]
+    local_z = float((hit - frames[2][:3, 3]) @ frames[2][:3, 2])
+    assert local_z == pytest.approx(-7.4395, abs=1e-3)
+    assert build.labels[2] == pytest.approx(vs[2] + local_z, abs=LABEL_TOL_MM)
+    assert build.labels[2] == pytest.approx(build.paths[2] - build.paths[1], abs=1e-9)  # = the chief path here
+    after = cache.at(build.labels[2])
+    np.testing.assert_allclose(np.asarray(after.frame.matrix)[:3, 3], hit, atol=FRAME_TOL)
+    np.testing.assert_allclose(np.asarray(after.frame.matrix)[:3, 2], build.chief.dir[2, 0], atol=FRAME_TOL)
+    before = cache.at(build.labels[2] - 1e-6)
+    assert np.asarray(before.frame.matrix)[2, 2] == pytest.approx(1.0)  # still travelling +z before the mirror
+    assert cache.s_range()[1] == pytest.approx(vs[-1])  # parent focus: label = Σ|DISZ| (D19)
+
+
+def test_tilted_element_lands_on_the_hit_while_labels_stretch(la1131, glass):
+    """1° COORDBRK before LA1131: the glass path (5.34/cos u′) is longer than the label gap; every hit plane
+    still sits on the traced hit and carries the display label."""
+    cb = make_surface(1, "COORDBRK", parm=((1, 0.0), (2, 0.0), (3, 1.0), (4, 0.0), (5, 0.0), (6, 0.0)))
+    rest = [dataclasses.replace(s, index=s.index + 1) for s in la1131.surfaces[1:]]
+    system = build_system([la1131.surfaces[0], cb, *rest], wavelengths_um=la1131.wavelengths_um)
+    build = pl._Build(pl.WavePipeline(system, glass, _laser(), GRID), None, True)
+    cache = build.run()
+    chief = build.chief
+    exit_label = build.labels[3]
+    assert build.paths[3] - build.paths[2] > exit_label - build.labels[2] + 1e-5  # stretched gap
+    field = cache.at(exit_label)
+    np.testing.assert_allclose(np.asarray(field.frame.matrix)[:3, 3], chief.pos[3, 0], atol=FRAME_TOL)
+    np.testing.assert_allclose(np.asarray(field.frame.matrix)[:3, 2], chief.dir[3, 0], atol=FRAME_TOL)
+    assert field.s_mm == exit_label
+
+
+# --- operators: models, PARAXIAL, hybrid, parabasal seed ---------------------------------------------
+
+
+def test_paraxial_lens_focuses_at_plus_f_with_the_gaussian_waist(glass):
+    """D18: exp(+i·k0·r²/2f) converges at +f; the waist matches λf/(πw)."""
+    f_mm, w = 100.0, 1.0
+    cache = _cache(_paraxial(f_mm, 2.0 * f_mm), glass, _laser(w))
+    w0 = WL_UM * 1e-3 * f_mm / (math.pi * w)
+    zr = math.pi * w0 * w0 / (WL_UM * 1e-3)
+    radii = [second_moment_radius(cache.at(f_mm + d))[0] for d in (-zr, 0.0, zr)]
+    assert int(np.argmin(radii)) == 1
+    assert radii[1] == pytest.approx(w0, rel=FOCUS_TOL_REL)
+
+
+def test_paraxial_segment_is_bound_to_the_fresnel_route(glass):
+    """After a PARAXIAL lens pop4 takes θ_max = 0 and Debye criterion 0 (ideal parabolic phase)."""
+    cache = _cache(_paraxial(50.0, 100.0, aperture=5.0), glass, PlaneWaveSource(WL_UM, 10.0))
+    seg = cache._pieces[-1]
+    assert (seg.prop.theta_max_rad, seg.prop.debye_rad) == (0.0, 0.0)
+    assert not any(code == "fresnel_invalid" for code, _ in cache.warnings)
+
+
+def test_fresnel_focus_is_sampled_with_the_focus_pitch(glass):
+    """The lens window is zero-padded so the Fresnel waist pitch is ≤ w0/FOCUS_PX_PER_W0 (pilot w0)."""
+    f_mm, a = 100.0, 5.0
+    cache = _cache(_paraxial(f_mm, f_mm, aperture=a), glass, PlaneWaveSource(WL_UM, 2.0 * a), grid=GridSpec(n=256))
+    focus = cache.at(f_mm)
+    w0 = WL_UM * 1e-3 * f_mm / (math.pi * a)  # uniform-aperture pilot w = a
+    assert max(focus.dx, focus.dy) <= w0 / pl.FOCUS_PX_PER_W0 * (1.0 + 1e-6)
+    assert cache.at(0.0).u.shape[0] > 256  # the start window was padded
+
+
+def test_thin_model_runs_one_operator_per_surface_and_glass_by_pop4(la1131, glass, monkeypatch):
+    calls = []
+    real = thin.build_operator
+
+    def spy(*args, **kw):
+        calls.append((args[3], kw.get("end_surface_index")))
+        return real(*args, **kw)
+
+    monkeypatch.setattr(thin, "build_operator", spy)
+    cache = _cache(la1131, glass, _laser(), "thin", preview=True)
+    assert calls == [(1, None), (2, None)]
+    glass_seg = next(p for p in cache._pieces if isinstance(p, pl._Segment) and p.lo == 0.0)
+    assert glass_seg.medium.n > 1.5 and glass_seg.medium.glass_name == "N-BK7"
+
+
+def test_ray_model_calls_a2_in_element_mode_with_the_parabasal_seed(la1131, glass, monkeypatch):
+    calls = []
+    real = inverse_aim.build_operator
+
+    def spy(system, glass_, chief, first, wl, **kw):
+        calls.append((first, kw["end_surface_index"], kw["out_s_mm"], kw["jacobian_seed"]))
+        return real(system, glass_, chief, first, wl, **kw)
+
+    monkeypatch.setattr(inverse_aim, "build_operator", spy)
+    cache = _cache(la1131, glass, _laser(), preview=True)
+    assert [(c[0], c[1], c[2]) for c in calls] == [(1, 2, None)]
+    seed = calls[0][3]
+    assert seed is not None and seed(1).shape == (4, 4)
+    cache.at(2.67)  # interior plane: the element operator to out_s_mm
+    assert calls[-1][:3] == (1, 2, pytest.approx(2.67))
+
+
+def test_seed_frames_are_the_parabasal_tangent_bases(la1131, glass):
+    build = pl._Build(pl.WavePipeline(la1131, glass, _laser(), GRID), None, True)
+    cache = build.run()
+    field = cache._pieces[0].end[0]  # input of the S1..S2 element
+    axes = np.asarray(field.frame.matrix)[:3, :2].T
+    np.testing.assert_allclose(axes, tangent_bases(build.free, build.chief)[0][0], atol=FRAME_TOL)
+
+
+def test_hybrid_model_resolves_its_factory_lazily(la1131, glass, monkeypatch):
+    """surface_op.hybrid is another lane's: an in-test fake factory stands in for it."""
+    calls = []
+
+    def fake_build_operator(system, glass_, chief, first, wl, **kw):
+        calls.append((first, kw["end_surface_index"]))
+        return inverse_aim.build_operator(system, glass_, chief, first, wl, **kw)
+
+    module, attr = ENTRYPOINTS["surface_op.hybrid"].split(":")
+    _fake_module(monkeypatch, module, **{attr: fake_build_operator})
+    cache = _cache(la1131, glass, _laser(), "hybrid", preview=True)
+    assert set(calls) == {(1, 2)}  # the element-mode probe and the call itself
+    assert _power(cache.at(30.0)) == pytest.approx(_power(cache.at(-10.0)), rel=POWER_TOL_REL)
+
+
+# --- windows, reroutes and energy -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("model", ["ray", "thin"])
+def test_power_is_conserved_through_la1131(la1131, glass, model):
+    cache = _cache(la1131, glass, _laser(1.0), model)
+    p0 = _power(cache.at(cache.s_range()[0]))
+    for s in (-5.0, 0.0, 2.67, 5.34, 30.0, 51.8, cache.s_range()[1]):
+        assert _power(cache.at(s)) == pytest.approx(p0, rel=POWER_TOL_REL), s
+
+
+def test_grid_does_not_depend_on_apertures(la1131, glass):
+    """AC-10: the clipped and the unclipped run share every grid, so their power ratio isolates the aperture."""
+    bare = dataclasses.replace(la1131, surfaces=tuple(dataclasses.replace(s, apertures=()) for s in la1131.surfaces))
+    grid = GridSpec(n=128, preview_n=64, n_max=512, auto_promote=False)  # a2's Nyquist ratio sees the clip
+    clipped = _cache(la1131, glass, _laser(8.0), grid=grid, preview=True)
+    free = _cache(bare, glass, _laser(8.0), grid=grid, preview=True)
+    for s in (-10.0, -2.0, 2.67, 20.0):
+        a, b = clipped.at(s), free.at(s)
+        assert (a.u.shape, a.dx, a.dy) == (b.u.shape, b.dx, b.dy)
+    assert _power(clipped.at(2.67)) < _power(free.at(2.67))
+
+
+def test_window_grows_to_the_a2_ray_envelope_of_a_diverging_element(glass):
+    """A biconcave lens spreads the beam past the source window; the input is zero-padded so a2 keeps it."""
+    lens = {"glass_name": "N-BK7", "model_glass": None}
+    system = build_system(
+        [
+            make_surface(0, thickness=math.inf),
+            make_surface(1, curv=-1.0 / 15.0, thickness=4.0, semi_diameter=10.0, **lens),
+            make_surface(2, curv=1.0 / 15.0, thickness=20.0, semi_diameter=10.0),
+            make_surface(3),
+        ],
+        wavelengths_um=(WL_UM,),
+    )
+    cache = _cache(system, glass, _laser(1.5), preview=True)
+    before, after = cache.at(-1.0), cache.at(4.0)
+    assert after.u.shape[1] > before.u.shape[1]
+    assert _power(after) == pytest.approx(_power(before), rel=POWER_TOL_REL)
+    assert not any(code == "energy_loss" for code, _ in cache.warnings)
+
+
+def test_nyquist_warning_reroutes_to_a_finer_grid(la1131, glass, monkeypatch):
+    """An a2 result with nyquist_ratio > 1 is recomputed on a 2× finer input grid up to the tier cap."""
+    real = inverse_aim.build_operator
+    seen = []
+
+    def aliasing(*args, **kw):
+        op = real(*args, **kw)
+
+        def call(field, pilot):
+            seen.append(field.u.shape[0])
+            res = op(field, pilot)
+            ratio = 3.0 if field.u.shape[0] < 256 else 0.5
+            return dataclasses.replace(res, diagnostics={**res.diagnostics, "nyquist_ratio": ratio})
+
+        return call
+
+    monkeypatch.setattr(inverse_aim, "build_operator", aliasing)
+    cache = _cache(la1131, glass, _laser(), grid=GridSpec(n=128, n_max=512))
+    assert seen == [128, 256]
+    assert cache.at(5.34).u.shape[0] == 256 and cache.at(5.34).dx == pytest.approx(cache.at(-10.0).dx / 2.0)
+    assert any(code == "grid_promoted" for code, _ in cache.warnings)
+    seen.clear()
+    _cache(la1131, glass, _laser(), grid=GridSpec(n=128, n_max=512, auto_promote=False))
+    assert seen == [128]
+
+
+def test_energy_loss_in_a_segment_reroutes_to_a_wider_window(la1131, glass, monkeypatch):
+    """A free segment off by more than ENERGY_LOSS_WARN_REL is recomputed with the window doubled."""
+    widths = []  # input widths of the calls over the last gap (S2 to the image, 44.2 mm)
+
+    @dataclasses.dataclass(frozen=True)
+    class Lossy(Pop4):
+        def __call__(self, field, pilot, ds, medium):
+            res = Pop4.__call__(self, field, pilot, ds, medium)
+            if ds > 40.0:
+                widths.append(field.u.shape[0])
+                if len(widths) == 1:
+                    return dataclasses.replace(res, diagnostics={**res.diagnostics, "energy_ratio": 0.9})
+            return res
+
+    module, attr = ENTRYPOINTS["propagator.pop4"].split(":")
+    monkeypatch.setattr(sys.modules[module], attr, Lossy())
+    cache = _cache(la1131, glass, _laser(), "thin", grid=GridSpec(n=128, n_max=1024))
+    assert widths[1] == 2 * widths[0]
+    assert cache._pieces[-1].start[0].u.shape[0] == widths[1]
+    assert any("창 확대" in text for _, text in cache.warnings)
+
+
+# --- field cache -----------------------------------------------------------------------------------------
+
+
+def test_waist_plane_is_cached_when_pop4_gives_no_waist_extra(glass, monkeypatch):
+    @dataclasses.dataclass(frozen=True)
+    class NoWaist(Pop4):
+        def __call__(self, field, pilot, ds, medium):
+            res = Pop4.__call__(self, field, pilot, ds, medium)
+            return PropResult(res.field, res.pilot, {}, res.diagnostics, res.warnings, res.pop_case)
+
+    system = _paraxial(100.0, 200.0)
+    reference = _cache(system, glass, _laser())
+    module, attr = ENTRYPOINTS["propagator.pop4"].split(":")
+    monkeypatch.setattr(sys.modules[module], attr, NoWaist())
+    cache = _cache(system, glass, _laser())
+    assert len(cache.waist_s_mm) == 1 and cache.waist_s_mm[0] == pytest.approx(reference.waist_s_mm[0])
+    seg = cache._pieces[-1]
+    assert seg.waist is not None
+    w = seg.waist[0]
+    assert w.s_mm == pytest.approx(seg.start[0].s_mm + seg.waist_d)
+    assert second_moment_radius(cache.at(cache.waist_s_mm[0]))[0] == pytest.approx(
+        second_moment_radius(reference.at(reference.waist_s_mm[0]))[0], rel=1e-3
+    )
+
+
+def test_ideal_section_is_the_pilot_gaussian_on_the_wave_grid(la1131_ray):
+    for s in (-10.0, 2.67, 30.0, 51.8):
+        field, pilot = la1131_ray.at(s), la1131_ray.pilot_at(s)
+        ideal = la1131_ray.ideal_at(s)
+        assert ideal.shape == field.u.shape
+        assert float(ideal.sum()) * field.dx * field.dy == pytest.approx(la1131_ray._power, rel=1e-6)
+        b = -np.linalg.inv(np.asarray(pilot.Q)).imag[0, 0]
+        w_pilot = math.sqrt(pilot.wl0_mm / (math.pi * b))
+        x = (np.arange(ideal.shape[1]) - ideal.shape[1] // 2) * field.dx
+        row = ideal[ideal.shape[0] // 2]
+        sigma = math.sqrt(float(np.sum(row * x * x) / np.sum(row)))
+        assert 2.0 * sigma == pytest.approx(w_pilot, rel=1e-3)
+
+
+def test_medium_mask_marks_the_glass_between_the_sag_surfaces(la1131, glass):
+    cache = _cache(la1131, glass, _laser(5.0), preview=True)
+    s = 2.67
+    mask, field = cache.medium_mask(s), cache.at(s)
+    x = (np.arange(mask.shape[1]) - mask.shape[1] // 2) * field.dx
+    r = np.hypot(*np.meshgrid(x, x))
+    radius = 1.0 / la1131.surfaces[1].curv
+    r_edge = math.sqrt(radius**2 - (radius - s) ** 2)  # the plane meets the front sphere here (11.42 mm)
+    assert mask[r < r_edge - 2.0 * field.dx].all()
+    assert not mask[r > r_edge + 2.0 * field.dx].any()
+    assert not cache.medium_mask(-5.0).any() and not cache.medium_mask(20.0).any()
+
+
+def test_queries_are_memoised_and_outside_the_range_extrapolate(la1131_ray):
+    assert la1131_ray.at(12.5) is la1131_ray.at(12.5)
+    lo, hi = la1131_ray.s_range()
+    beyond = la1131_ray.at(hi + 0.5)
+    assert beyond.s_mm == hi + 0.5 and _power(beyond) == pytest.approx(la1131_ray._power, rel=POWER_TOL_REL)
+    origin_end = np.asarray(la1131_ray.at(hi).frame.matrix)[:3, 3]
+    np.testing.assert_allclose(np.asarray(beyond.frame.matrix)[:3, 3] - origin_end, [0.0, 0.0, 0.5], atol=FRAME_TOL)
+    assert la1131_ray.at(lo - 1.0).s_mm == lo - 1.0
+    with pytest.raises(ValueError):
+        la1131_ray.at(math.nan)
+
+
+def test_point_source_starts_as_an_exact_sphere_about_the_point(la1131, glass):
+    source = PointSource(WL_UM, (0.0, 0.0), 40.0, 0.05)
+    cache = _cache(la1131, glass, source, "thin", preview=True)
+    assert cache.s_range()[0] == -40.0
+    before = cache._pieces[1].start[0]  # first surface input plane
+    assert before.representation == "sphere_exact" and before.ref_R == pytest.approx((40.0, 40.0))
+    between = cache.at(-20.0)  # halfway to the point: the same sphere scaled concentrically
+    assert between.ref_R == pytest.approx((20.0, 20.0)) and between.dx == pytest.approx(before.dx / 2.0)
+    assert _power(between) == pytest.approx(_power(before), rel=1e-6)
+    # a hard-edged cone outgrows pop4's beam-following Fresnel grid after the lens: the loss is reported
+    lost = _power(cache.at(20.0)) / _power(before) < 1.0 - pl.ENERGY_LOSS_WARN_REL
+    assert not lost or any(code == "energy_loss" for code, _ in cache.warnings)
+
+
+def test_aberrated_focus_keeps_power_and_a_linear_far_field(la1131, glass):
+    """W2 note (I2 R3): LA1131 filled to r ≈ 9 mm focuses with several waves of spherical aberration; the
+    window sizing (a2 envelope, Nyquist and energy reroutes) keeps the power through the caustic and past it,
+    and the diverging beam grows linearly with the distance from the focus."""
+    system = dataclasses.replace(
+        la1131,
+        surfaces=(
+            *la1131.surfaces[:-2],
+            dataclasses.replace(la1131.surfaces[-2], thickness=125.0 - 5.34),
+            la1131.surfaces[-1],
+        ),
+    )
+    cache = _cache(system, glass, _laser(3.0), grid=GridSpec(n=256, n_max=1024))
+    p0 = cache._power
+    for s in (5.34, 30.0, 50.0, 51.8, 52.5, 60.0, 100.0, 125.0):
+        assert _power(cache.at(s)) == pytest.approx(p0, rel=pl.ENERGY_LOSS_WARN_REL), s
+    r100, r125 = (second_moment_radius(cache.at(s))[0] for s in (100.0, 125.0))
+    assert r125 / r100 == pytest.approx((125.0 - 51.8) / (100.0 - 51.8), rel=0.02)
+    assert not any(code == "energy_loss" for code, _ in cache.warnings)
+
+
+def test_hybrid_factory_without_element_mode_gets_one_call_per_surface(la1131, glass, monkeypatch):
+    """A hybrid factory that rejects end_surface_index is called per surface, with pop4 in the glass."""
+    calls = []
+
+    def single_surface_only(system, glass_, chief, first, wl, **kw):
+        if kw["end_surface_index"] is not None:
+            raise ValueError("element mode not supported")
+        calls.append(first)
+        return thin.build_operator(system, glass_, chief, first, wl, **kw)
+
+    module, attr = ENTRYPOINTS["surface_op.hybrid"].split(":")
+    _fake_module(monkeypatch, module, **{attr: single_surface_only})
+    cache = _cache(la1131, glass, _laser(), "hybrid", preview=True)
+    assert calls == [1, 2]
+    assert cache.at(2.67).n > 1.5 and not any(isinstance(p, pl._Interior) for p in cache._pieces)
+    assert _power(cache.at(30.0)) == pytest.approx(_power(cache.at(-10.0)), rel=POWER_TOL_REL)

@@ -1,0 +1,985 @@
+"""Surface-by-surface wave pipeline and its field cache (plan §2.3(a)-(c), M4; ``ENTRYPOINTS["wave_pipeline"]``).
+
+:class:`WavePipeline` implements ``WavePipelineFactory`` / ``WavePipeline``; :meth:`WavePipeline.build_cache`
+returns a :class:`PipelineCache` (``FieldCache``).
+
+Flow
+----
+1. Source field and pilot on the source plane (below), chief ray traced from the source with the
+   apertures removed (D20: apertures clip the field, not the reference path; a chief blocked by an
+   aperture warns ``energy_loss``), parabasal 4×4 per surface around it (M3b).
+2. The surfaces are grouped into operators by ``surface_model``:
+
+   - ``ray`` / ``hybrid``: one call per glass element (the run of surfaces from air into glass back to air,
+     cemented groups and Mangin mirrors included) in ELEMENT mode (``end_surface_index``), a mirror in air
+     as one surface; ``surface_op.ray`` (a2) or ``surface_op.hybrid`` (a3). Single-surface a2 on strong
+     surfaces aliases (I3 R2 M1), element mode does not. A hybrid factory that rejects element mode
+     (``ValueError`` at build time) gets one call per surface, with pop4 in the glass.
+   - ``thin``: ``surface_op.thin`` (a1) per refracting or reflecting surface, glass gaps by pop4.
+   - every model: a PARAXIAL surface uses ``paraxial_element.operator``; an air-to-air surface that is not
+     a mirror is skipped, or applied as a1 when it carries apertures (a pure aperture there); COORDBRK and
+     the image surface have no operator.
+
+   Before a1, PARAXIAL and a single-surface a3 call (which may pick a1) the field is re-referenced to
+   ``sphere_quad`` about the pilot Q, so the element phase folds into ``ref_Q`` instead of aliasing on the grid.
+3. Every free gap (air or glass) is one :data:`propagator.pop4` segment; pop4 is the authoritative segment
+   executor (route, legs, waist). After an a2/a3 element it is bound to the a2 ``theta_max_rad``; after a
+   PARAXIAL surface it is bound to the Fresnel route (θ_max = 0, Debye criterion 0): a PARAXIAL lens is the
+   ideal parabolic phase, and its focus is the Fresnel (paraxial) one by definition (AC-9(3)).
+4. The cache keeps, per free segment, the start field (just after the previous operator), the end field,
+   and the pilot-waist field when the waist lies in the segment; per element the input field and the
+   operator factory for interior planes.
+
+s labels (D19, the one rule for off-vertex hits)
+------------------------------------------------
+Every plane through the chief-ray hit of surface k (its input and output tangent planes, the a1 plane)
+is labelled ``S_k = vertex_s_mm[k] + z_k``, with ``z_k`` the local z of the hit in surface k's frame. This
+is the side-view display rule (``side_view_real``: ``vs[k] + loc[:, 2]``) and equals the unfolded chief
+path whenever the chief meets the vertex (on-axis systems) or the vertex plane offsets cancel (MPD124:
+76.2 − 7.44 = 68.76 mm, the path from the SURF 1 vertex). The source plane keeps its own label (below).
+Between two consecutive stations (the source plane and the hits) s is affine in the chief path length,
+so a gap of path L between labels S_a < S_b is walked as ``ds = (s − S_a)·L/(S_b − S_a)``; the field
+always lands on the hit itself and the labels never jump (when L ≠ S_b − S_a, e.g. a tilted element,
+the label is stretched over the gap). Operator outputs, pop4 results and the pilots are relabelled to
+the requested s (``Field.s_mm`` is the label; the frame origin sits on the chief path). a2 labels its
+own hits ``field.s_mm + Σ`` chief segments (I3 CCR fix-i3-surfaceop 3); interior planes are passed to
+it in that labelling and relabelled back.
+
+``FieldCache.at(s)`` at exactly a surface label is the field just after that surface (contract v1.2);
+for an element's first surface that is the plane in the glass after it.
+
+Source plane (contract ``SideViewData``, F-gui-7)
+-------------------------------------------------
+- Laser: ``s0 = min(waist_s_mm, −10)``; TEM00 with the source w0 and waist (pilot ``pilot_from_waist``),
+  ``plane`` inside the Rayleigh range, else ``sphere_quad`` about the pilot. M² is not modelled in the
+  coherent cache (GSM modes are an intensity sum, ``sources/laser``; session/W5 work).
+- Plane wave: ``s0 = min(−0.2·vertex_s_mm[-1], −10)``; anti-aliased uniform disc of the source diameter,
+  pilot waist on that plane with w = a (D4σ/2 of a disc), R = ∞ (§2.3(b) "균일 구경").
+- Point source: s range starts at ``−distance_mm``; the field starts on the input tangent plane of the
+  first operator as an exact sphere about the point, filling ``na`` (uniform disc, pilot: that sphere,
+  w = a); planes between the point and that surface are the same sphere scaled concentrically. The chief is aimed at the
+  stop aperture centre (as the side view).
+- LED: rejected (``ValueError``); LED sections are ``sources/led_section``.
+
+Window and grid
+---------------
+- N = ``grid.n`` (full) or ``grid.preview_n`` (preview); pitch ``grid.dx_mm``/``dy_mm`` when given,
+  else from the measured support of the source: ``GAUSS_WINDOW_W``·w for a laser (largest of the source
+  plane and the first hit), ``DISC_WINDOW_MARGIN``·a for a disc. Never from apertures (AC-10).
+- Before an a2/a3 element the window is checked against the a2 ray envelope: rays from the field
+  support (|u| > ``SUPPORT_REL_AMPLITUDE``·max, at ``ENVELOPE_FRACTIONS`` of it, ``ENVELOPE_DIRECTIONS``
+  azimuths, wavefront-normal directions of the field's reference or pilot) are traced through the element
+  to the output tangent plane, without apertures (AC-10: the grid must not depend on them) but only
+  where they meet each surface within its semi-diameter (where the glass is; the drawing radius sizes,
+  it never clips, D20); the window is zero-padded (same pitch) to ``ENVELOPE_MARGIN`` × their largest
+  landing radius, up to the tier cap. The Nyquist reroute below follows a2's own ratio, which is taken
+  over the lit (post-aperture) pixels, so a clipped beam may stop refining earlier than an unclipped one.
+- Fresnel focus: before a segment whose pop4 route is Fresnel into the pilot waist (``out_in`` /
+  ``out_out``), the start window is zero-padded so the Fresnel waist pitch ``λ_m·d/(pad·L)`` is at most
+  ``w0/FOCUS_PX_PER_W0`` (pilot waist radius per axis), up to the tier cap.
+- Nyquist reroute: an a2/a3 result with ``nyquist_ratio > 1`` is recomputed on a 2× finer input grid
+  (band-limited Fourier interpolation, same window) while N stays within the tier cap (I3 R2 M1: element
+  mode already beats a split, so the reroute refines the grid); the last result keeps its ``nyquist``
+  warning when the cap is reached. Off with ``grid.auto_promote`` (AC-18). Example: LA1131 S1..S2
+  filled to r = 11 mm is aliased by the singlet's own spherical aberration (nyquist 14.7 at 512²), so
+  it ends at the cap with the warning.
+- Energy reroute: a free segment whose pop4 power ratio is off by more than ``ENERGY_LOSS_WARN_REL``
+  (a beam-following Fresnel grid too small for an aberrated focus, e.g. LA1131 a1 in glass through a
+  virtual waist, 2.2 % at 512²) is recomputed with the start window doubled (zero padding) within the cap.
+- Tier cap: ``grid.n_max`` (full); ``grid.n`` (preview), so a preview stays quick.
+
+Field cache
+-----------
+``at(s)`` is one pop4 call from the nearer anchor of the segment along the chief path (the pilot-waist
+field, else the segment start), bound like the build (a2 θ_max, or the PARAXIAL Fresnel route), or the
+element operator to the interior plane (``out_s_mm``). Outside ``s_range()`` the first and last free
+segments are extrapolated along the chief ray (free space continues; the session clamps per F-gui-14).
+``ideal_at(s)`` is the pilot Gaussian intensity
+``exp(k0·rᵀ Im(Q⁻¹) r)`` of the same plane (parabasal Q through the surfaces, ABCD in the gaps) on the
+same grid, normalised to the source power; ``medium_mask(s)`` marks the pixels between the two sag
+surfaces of a glass gap (inside their semi-diameters). A small LRU keeps the last queries, so
+``at``/``ideal_at``/``medium_mask`` of one s cost one evaluation. ``warnings`` holds the build warnings;
+:meth:`PipelineCache.warnings_at` adds the query's own.
+
+Cancel: :meth:`WavePipeline.build_cache` checks the token between operators and segments and raises
+``concurrent.futures.CancelledError``.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import importlib
+import math
+import threading
+from collections import OrderedDict
+from collections.abc import Callable
+from concurrent.futures import CancelledError
+from dataclasses import dataclass, replace
+
+import numpy as np
+from numpy.typing import NDArray
+
+from optray.contracts.engine_api import ENTRYPOINTS
+from optray.contracts.glass_types import GlassProvider
+from optray.contracts.optics_types import Frame, RayBundle, RayFailure, TraceResult
+from optray.contracts.source_imaging_types import LaserSource, LedSource, PointSource, Source
+from optray.contracts.wave_types import (
+    APERTURE_SUPERSAMPLE,
+    ENERGY_LOSS_WARN_REL,
+    FIELD_DTYPE,
+    CancelToken,
+    Field,
+    GridSpec,
+    Medium,
+    PilotState,
+    PropResult,
+    SurfaceModel,
+    WaveWarning,
+    pilot_from_waist,
+    sphere_exact_phase,
+)
+from optray.contracts.zmx_types import LensSystem, Surface
+from optray.geometry.basis import initial_basis, transport_basis
+from optray.geometry.frames import surface_frames, vertex_s_mm
+from optray.paraxial.parabasal import parabasal_matrices, tangent_bases
+from optray.trace.aiming import aim_chief_ray
+from optray.trace.tracer import trace
+from optray.wave.pilot import is_in, near_caustic_warning, segment_route, waist_plane_s_mm
+from optray.wave.pilot import propagate as propagate_pilot
+from optray.wave.propagators.pop4 import SUPPORT_REL_AMPLITUDE, debye_estimate_rad, theta_max_rad
+
+__all__ = ["PipelineCache", "WavePipeline"]
+
+F64 = NDArray[np.float64]
+
+LEAD_MM = 10.0  # SideViewData: a laser or plane-wave source starts at least this far before SURF 1
+LEAD_FRACTION = 0.2  # SideViewData: plane wave starts at −0.2·vertex_s_mm[-1]
+GAUSS_WINDOW_W = 3.0  # laser window half-width in beam radii (tail power exp(−18))
+DISC_WINDOW_MARGIN = 1.25  # disc window half-width over its radius (the a2 oracle's margin, I3)
+ENVELOPE_MARGIN = 1.02  # window half-width over the landing radius of the support-edge rays
+ENVELOPE_FRACTIONS = (0.5, 1.0)  # envelope rays at these fractions of the support half-widths
+ENVELOPE_DIRECTIONS = 8  # azimuths per fraction
+FOCUS_PX_PER_W0 = 4.5  # Fresnel waist pitch ≤ w0/4.5; a disc's Airy r1 ≈ 1.92·w0 then has ≥ 8.6 px (AC-9(1))
+POINT_MAX_NA = 0.999999  # a point source's cone is capped just below 90 degrees
+POINT_MIN_R_REL = 1e-6  # planes closer to a point source than this fraction of its first-surface distance are clamped
+S_TOL_MM = 1e-9  # labels this close are the same plane
+LRU_QUERIES = 8  # at/ideal_at/medium_mask of the last planes
+FRAME_MATCH_TOL = 1e-9  # field axes vs tangent_bases before the parabasal seed is passed
+
+
+# --- small field helpers ----------------------------------------------------------------------------
+
+
+def _resolve(key: str) -> Callable[..., object]:
+    module, attr = ENTRYPOINTS[key].split(":")
+    return getattr(importlib.import_module(module), attr)
+
+
+def _coords(shape: tuple[int, ...], dx: float, dy: float) -> tuple[F64, F64]:
+    ny, nx = shape
+    return (np.arange(nx) - nx // 2)[None, :] * dx, (np.arange(ny) - ny // 2)[:, None] * dy
+
+
+def _power(field: Field) -> float:
+    return float(np.sum(np.abs(field.u) ** 2, dtype=np.float64)) * field.dx * field.dy
+
+
+def _ref_phase(field: Field, x: F64, y: F64) -> F64:
+    rep = field.representation
+    if rep == "plane":
+        return np.zeros(np.broadcast_shapes(x.shape, y.shape))
+    if rep == "sphere_quad":
+        c = np.linalg.inv(np.asarray(field.ref_Q)).real
+        return -0.5 * field.k0_per_mm * (c[0, 0] * x * x + (c[0, 1] + c[1, 0]) * x * y + c[1, 1] * y * y)
+    return sphere_exact_phase(x, y, field.ref_R, field.k0_per_mm, field.n)
+
+
+def _as_sphere_quad(field: Field, ref_q: NDArray[np.complex128]) -> Field:
+    """The same full field against ``sphere_quad`` about ``ref_q`` (phases in float64)."""
+    if field.representation == "pupil_dc":
+        raise ValueError("pipeline: a pupil_dc field cannot be re-referenced")
+    x, y = _coords(field.u.shape, field.dx, field.dy)
+    c = np.linalg.inv(np.asarray(ref_q, np.complex128)).real
+    new_ref = -0.5 * field.k0_per_mm * (c[0, 0] * x * x + (c[0, 1] + c[1, 0]) * x * y + c[1, 1] * y * y)
+    u = (field.u * np.exp(1j * (_ref_phase(field, x, y) - new_ref))).astype(FIELD_DTYPE)
+    return replace(field, u=u, representation="sphere_quad", ref_Q=ref_q, ref_R=None)
+
+
+def _centred_resize(u: NDArray, shape: tuple[int, int]) -> NDArray:
+    """Zero-pad or crop to ``shape`` keeping the centre pixel ``n // 2`` on each axis."""
+    out = np.zeros(shape, dtype=u.dtype)
+    src, dst = [], []
+    for n, m in zip(u.shape, shape, strict=True):
+        k = min(n, m)
+        src.append(slice(n // 2 - k // 2, n // 2 - k // 2 + k))
+        dst.append(slice(m // 2 - k // 2, m // 2 - k // 2 + k))
+    out[tuple(dst)] = u[tuple(src)]
+    return out
+
+
+def _pad_to(field: Field, shape: tuple[int, int]) -> Field:
+    if shape == field.u.shape:
+        return field
+    return replace(field, u=_centred_resize(np.asarray(field.u), shape))
+
+
+def _upsample2(field: Field) -> Field:
+    """Band-limited 2× refinement (same window, half the pitch) by zero-padding the centred spectrum."""
+    ny, nx = field.u.shape
+    spec = np.fft.fftshift(np.fft.fft2(np.fft.ifftshift(np.asarray(field.u, np.complex128))))
+    big = _centred_resize(spec, (2 * ny, 2 * nx))
+    u = np.fft.fftshift(np.fft.ifft2(np.fft.ifftshift(big))) * 4.0
+    return replace(field, u=u.astype(FIELD_DTYPE), dx=0.5 * field.dx, dy=0.5 * field.dy)
+
+
+def _support_half_widths(field: Field) -> tuple[float, float]:
+    amp = np.abs(field.u)
+    sup = amp > SUPPORT_REL_AMPLITUDE * float(amp.max(initial=0.0))
+    if not sup.any():
+        return 0.0, 0.0
+    ny, nx = field.u.shape
+    iy, ix = np.nonzero(sup)
+    return float(np.abs(ix - nx // 2).max()) * field.dx, float(np.abs(iy - ny // 2).max()) * field.dy
+
+
+def _even_cells(half_mm: float, d: float, n_now: int, cap: int) -> int:
+    """Even sample count ≥ ``n_now`` holding ``±half_mm`` at pitch ``d``, at most ``max(cap, n_now)``."""
+    want = 2 * math.ceil(half_mm / d) + 2
+    return max(n_now, min(max(cap, n_now), want + want % 2))
+
+
+def _relabel(field: Field, pilot: PilotState, s_mm: float) -> tuple[Field, PilotState]:
+    if field.s_mm == s_mm and pilot.s_mm == s_mm:
+        return field, pilot
+    return replace(field, s_mm=s_mm), replace(pilot, s_mm=s_mm)
+
+
+def _frame(ex: F64, ey: F64, ez: F64, origin: F64) -> Frame:
+    m = np.eye(4)
+    m[:3, 0], m[:3, 1], m[:3, 2], m[:3, 3] = ex, ey, ez, origin
+    return Frame(tuple(tuple(float(v) for v in row) for row in m))  # type: ignore[arg-type]
+
+
+def _axes(frame: Frame) -> tuple[F64, F64, F64, F64]:
+    m = np.asarray(frame.matrix, dtype=np.float64)
+    return m[:3, 0], m[:3, 1], m[:3, 2], m[:3, 3]
+
+
+def _ray_cosines(field: Field, pilot: PilotState, x: F64, y: F64) -> tuple[F64, F64]:
+    """Direction cosines along the frame x/y of the wavefront normals at plane points (x, y): the exact
+    sphere of a ``sphere_exact`` field (per axis), else ``Re(Q⁻¹)·r/n`` of ``ref_Q`` or the pilot."""
+    if field.representation == "sphere_exact":
+        out = []
+        for c, r in zip((x, y), field.ref_R, strict=True):
+            out.append(np.zeros_like(c) if math.isinf(r) else math.copysign(1.0, r) * c / np.sqrt(c * c + r * r))
+        return out[0], out[1]
+    q = field.ref_Q if field.representation == "sphere_quad" else pilot.Q
+    c = np.linalg.inv(np.asarray(q)).real / field.n
+    return c[0, 0] * x + c[0, 1] * y, c[1, 0] * x + c[1, 1] * y
+
+
+# --- cache pieces -----------------------------------------------------------------------------------
+
+
+@dataclass(eq=False)
+class _Segment:
+    """Free gap ``[lo, hi]`` (labels) of chief path ``length`` in ``medium``, walked by ``prop`` (pop4)."""
+
+    lo: float
+    hi: float
+    length: float
+    medium: Medium
+    prop: Callable[..., PropResult]
+    start: tuple[Field, PilotState]
+    end: tuple[Field, PilotState]
+    origin_d: float = 0.0  # path offset of ``start`` (the segment length for a backward segment)
+    waist: tuple[Field, PilotState] | None = None  # field on the pilot waist plane (path offset waist_d)
+    waist_d: float = math.nan
+
+    def path(self, s: float) -> float:
+        return 0.0 if self.hi <= self.lo else (s - self.lo) * self.length / (self.hi - self.lo)
+
+
+@dataclass(eq=False)
+class _Interior:
+    """Element ``[lo, hi]`` (labels of its first and last hit); an interior plane is the element operator
+    to ``out_s_mm`` (a2 labelling ``a2_s``) applied to the input field."""
+
+    lo: float
+    hi: float
+    start: tuple[Field, PilotState]
+    build: Callable[[float], Callable[[Field, PilotState], PropResult]]
+    a2_s: Callable[[float], float]
+
+
+Piece = _Segment | _Interior
+
+
+@dataclass(frozen=True)
+class _Op:
+    kind: str  # "element" (a2/a3/a1 by model), "paraxial", "aperture" (a1 on an air-air surface)
+    first: int
+    end: int
+
+
+@dataclass(frozen=True)
+class _GlassGap:
+    k: int
+    j: int
+    frame_k: F64
+    frame_j: F64
+    sign_k: float  # +1 when the chief leaves surface k along its local +z
+    sign_j: float  # +1 when the chief arrives at surface j along its local +z
+    radius_k: float
+    radius_j: float
+
+
+class PipelineCache:
+    """``FieldCache`` over the pipeline pieces (module docstring)."""
+
+    def __init__(
+        self,
+        pieces: list[Piece],
+        s_range: tuple[float, float],
+        is_preview: bool,
+        source_power: float,
+        glass_gaps: tuple[_GlassGap, ...],
+        surfaces: tuple[Surface, ...],
+        warnings: tuple[WaveWarning, ...],
+        waist_s_mm: tuple[float, ...],
+    ) -> None:
+        self.is_preview = is_preview
+        self._pieces = pieces
+        self._range = s_range
+        self._power = source_power
+        self._gaps = glass_gaps
+        self._surfaces = surfaces
+        self.warnings = warnings
+        self.waist_s_mm = waist_s_mm
+        self._lru: OrderedDict[float, tuple[Field, PilotState, tuple[WaveWarning, ...]]] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def s_range(self) -> tuple[float, float]:
+        return self._range
+
+    def at(self, s_mm: float) -> Field:
+        return self._query(s_mm)[0]
+
+    def pilot_at(self, s_mm: float) -> PilotState:
+        return self._query(s_mm)[1]
+
+    def warnings_at(self, s_mm: float) -> tuple[WaveWarning, ...]:
+        return tuple(dict.fromkeys((*self.warnings, *self._query(s_mm)[2])))
+
+    def ideal_at(self, s_mm: float) -> NDArray[np.float64]:
+        field, pilot, _ = self._query(s_mm)
+        x, y = _coords(field.u.shape, field.dx, field.dy)
+        b = np.linalg.inv(np.asarray(pilot.Q)).imag
+        expo = field.k0_per_mm * (b[0, 0] * x * x + (b[0, 1] + b[1, 0]) * x * y + b[1, 1] * y * y)
+        ideal = np.exp(np.minimum(expo, 0.0))
+        total = float(ideal.sum()) * field.dx * field.dy
+        return ideal * (self._power / total) if total > 0.0 else ideal
+
+    def medium_mask(self, s_mm: float) -> NDArray[np.bool_]:
+        field = self.at(s_mm)
+        x, y = _coords(field.u.shape, field.dx, field.dy)
+        ex, ey, _, o = _axes(field.frame)
+        pts = o + x[..., None] * ex + y[..., None] * ey  # (ny, nx, 3) global
+        mask = np.zeros(field.u.shape, dtype=bool)
+        for gap in self._gaps:
+            with np.errstate(invalid="ignore"):
+                after = self._side(gap.frame_k, self._surfaces[gap.k], pts, gap.radius_k) * gap.sign_k >= 0.0
+                before = self._side(gap.frame_j, self._surfaces[gap.j], pts, gap.radius_j) * gap.sign_j <= 0.0
+            mask |= after & before
+        return mask
+
+    @staticmethod
+    def _side(m: F64, surface: Surface, pts: F64, radius: float) -> F64:
+        """``z_local − sag`` of global points in a surface's frame; NaN outside its semi-diameter."""
+        loc = (pts - m[:3, 3]) @ m[:3, :3]
+        with np.errstate(invalid="ignore", divide="ignore"):
+            z = np.asarray(_resolve(f"sag.{surface.kind}")(surface, loc[..., 0], loc[..., 1])[0], dtype=np.float64)
+        out = loc[..., 2] - z
+        return np.where(np.hypot(loc[..., 0], loc[..., 1]) <= radius, out, np.nan)
+
+    # --- queries ------------------------------------------------------------------------------------
+
+    def _query(self, s_mm: float) -> tuple[Field, PilotState, tuple[WaveWarning, ...]]:
+        if not math.isfinite(s_mm):
+            raise ValueError(f"s must be finite, got {s_mm!r}")
+        lo, hi = self._range
+        s = lo if abs(s_mm - lo) <= S_TOL_MM else hi if abs(s_mm - hi) <= S_TOL_MM else float(s_mm)
+        key = s
+        with self._lock:
+            hit = self._lru.get(key)
+            if hit is not None:
+                self._lru.move_to_end(key)
+                return hit
+        value = self._evaluate(s)
+        with self._lock:
+            self._lru[key] = value
+            while len(self._lru) > LRU_QUERIES:
+                self._lru.popitem(last=False)
+        return value
+
+    def _piece(self, s: float) -> tuple[Piece, bool]:
+        """The piece holding ``s`` (lo ≤ s < hi) and whether s is the end of the range; outside the range
+        the first or last free segment (extrapolated along the chief ray)."""
+        if s < self._range[0]:
+            return self._pieces[0], False
+        for piece in self._pieces:
+            if piece.hi - piece.lo > S_TOL_MM and piece.lo - S_TOL_MM <= s < piece.hi - S_TOL_MM:
+                return piece, False
+        return self._pieces[-1], s == self._range[1]
+
+    def _evaluate(self, s: float) -> tuple[Field, PilotState, tuple[WaveWarning, ...]]:
+        piece, at_end = self._piece(s)
+        if isinstance(piece, _Interior):
+            res = piece.build(piece.a2_s(s))(*piece.start)
+            field, pilot = _relabel(res.field, res.pilot, s)
+            return field, pilot, res.warnings
+        if at_end:
+            return (*_relabel(*piece.end, s), ())
+        d = piece.path(s)
+        if abs(d - piece.origin_d) <= S_TOL_MM:
+            return (*_relabel(*piece.start, s), ())
+        if piece.waist is not None and abs(d - piece.waist_d) < abs(d - piece.origin_d):
+            res = piece.prop(*piece.waist, d - piece.waist_d, piece.medium)
+        else:
+            res = piece.prop(*piece.start, d - piece.origin_d, piece.medium)
+        field, pilot = _relabel(res.field, res.pilot, s)
+        return field, pilot, res.warnings
+
+
+# --- pipeline -----------------------------------------------------------------------------------------
+
+
+class WavePipeline:
+    """``WavePipelineFactory`` / ``WavePipeline`` (module docstring).
+
+    ``n_rays`` (keyword extension) fixes the a2 ray grid; ``None`` picks it by tier (contract v1.7).
+    """
+
+    def __init__(
+        self,
+        system: LensSystem,
+        glass: GlassProvider,
+        source: Source,
+        grid: GridSpec,
+        surface_model: SurfaceModel = "ray",
+        *,
+        n_rays: int | None = None,
+    ) -> None:
+        if surface_model not in ("ray", "hybrid", "thin"):
+            raise ValueError(f"unknown surface_model {surface_model!r}")
+        if isinstance(source, LedSource):
+            raise ValueError("LED sources are summed incoherently by sources/led_section, not by the wave pipeline")
+        if len(system.surfaces) < 3:
+            raise ValueError("the wave pipeline needs an object surface, at least one surface and an image surface")
+        self.system = system
+        self.glass = glass
+        self.source = source
+        self.grid = grid
+        self.surface_model = surface_model
+        self.n_rays = n_rays
+
+    # --- build ------------------------------------------------------------------------------------------
+
+    def build_cache(self, cancel: CancelToken | None = None, preview: bool = False) -> PipelineCache:
+        return _Build(self, cancel, preview).run()
+
+
+def _wavelength(source: Source) -> float:
+    return float(source.wl_um)  # type: ignore[union-attr]  # LED rejected in the constructor
+
+
+class _Build:
+    """One cache build (module docstring)."""
+
+    def __init__(self, pipe: WavePipeline, cancel: CancelToken | None, preview: bool) -> None:
+        self.pipe = pipe
+        self.cancel = cancel
+        self.preview = preview
+        grid = pipe.grid
+        self.n_grid = grid.preview_n if preview else grid.n
+        self.cap = grid.n if preview else grid.n_max
+        self.system = pipe.system
+        self.surfaces = pipe.system.surfaces
+        self.last = len(self.surfaces) - 1
+        self.wl = _wavelength(pipe.source)
+        self.media = pipe.glass.indices(self.system, self.wl)
+        self.free = replace(self.system, surfaces=tuple(replace(s, apertures=()) for s in self.surfaces))
+        self.frames = [np.asarray(f.matrix, dtype=np.float64) for f in surface_frames(self.system)]
+        self.vs = vertex_s_mm(self.system)
+        self.warnings: list[WaveWarning] = []
+        pop4 = _resolve("propagator.pop4")
+        self.pop4 = replace(pop4, grid=dataclasses.replace(grid, n_max=self.cap))  # type: ignore[type-var]
+
+    def _check_cancel(self) -> None:
+        if self.cancel is not None and self.cancel.is_cancelled():
+            raise CancelledError("wave pipeline build cancelled")
+
+    # --- source, chief, labels ---------------------------------------------------------------------
+
+    def _source_s(self) -> float:
+        src = self.pipe.source
+        if isinstance(src, LaserSource):
+            return min(src.waist_s_mm, -LEAD_MM)
+        if isinstance(src, PointSource):
+            return -src.distance_mm
+        return min(-LEAD_FRACTION * self.vs[-1], -LEAD_MM)
+
+    def _chief(self, s0: float) -> TraceResult:
+        src = self.pipe.source
+        if isinstance(src, PointSource):
+            stop = self.surfaces[self.system.stop_index]
+            target = next(((ap.dx, ap.dy) for ap in stop.apertures if not ap.obscuration and ap.a > 0.0), (0.0, 0.0))
+            obj = replace(self.system, surfaces=(replace(self.surfaces[0], thickness=-s0), *self.surfaces[1:]))
+            rays = aim_chief_ray(obj, (src.xy_mm[0], src.xy_mm[1], s0), self.wl, self.pipe.glass, target_local=target)
+        else:
+            rays = RayBundle(np.array([[0.0, 0.0, s0]]), np.array([[0.0, 0.0, 1.0]]), self.wl)
+        chief = trace(self.free, rays, self.pipe.glass)
+        if not bool(chief.valid[0]):
+            reason = RayFailure(int(chief.fail_reason[0])).name
+            raise ValueError(f"chief ray failed at surface {int(chief.fail_surface[0])} ({reason})")
+        real = trace(self.system, rays, self.pipe.glass)
+        if int(real.fail_reason[0]) == RayFailure.VIGNETTED:
+            k = int(real.fail_surface[0])
+            self.warnings.append(("energy_loss", f"면 {k} 구경이 chief ray를 가림"))
+        return chief
+
+    def _labels(self, chief: TraceResult, s0: float) -> tuple[list[float], list[float]]:
+        """Display labels ``S_k`` and chief path ``P_k`` from the source plane, per surface (index 0 = source)."""
+        pos, dirs = chief.pos[:, 0], chief.dir[:, 0]
+        labels, paths = [s0], [0.0]
+        for k in range(1, self.last + 1):
+            m = self.frames[k]
+            label = self.vs[k] + float((pos[k] - m[:3, 3]) @ m[:3, 2])
+            if not math.isfinite(label):
+                raise ValueError(f"surface {k} has no finite s (infinite gap before it)")
+            labels.append(max(label, labels[-1]))
+            paths.append(paths[-1] + float((pos[k] - pos[k - 1]) @ dirs[k - 1]))
+        return labels, paths
+
+    def _source(self, s0: float, chief: TraceResult) -> tuple[Field, PilotState]:
+        src = self.pipe.source
+        n0 = float(self.media[0])
+        d0 = chief.dir[0, 0]
+        basis = initial_basis(d0)
+        n = self.n_grid
+        if isinstance(src, PointSource):
+            return self._point_source(src, chief, basis)
+        frame = _frame(basis[0], basis[1], d0, chief.pos[0, 0])
+        if isinstance(src, LaserSource):
+            pilot = pilot_from_waist(src.w0_mm, (src.waist_s_mm,) * 2, s0, n0, self.wl, frame)
+            w_first = propagate_pilot(pilot, self.paths[self.first_station])  # pilot at the first operator
+            half = GAUSS_WINDOW_W * max(*_pilot_w(pilot), *_pilot_w(w_first))
+            dx, dy = self._pitch(half)
+            x, y = _coords((n, n), dx, dy)
+            q_inv = np.linalg.inv(np.asarray(pilot.Q))
+            quad = x * x * q_inv[0, 0] + x * y * (q_inv[0, 1] + q_inv[1, 0]) + y * y * q_inv[1, 1]
+            k0 = pilot.k0_per_mm
+            if is_in(pilot):
+                u, rep, ref_q = np.exp(-0.5j * k0 * quad), "plane", None
+            else:
+                u, rep, ref_q = np.exp(0.5 * k0 * quad.imag), "sphere_quad", np.asarray(pilot.Q)
+            field = Field(u.astype(FIELD_DTYPE), dx, dy, self.wl, n0, s0, rep, ref_q, None, frame)  # type: ignore[arg-type]
+            return field, pilot
+        a = 0.5 * src.diameter_mm
+        pilot = pilot_from_waist((a, a), (s0, s0), s0, n0, self.wl, frame)
+        dx, dy = self._pitch(DISC_WINDOW_MARGIN * a)
+        u = _disc(a, (n, n), dx, dy)
+        return Field(u, dx, dy, self.wl, n0, s0, "plane", None, None, frame), pilot
+
+    def _point_source(self, src: PointSource, chief: TraceResult, basis: F64) -> tuple[Field, PilotState]:
+        """Exact sphere about the point on the first operator's input tangent plane (module docstring)."""
+        k = self.ops[0].first if self.ops else self.last
+        r = self.paths[k]
+        d = chief.dir[k - 1, 0]
+        b = basis
+        for j in range(1, k):  # carry the start basis to the plane (refraction-free before the first operator)
+            b = transport_basis(b, chief.dir[j - 1, 0], chief.dir[j, 0], self.surfaces[j].is_mirror)
+        frame = _frame(b[0], b[1], d, chief.pos[k, 0])
+        n0 = float(self.media[k - 1])
+        a = r * math.tan(math.asin(min(src.na, POINT_MAX_NA)))
+        self.point_a = a
+        q_inv = n0 / r - 1j * (self.wl * 1e-3) / (math.pi * a * a)
+        pilot = PilotState(np.eye(2) / q_inv, self.labels[k], n0, self.wl, frame)
+        dx, dy = self._pitch(DISC_WINDOW_MARGIN * a)
+        u = _disc(a, (self.n_grid, self.n_grid), dx, dy)
+        field = Field(u, dx, dy, self.wl, n0, self.labels[k], "sphere_exact", None, (r, r), frame)
+        return field, pilot
+
+    def _pitch(self, half: float) -> tuple[float, float]:
+        grid = self.pipe.grid
+        d = 2.0 * half / self.n_grid
+        dx = grid.dx_mm if grid.dx_mm is not None else d
+        dy = grid.dy_mm if grid.dy_mm is not None else (grid.dx_mm if grid.dx_mm is not None else d)
+        return float(dx), float(dy)
+
+    # --- operators ----------------------------------------------------------------------------------
+
+    def _medium_name(self, k: int) -> str | None:
+        """Glass after surface k: its own, or the previous one through a mirror or COORDBRK (D4)."""
+        name: str | None = None
+        for s in self.surfaces[1 : k + 1]:
+            if s.glass_name is not None:
+                name = s.glass_name
+            elif not (s.is_mirror or s.kind == "COORDBRK"):
+                name = None
+        return name
+
+    def _plan(self) -> list[_Op]:
+        model = self.pipe.surface_model
+        ops: list[_Op] = []
+        real = [k for k in range(1, self.last) if self.surfaces[k].kind != "COORDBRK"]
+        i = 0
+        while i < len(real):
+            k = real[i]
+            s = self.surfaces[k]
+            glass_before = self._medium_name(k - 1) is not None
+            glass_after = self._medium_name(k) is not None
+            if s.kind == "PARAXIAL":
+                ops.append(_Op("paraxial", k, k))
+            elif model == "thin" or s.is_mirror and not glass_after and not glass_before:
+                if s.is_mirror or glass_before or glass_after or s.apertures:
+                    ops.append(_Op("element", k, k))
+            elif not glass_before and not glass_after:
+                if s.apertures:
+                    ops.append(_Op("aperture", k, k))
+            else:
+                j = i
+                while j + 1 < len(real) and self._medium_name(real[j]) is not None:
+                    j += 1
+                ops.append(_Op("element", k, real[j]))
+                i = j
+            i += 1
+        return ops
+
+    def _split_unsupported(self, ops: list[_Op]) -> list[_Op]:
+        """Hybrid elements the a3 factory rejects (``ValueError`` in element mode) become one operator per
+        surface with pop4 in the glass, as in the thin model."""
+        if self.pipe.surface_model != "hybrid":
+            return ops
+        out: list[_Op] = []
+        for op in ops:
+            if op.kind == "element" and op.end != op.first:
+                try:
+                    self._operator(op, None)
+                except ValueError:
+                    span = range(op.first, op.end + 1)
+                    out.extend(_Op("element", k, k) for k in span if self.surfaces[k].kind != "COORDBRK")
+                    continue
+            out.append(op)
+        return out
+
+    def _factory(self, op: _Op) -> Callable[..., object]:
+        if op.kind == "aperture" or self.pipe.surface_model == "thin":
+            return _resolve("surface_op.thin")
+        return _resolve(f"surface_op.{self.pipe.surface_model}")
+
+    def _operator(
+        self, op: _Op, seed: Callable[[int], F64] | None, out_s_mm: float | None = None
+    ) -> Callable[[Field, PilotState], PropResult]:
+        if op.kind == "paraxial":
+            return _resolve("paraxial_element.operator")(self.surfaces[op.first])  # type: ignore[return-value]
+        return self._factory(op)(  # type: ignore[return-value]
+            self.system,
+            self.pipe.glass,
+            self.chief,
+            op.first,
+            self.wl,
+            end_surface_index=None if op.end == op.first else op.end,
+            out_s_mm=out_s_mm,
+            n_rays=self.pipe.n_rays,
+            jacobian_seed=seed,
+        )
+
+    def _seed_ok(self, field: Field, k: int) -> bool:
+        """Field axes equal the parabasal tangent basis of surface k (the seed's frame)."""
+        ex, ey, _, _ = _axes(field.frame)
+        b_in = self.bases[k - self.chief.start_surface][0]
+        return bool(np.max(np.abs(np.stack([ex, ey]) - b_in)) <= FRAME_MATCH_TOL)
+
+    def _apply(
+        self, op: _Op, field: Field, pilot: PilotState, seed: Callable[[int], F64] | None
+    ) -> tuple[PropResult, Field]:
+        """Run one operator (window envelope, Nyquist reroute); returns the result and the input it used."""
+        model = self.pipe.surface_model
+        fixed = op.kind in ("paraxial", "aperture") or model == "thin"
+        if fixed or (model == "hybrid" and op.first == op.end):  # a1 may run: fold its phase into ref_Q
+            field = _as_sphere_quad(field, np.asarray(pilot.Q))
+        if fixed:
+            return self._operator(op, seed)(field, pilot), field
+        field = self._fit_envelope(op, field, pilot)
+        res = self._operator(op, seed)(field, pilot)
+        while (
+            self.pipe.grid.auto_promote
+            and res.diagnostics.get("nyquist_ratio", 0.0) > 1.0
+            and 2 * max(field.u.shape) <= self.cap
+        ):
+            self._check_cancel()
+            ratio = res.diagnostics["nyquist_ratio"]
+            field = _upsample2(field)
+            self.warnings.append(
+                ("grid_promoted", f"면 {op.first}..{op.end}: Nyquist 비 {ratio:.2f} → 격자 N {field.u.shape[1]}")
+            )
+            res = self._operator(op, seed)(field, pilot)
+        return res, field
+
+    def _fit_envelope(self, op: _Op, field: Field, pilot: PilotState) -> Field:
+        """Zero-pad the window to the a2 ray envelope on the element's output plane (module docstring)."""
+        hx, hy = _support_half_widths(field)
+        if hx <= 0.0 or hy <= 0.0:
+            return field
+        ang = 2.0 * math.pi * np.arange(ENVELOPE_DIRECTIONS) / ENVELOPE_DIRECTIONS
+        frac = np.repeat(np.asarray(ENVELOPE_FRACTIONS), ENVELOPE_DIRECTIONS)
+        x = frac * hx * np.tile(np.cos(ang), len(ENVELOPE_FRACTIONS))
+        y = frac * hy * np.tile(np.sin(ang), len(ENVELOPE_FRACTIONS))
+        a, b = _ray_cosines(field, pilot, x, y)
+        g = np.sqrt(np.clip(1.0 - a * a - b * b, 0.0, None))
+        ex, ey, ez, o = _axes(field.frame)
+        pos = o + x[:, None] * ex + y[:, None] * ey
+        dirs = a[:, None] * ex + b[:, None] * ey + g[:, None] * ez
+        sub = replace(self.free, surfaces=self.free.surfaces[: op.end + 1])
+        res = trace(sub, RayBundle(pos, dirs, self.wl, surface_index=op.first), self.pipe.glass, start_surface=op.first)
+        inside = res.valid.copy()
+        for row, k in enumerate(range(op.first, op.end + 1), start=1):  # semi-diameter: where the glass is
+            m = self.frames[k]
+            loc = (res.pos[row] - m[:3, 3]) @ m[:3, :2]
+            with np.errstate(invalid="ignore"):
+                inside &= np.hypot(loc[:, 0], loc[:, 1]) <= _radius(self.surfaces[k])
+        p, d = res.pos[-1], res.dir[-1]
+        c_pos, c_dir = self.chief.pos[op.end, 0], self.chief.dir[op.end, 0]
+        with np.errstate(invalid="ignore", divide="ignore"):
+            t = ((c_pos - p) @ c_dir) / (d @ c_dir)
+            q = p + t[:, None] * d - c_pos
+        ok = inside & np.isfinite(t)
+        if not ok.any():
+            return field
+        need = ENVELOPE_MARGIN * float(np.linalg.norm(q[ok], axis=1).max())
+        ny, nx = field.u.shape
+        shape = (_even_cells(need, field.dy, ny, self.cap), _even_cells(need, field.dx, nx, self.cap))
+        return _pad_to(field, shape)
+
+    # --- free segments ------------------------------------------------------------------------------
+
+    def _segment(
+        self,
+        start: tuple[Field, PilotState],
+        lo: float,
+        hi: float,
+        length: float,
+        k_after: int,
+        bind: dict[str, float | None],
+    ) -> _Segment:
+        field, pilot = start
+        medium = Medium(float(self.media[k_after]), self._medium_name(k_after))
+        prop = replace(self.pop4, **bind)  # type: ignore[type-var]
+        if length <= 0.0:
+            return _Segment(lo, hi, 0.0, medium, prop, start, _relabel(field, pilot, hi))
+        field = self._fit_fresnel_focus(field, pilot, length, bind)
+        res = prop(field, pilot, length, medium)
+        while self._lost(res) and 2 * max(field.u.shape) <= self.cap:
+            self._check_cancel()
+            ratio = res.diagnostics["energy_ratio"]
+            field = _pad_to(field, (2 * field.u.shape[0], 2 * field.u.shape[1]))
+            self.warnings.append(
+                ("grid_promoted", f"구간 {lo:.6g}→{hi:.6g} mm: P_out/P_in {ratio:.4f} → 창 확대 N {field.u.shape[1]}")
+            )
+            res = prop(field, pilot, length, medium)
+        self.warnings.extend(res.warnings)
+        diag = res.diagnostics
+        if bind.get("theta_max_rad") is None and "theta_max_rad" in diag:
+            bind = {**bind, "theta_max_rad": float(diag["theta_max_rad"])}
+        prop = replace(self.pop4, **bind)  # type: ignore[type-var]
+        seg = _Segment(lo, hi, length, medium, prop, (field, pilot), _relabel(res.field, res.pilot, hi))
+        self._waist(seg, res)
+        return seg
+
+    def _lost(self, res: PropResult) -> bool:
+        """A free segment changed the power by more than ``ENERGY_LOSS_WARN_REL`` (window too small)."""
+        ratio = res.diagnostics.get("energy_ratio", 1.0)
+        return self.pipe.grid.auto_promote and abs(ratio - 1.0) > ENERGY_LOSS_WARN_REL
+
+    def _waist(self, seg: _Segment, res: PropResult) -> None:
+        """Store the pilot-waist field of the segment (pop4 ``extras["waist"]``, else one pop4 call)."""
+        field, pilot = seg.start
+        d_w = waist_plane_s_mm(pilot) - pilot.s_mm
+        if not 0.0 < d_w < seg.length:
+            return
+        extra = res.extras.get("waist")
+        if extra is not None and abs(extra.s_mm - pilot.s_mm - d_w) <= S_TOL_MM * max(1.0, seg.length):
+            w_pilot = propagate_pilot(pilot, extra.s_mm - pilot.s_mm)
+            waist = (extra, w_pilot)
+        else:
+            out = seg.prop(field, pilot, d_w, seg.medium)
+            waist = (out.field, out.pilot)
+        seg.waist, seg.waist_d = waist, waist[0].s_mm - pilot.s_mm
+        self.waists.append(seg.lo + seg.waist_d * (seg.hi - seg.lo) / seg.length)
+
+    def _fit_fresnel_focus(
+        self, field: Field, pilot: PilotState, length: float, bind: dict[str, float | None]
+    ) -> Field:
+        """Zero-pad so a Fresnel leg into the pilot waist samples it with ``FOCUS_PX_PER_W0`` px per w0."""
+        if not self.pipe.grid.auto_promote or field.representation not in ("plane", "sphere_quad", "sphere_exact"):
+            return field
+        theta = bind.get("theta_max_rad")
+        theta = theta_max_rad(field, pilot, length) if theta is None else theta
+        debye = bind.get("debye_rad")
+        debye = debye_estimate_rad(field, pilot, length) if debye is None else debye
+        route = segment_route(pilot, length, theta, debye_rad=debye)
+        d_w = route.waist_s_mm - pilot.s_mm
+        if route.out_route != "fresnel" or route.case not in ("out_in", "out_out") or not 0.0 < d_w <= length:
+            return field
+        wl_m = pilot.wl0_mm / pilot.n
+        w_pilot = propagate_pilot(pilot, d_w)
+        ny, nx = field.u.shape
+        pad = self.pipe.grid.pad
+        shape = []
+        for n_ax, d, w0 in ((ny, field.dy, _pilot_w(w_pilot)[1]), (nx, field.dx, _pilot_w(w_pilot)[0])):
+            half = FOCUS_PX_PER_W0 * wl_m * d_w / (2.0 * pad * w0)  # λ_m·d/(pad·2H) ≤ w0/FOCUS_PX_PER_W0
+            shape.append(_even_cells(half, d, n_ax, self.cap))
+        return _pad_to(field, (shape[0], shape[1]))
+
+    # --- run ----------------------------------------------------------------------------------------
+
+    def run(self) -> PipelineCache:
+        s0 = self._source_s()
+        self.chief = self._chief(s0)
+        self.labels, self.paths = self._labels(self.chief, s0)
+        mats = parabasal_matrices(self.free, self.chief, self.wl, self.pipe.glass)
+        self.bases = tangent_bases(self.free, self.chief)
+        start_surface = self.chief.start_surface
+        self.ops = self._split_unsupported(self._plan())
+        self.first_station = self.ops[0].first if self.ops else self.last
+        self.waists: list[float] = []
+        field, pilot = self._source(s0, self.chief)
+        p0 = _power(field)
+        cur = (field, pilot)
+        cur_label, cur_station = field.s_mm, 0 if not isinstance(self.pipe.source, PointSource) else self.first_station
+        bind: dict[str, float | None] = {"theta_max_rad": None, "debye_rad": None}
+        pieces: list[Piece] = []
+        for op in self.ops:
+            self._check_cancel()
+            seg = self._gap(cur, cur_label, cur_station, op.first, bind)
+            pieces.append(seg)
+            f_in, p_in = seg.end
+            seed = (lambda i: mats[i - start_surface]) if self._seed_ok(f_in, op.first) else None
+            res, used = self._apply(op, f_in, p_in, seed)
+            self.warnings.extend(res.warnings)
+            if op.end != op.first:
+                pieces.append(self._interior(op, (used, p_in), seed))
+                self._near_caustic(op, p_in, mats)
+            cur = _relabel(res.field, res.pilot, self.labels[op.end])
+            cur_label, cur_station = self.labels[op.end], op.end
+            if op.kind == "paraxial":
+                bind = {"theta_max_rad": 0.0, "debye_rad": 0.0}
+            elif op.kind == "element" and self.pipe.surface_model != "thin" and "theta_max_rad" in res.diagnostics:
+                bind = {"theta_max_rad": float(res.diagnostics["theta_max_rad"]), "debye_rad": None}
+            else:
+                bind = {"theta_max_rad": None, "debye_rad": None}
+        self._check_cancel()
+        pieces.append(self._gap(cur, cur_label, cur_station, self.last, bind))
+        if isinstance(self.pipe.source, PointSource) and s0 < pieces[0].lo:
+            pieces.insert(0, self._backward(pieces[0], s0))
+        return PipelineCache(
+            pieces,
+            (s0, self.labels[self.last]),
+            self.preview,
+            p0,
+            self._glass_gaps(),
+            self.surfaces,
+            tuple(dict.fromkeys(self.warnings)),
+            tuple(self.waists),
+        )
+
+    def _gap(
+        self, cur: tuple[Field, PilotState], lo: float, station: int, k_next: int, bind: dict[str, float | None]
+    ) -> _Segment:
+        """Free segment from the current plane (label ``lo`` at ``station``) to surface ``k_next``'s hit."""
+        hi = self.labels[k_next]
+        length = self.paths[k_next] - self.paths[station]
+        return self._segment(cur, lo, hi, length, k_next - 1, dict(bind))
+
+    def _backward(self, first: _Segment, s0: float) -> _Segment:
+        """Point source: planes between the point and the first operator. The field there is the same exact
+        sphere about the point, scaled concentrically (pitch ∝ r, amplitude ∝ 1/r, power kept)."""
+        length = self.paths[self.first_station]
+        a_first = self.point_a
+
+        def concentric(field: Field, pilot: PilotState, d: float, medium: Medium) -> PropResult:
+            r = max(length + d, POINT_MIN_R_REL * length)
+            scale = r / length
+            frame = field.frame.translated_along_z(d)
+            u = (np.asarray(field.u) / scale).astype(FIELD_DTYPE)
+            out = replace(field, u=u, dx=field.dx * scale, dy=field.dy * scale, s_mm=field.s_mm + d, ref_R=(r, r))
+            q_inv = medium.n / r - 1j * pilot.wl0_mm / (math.pi * (scale * a_first) ** 2)
+            pilot_out = PilotState(np.eye(2) / q_inv, field.s_mm + d, pilot.n, pilot.wl0_um, frame)
+            return PropResult(replace(out, frame=frame), pilot_out)
+
+        return _Segment(s0, first.lo, length, first.medium, concentric, first.start, first.start, origin_d=length)
+
+    def _interior(self, op: _Op, start: tuple[Field, PilotState], seed: Callable[[int], F64] | None) -> _Interior:
+        first = op.first
+
+        def a2_s(s: float) -> float:
+            ks = range(first, op.end + 1)
+            labels = [self.labels[k] for k in ks]
+            paths = [self.paths[k] - self.paths[first] for k in ks]
+            return self.labels[first] + float(np.interp(s, labels, paths))
+
+        def build(out_s: float) -> Callable[[Field, PilotState], PropResult]:
+            return self._operator(op, seed, out_s)
+
+        return _Interior(self.labels[first], self.labels[op.end], start, build, a2_s)
+
+    def _near_caustic(self, op: _Op, pilot: PilotState, mats: list[F64]) -> None:
+        """near_caustic when the pilot waist falls inside the element (parabasal pilot in each glass gap)."""
+        p = pilot
+        start = self.chief.start_surface
+        for k in range(op.first, op.end):
+            m = mats[k - start]
+            q = (m[:2, :2] @ p.Q + m[:2, 2:]) @ np.linalg.inv(m[2:, :2] @ p.Q + m[2:, 2:])
+            p = replace(p, Q=0.5 * (q + q.T), n=float(self.media[k]))
+            warn = near_caustic_warning(p, self.labels[k], self.labels[k + 1])
+            if warn is not None:
+                self.warnings.append(warn)
+            p = propagate_pilot(p, self.paths[k + 1] - self.paths[k])
+
+    def _glass_gaps(self) -> tuple[_GlassGap, ...]:
+        real = [k for k in range(1, self.last + 1) if self.surfaces[k].kind != "COORDBRK"]
+        gaps = []
+        for k, j in zip(real, real[1:], strict=False):
+            if self._medium_name(k) is None:
+                continue
+            fk, fj = self.frames[k], self.frames[j]
+            if not (np.all(np.isfinite(fk)) and np.all(np.isfinite(fj))):
+                continue
+            sk = math.copysign(1.0, float(self.chief.dir[k, 0] @ fk[:3, 2]))
+            sj = math.copysign(1.0, float(self.chief.dir[j - 1, 0] @ fj[:3, 2]))
+            gaps.append(_GlassGap(k, j, fk, fj, sk, sj, _radius(self.surfaces[k]), _radius(self.surfaces[j])))
+        return tuple(gaps)
+
+
+def _radius(surface: Surface) -> float:
+    return surface.semi_diameter if surface.semi_diameter > 0.0 else math.inf
+
+
+def _pilot_w(pilot: PilotState) -> tuple[float, float]:
+    """Pilot 1/e² radius per frame axis, ``√(λ0/(π·(−Im Q⁻¹)_ii))``."""
+    b = -np.linalg.inv(np.asarray(pilot.Q)).imag
+    return tuple(  # type: ignore[return-value]
+        math.sqrt(pilot.wl0_mm / (math.pi * b[i, i])) if b[i, i] > 0.0 else math.inf for i in (0, 1)
+    )
+
+
+def _disc(a: float, shape: tuple[int, int], dx: float, dy: float) -> NDArray[np.complex64]:
+    """Anti-aliased uniform disc of radius ``a`` (sub-pixel area coverage, ``APERTURE_SUPERSAMPLE``²)."""
+    x, y = _coords(shape, dx, dy)
+    offsets = (np.arange(APERTURE_SUPERSAMPLE) + 0.5) / APERTURE_SUPERSAMPLE - 0.5
+    acc = np.zeros(shape)
+    for oy in offsets:
+        for ox in offsets:
+            acc += np.hypot(x + ox * dx, y + oy * dy) <= a
+    return (acc / APERTURE_SUPERSAMPLE**2).astype(FIELD_DTYPE)
