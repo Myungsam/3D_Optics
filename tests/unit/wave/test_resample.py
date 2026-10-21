@@ -132,3 +132,17 @@ def test_entrypoint_matches_protocol():
     for name, p in want.items():
         if name != "self":
             assert got[name].kind == p.kind and got[name].default == p.default
+
+
+def test_intensity_unequal_pitch():
+    dx_s, dy_s = 6e-3, 3e-3
+    x = (np.arange(256) - 128) * dx_s
+    y = (np.arange(256) - 128) * dy_s
+    X, Y = np.meshgrid(x, y)
+    inten = np.exp(-2 * (X**2 / 0.3**2 + Y**2 / 0.15**2))
+    out = resample_to_grid(
+        inten, GridSpec(n=300, dx_mm=4e-3, dy_mm=5e-3), src_dx_mm=dx_s, src_dy_mm=dy_s
+    )
+    assert out.shape == (300, 300)
+    assert _power(out, 4e-3, 5e-3) == pytest.approx(_power(inten, dx_s, dy_s), rel=POWER_RTOL)
+    assert np.unravel_index(np.argmax(out), out.shape) == (150, 150)
