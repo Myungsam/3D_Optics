@@ -1,4 +1,5 @@
 """LensDataTab tests (pytest-qt, offscreen). Data from MockSession and contract v1 dataclasses."""
+
 from __future__ import annotations
 
 import math
@@ -163,3 +164,107 @@ def test_read_only_tables(tab, session):
     tab.set_session(session)
     for t in (tab.surfaces, tab.cardinals, tab.matrices):
         assert not t.item(0, 0).flags() & QtCore.Qt.ItemFlag.ItemIsEditable
+
+
+# -- W6 gui-lens-data: range badge, summary row, rejection text, cheap refresh ------------------
+
+
+def test_range_badge_when_index_undefined_at_active_wavelength(tab):
+    base = MockSession(step_s=0).lens_data()
+    rows = list(base.rows)
+    rows[1] = replace(rows[1], glass="BD-2", match_type="exact", n_primary=None)
+    tab.set_view(replace(base, rows=tuple(rows)))
+    item = tab.surfaces.item(1, 5)
+    assert item.text() == "range !"
+    assert item.font().bold()
+    assert "wavelength" in item.toolTip()
+
+
+def test_badge_texts_and_tooltips(tab):
+    base = MockSession(step_s=0).lens_data()
+    rows = [replace(base.rows[1], match_type=m) for m in ("exact", "alias", "proxy", "model")]
+    tab.set_view(replace(base, rows=tuple(rows)))
+    assert _col(tab.surfaces, 5) == ["exact", "alias", "proxy !", "model !"]
+    assert [tab.surfaces.item(i, 5).font().bold() for i in range(4)] == [False, False, True, True]
+    assert "Proxy" in tab.surfaces.item(2, 5).toolTip()
+
+
+def test_summary_row_has_efl_bfl_h_hp_at_active_wavelength(tab, session):
+    tab.set_session(session)
+    p = session.lens_data().paraxial
+    text = tab._summary.text()
+    for label, v in (("EFL", p.cardinal_y.efl_mm), ("BFL", p.cardinal_y.bfl_mm), ("H =", p.cardinal_y.h_s_mm),
+                     ("H′ =", p.cardinal_y.hp_s_mm)):  # fmt: skip
+        assert f"{label} {'= ' if label in ('EFL', 'BFL') else ''}{fmt(v)}" in text
+    assert f"λ = {fmt(p.wl_um)}" in text
+
+
+def _rejected():
+    from optray.contracts.zmx_types import LoadResult, RejectReason
+
+    return LoadResult(False, None, "미지원: MODE NSC", reason=RejectReason.MODE_NSC)
+
+
+def test_rejection_reason_text_keeps_previous_lens(tab, session):
+    tab.set_session(session)
+    rows = tab.surfaces.rowCount()
+    assert tab._rejection.isHidden()
+    tab.show_load_result(_rejected())
+    assert not tab._rejection.isHidden()
+    assert "MODE_NSC" in tab._rejection.text() or "mode_nsc" in tab._rejection.text().lower()
+    assert "미지원: MODE NSC" in tab._rejection.text()
+    assert tab.surfaces.rowCount() == rows
+
+
+def test_successful_load_clears_rejection_and_refreshes(tab, session):
+    from optray.contracts.zmx_types import LoadResult
+
+    tab.set_session(session)
+    tab.show_load_result(_rejected())
+    session.set_object_distance(321.0)
+    tab.show_load_result(LoadResult(True, session.system, "ok"))
+    assert tab._rejection.isHidden()
+    assert tab.surfaces.item(0, 3).text() == "321"
+
+
+def test_set_session_clears_stale_rejection(tab, session):
+    tab.show_load_result(_rejected())
+    tab.set_session(session)
+    assert tab._rejection.isHidden()
+
+
+class _Counting(MockSession):
+    calls = 0
+
+    def lens_data(self):
+        type(self).calls += 1
+        return super().lens_data()
+
+
+def test_refresh_is_idempotent_and_skips_unchanged_state(tab):
+    s = _Counting(step_s=0)
+    _Counting.calls = 0
+    tab.set_session(s)
+    first = tab.view
+    assert _Counting.calls == 1
+    for _ in range(5):
+        tab.refresh()
+    assert _Counting.calls == 1
+    assert tab.view is first
+    s.set_object_distance(77.0)
+    tab.refresh()
+    tab.refresh()
+    assert _Counting.calls == 2
+    assert tab.surfaces.item(0, 3).text() == "77"
+    tab.refresh(force=True)
+    assert _Counting.calls == 3
+    s.close()
+
+
+def test_direct_set_view_does_not_pin_the_refresh_key(tab, session):
+    tab.set_session(session)
+    base = session.lens_data()
+    tab.set_view(replace(base, rows=base.rows[:1]))
+    assert tab.surfaces.rowCount() == 1
+    tab.refresh()
+    assert tab.surfaces.rowCount() == len(base.rows)

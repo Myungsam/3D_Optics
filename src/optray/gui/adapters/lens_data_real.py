@@ -48,6 +48,7 @@ def _glass_cells(
         nd, vd = surf.model_glass
         fields = (surf.glass_name, "0", "0", repr(nd), repr(vd))
     res = glass.resolve(surf.glass_name, gcat=system.gcat, glas_fields=fields, surface_index=surf.index)
+    warnings.extend(f"SURF {surf.index}: {w}" for w in res.warnings)  # proxy / molded notes (user decision)
     try:
         n: float | None = glass.index(res, wl_um)
     except ValueError as exc:
@@ -56,9 +57,7 @@ def _glass_cells(
     return surf.glass_name, res.match_type, n
 
 
-def _row(
-    surf: Surface, system: LensSystem, glass: GlassProvider, wl_um: float, warnings: list[str]
-) -> LensDataRow:
+def _row(surf: Surface, system: LensSystem, glass: GlassProvider, wl_um: float, warnings: list[str]) -> LensDataRow:
     c = axis_curvature(surf, "y")
     name, match, n = _glass_cells(surf, system, glass, wl_um, warnings)
     return LensDataRow(
