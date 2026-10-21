@@ -172,7 +172,10 @@ def test_vertex_frames_origin_matches_surface_frames(name):
     ref = _resolve("surface_frames")(system)
     assert len(sv.vertex_frames) == len(ref) == len(system.surfaces)
     for fa, fb in zip(sv.vertex_frames, ref, strict=True):
-        assert np.max(np.abs(_origin(fa) - _origin(fb))) <= TOL_FRAME
+        oa, ob = _origin(fa), _origin(fb)
+        finite = np.isfinite(oa) & np.isfinite(ob)
+        assert np.array_equal(oa[~finite], ob[~finite])  # infinite object: non-finite components must be equal
+        assert np.max(np.abs(oa[finite] - ob[finite]), initial=0.0) <= TOL_FRAME
 
 
 @pytest.mark.parametrize("name", SAG_SYSTEMS)

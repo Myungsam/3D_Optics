@@ -158,6 +158,8 @@ incidence_deg = [0.0, 10.0, 30.0, 45.0, 60.0]
 azimuths = ["x", "y"]
 shift_at_30deg_mm = 1.97621
 tol_abs_mm = 1e-6
+# source: derived from the published shift_at_30deg_mm constant having 6 significant digits
+tol_published_mm = 5e-6
 coordbrk_tilt_deg = 20.0
 scbd_tilt_deg = 20.0
 
