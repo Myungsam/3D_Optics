@@ -1,0 +1,181 @@
+"""Light source and mask-imaging contract (contract v0).
+
+Implements plan §3.1 ``sources`` and ``imaging`` blocks, M5 (GSM modes A7/R6,
+LED isoplanatic convolution with the 2×2 ``J_eff`` of RC-5), M6 (Abbe
+source-point sum, direct/Köhler illumination), §2.3(b) pilot initialisation
+for non-Gaussian inputs, and AC-12/13/15/17.
+
+A source replaces the ZMX object surface (SURF 0); ZMX object distance and
+wavelength are only initial values (AC-22). Sources are frozen and hashable so
+they can key caches.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import dataclass
+from typing import Literal, Protocol, runtime_checkable
+
+import numpy as np
+from numpy.typing import NDArray
+
+from optray.contracts.glass_types import GlassProvider
+from optray.contracts.wave_types import CancelToken, GridSpec
+from optray.contracts.zmx_types import LensSystem
+
+EmissionPattern = Literal["lambertian", "gaussian"]
+Illumination = Literal["direct", "kohler"]
+GratingProfile = Literal["sin_amp", "sin_int"]
+
+GSM_POWER_CUT = 0.999
+MAX_REALTIME_MODES = 16  # 2D GSM mode count handled on the interactive path
+LED_PATCHES_DEFAULT: tuple[int, int] = (3, 3)
+LED_SPECTRUM_SAMPLES = 9
+ABBE_POINTS_DEFAULT = 500  # AC-19
+
+
+@dataclass(frozen=True)
+class Spectrum:
+    """Gaussian spectrum given as entered in the GUI (AC-12: 530 nm, FWHM 30 nm);
+    ``fwhm_um == 0`` is monochromatic. Sampling into ``n_samples`` wavelengths is ``sources/led.py``."""
+
+    center_um: float
+    fwhm_um: float
+    n_samples: int = LED_SPECTRUM_SAMPLES
+
+
+@dataclass(frozen=True)
+class LaserSource:
+    wl_um: float
+    w0_mm: tuple[float, float]  # (x, y) 1/e² waist radius
+    waist_s_mm: float  # waist position on the unfolded axis (negative = before SURF 1)
+    m2: tuple[float, float]  # (x, y) beam quality; (1, 1) = single mode
+
+
+@dataclass(frozen=True)
+class LedSource:
+    emitter_mm: tuple[float, float]  # (x, y) full emitter size
+    spectrum: Spectrum
+    pattern: EmissionPattern
+    pattern_param: float  # lambertian: m in cos^m θ; gaussian: 1/e² half-angle divergence θ (rad)
+    distance_mm: float  # emitter to SURF 1 vertex
+    illumination: Illumination = "direct"
+    f_condenser_mm: float | None = None  # required when illumination == "kohler"
+
+
+@dataclass(frozen=True)
+class PlaneWaveSource:
+    """Uniform plane wave filling a circular aperture (AC-9 physical check, §2.3(b) "균일 구경")."""
+
+    wl_um: float
+    diameter_mm: float
+
+
+@dataclass(frozen=True)
+class PointSource:
+    """Analytic spherical-wave point emitter filling ``na`` (AC-16 object points, pinholes)."""
+
+    wl_um: float
+    xy_mm: tuple[float, float]  # transverse position in the object plane
+    distance_mm: float  # object plane to SURF 1 vertex
+    na: float
+
+
+Source = LaserSource | LedSource | PlaneWaveSource | PointSource
+
+
+@dataclass(frozen=True)
+class Mode:
+    """One Hermite–Gaussian mode of the truncated GSM expansion (A7)."""
+
+    m: int  # x order
+    n: int  # y order
+    weight: float  # power weight after β renormalisation; weights sum to 1
+    w_b_mm: tuple[float, float]  # basis width w0/√M² per axis
+
+
+@dataclass(eq=False)
+class LedPatch:
+    """One isoplanatic patch: kernel = emitter samples mapped forward by ``j_eff`` and
+    bilinearly splatted (no division by det J; J_eff → 0 gives a delta)."""
+
+    center_mm: tuple[float, float]
+    weight: float
+    j_eff: NDArray[np.float64]  # (2, 2) ∂centroid/∂(x_p, y_p) at the query s
+
+
+@dataclass(eq=False)
+class Mask:
+    """Transmission mask lit by the source. ``t`` is amplitude transmission (``√(I/I_max)`` for
+    image files, AC-17), shape ``(ny, nx)``, centred like ``Field.u``."""
+
+    t: NDArray[np.complex64] | NDArray[np.float64]
+    dx_mm: float  # physical width / nx
+    dy_mm: float
+    periodic: bool = False  # periodic boundary (gratings, AC-15)
+    name: str = ""
+
+
+@runtime_checkable
+class ProgressiveAccumulator(Protocol):
+    """Running sum yielded by ``image_mask`` after each batch of Abbe source points."""
+
+    n_done: int
+    n_total: int
+    is_preview: bool
+
+    def add(self, intensity: NDArray[np.float64], weight: float = 1.0) -> None: ...
+
+    def image(self) -> NDArray[np.float64]:
+        """Current normalised intensity estimate."""
+        ...
+
+    @property
+    def progress(self) -> float:
+        """Monotonic in [0, 1]."""
+        ...
+
+
+# --- Free-function signatures --------------------------------------------------
+
+
+class GsmModesFn(Protocol):
+    """``sources/laser.gsm_modes``: smallest K with 1 − β^K ≥ power_cut, then β renormalised
+    so M²_eff = M²."""
+
+    def __call__(self, laser: LaserSource, power_cut: float = GSM_POWER_CUT) -> list[Mode]: ...
+
+
+class LedSectionFn(Protocol):
+    """``sources/led_section.led_section``: isoplanatic convolution intensity at ``s_mm``."""
+
+    def __call__(
+        self,
+        system: LensSystem,
+        glass: GlassProvider,
+        led: LedSource,
+        s_mm: float,
+        grid: GridSpec,
+        patches: tuple[int, int] = LED_PATCHES_DEFAULT,
+    ) -> NDArray[np.float64]: ...
+
+
+class ImageMaskFn(Protocol):
+    """``imaging/imager.image_mask``: Abbe source-point sum; yields the accumulator per batch."""
+
+    def __call__(
+        self,
+        system: LensSystem,
+        glass: GlassProvider,
+        source: Source,
+        mask: Mask,
+        out_s_mm: float,
+        grid: GridSpec,
+        cancel: CancelToken | None,
+    ) -> Iterator[ProgressiveAccumulator]: ...
+
+
+class GratingMaskFn(Protocol):
+    """``imaging/gratings.grating_mask``: periodic sinusoidal grating."""
+
+    def __call__(self, freq_lpmm: float, n_periods: int, profile: GratingProfile) -> Mask: ...
