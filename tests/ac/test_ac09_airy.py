@@ -58,7 +58,7 @@ GLASS_FIXTURE = _TESTS / "data" / "glass_fixture.json"
 RMS_FAN_RAYS = 512
 PARAXIAL_RAY_FRACTION = 1e-4
 
-pytestmark = [pytest.mark.ac("AC-9"), pytest.mark.wip]
+pytestmark = [pytest.mark.ac("AC-9")]
 
 
 def _load(key: str):

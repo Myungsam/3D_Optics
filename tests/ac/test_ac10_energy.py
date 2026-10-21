@@ -239,7 +239,6 @@ def _lens_interior_s(system) -> float:
 
 
 @pytest.mark.ac("AC-10")
-@pytest.mark.wip
 @pytest.mark.parametrize("d_mm", DISTANCES_MM, ids=[f"{d:g}mm" for d in DISTANCES_MM])
 @pytest.mark.parametrize(("method", "key", "case"), FREE_SPACE_ROUTES, ids=_ROUTE_IDS)
 def test_free_space_gaussian_power_conserved(method, key, case, d_mm):
@@ -250,7 +249,6 @@ def test_free_space_gaussian_power_conserved(method, key, case, d_mm):
 
 
 @pytest.mark.ac("AC-10")
-@pytest.mark.wip
 @pytest.mark.parametrize("d_mm", DISTANCES_MM, ids=[f"{d:g}mm" for d in DISTANCES_MM])
 @pytest.mark.parametrize("case", POP_CASES)
 def test_pop4_reports_the_case_of_the_segment(case, d_mm):
@@ -263,7 +261,6 @@ def test_pop4_reports_the_case_of_the_segment(case, d_mm):
 
 
 @pytest.mark.ac("AC-10")
-@pytest.mark.wip
 @pytest.mark.parametrize("surface_model", SURFACE_MODELS)
 def test_la1131_surface_by_surface_power_conserved_apart_from_aperture_loss(la1131, surface_model):
     cache = _build_cache(la1131, LA1131_W_MM, surface_model)
@@ -324,14 +321,12 @@ def _disc_coverage(a_mm: float, x: np.ndarray, y: np.ndarray, dx: float) -> np.n
 
 
 @pytest.mark.ac("AC-10")
-@pytest.mark.wip
 def test_clip_loss_is_below_the_power_tolerance_so_only_the_loss_ratio_detects_clipping():
     # Premise of the loss-ratio checks below: an unclipped beam would pass a |ΔP/P| <= tol_rel_power balance.
     assert _clip_loss(_fixture_flap_radius(1), CLIPPED_W_MM) < TOL
 
 
 @pytest.mark.ac("AC-10")
-@pytest.mark.wip
 def test_clip_loss_oracle_on_the_test_grid_matches_the_analytic_loss():
     # Oracle self-check: an in-test anti-aliased disc on the test grid reproduces exp(−2a²/w²) within
     # [ac10.clip].tol_rel_loss, so the grid and window cannot be what fails the aperture_mask test.
@@ -343,7 +338,6 @@ def test_clip_loss_oracle_on_the_test_grid_matches_the_analytic_loss():
 
 
 @pytest.mark.ac("AC-10")
-@pytest.mark.wip
 @pytest.mark.parametrize("surface_model", SURFACE_MODELS)
 def test_la1131_clipped_beam_loss_matches_analytic_truncation_loss(la1131, surface_model):
     # The reference is the same system with every aperture removed, run through the same pipeline: resampling,
@@ -365,7 +359,6 @@ def _mask_on_gaussian(surface, w_mm: float):
 
 
 @pytest.mark.ac("AC-10")
-@pytest.mark.wip
 def test_antialiased_aperture_mask_loss_matches_analytic_truncation_loss(la1131):
     surface = la1131.surfaces[1]
     a = _clear_radius(surface)
@@ -375,7 +368,6 @@ def test_antialiased_aperture_mask_loss_matches_analytic_truncation_loss(la1131)
 
 
 @pytest.mark.ac("AC-10")
-@pytest.mark.wip
 def test_aperture_mask_is_antialiased_on_the_rim(la1131):
     # ac10.aperture = "anti-aliased": rim pixels carry fractional area coverage, not 0/1
     mask, _ = _mask_on_gaussian(la1131.surfaces[1], CLIPPED_W_MM)
@@ -387,7 +379,6 @@ def test_aperture_mask_is_antialiased_on_the_rim(la1131):
 
 
 @pytest.mark.ac("AC-10")
-@pytest.mark.wip
 @pytest.mark.parametrize("d_mm", DISTANCES_MM, ids=[f"{d:g}mm" for d in DISTANCES_MM])
 @pytest.mark.parametrize(
     ("key", "case", "n_grid"), DX_CHANGE_ROUTES, ids=[f"{k.split('.')[1]}-{c}" for k, c, _ in DX_CHANGE_ROUTES]

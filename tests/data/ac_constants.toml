@@ -341,6 +341,9 @@ part = "LA1131"
 lambda_um = 0.6328
 w_mm = 1.0
 tol_rel = 0.02
+# USER decision 2026-10-22 (I4): keep w = 1 mm; only WAVE radii at BFL±zR get ±3 % (real spherical aberration of
+# LA1131 shifts the wave focus 22 µm, −2.1 %/+2.3 % vs the aberration-free q oracle). Ideal-vs-oracle stays tol_rel.
+tol_rel_wave_focus_pm_zR = 0.03
 s_inside_lens_mm = 2.67
 s_after_exit_mm = 10.0
 s_relative_planes = ["BFL-zR", "BFL", "BFL+zR", "2*EFL"]

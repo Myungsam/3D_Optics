@@ -27,7 +27,7 @@ import pytest
 from optray.contracts.engine_api import ENTRYPOINTS
 from optray.contracts.source_imaging_types import LaserSource
 
-pytestmark = [pytest.mark.ac("AC-7"), pytest.mark.wip]
+pytestmark = [pytest.mark.ac("AC-7")]
 
 _TESTS = Path(__file__).resolve().parents[1]
 with open(_TESTS / "data" / "ac_constants.toml", "rb") as _fh:

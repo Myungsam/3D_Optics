@@ -58,6 +58,15 @@ with (_DATA / "ac_constants.toml").open("rb") as _fh:
     _ALL = tomllib.load(_fh)
 C = _ALL["ac11"]
 _TOL = C["tol_rel"]  # ac11.tol_rel
+# ac11.tol_rel_wave_focus_pm_zR: user decision (I4) for the WAVE radius at BFL±zR only; LA1131's real spherical
+# aberration at w = 1 mm moves the wave focus 22 µm toward the lens (−2.1 % / +2.3 % vs the q oracle there).
+_TOL_WAVE_FOCUS_PM_ZR = C["tol_rel_wave_focus_pm_zR"]
+_FOCUS_PM_ZR_PLANES = ("BFL-zR", "BFL+zR")
+
+
+def _tol_wave(plane: str) -> float:
+    """Tolerance of a wave-radius comparison at ``plane`` (ideal-vs-oracle comparisons keep ``_TOL``)."""
+    return _TOL_WAVE_FOCUS_PM_ZR if plane in _FOCUS_PM_ZR_PLANES else _TOL
 _TOL_S = _ALL["ac23"]["tol_abs_s_mm"]  # ac23.tol_abs_s_mm: cursor s equality
 _TOL_N = _ALL["ac04"]["tol_abs_index"]  # ac04.tol_abs_index: medium index of the glass plane
 _REF_EFL = _ALL["ac06"]["LA1131"]  # oracle sanity check against the AC-6 expected cardinal values
@@ -335,7 +344,6 @@ _IDS = [f"{m}-{v}-{p}" for m, v, p in _CASES]
 
 
 @pytest.mark.ac("AC-11")
-@pytest.mark.wip
 def test_oracle_cardinal_points_reproduce_ac06_expected_values():
     efl, bfl = _cardinal(_REF_EFL["ref_wl_um"])
     assert efl == pytest.approx(_REF_EFL["expected_efl_mm"], rel=_TOL_REF)
@@ -343,7 +351,6 @@ def test_oracle_cardinal_points_reproduce_ac06_expected_values():
 
 
 @pytest.mark.ac("AC-11")
-@pytest.mark.wip
 def test_oracle_planes_are_ordered_from_glass_to_far_field():
     _r1, t, _n = _lens(_LAMBDA_UM)
     s = [_plane_s(p) for p in _PLANES]
@@ -352,7 +359,6 @@ def test_oracle_planes_are_ordered_from_glass_to_far_field():
 
 
 @pytest.mark.ac("AC-11")
-@pytest.mark.wip
 def test_oracle_focus_radius_is_the_diffraction_limited_waist():
     efl, _bfl = _cardinal(_LAMBDA_UM)
     w_focus = _oracle_radii(0.0, _plane_s("BFL"))[0]
@@ -360,7 +366,6 @@ def test_oracle_focus_radius_is_the_diffraction_limited_waist():
 
 
 @pytest.mark.ac("AC-11")
-@pytest.mark.wip
 @pytest.mark.parametrize("plane", _SPLIT_PLANES)
 def test_oracle_tilt_split_is_inside_the_radius_tolerance_so_a_separate_split_check_is_needed(plane):
     # Premise of the split tests: the on-axis radii already match the tilted oracle within tol_rel.
@@ -372,7 +377,6 @@ def test_oracle_tilt_split_is_inside_the_radius_tolerance_so_a_separate_split_ch
 
 
 @pytest.mark.ac("AC-11")
-@pytest.mark.wip
 def test_principal_radii_recover_the_split_of_a_rotated_elliptical_gaussian():
     # Oracle self-check of the frame-independent split measurement: an analytic elliptical Gaussian whose
     # axes are rotated off the grid axes, with the oracle's BFL+zR (sagittal, tangential) radii.
@@ -390,16 +394,14 @@ def test_principal_radii_recover_the_split_of_a_rotated_elliptical_gaussian():
 
 
 @pytest.mark.ac("AC-11")
-@pytest.mark.wip
 @pytest.mark.parametrize(("model", "variant", "plane"), _CASES, ids=_IDS)
 def test_wave_section_iso_radius_matches_independent_q_trace(model, variant, plane):
     _cache_obj, field, s = _section(model, variant, plane)
     radii = _resolve("second_moment_radius")(field)
-    np.testing.assert_allclose(_measured(variant, radii), _expected(variant, s), rtol=_TOL)
+    np.testing.assert_allclose(_measured(variant, radii), _expected(variant, s), rtol=_tol_wave(plane))
 
 
 @pytest.mark.ac("AC-11")
-@pytest.mark.wip
 @pytest.mark.parametrize(("model", "variant", "plane"), _CASES, ids=_IDS)
 def test_ideal_section_radius_matches_independent_q_trace(model, variant, plane):
     cache, field, s = _section(model, variant, plane)
@@ -408,20 +410,18 @@ def test_ideal_section_radius_matches_independent_q_trace(model, variant, plane)
 
 
 @pytest.mark.ac("AC-11")
-@pytest.mark.wip
 @pytest.mark.parametrize(("model", "variant", "plane"), _CASES, ids=_IDS)
 def test_wave_and_ideal_section_radii_agree_on_the_same_grid(model, variant, plane):
     cache, field, s = _section(model, variant, plane)
     wave = np.asarray(_resolve("second_moment_radius")(field))
     ideal = np.asarray(_iso_radius_intensity(cache.ideal_at(s), field.dx, field.dy))
-    np.testing.assert_allclose(_measured(variant, wave), _measured(variant, ideal), rtol=_TOL)
+    np.testing.assert_allclose(_measured(variant, wave), _measured(variant, ideal), rtol=_tol_wave(plane))
 
 
 _SPLIT_CASES = [(m, p, k) for m in _MODELS for p in _SPLIT_PLANES for k in ("wave", "ideal")]
 
 
 @pytest.mark.ac("AC-11")
-@pytest.mark.wip
 @pytest.mark.parametrize(("model", "plane", "kind"), _SPLIT_CASES, ids=[f"{m}-{p}-{k}" for m, p, k in _SPLIT_CASES])
 def test_tilted_section_shows_the_astigmatic_split_of_the_q_trace(model, plane, kind):
     # [ac11].min_tilt_split_fraction x oracle split; an ignored COORDBRK tilt gives a split of ~0
@@ -433,7 +433,6 @@ def test_tilted_section_shows_the_astigmatic_split_of_the_q_trace(model, plane, 
 
 
 @pytest.mark.ac("AC-11")
-@pytest.mark.wip
 @pytest.mark.parametrize(("model", "variant", "plane"), _CASES, ids=_IDS)
 def test_ideal_section_is_sampled_on_the_wave_grid_at_the_requested_plane(model, variant, plane):
     cache, field, s = _section(model, variant, plane)
@@ -442,7 +441,6 @@ def test_ideal_section_is_sampled_on_the_wave_grid_at_the_requested_plane(model,
 
 
 @pytest.mark.ac("AC-11")
-@pytest.mark.wip
 @pytest.mark.parametrize("model", _MODELS)
 def test_inside_lens_plane_field_carries_the_glass_index(model):
     _cache_obj, field, _s = _section(model, "on_axis", "inside_lens")
@@ -450,7 +448,6 @@ def test_inside_lens_plane_field_carries_the_glass_index(model):
 
 
 @pytest.mark.ac("AC-11")
-@pytest.mark.wip
 @pytest.mark.parametrize("model", _MODELS)
 def test_inside_lens_plane_medium_mask_covers_the_whole_beam(model):
     cache, field, s = _section(model, "on_axis", "inside_lens")
@@ -470,15 +467,13 @@ _S_IDS = [f"{m}-{p}" for m, p in _S_CASES]
 
 
 @pytest.mark.ac("AC-11")
-@pytest.mark.wip
 @pytest.mark.parametrize(("model", "plane"), _S_CASES, ids=_S_IDS)
 def test_session_section_pair_radii_agree_within_tolerance(model, plane):
     res = _session_sections(model)[plane]
-    np.testing.assert_allclose(res.radius_wave_mm, res.radius_ideal_mm, rtol=_TOL)
+    np.testing.assert_allclose(res.radius_wave_mm, res.radius_ideal_mm, rtol=_tol_wave(plane))
 
 
 @pytest.mark.ac("AC-11")
-@pytest.mark.wip
 @pytest.mark.parametrize(("model", "plane"), _S_CASES, ids=_S_IDS)
 def test_session_ideal_radius_matches_independent_q_trace(model, plane):
     res = _session_sections(model)[plane]
@@ -486,7 +481,6 @@ def test_session_ideal_radius_matches_independent_q_trace(model, plane):
 
 
 @pytest.mark.ac("AC-11")
-@pytest.mark.wip
 @pytest.mark.parametrize(("model", "plane"), _S_CASES, ids=_S_IDS)
 def test_session_section_pair_shares_plane_and_full_grid(model, plane):
     res = _session_sections(model)[plane]
@@ -533,7 +527,6 @@ def _fetched_at(session, s_mm: float) -> bool:
 
 
 @pytest.mark.ac("AC-11")
-@pytest.mark.wip
 @pytest.mark.gui
 def test_section_view_fetches_the_wave_ideal_pair_at_the_cursor_s(qtbot):
     session = _recording_mock_session()
@@ -547,7 +540,6 @@ def test_section_view_fetches_the_wave_ideal_pair_at_the_cursor_s(qtbot):
 
 
 @pytest.mark.ac("AC-11")
-@pytest.mark.wip
 @pytest.mark.gui
 def test_section_view_redraws_both_wave_and_ideal_images_when_the_cursor_moves(qtbot, monkeypatch):
     import pyqtgraph as pg

@@ -132,7 +132,6 @@ def mpd124():
 
 
 @pytest.mark.ac("AC-8")
-@pytest.mark.wip
 def test_paraxial_oracle_reproduces_frozen_20p14_um():
     f_mm, w_mm = _PARAXIAL_REF_CASE
     _, w0_mm, _ = _focus_oracle(P["lambda_um"], w_mm, f_mm)
@@ -142,7 +141,6 @@ def test_paraxial_oracle_reproduces_frozen_20p14_um():
 
 
 @pytest.mark.ac("AC-8")
-@pytest.mark.wip
 def test_paraxial_focal_waist_matches_gaussian_oracle(paraxial):
     f_mm, w_mm, (d_mm, w0_mm, _), cache = paraxial
     radii = _radii_mm(cache, d_mm)
@@ -151,7 +149,6 @@ def test_paraxial_focal_waist_matches_gaussian_oracle(paraxial):
 
 
 @pytest.mark.ac("AC-8")
-@pytest.mark.wip
 def test_paraxial_converging_lens_focuses_at_plus_f(paraxial):
     """D18: exp(+i·k0·r²/2f) converges; the waist is at +f and w = √2·w0′ one Rayleigh range either side."""
     f_mm, _, (d_mm, w0_mm, zr_mm), cache = paraxial
@@ -169,7 +166,6 @@ def test_paraxial_converging_lens_focuses_at_plus_f(paraxial):
 
 
 @pytest.mark.ac("AC-8")
-@pytest.mark.wip
 def test_mpd124_oracle_uses_rfl_not_parent_focal_length():
     rfl_mm = 2.0 * M["parent_focal_mm"] / (1.0 + math.cos(math.radians(45.0)))
     assert _rel(rfl_mm, M["rfl_mm"]) <= TOL
@@ -181,7 +177,6 @@ def test_mpd124_oracle_uses_rfl_not_parent_focal_length():
 
 
 @pytest.mark.ac("AC-8")
-@pytest.mark.wip
 def test_mpd124_criterion_with_the_field_support_is_beyond_fresnel_validity():
     # [ac08.MPD124].debye_criterion_rad, tol_rel_criterion; a = field_support_over_w · w_in_mm, z = rfl_mm
     k_per_mm = 2.0 * math.pi / (M["lambda_um"] * 1e-3)
@@ -225,7 +220,6 @@ def _fresnel_focus_iso_radius_mm(exact_sphere: bool) -> float:
 
 
 @pytest.mark.ac("AC-8")
-@pytest.mark.wip
 def test_fresnel_transfer_of_a_parabolic_phase_reproduces_the_rfl_waist():
     # Oracle self-check of the in-test Fresnel transfer: the parabolic focus is w0′ = λ·RFL/(πw), ac08.tol_rel
     _, w0_mm, _ = _focus_oracle(M["lambda_um"], M["w_in_mm"], M["rfl_mm"])
@@ -233,7 +227,6 @@ def test_fresnel_transfer_of_a_parabolic_phase_reproduces_the_rfl_waist():
 
 
 @pytest.mark.ac("AC-8")
-@pytest.mark.wip
 def test_fresnel_transfer_of_the_mpd124_exact_sphere_misses_the_waist_tolerance():
     # Why MPD124 is not on the Fresnel side: Fresnel-propagating the exact sphere gives ≈ +9 % at RFL (> ac08.tol_rel;
     # still ≈ +3 % at its own best focus, scratch r9_mpd124.py)
@@ -242,7 +235,6 @@ def test_fresnel_transfer_of_the_mpd124_exact_sphere_misses_the_waist_tolerance(
 
 
 @pytest.mark.ac("AC-8")
-@pytest.mark.wip
 @pytest.mark.parametrize(("axis", "numerics_um"), _MPD124_AXES, ids=["x_sagittal", "y_tangential"])
 def test_mpd124_focal_waist_matches_rfl_oracle(mpd124, axis, numerics_um):
     s_image, (d_mm, w0_mm, _), cache = mpd124
@@ -255,7 +247,6 @@ def test_mpd124_focal_waist_matches_rfl_oracle(mpd124, axis, numerics_um):
 
 
 @pytest.mark.ac("AC-8")
-@pytest.mark.wip
 def test_mpd124_converging_mirror_focuses_at_plus_rfl(mpd124):
     """D18 for the ray model: the beam narrows toward the parent focus RFL after the mirror hit, √2·w0′ one
     Rayleigh range upstream of it (the cache ends at the image surface, so only the upstream side is probed)."""
