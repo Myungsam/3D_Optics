@@ -403,6 +403,12 @@ def test_rendered_surf1_vertex_pixel_matches_view_transform_within_one_pixel():
     sv = sess.side_view()
     s1, s_end = sv.vertex_s_mm[1], sv.s_range[1]
     vb = panel.getPlotItem().vb
+
+    # The z cursor is a 2 px line drawn at s; find its pixel column by differencing two renders.
+    panel.set_current_s(s1)
+    app.processEvents()
+    at_s1 = _grab_gray(panel)
+    # Read the view transform of the rendered frame: the plot layout settles after the first paint.
     x0, x1 = vb.viewRange()[0]
     rect = vb.sceneBoundingRect()
 
@@ -410,10 +416,6 @@ def test_rendered_surf1_vertex_pixel_matches_view_transform_within_one_pixel():
         scene_x = rect.left() + (s - x0) / (x1 - x0) * rect.width()
         return panel.mapFromScene(QtCore.QPointF(scene_x, rect.center().y())).x()
 
-    # The z cursor is a 2 px line drawn at s; find its pixel column by differencing two renders.
-    panel.set_current_s(s1)
-    app.processEvents()
-    at_s1 = _grab_gray(panel)
     panel.set_current_s(s_end)
     app.processEvents()
     at_end = _grab_gray(panel)

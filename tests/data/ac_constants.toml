@@ -629,7 +629,9 @@ min_shift_vs_zmx_lambda_mm = 1.0
 source = "plan L809 (AC-23), spec L111"
 part = "LA1131"
 n = 512
-cursor_s_mm = 60.0
+# plan L809 says 60 mm, but LA1131's side-view s_range is (-10, 49.545): F-gui-8 ends it at the image
+# plane. Lead decision (I4): 30 mm, in air between the lens and the focus.
+cursor_s_mm = 30.0
 tol_abs_s_mm = 1e-9
 max_update_s = 0.2
 n_widgets = 3
