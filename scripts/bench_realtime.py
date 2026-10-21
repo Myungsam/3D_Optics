@@ -8,9 +8,11 @@ rebuild 256² <= 0.2 s, rebuild 512² <= 1.0 s.
 
 Rebuild clocks (A11, ac_constants [perf].rebuild_clock): providers with ``rebuild_clocks(n)`` (``session``) time ONE
 512² rebuild after ``set_source`` on a ready session; ``rebuild_256`` = setter call -> first CacheStatus in
-{preview_ready, building_full, ready} of that generation, ``rebuild_512`` = setter call -> ready (cumulative).
+{preview_ready, building_full, ready} of that generation,
+``rebuild_512`` = setter call -> ready (cumulative).
 Other providers keep the old per-size ``rebuild(n)`` timing. ``session-default-beam`` (w0 = ENPD/2) is an info
-provider: its rows carry no limit. ``--lens`` is repeatable; the CSV has ``lens``, ``provider`` and ``idle_pct``. Each metric is run in several passes; the gate is the
+provider: its rows carry no limit. ``--lens`` is repeatable; the CSV has ``lens``, ``provider`` and ``idle_pct``.
+Each metric is run in several passes; the gate is the
 median over the passes of the per-pass p95 (the max and the minimum, the noise-rejected best case,
 are reported too). The section gate (section + setImage) applies only with ``--headless-render``;
 without it ``section`` is reported but not gated. ``--enforce`` (exit 1 on a missed gate) is opt-in.
@@ -590,7 +592,9 @@ def measure_rebuild_clocks(
         fulls.append(summarize([f for _, f in samples]))
 
     def metric(size: int, stats: list[Stats]) -> Metric:
-        return Metric(f"rebuild_{size}", size, repeats, PassesResult(tuple(stats)), REBUILD_LIMITS_S.get(size), stand_in)
+        return Metric(
+            f"rebuild_{size}", size, repeats, PassesResult(tuple(stats)), REBUILD_LIMITS_S.get(size), stand_in
+        )
 
     out = [metric(n, fulls)]
     return out if n <= PREVIEW_N else [metric(PREVIEW_N, previews), *out]
