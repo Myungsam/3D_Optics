@@ -407,6 +407,7 @@ def test_hybrid_selects_ray_model_on_strong_surface():
     case = _filled_case(OP["a1_negative_control"])
     op, _ = case.operate("surface_op.hybrid")
     assert op.model == "ray"
+    assert op.probe_rms_waves >= OP["a1_negative_control"]["min_rms_waves"]
 
 
 def test_weak_surface_agreement():

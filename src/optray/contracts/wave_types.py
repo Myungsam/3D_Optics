@@ -458,7 +458,8 @@ class FieldCache(Protocol):
     def at(self, s_mm: float) -> Field:
         """Field at ``s_mm``. At exactly a surface's s it is the field just AFTER that surface
         (post-operator, post-aperture) (v1.2, CCR ac13-led-coherent 2). v1.8: outside ``s_range()``
-        the first and last free segments are extrapolated along the chief ray; the session clamps."""
+        the first and last free segments are extrapolated along the chief ray (except behind a point
+        source, where there is no field: ``ValueError``); the session clamps."""
         ...
 
     def warnings_at(self, s_mm: float) -> list[WaveWarning]:
