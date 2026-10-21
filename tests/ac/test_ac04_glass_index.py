@@ -3,9 +3,10 @@
 Everything goes through the GlassProvider built via ``ENTRYPOINTS["default_glass_provider"]``.
 Tolerances and reference values come from ``tests/data/ac_constants.toml`` ``[ac04]``.
 
-Plan l.780 also asks for ``resolution_report.csv`` unresolved = 0. That M1 deliverable does not exist
-yet, so AC-1 ``test_no_glass_resolution_errors`` (``n_glass_resolution_errors = 0`` over the whole
-archive) stands in for it until the report is produced at gate I2.
+Plan l.780 also asks for ``resolution_report.csv`` unresolved = 0. That M1 report is now produced by
+``scripts/batch_load_archive.py`` (gate I2). After the user decision of 2026-10-22 (six names became
+proxy aliases) one name stays unresolved: PTFE, in 5 Thorlabs THz lenses, so AC-1
+``test_no_glass_resolution_errors`` checks ``n_glass_resolution_errors = 5`` over the whole archive.
 """
 
 from __future__ import annotations

@@ -40,7 +40,10 @@ n_missing_glass_files_named = 83           # plan estimate; I2 real: 41 files be
 n_blank_nd0_placeholders_max = 4           # 4 (glass agent) or 0 (Critic); I2 real: no ___BLANK rejects
 n_glass_resolution_errors = 5              # PTFE only (Thorlabs LAT075/115/150/151/200 THz lenses)
 glass_unresolved_names = ["PTFE"]
-n_glass_range_errors_active_wl = 0
+# source: user decision 2026-10-22: keep BD-2 (LightPath table 3-14 um) as is, no substitution; the
+# 78 (file, wavelength) range errors are listed in tests/data/ac01_known_range_errors.csv (I2 archive run).
+n_glass_range_errors_active_wl = 78        # all BD-2: 2.0 um 42, 2.3 um 3, 2.5 um 9, 15.0 um 24
+n_glass_range_errors_primary_wl = 17       # of the 78, at the file's primary (design) wavelength
 n_exceptions = 0
 
 [ac01.reject_type_breakdown]
