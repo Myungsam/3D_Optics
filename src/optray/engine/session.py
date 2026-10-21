@@ -94,7 +94,7 @@ from optray.contracts.zmx_types import LensSystem, LoadResult
 from optray.engine.scheduler import ERROR_PREFIX, JobContext, Scheduler
 from optray.geometry.frames import vertex_s_mm
 from optray.gui.adapters.lens_data_real import build_lens_data
-from optray.gui.adapters.side_view_real import _start_s, build_side_view
+from optray.gui.adapters.side_view_real import build_side_view, start_s
 from optray.paraxial.gaussian import q_from_waist
 from optray.paraxial.reduced import element_matrices
 from optray.wave.metrics import iso11146_moments
@@ -454,7 +454,7 @@ class Session:
     def _s_range_locked(self) -> tuple[float, float]:
         system = self._system_locked()
         vs = vertex_s_mm(system)
-        return (_start_s(system, vs, self._source), vs[-1])  # the side view's rule (F-gui-8)
+        return (start_s(system, vs, self._source), vs[-1])  # the side view's rule (F-gui-8)
 
     def s_range(self) -> tuple[float, float]:
         with self._cond:

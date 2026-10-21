@@ -1,11 +1,12 @@
 """F15 diagnostic: Zemax auto DIAM (``semi_diameter_auto``) against our traced marginal ray height.
 
 Over every manifest ZMX that loads ok, has an object at infinity and only on-axis field points,
-trace the two edge-of-pupil rays Px = 0, Py = +/-1 (parallel to the global z axis, radius ENPD/2 about the
-on-axis chief) and compare the largest radial height on each auto-DIAM surface (in that surface's local
+trace the two edge-of-pupil rays Px = 0, Py = +/-1 (parallel to the global z axis, centred on it, radius
+ENPD/2) and compare the largest radial height on each auto-DIAM surface (in that surface's local
 frame) with its DIAM value. Zemax stores the +/-y marginal height, not a full-ring maximum: a cylinder
 lens has no power in x, so its ring maximum is the unfocused x extent. A 360-ray ring of the same radius
-is traced alongside and its maximum is written as the extra column ``ring_mm``.
+is traced alongside and its maximum is written as the extra column ``ring_mm`` (a diagnostic: only the fan
+rays decide clipping and exclusion; ``vers`` is the ZMX VERS, to split fan and ring rules by version).
 If the explicit apertures clip the pupil (VIGNETTED), the radius shrinks to the widest pupil they pass and
 ``ring_radius_mm`` records it; any other ray failure (missed, TIR, no convergence), at any wavelength,
 excludes the file.
@@ -15,7 +16,7 @@ Files are taken from the manifest CSVs only (no folder scans).
 
 A DIAM of exactly 0 means Zemax stored no value (many Edmund files): not compared.
 Columns: part, vendor, path, surf, kind, auto_diam_mm, traced_mm, ratio, within, ring_mm, ring_radius_mm,
-clipped (``ring_radius_mm`` is the pupil radius used; ``clipped`` when it is below ENPD/2).
+clipped, vers (``ring_radius_mm`` is the pupil radius used; ``clipped`` when it is below ENPD/2).
 Excluded files (rejected, off-axis or several fields, finite object, no ENPD, pupil blocked, ray failure, error)
 are counted by reason in the summary and carry no rows.
 """
@@ -36,7 +37,7 @@ import numpy as np
 
 REPORT_NAME = "semidiameter_report.csv"
 COLUMNS = ["part", "vendor", "path", "surf", "kind", "auto_diam_mm", "traced_mm", "ratio", "within",
-           "ring_mm", "ring_radius_mm", "clipped"]
+           "ring_mm", "ring_radius_mm", "clipped", "vers"]
 _CONST = tomllib.loads(
     (Path(__file__).resolve().parents[1] / "tests" / "data" / "ac_constants.toml").read_text(encoding="utf-8")
 )["decisions"]["scbd_semantics"]
@@ -103,14 +104,15 @@ def _pupil(radius: float) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _trace_pupil(system, glass, radius: float, wl_um: float):
-    """Trace the pupil bundle; ``None`` when an explicit aperture blocks a ray, else the TraceResult.
+    """Trace the pupil bundle; ``None`` when an explicit aperture blocks a fan ray, else the TraceResult.
     Raises PupilExcluded for any other failure (a shrunk pupil would not cure a missed or TIR ray)."""
     from optray.contracts.optics_types import RayBundle, RayFailure
     from optray.trace.tracer import trace
 
     pos, dirs = _pupil(radius)
     res = trace(system, RayBundle(pos, dirs, wl_um), glass)
-    reasons = {RayFailure(int(r)) for r in res.fail_reason[~res.valid]}
+    fan = ~res.valid[FAN_Y_ROWS]  # the fan rays decide; a failed ring ray only affects the ring diagnostic
+    reasons = {RayFailure(int(r)) for r in res.fail_reason[FAN_Y_ROWS][fan]}
     if reasons - {RayFailure.VIGNETTED}:
         raise PupilExcluded("ray failure (missed/TIR)")
     return None if reasons else res
@@ -160,7 +162,9 @@ def marginal_heights(system, glass) -> tuple[dict[int, tuple[float, float]], flo
                 continue
             local = (hit - m[:3, 3]) @ m[:3, :2]
             radial = np.hypot(local[:, 0], local[:, 1])
-            fan, ring = float(np.nanmax(radial[FAN_Y_ROWS])), float(np.nanmax(radial[:RING_RAYS]))
+            ring_radial = radial[:RING_RAYS]
+            fan = float(np.nanmax(radial[FAN_Y_ROWS]))
+            ring = float(np.nanmax(ring_radial)) if np.any(np.isfinite(ring_radial)) else 0.0
             old_fan, old_ring = heights.get(k, (0.0, 0.0))
             heights[k] = (max(old_fan, fan), max(old_ring, ring))
     return heights, radius
@@ -203,7 +207,7 @@ def evaluate_file(task: tuple[str, str, Path]) -> tuple[list[dict], str | None]:
             "auto_diam_mm": s.semi_diameter, "traced_mm": traced,
             "ratio": traced / s.semi_diameter,
             "within": within_tolerance(s.semi_diameter, traced),
-            "ring_mm": ring, "ring_radius_mm": radius, "clipped": clipped,
+            "ring_mm": ring, "ring_radius_mm": radius, "clipped": clipped, "vers": system.vers,
         })
     return rows, None
 
