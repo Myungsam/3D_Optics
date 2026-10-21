@@ -111,7 +111,12 @@ class ParaxialSummary:
 
 @dataclass(eq=False)
 class SectionResult:
-    """Wave and ideal (ABCD/Gaussian q) sections at the same s, on the same grid (AC-11)."""
+    """Wave and ideal (ABCD/Gaussian q) sections at the same s, on the same grid (AC-11).
+
+    A section requested exactly at a surface's s is the field just AFTER that surface
+    (post-operator, post-aperture), as ``FieldCache.at`` (v1.2, CCR ac13-led-coherent 2); the
+    same holds for LED sections (``start_led_section``, ``led_section``).
+    """
 
     s_mm: float  # after clamping to s_range() (F-gui-14)
     generation: Generation
@@ -451,6 +456,11 @@ ENTRYPOINTS: MappingProxyType[str, str] = MappingProxyType(
         "image_mask": "optray.imaging.imager:image_mask",
         "grating_mask": "optray.imaging.gratings:grating_mask",
         "load_mask": "optray.imaging.mask:load_mask",
+        # imaging analysis (v1.2, CCR ac14-2f2f)
+        **{
+            f"imaging.{name}": f"optray.imaging.analysis:{name}"
+            for name in ("centroid", "magnification", "contrast", "mtf_cutoff_fit")
+        },
         # engine and archive
         "session": "optray.engine.session:Session",
         "lens_index": "optray.archive.manifest:open_lens_index",
@@ -476,4 +486,6 @@ implementations only through these names.
   parser stage Fns of ``zmx_types``.
 - ``paraxial_element.*``: ``ParaxialAbcdFn``, ``ParaxialElementFn``, ``ParaxialOperatorFn``;
   ``mondal_to_reduced``: ``ToReducedFn``.
-- ``gui.*`` names a panel class usable as a ``PanelFactory`` (after binding extra dependencies)."""
+- ``gui.*`` names a panel class usable as a ``PanelFactory`` (after binding extra dependencies).
+- ``imaging.*`` (v1.2) names the measurement helpers of ``imaging/analysis.py`` (no contract
+  Protocol; signatures are the lane's)."""
