@@ -135,6 +135,7 @@ DEBYE_THRESHOLD_RAD = 0.5  # k·a⁴/(8z³) above this in the last converging se
 NYQUIST_GRADIENT_LIMIT = math.pi / 2  # max|∇(φ_res + φ_tilt)|·dx must stay below this
 ISO11146_WINDOW = 3.0
 INDEX_MATCH_TOL = 1e-12  # |field.n − medium.n| allowed by propagators (F-asm-3)
+ENERGY_LOSS_WARN_REL = 0.01  # v1.3: |P_out/P_in − 1| above this -> WaveWarning "energy_loss"; = [ac10].tol_rel_power
 ISOTROPY_TOL = 1e-12  # PilotState.axes_angle_rad isotropy test (D8)
 
 
@@ -327,11 +328,15 @@ def sphere_exact_phase(
         return t2 / (np.sqrt(1.0 + t2) + 1.0)  # √(1 + t²) − 1 without cancellation
 
     rx, ry = ref_R
+    if rx == 0.0 or ry == 0.0 or math.isnan(rx) or math.isnan(ry):
+        raise ValueError(f"sphere_exact_phase: reference radii must be non-zero, got {ref_R}")
     tx2 = (np.asarray(x, dtype=np.float64) / rx) ** 2
     ty2 = (np.asarray(y, dtype=np.float64) / ry) ** 2
     gt, gx, gy = g(tx2 + ty2), g(tx2), g(ty2)
-    f = 0.5 * rx * (gt - gy + gx) + 0.5 * ry * (gt + gy - gx)
-    return -k0_per_mm * n * f
+    # v1.3: an infinite radius (cylindrical reference) contributes its R -> inf limit, which is 0.
+    fx = 0.0 if math.isinf(rx) else 0.5 * rx * (gt - gy + gx)
+    fy = 0.0 if math.isinf(ry) else 0.5 * ry * (gt + gy - gx)
+    return -k0_per_mm * n * (fx + fy)
 
 
 @dataclass(eq=False)

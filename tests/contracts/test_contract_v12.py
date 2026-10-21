@@ -155,3 +155,24 @@ def test_v13_name_mismatch_constants():
     assert zt.NAME_MISMATCH_WARN_REL == toml["ac06"]["name_mismatch_warn_rel"]
     msg = zt.NAME_MISMATCH_WARNING.format(stated=150.0, efl=200.0, rel=0.25)
     assert msg == "NAME 초점거리 불일치: NAME f = 150 mm, 계산 EFL = 200 mm (25.0%)"
+
+
+def test_v13_energy_loss_tolerance_matches_ac10():
+    import tomllib
+    from pathlib import Path
+
+    toml = tomllib.loads((Path(__file__).parents[1] / "data" / "ac_constants.toml").read_text(encoding="utf-8"))
+    assert wt.ENERGY_LOSS_WARN_REL == toml["ac10"]["tol_rel_power"]
+
+
+def test_v13_sphere_exact_phase_infinite_and_zero_radius():
+    x = np.linspace(-1.0, 1.0, 11)[None, :]
+    y = np.linspace(-0.5, 0.5, 7)[:, None]
+    cyl = wt.sphere_exact_phase(x, y, (math.inf, -100.0), 1.0e4, 1.0)
+    assert np.all(np.isfinite(cyl))
+    # cylinder about x: the limit of a very large R_x
+    near = wt.sphere_exact_phase(x, y, (1.0e12, -100.0), 1.0e4, 1.0)
+    np.testing.assert_allclose(cyl, near, rtol=0, atol=1e-6)
+    assert np.all(wt.sphere_exact_phase(x, y, (math.inf, math.inf), 1.0e4, 1.0) == 0.0)
+    with pytest.raises(ValueError):
+        wt.sphere_exact_phase(x, y, (0.0, -100.0), 1.0e4, 1.0)

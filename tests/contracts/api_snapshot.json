@@ -1424,6 +1424,7 @@
         "A3_RMS_THRESHOLD_WAVES": "0.02",
         "APERTURE_SUPERSAMPLE": "4",
         "DEBYE_THRESHOLD_RAD": "0.5",
+        "ENERGY_LOSS_WARN_REL": "0.01",
         "FRESNEL_VALIDITY_MAX_RAD": "0.5",
         "GRID_N_DEFAULT": "512",
         "GRID_N_MAX": "2048",
