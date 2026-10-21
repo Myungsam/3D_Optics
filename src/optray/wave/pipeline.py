@@ -70,6 +70,18 @@ Source plane (contract ``SideViewData``, F-gui-7)
   behind the point raises ``ValueError``. The chief is aimed at the stop aperture centre (as the side view).
 - LED: rejected (``ValueError``); LED sections are ``sources/led_section``.
 
+Input field (contract v1.9 C1)
+------------------------------
+``input_field=(field, pilot)`` replaces the source-built field on its own plane; ``source`` still fixes λ,
+the chief ray, the frame and the s range. :meth:`WavePipeline.input_plane` (per tier) returns that plane
+(``s_mm``, ``frame``, ``n``, pitch and shape): the laser or plane-wave source plane s0, or a point source's
+first-operator input tangent plane. The build checks the field against it (shape, pitch, s, frame, n, λ, and
+the pilot's s, n, λ) and raises ``ValueError`` when it is off. The rest of the build is unchanged and reads
+only the field and its pilot (envelope rays, window, routes), so the source-built field passed back gives the
+same cache bit for bit. Two differences: a laser's gap to the first operator is a pop4 segment (the analytic
+TEM00 leg holds for TEM00 only), and for a point source the s range starts on the input plane (there is no
+field behind it, ``ValueError`` as behind the point).
+
 Window and grid
 ---------------
 - N = ``grid.n`` (full) or ``grid.preview_n`` (preview); pitch ``grid.dx_mm``/``dy_mm`` when given,
@@ -148,6 +160,7 @@ from optray.contracts.wave_types import (
     CancelToken,
     Field,
     GridSpec,
+    InputPlane,
     Medium,
     PilotState,
     PropResult,
@@ -504,6 +517,7 @@ class WavePipeline:
         grid: GridSpec,
         surface_model: SurfaceModel = "ray",
         *,
+        input_field: tuple[Field, PilotState] | None = None,
         n_rays: int | None = None,
     ) -> None:
         if surface_model not in ("ray", "hybrid", "thin"):
@@ -517,9 +531,14 @@ class WavePipeline:
         self.source = source
         self.grid = grid
         self.surface_model = surface_model
+        self.input_field = input_field
         self.n_rays = n_rays
 
     # --- build ------------------------------------------------------------------------------------------
+
+    def input_plane(self, preview: bool = False) -> InputPlane:
+        """The plane an ``input_field`` enters on for this tier (module docstring, "Input field")."""
+        return _Build(self, None, preview).input_plane()
 
     def build_cache(self, cancel: CancelToken | None = None, preview: bool = False) -> PipelineCache:
         return _Build(self, cancel, preview).run()
@@ -952,25 +971,62 @@ class _Build:
             note = ("nyquist", f"초점 표본 부족: waist {min(px):.2g} px/w0 < {FOCUS_PX_PER_W0} (창 제한 N {self.cap})")
         return _pad_to(field, (shape[0], shape[1])), note
 
+    # --- input field (contract v1.9 C1) -------------------------------------------------------------
+
+    def input_plane(self) -> InputPlane:
+        field, _ = self._source(self._prepare(), self.chief)
+        return InputPlane(field.s_mm, field.frame, field.n, field.dx, field.dy, field.u.shape)  # type: ignore[arg-type]
+
+    def _input(self, built: Field) -> tuple[Field, PilotState]:
+        """The caller's ``input_field`` after checking it lies on the source-built field's plane and grid."""
+        field, pilot = self.pipe.input_field  # type: ignore[misc]
+        frame_err = np.max(np.abs(np.asarray(field.frame.matrix) - np.asarray(built.frame.matrix)))
+        defects = {
+            "shape": field.u.shape != built.u.shape,
+            "dx/dy": not (
+                math.isclose(field.dx, built.dx, rel_tol=1e-12) and math.isclose(field.dy, built.dy, rel_tol=1e-12)
+            ),
+            "s_mm": abs(field.s_mm - built.s_mm) > S_TOL_MM,
+            "frame": not frame_err <= FRAME_MATCH_TOL,
+            "n": field.n != built.n,
+            "wl0_um": field.wl0_um != self.wl,
+            "pilot s_mm/n/wl0_um": (
+                abs(pilot.s_mm - field.s_mm) > S_TOL_MM or pilot.n != field.n or pilot.wl0_um != field.wl0_um
+            ),
+        }
+        bad = [name for name, off in defects.items() if off]
+        if bad:
+            tier = "preview" if self.preview else "full"
+            raise ValueError(f"input_field does not lie on the {tier}-tier input plane ({', '.join(bad)} differ)")
+        return field, pilot
+
     # --- run ----------------------------------------------------------------------------------------
 
-    def run(self) -> PipelineCache:
+    def _prepare(self) -> float:
+        """Source plane label s0, chief ray, labels, parabasal bases and the operator plan."""
         s0 = self._source_s()
         self.chief = self._chief(s0)
         self.labels, self.paths = self._labels(self.chief, s0)
-        mats = parabasal_matrices(self.free, self.chief, self.wl, self.pipe.glass)
         self.bases = tangent_bases(self.free, self.chief)
-        start_surface = self.chief.start_surface
         self.ops = self._plan()
         self.first_station = self.ops[0].first if self.ops else self.last
+        return s0
+
+    def run(self) -> PipelineCache:
+        s0 = self._prepare()
+        mats = parabasal_matrices(self.free, self.chief, self.wl, self.pipe.glass)
+        start_surface = self.chief.start_surface
         self.waists: list[float] = []
         field, pilot = self._source(s0, self.chief)
+        given = self.pipe.input_field is not None
+        if given:
+            field, pilot = self._input(field)
         self._source_envelope(field, pilot)
         p0 = _power(field)
         cur = (field, pilot)
         cur_label, cur_station = field.s_mm, 0 if not isinstance(self.pipe.source, PointSource) else self.first_station
         bind: dict[str, float | None] = {"theta_max_rad": None, "debye_rad": None}
-        analytic = self._gauss_prop if isinstance(self.pipe.source, LaserSource) else None
+        analytic = self._gauss_prop if isinstance(self.pipe.source, LaserSource) and not given else None
         pieces: list[Piece] = []
         for op in self.ops:
             self._check_cancel()
@@ -1000,7 +1056,9 @@ class _Build:
         self._check_cancel()
         pieces.append(self._gap(cur, cur_label, cur_station, self.last, bind, analytic))
         point = isinstance(self.pipe.source, PointSource)
-        if point and s0 < pieces[0].lo:
+        if point and given:
+            s0 = field.s_mm  # nothing is known about the planes between the point and the input plane
+        elif point and s0 < pieces[0].lo:
             pieces.insert(0, self._backward(pieces[0], s0))
         cache = PipelineCache(
             pieces,
