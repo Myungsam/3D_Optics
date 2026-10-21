@@ -118,10 +118,30 @@ def rig(qapp):
     r.close()
 
 
+def _send_move(vp, pos, buttons) -> None:
+    """Deliver one mouse move to ``vp``.
+
+    QTest.mouseMove carries no held button in offscreen PySide6, so the cursor line never sees a drag;
+    an explicit QMouseEvent with ``buttons`` set does."""
+    from PySide6 import QtCore, QtGui, QtWidgets
+
+    local = QtCore.QPointF(pos)
+    ev = QtGui.QMouseEvent(
+        QtCore.QEvent.Type.MouseMove,
+        local,
+        QtCore.QPointF(vp.mapToGlobal(pos)),
+        QtCore.Qt.MouseButton.NoButton,
+        buttons,
+        QtCore.Qt.KeyboardModifier.NoModifier,
+    )
+    QtWidgets.QApplication.sendEvent(vp, ev)
+
+
 def _drag_cursor_to(rig: _Rig, s_target: float) -> tuple[float, float]:
     """Real mouse drag of the SideView cursor to ``s_target``.
 
     Returns (t_start, t_end) around the final mouse event (the update trigger)."""
+    import pyqtgraph as pg
     from PySide6 import QtCore
     from PySide6.QtTest import QTest
 
@@ -130,21 +150,33 @@ def _drag_cursor_to(rig: _Rig, s_target: float) -> tuple[float, float]:
     vb = view.plotItem.vb
     vp = view.viewport()
     left, nomod = QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier
+    none = QtCore.Qt.MouseButton.NoButton
 
     def px(s: float) -> QtCore.QPoint:
         return view.mapFromScene(vb.mapViewToScene(QtCore.QPointF(s, 0.0)))
 
-    s0 = view.current_s
-    steps = 12
-    QTest.mouseMove(vp, px(s0))
-    QTest.mousePress(vp, left, nomod, px(s0))
-    for k in range(1, steps):
-        QTest.mouseMove(vp, px(s0 + (s_target - s0) * k / steps))
+    # pyqtgraph drops moves arriving within 1000 / mouseRateLimit ms of the last one; a synthetic drag
+    # would lose moves depending on timing, so the limit is off for the duration of the drag.
+    old_rate = pg.getConfigOption("mouseRateLimit")
+    pg.setConfigOptions(mouseRateLimit=-1)
+    try:
+        s0 = view.current_s
+        steps = 12
+        _send_move(vp, px(s0), none)  # hover first so the cursor line is the drag target
         qapp.processEvents()
-    t_start = time.perf_counter()
-    QTest.mouseMove(vp, px(s_target))
-    QTest.mouseRelease(vp, left, nomod, px(s_target))
-    return t_start, time.perf_counter()
+        QTest.mousePress(vp, left, nomod, px(s0))
+        for k in range(1, steps):
+            s_k = s0 + (s_target - s0) * k / steps
+            _send_move(vp, px(s_k), left)
+            # wait on the observable condition (the cursor followed the mouse), not on a sleep
+            _wait_until(qapp, lambda s_k=s_k: abs(view.current_s - s_k) <= 2 * _pixel_s(rig), 2.0)
+        t_start = time.perf_counter()
+        _send_move(vp, px(s_target), left)
+        QTest.mouseRelease(vp, left, nomod, px(s_target))
+        t_end = time.perf_counter()
+    finally:
+        pg.setConfigOptions(mouseRateLimit=old_rate)
+    return t_start, t_end
 
 
 def _rendered(rig: _Rig, s_ref: float) -> bool:
