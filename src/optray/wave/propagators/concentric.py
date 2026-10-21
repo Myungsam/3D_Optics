@@ -1,0 +1,319 @@
+"""Concentric exact-sphere transfer, plan §2.3(b) RC-1 alternative 1 (M4 l.508–509).
+
+Used on ``out`` segments where the Fresnel validity check fails, i.e.
+``ε_F = k_m·|Δs|·sin⁴θ_max/8 > FRESNEL_VALIDITY_MAX_RAD`` (:func:`fresnel_validity`): short,
+steep segments such as the converging beam inside AL100200G (ε_F ≈ 17 rad).
+
+Method
+------
+The field is held as a residual ``u`` against an exact reference wave whose centre (the pilot
+focus) stays fixed, so the signed radii change as ``R₂ = R₁ + Δs`` on each principal axis.
+
+1. Geometric part (exact for the reference): a ray through the centre maps
+   ``u₂ = u₁·R_u2/R_u1``, ``v₂ = v₁·R_v2/R_v1`` and the amplitude is multiplied by
+   ``√(R_u1/R_u2 · R_v1/R_v2)`` (R₁/R₂ for a sphere), which conserves power.
+2. Residual diffraction: the slowly varying residual is propagated by BL-ASM in the scaled
+   frame over ``z_eff = Δs·R₁/R₂`` per axis (Fresnel scaling / Talanov theorem), then
+   relabelled onto the output grid ``d₂ = d₁·R₂/R₁``.
+
+Anamorphic pilots (R_u ≠ R_v; cylinders, OAPs) are scaled along the principal axes of Q
+(final consensus #5). For a ``plane`` input whose principal axes are rotated by θ, the residual
+is resampled onto a (u, v) grid and the output Field's frame is rotated by θ about local z, so
+its x/y axes are the principal axes. ``ref_R`` holds radii along frame x/y only, which cannot
+express a rotated anamorphic reference (CCR ``wave-concentric`` item 2).
+
+Reference phase (``sphere_exact``)
+----------------------------------
+With ``t = (u/R_u, v/R_v)`` constant along each ray and ``G(t) = √(1 + |t|²) − 1``:
+``φ_ref = −k0·n·F`` with
+``F = ½·R_u·(G(t) − G(t_v) + G(t_u)) + ½·R_v·(G(t) + G(t_v) − G(t_u))``.
+
+- R_u = R_v = R gives ``F = R·G`` = D18's ``sgn(R)·(√(r² + R²) − |R|)``.
+- The quadratic term is ``(u²/R_u + v²/R_v)/2``, the astigmatic pilot wavefront.
+- ``F(R + Δs) − F(R) = Δs·G(t)`` is exactly the ray-path excess, so step 1 is exact.
+
+Sign convention D18 (Siegman): phase = −k0·OPL, R > 0 diverges, R < 0 converges (focus at
+``s_mm − R``). Crossing the centre (R₁·R₂ ≤ 0) is rejected; near focus the Debye route applies.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import get_args
+
+import numpy as np
+import scipy.fft as sfft
+from scipy import ndimage
+
+from optray.contracts.optics_types import Frame
+from optray.contracts.wave_types import (
+    FIELD_DTYPE,
+    INDEX_MATCH_TOL,
+    NYQUIST_GRADIENT_LIMIT,
+    Field,
+    Medium,
+    OutRoute,
+    PilotState,
+    PopCase,
+    PropResult,
+    WaveWarning,
+)
+
+SUPPORT_REL_INTENSITY = 1e-4  # θ_max and the Nyquist watch ignore pixels below this × peak
+RADIUS_ISOTROPY_REL = 1e-12  # |R_u − R_v| below this × |R| skips the principal-axis rotation
+RESAMPLE_ORDER = 3  # spline order for the principal-axis resampling of a rotated plane input
+
+_ROUTE = float(get_args(OutRoute).index("concentric"))
+_POP_CASE = float(get_args(PopCase).index("out_out"))
+
+
+def fresnel_validity(k_m_per_mm: float, ds_mm: float, sin_theta_max: float) -> float:
+    """RC-1 Fresnel error estimate ``ε_F = k_m·|Δs|·sin⁴θ_max/8`` (rad).
+
+    θ_max is the largest ray angle to the pilot axis in the segment. Fresnel is not used when
+    ``ε_F > FRESNEL_VALIDITY_MAX_RAD``; this module is then the default route.
+    """
+    return k_m_per_mm * abs(ds_mm) * sin_theta_max**4 / 8.0
+
+
+def _g(t2):
+    """``√(1 + t²) − 1`` without cancellation."""
+    return t2 / (np.sqrt(1.0 + t2) + 1.0)
+
+
+def reference_opl(u, v, ref_R: tuple[float, float]):
+    """Reference OPL ``F`` (mm) on the plane, so that ``φ_ref = −k0·n·F`` (see module docstring)."""
+    ru, rv = ref_R
+    tu2 = (np.asarray(u) / ru) ** 2
+    tv2 = (np.asarray(v) / rv) ** 2
+    g, gu, gv = _g(tu2 + tv2), _g(tu2), _g(tv2)
+    return 0.5 * ru * (g - gv + gu) + 0.5 * rv * (g + gv - gu)
+
+
+def reference_phase(u, v, ref_R: tuple[float, float], k0_per_mm: float, n: float):
+    """``sphere_exact`` reference phase (rad) at plane points (u, v) along the reference axes."""
+    return -k0_per_mm * n * reference_opl(u, v, ref_R)
+
+
+def _coords(shape: tuple[int, int], du: float, dv: float):
+    ny, nx = shape
+    u = (np.arange(nx) - nx // 2) * du
+    v = (np.arange(ny) - ny // 2) * dv
+    return u[None, :], v[:, None]
+
+
+def _band_limit(n_pad: int, d_mm: float, wl_m_mm: float, z_mm: float) -> float:
+    """Matsushima band limit (cycles/mm) for one axis of a padded grid."""
+    df = 1.0 / (n_pad * d_mm)
+    return 1.0 / (wl_m_mm * math.sqrt((2.0 * df * z_mm) ** 2 + 1.0))
+
+
+def _residual_asm(res, du, dv, wl_m_mm, zu, zv, pad, limit, workers):
+    """BL-ASM of the residual envelope with per-axis distances (zu, zv) on a fixed grid.
+
+    The envelope kernel ``exp(+i·2π·(z_u·f_u² + z_v·f_v²)/(a + √(a² − f²)))``, ``a = 1/λ_m``,
+    is the D18 ASM kernel when z_u = z_v; evanescent components are removed.
+    """
+    ny, nx = res.shape
+    nyp, nxp = ny * pad, nx * pad
+    y0, x0 = nyp // 2 - ny // 2, nxp // 2 - nx // 2
+    buf = np.zeros((nyp, nxp), np.complex128)
+    buf[y0 : y0 + ny, x0 : x0 + nx] = res
+    spec = sfft.fft2(buf, overwrite_x=True, workers=workers)
+    a = 1.0 / wl_m_mm
+    fu = sfft.fftfreq(nxp, du)[None, :]
+    fv = sfft.fftfreq(nyp, dv)[:, None]
+    f2 = fu**2 + fv**2
+    prop = f2 < a * a
+    root = np.sqrt(np.where(prop, a * a - f2, 0.0))
+    phase = 2.0 * math.pi * (zu * fu**2 + zv * fv**2) / (a + root)
+    h = np.where(prop, np.exp(1j * phase), 0.0)
+    if limit:
+        lu = _band_limit(nxp, du, wl_m_mm, zu)
+        lv = _band_limit(nyp, dv, wl_m_mm, zv)
+        h = h * ((np.abs(fu) <= lu) & (np.abs(fv) <= lv))
+    else:
+        lu = lv = math.inf
+    out = sfft.ifft2(spec * h, overwrite_x=True, workers=workers)
+    return out[y0 : y0 + ny, x0 : x0 + nx], lu, lv
+
+
+def _nyquist_step(res) -> float:
+    """Largest neighbour phase step (rad/pixel) of the residual over its support."""
+    inten = np.abs(res) ** 2
+    peak = float(inten.max())
+    if peak <= 0.0:
+        return 0.0
+    keep = inten > SUPPORT_REL_INTENSITY * peak
+    steps = [0.0]
+    pairs = ((res[1:], res[:-1], keep[1:] & keep[:-1]), (res[:, 1:], res[:, :-1], keep[:, 1:] & keep[:, :-1]))
+    for a, b, both in pairs:
+        if both.any():
+            steps.append(float(np.abs(np.angle(a * np.conj(b)))[both].max()))
+    return max(steps)
+
+
+def _sin_theta_max(res, du, dv, ref_R) -> float:
+    """Largest ray angle sinθ = |t|/√(1 + |t|²), t = (u/R_u, v/R_v), over the residual support."""
+    inten = np.abs(res) ** 2
+    peak = float(inten.max())
+    if peak <= 0.0:
+        return 0.0
+    u, v = _coords(res.shape, du, dv)
+    t2 = np.broadcast_to((u / ref_R[0]) ** 2 + (v / ref_R[1]) ** 2, res.shape)
+    t2max = float(t2[inten > SUPPORT_REL_INTENSITY * peak].max())
+    return math.sqrt(t2max / (1.0 + t2max))
+
+
+def _rotation(theta: float) -> np.ndarray:
+    """Columns are the principal axes e_u = (c, s), e_v = (−s, c) in frame x/y (D8)."""
+    c, s = math.cos(theta), math.sin(theta)
+    return np.array([[c, -s], [s, c]])
+
+
+def _plane_residual(field: Field, pilot: PilotState, n: float):
+    """Residual of a ``plane`` field against the pilot-centred exact reference.
+
+    Returns ``(residual, (R_u, R_v), θ, du, dv)``; when θ ≠ 0 the residual is resampled onto a
+    grid along the principal axes with spacing ``min(dx, dy)``.
+    """
+    q = np.asarray(pilot.Q) + ((field.s_mm - pilot.s_mm) / n) * np.eye(2)
+    here = PilotState(q, field.s_mm, n, pilot.wl0_um, pilot.frame)
+    sw = here.s_waist_mm
+    radii = (field.s_mm - sw[0], field.s_mm - sw[1])
+    theta = here.axes_angle_rad
+    if abs(radii[0] - radii[1]) <= RADIUS_ISOTROPY_REL * max(abs(radii[0]), abs(radii[1])):
+        theta = 0.0
+    c, s = math.cos(theta), math.sin(theta)
+    x, y = _coords(field.u.shape, field.dx, field.dy)
+    phi = reference_phase(c * x + s * y, -s * x + c * y, radii, field.k0_per_mm, n)
+    res = np.asarray(field.u, np.complex128) * np.exp(-1j * phi)
+    if theta == 0.0:
+        return res, radii, 0.0, field.dx, field.dy
+    d = min(field.dx, field.dy)
+    ny, nx = res.shape
+    uu, vv = _coords(res.shape, d, d)
+    xs = c * uu - s * vv
+    ys = s * uu + c * vv
+    idx = [ys / field.dy + ny // 2, xs / field.dx + nx // 2]
+    sample = {"order": RESAMPLE_ORDER, "mode": "constant", "cval": 0.0}
+    rot = ndimage.map_coordinates(res.real, idx, **sample) + 1j * ndimage.map_coordinates(res.imag, idx, **sample)
+    return rot, radii, theta, d, d
+
+
+def _advance_frame(frame: Frame, ds: float, theta: float) -> Frame:
+    """Move the origin by ds along local z and rotate local x/y by θ about local z."""
+    m = np.array(frame.matrix, dtype=float)
+    m[:3, 3] += ds * m[:3, 2]
+    if theta != 0.0:
+        x, y = m[:3, 0].copy(), m[:3, 1].copy()
+        c, s = math.cos(theta), math.sin(theta)
+        m[:3, 0] = c * x + s * y
+        m[:3, 1] = -s * x + c * y
+    return Frame(tuple(tuple(float(e) for e in row) for row in m))
+
+
+@dataclass(frozen=True)
+class ConcentricTransfer:
+    """``Propagator`` for an ``out`` segment by concentric exact-sphere transfer.
+
+    Accepts ``sphere_exact`` fields (radii ``ref_R`` along the field frame's x/y axes) and
+    ``plane`` fields (radii ``R_i = s − s_waist_i`` and axes from the pilot). The output is
+    ``sphere_exact`` with ``ref_R = R₁ + Δs`` on the scaled grid ``d·R₂/R₁``.
+
+    ``pad`` is the residual-ASM zero padding (2 = linear convolution, 1 = circular); ``limit``
+    applies the Matsushima band limit; ``workers=None`` defers to the scheduler (F-asm-8).
+    """
+
+    pad: int = 2
+    limit: bool = True
+    workers: int | None = None
+
+    def __call__(self, field: Field, pilot: PilotState, ds: float, medium: Medium) -> PropResult:
+        if abs(field.n - medium.n) > INDEX_MATCH_TOL:
+            raise ValueError(f"field index {field.n} does not match medium index {medium.n}")
+        if self.pad not in (1, 2):
+            raise ValueError(f"pad must be 1 or 2, got {self.pad}")
+        if not math.isfinite(ds):
+            raise ValueError(f"ds must be finite, got {ds!r}")
+        n = medium.n
+        if field.representation == "sphere_exact":
+            r1 = (float(field.ref_R[0]), float(field.ref_R[1]))
+            res = np.asarray(field.u, np.complex128)
+            theta, du, dv = 0.0, field.dx, field.dy
+        elif field.representation == "plane":
+            res, r1, theta, du, dv = _plane_residual(field, pilot, n)
+        else:
+            raise ValueError(f"concentric transfer needs 'sphere_exact' or 'plane', got {field.representation!r}")
+        r2 = (r1[0] + ds, r1[1] + ds)
+        for a, b in zip(r1, r2, strict=True):
+            if not (math.isfinite(a) and a != 0.0 and a * b > 0.0):
+                raise ValueError(
+                    f"reference radius {a!r} -> {b!r}: must be finite and keep its sign "
+                    "(the transfer cannot reach or cross the reference centre; use the Debye route)"
+                )
+        mu, mv = r2[0] / r1[0], r2[1] / r1[1]
+
+        wl_m_mm = field.wl0_mm / n
+        if ds == 0.0:
+            out, lu, lv = res.copy(), math.inf, math.inf
+        else:
+            out, lu, lv = _residual_asm(res, du, dv, wl_m_mm, ds / mu, ds / mv, self.pad, self.limit, self.workers)
+        out = out / math.sqrt(mu * mv)
+        dx2, dy2 = du * mu, dv * mv
+
+        u_in = np.asarray(field.u, np.complex128)
+        p_in = float(np.vdot(u_in, u_in).real) * field.dx * field.dy
+        p_out = float(np.vdot(out, out).real) * dx2 * dy2
+        energy_ratio = p_out / p_in if p_in > 0.0 else 1.0
+        sin_theta = _sin_theta_max(res, du, dv, r1)
+        nyquist_ratio = max(_nyquist_step(res), _nyquist_step(out)) / NYQUIST_GRADIENT_LIMIT
+
+        warnings: list[WaveWarning] = []
+        if nyquist_ratio > 1.0:
+            warnings.append(
+                (
+                    "nyquist",
+                    f"동심 전달 잔여 위상 Nyquist 위반: 화소당 최대 {nyquist_ratio * NYQUIST_GRADIENT_LIMIT:.2f} rad "
+                    "> π/2 (소자 단위 a2 대체 필요)",
+                )
+            )
+
+        frame = _advance_frame(field.frame, ds, theta)
+        new_field = Field(
+            u=out.astype(FIELD_DTYPE),
+            dx=dx2,
+            dy=dy2,
+            wl0_um=field.wl0_um,
+            n=n,
+            s_mm=field.s_mm + ds,
+            representation="sphere_exact",
+            ref_Q=None,
+            ref_R=r2,
+            frame=frame,
+        )
+        q = np.asarray(pilot.Q) + (ds / n) * np.eye(2)
+        if theta != 0.0:
+            rot = _rotation(theta)
+            q = rot.T @ q @ rot
+        pilot_frame = _advance_frame(pilot.frame, ds, theta)
+        new_pilot = PilotState(q, pilot.s_mm + ds, n, pilot.wl0_um, pilot_frame)
+        diagnostics = {
+            "route": _ROUTE,
+            "pop_case": _POP_CASE,
+            "energy_ratio": energy_ratio,
+            "theta_max_rad": math.asin(sin_theta),
+            "eps_F_rad": fresnel_validity(field.k0_per_mm * n, ds, sin_theta),
+            "nyquist_ratio": nyquist_ratio,
+            "band_limit_fx_per_mm": lu,
+            "band_limit_fy_per_mm": lv,
+            "nyquist_fx_per_mm": 0.5 / dx2,
+            "nyquist_fy_per_mm": 0.5 / dy2,
+            "pad": float(self.pad),
+        }
+        return PropResult(new_field, new_pilot, diagnostics=diagnostics, warnings=tuple(warnings))
+
+
+concentric = ConcentricTransfer()
+"""Default concentric transfer (2× padding, band limit on, ambient FFT workers)."""
