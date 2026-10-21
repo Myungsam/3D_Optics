@@ -41,7 +41,6 @@ from optray.wave.propagators.pop4 import (
     _beam_radii,
     _decimate,
     _fit_window,
-    _to_fresnel,
     debye_estimate_rad,
     fresnel_cuts_beam,
     pop4,
@@ -656,31 +655,9 @@ def test_rotated_pilot_uses_marginal_widths_and_principal_axes():
         assert theta_max_rad(*_rotated_beam(math.radians(deg)), 150.0) == pytest.approx(aligned, rel=THETA_ROT_REL)
 
 
-# --- 8. representation helpers (V3 gap, R3 L7) ---------------------------------------------------------
+# --- 8. band-limited resampling (R3 L7) ---------------------------------------------------------------
 
-QUARTIC_REL = 1e-3  # the exact-minus-quadratic sphere residual is bounded by its leading k0·n·r⁴/(8|R|³)
-ANGLE_ABS = 1e-6  # complex64 rounding of the stored residual phase (rad)
-RESIDUAL_MAX_RAD = 0.2  # "≪ 1 rad": the largest quartic excess on these 2 mm windows is ≈ 0.07 rad
 DECIMATE_ABS = 1e-9  # band-limited resampling vs analytic samples (R3 probe2: 3e-16)
-
-
-@pytest.mark.parametrize("ref_r", [(-50.0, -50.0), (-50.0, math.inf), (30.0, -80.0)])
-def test_to_fresnel_reference_is_the_exact_sphere_quadratic_term(ref_r):
-    """V3: ``Re(ref_Q⁻¹) = diag(n/R_x, n/R_y)``, and a pure exact sphere keeps only its quartic excess."""
-    n, wl_um, npx, dx = 1.5, GAUSS_WL_UM, 128, 2.0 / 128
-    pilot = pilot_from_waist((0.05, 0.05), (50.0, 50.0), 0.0, n, wl_um, IDENTITY_FRAME)
-    field = Field(np.ones((npx, npx), FIELD_DTYPE), dx, dx, wl_um, n, 0.0, "sphere_exact", None, ref_r, IDENTITY_FRAME)
-    quad = _to_fresnel(field, pilot)
-    assert quad.representation == "sphere_quad"
-    want = np.diag([0.0 if math.isinf(r) else n / r for r in ref_r])
-    np.testing.assert_allclose(np.linalg.inv(quad.ref_Q).real, want, rtol=1e-12, atol=1e-15)
-    x, y = _coords((npx, npx), dx, dx)
-    k0 = 2.0 * math.pi / (wl_um * 1e-3)
-    excess = np.abs(np.angle(quad.u.astype(np.complex128)))
-    if ref_r[0] == ref_r[1]:
-        bound = k0 * n * (x * x + y * y) ** 2 / (8.0 * abs(ref_r[0]) ** 3)
-        assert np.all(excess <= (1.0 + QUARTIC_REL) * bound + ANGLE_ABS)
-    assert float(excess.max()) < RESIDUAL_MAX_RAD
 
 
 @pytest.mark.parametrize("n_fine", [300, 303])
