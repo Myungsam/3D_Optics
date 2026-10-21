@@ -109,6 +109,8 @@ class GlassCatalog:
                     self._extraordinary.setdefault(rec.name, rec)
                     continue
                 by_name.setdefault(_key(rec.name), []).append(rec)
+            for rec in self._supplement:  # step 3 aliases may target a supplement record by db_path
+                self._by_path.setdefault(rec.db_path, rec)
             self._by_name = by_name
         return self._by_name
 

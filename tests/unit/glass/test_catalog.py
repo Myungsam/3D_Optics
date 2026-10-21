@@ -192,6 +192,17 @@ def test_catalog_beats_supplement():
     assert cat.resolve("N-BK7").step == ResolutionStep.CATALOG_EXACT
 
 
+def test_step3_alias_may_target_a_supplement_record():
+    from optray.glass.catalog import GlassCatalog
+
+    alias = AliasEntry("ECO550_E", "supplement/ECO550", "proxy", "ECO550 variant", False)
+    cat = GlassCatalog(lambda: RECORDS, [alias], supplement=SUPPLEMENT)
+    r = cat.resolve("ECO550_E")
+    assert (r.step, r.match_type, r.record) == (ResolutionStep.EXACT_ALIAS, "proxy", SUPPLEMENT[0])
+    assert r.warnings == ("대체 재료(proxy): ECO550_E → ECO550",)
+    assert cat.resolve("supplement/ECO550").match_type == "missing"  # db_path is not a name
+
+
 def test_step6_suffix_mold_to_base():
     r = make().resolve("H-LAK54_MOLD")
     assert r.step == ResolutionStep.SUFFIX_ALIAS
