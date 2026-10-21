@@ -623,3 +623,193 @@ def test_capped_preview_focus_is_reported(glass):
     """I4 R1 L2: when the tier cap stops the Fresnel-focus padding the section says it is undersampled."""
     cache = _cache(_paraxial(100.0, 100.0, aperture=5.0), glass, PlaneWaveSource(WL_UM, 10.0), preview=True)
     assert any(code == "nyquist" and "초점" in text for code, text in cache.warnings_at(100.0))
+
+
+# --- I4 V1 test-adequacy additions ------------------------------------------------------------------------
+
+
+def _q_focus(q_at_lens: complex, powers_and_gaps, n_glass: float):
+    """Reduced-q oracle (D10): ``powers_and_gaps`` is [(P, d, n_after)] applied in order (1/Q' = 1/Q − P,
+    Q' = Q + d/n); returns (Q after the list, n) with Q = q/n."""
+    big_q, n = q_at_lens, 1.0
+    for p, d, n_after in powers_and_gaps:
+        big_q = 1.0 / (1.0 / big_q - p)
+        n = n_after
+        big_q = big_q + d / n
+    return big_q, n
+
+
+def _waist_from_reduced(big_q: complex, n: float, s_mm: float) -> tuple[float, float, float]:
+    """(s of the waist, w0, zR) of a reduced Q at plane s in index n."""
+    q = big_q * n  # physical q = (s − s_waist) + i·zR
+    zr = q.imag
+    return s_mm - q.real, math.sqrt(WL_UM * 1e-3 * zr / (math.pi * n)), zr
+
+
+@pytest.mark.parametrize("model", ["thin", "ray"])
+def test_diverging_beam_into_a_paraxial_lens_focuses_at_the_q_oracle(glass, model):
+    """V1-1: a laser 40 mm past its waist (inside zR = 49.6 mm, so a curved ``plane`` field) is re-referenced to
+    ``sphere_quad`` before the f = 30 mm PARAXIAL lens; the focus must be the q oracle's (33.5 mm, w0 0.083 mm).
+    A flipped re-referencing phase doubles the 1/R ≈ 1/101 mm⁻¹ incoming curvature and moves the focus."""
+    w0, f_mm = 0.1, 30.0
+    zr0 = math.pi * w0 * w0 / (WL_UM * 1e-3)
+    big_q, n = _q_focus(complex(40.0, zr0), [(1.0 / f_mm, 0.0, 1.0)], 1.0)
+    s_w, w0_out, zr = _waist_from_reduced(big_q, n, 0.0)
+    cache = _cache(_paraxial(f_mm, s_w + 3.0 * zr), glass, _laser(w0, -40.0), model)
+    assert second_moment_radius(cache.at(s_w))[0] == pytest.approx(w0_out, rel=FOCUS_TOL_REL)
+    for d in (-zr, zr):
+        assert second_moment_radius(cache.at(s_w + d))[0] == pytest.approx(math.sqrt(2.0) * w0_out, rel=FOCUS_TOL_REL)
+
+
+def test_diverging_beam_through_a_thin_model_singlet_focuses_at_the_q_oracle(la1131, glass):
+    """V1-1 for a1: the same diverging beam through LA1131 (thin model, a1 per surface) against a reduced-q trace
+    of the sphere, the glass and the plano face; n from the glass provider at the beam's wavelength."""
+    w0 = 0.1
+    zr0 = math.pi * w0 * w0 / (WL_UM * 1e-3)
+    n_glass = glass.indices(la1131, WL_UM)[1]
+    r1, t = 1.0 / la1131.surfaces[1].curv, la1131.surfaces[1].thickness
+    big_q, n = _q_focus(complex(40.0, zr0), [((n_glass - 1.0) / r1, t, n_glass), (0.0, 0.0, 1.0)], 1.0)
+    s_w, w0_out, _ = _waist_from_reduced(big_q, n, t)
+    system = dataclasses.replace(
+        la1131,
+        surfaces=(
+            *la1131.surfaces[:2],
+            dataclasses.replace(la1131.surfaces[2], thickness=s_w + 20.0 - t),
+            la1131.surfaces[3],
+        ),
+    )
+    cache = _cache(system, glass, _laser(w0, -40.0), "thin")
+    radii = [second_moment_radius(cache.at(s_w + d))[0] for d in (-2.0, 0.0, 2.0)]
+    assert radii[1] == pytest.approx(w0_out, rel=FOCUS_TOL_REL)
+    assert radii[1] < min(radii[0], radii[2])
+
+
+def _two_element_system(r_element, r_iris):
+    """(with apertures, without): two N-BK7 elements, circular apertures r_element on every glass surface and an
+    air iris r_iris between them."""
+    lens = {"glass_name": "N-BK7", "model_glass": None}
+    ap = (Aperture("circ", 0.0, r_element, r_element, 0.0, 0.0, False),)
+    iris = (Aperture("circ", 0.0, r_iris, r_iris, 0.0, 0.0, False),)
+    surfaces = [
+        make_surface(0, thickness=math.inf),
+        make_surface(1, curv=1.0 / 100.0, thickness=4.0, semi_diameter=12.0, apertures=ap, **lens),
+        make_surface(2, thickness=10.0, semi_diameter=12.0, apertures=ap),
+        make_surface(3, thickness=10.0, apertures=iris),
+        make_surface(4, curv=1.0 / 60.0, thickness=4.0, semi_diameter=12.0, apertures=ap, **lens),
+        make_surface(5, thickness=60.0, semi_diameter=12.0, apertures=ap),
+        make_surface(6),
+    ]
+    bare = [dataclasses.replace(s, apertures=()) for s in surfaces]
+    return build_system(surfaces, wavelengths_um=(WL_UM,)), build_system(bare, wavelengths_um=(WL_UM,))
+
+
+_GRID_PLANES = (-10.0, 0.0, 2.0, 4.0, 9.0, 14.0, 16.0, 18.0, 25.0, 50.0, 78.0)
+
+
+def _grids_equal(a, b, label):
+    for s in _GRID_PLANES:
+        fa, fb = a.at(s), b.at(s)
+        assert fa.u.shape == fb.u.shape, (label, s)
+        window_a = (fa.u.shape[1] * fa.dx, fa.u.shape[0] * fa.dy)
+        window_b = (fb.u.shape[1] * fb.dx, fb.u.shape[0] * fb.dy)
+        np.testing.assert_allclose([fa.dx, fa.dy, *window_a], [fb.dx, fb.dy, *window_b], rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("auto_promote", "r_element", "r_iris"),
+    [(False, 5.0, 4.0), (True, 8.0, 6.0)],
+    ids=["reroutes_off_hard_clip", "reroutes_on_light_clip"],
+)
+def test_grid_of_a_multi_element_system_does_not_depend_on_apertures(glass, auto_promote, r_element, r_iris):
+    """V1-2 / R1 M2 (AC-10): a two-element system with apertures on both elements and a clipping iris shares
+    every grid (N, pitch, window) with the same system without apertures, in both tiers. The sizing rules
+    (source, a2 envelope, Fresnel focus) never read apertures. The Nyquist and energy reroutes react to the
+    computed field, so they are on here for a light clip (r = 8 and 6 mm on w = 3 mm) and off for the hard clip
+    (r = 5 and 4 mm) that the next test covers with reroutes on."""
+    clipped, bare = _two_element_system(r_element, r_iris)
+    grid = dataclasses.replace(GRID, auto_promote=auto_promote)
+    for preview in (True, False):
+        a = _cache(clipped, glass, _laser(3.0), grid=grid, preview=preview)
+        b = _cache(bare, glass, _laser(3.0), grid=grid, preview=preview)
+        _grids_equal(a, b, (auto_promote, preview))
+        assert _power(a.at(78.0)) < _power(b.at(78.0))  # the apertures do clip
+
+
+def test_hard_clip_grid_changes_only_through_a_reported_reroute(glass):
+    """With reroutes on, a hard clip (r = 5 and 4 mm on w = 3 mm) puts real edge-diffraction ripple into element
+    2's input; a2's Nyquist ratio sees it and the clipped run refines its grid (264 vs 132, full tier). That is a
+    field-driven reroute, not aperture-driven sizing: the grids agree up to element 2 and the difference comes
+    with a grid_promoted warning for element 2."""
+    clipped, bare = _two_element_system(5.0, 4.0)
+    a = _cache(clipped, glass, _laser(3.0), grid=GRID)
+    b = _cache(bare, glass, _laser(3.0), grid=GRID)
+    for s in _GRID_PLANES[:7]:  # source to the element 2 input (s = 24)
+        assert (a.at(s).u.shape, a.at(s).dx) == (b.at(s).u.shape, pytest.approx(b.at(s).dx, rel=1e-12)), s
+    if a.at(78.0).u.shape != b.at(78.0).u.shape:
+        assert any(code == "grid_promoted" and "면 4..5" in text for code, text in a.warnings_at(78.0))
+
+
+def test_decentred_element_labels_its_off_vertex_hits_by_the_local_z(la1131, glass):
+    """V1-3: LA1131 decentred by 2 mm (COORDBRK) is hit 2 mm off its vertex: the S1 label is the vertex s plus
+    the sag there (not the vertex s alone), the field sits on the traced hit, and the exit label is the
+    plano face's vertex s."""
+    cb = make_surface(1, "COORDBRK", parm=((1, 0.0), (2, 2.0), (3, 0.0), (4, 0.0), (5, 0.0), (6, 0.0)))
+    rest = [dataclasses.replace(s, index=s.index + 1) for s in la1131.surfaces[1:]]
+    system = build_system([la1131.surfaces[0], cb, *rest], wavelengths_um=la1131.wavelengths_um)
+    build = pl._Build(pl.WavePipeline(system, glass, _laser(0.5), GRID), None, True)
+    cache = build.run()
+    radius = 1.0 / la1131.surfaces[1].curv
+    sag = radius - math.sqrt(radius**2 - 2.0**2)
+    vs = vertex_s_mm(system)
+    assert build.labels[2] == pytest.approx(vs[2] + sag, abs=1e-9)
+    assert build.labels[2] - vs[2] > 0.07  # a vertex-only label would be off by the 77 µm sag
+    after = cache.at(build.labels[2])
+    np.testing.assert_allclose(np.asarray(after.frame.matrix)[:3, 3], build.chief.pos[2, 0], atol=FRAME_TOL)
+    assert after.n > 1.5
+    np.testing.assert_allclose(
+        np.asarray(cache.at(build.labels[3]).frame.matrix)[:3, 3], build.chief.pos[3, 0], atol=FRAME_TOL
+    )
+
+
+# --- I4 R1 re-review ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("w0_mm", "waist_s"), [(2.5e-3, -46.3), (5e-3, -100.0), (0.02, -100.0)], ids=["fiber_at_bfl", "w5um", "w20um"]
+)
+def test_analytic_source_leg_keeps_the_source_power(la1131, glass, w0_mm, waist_s):
+    """I4 R1 re-review N1: the analytic laser leg keeps P = P(s0) on every plane up to and after the lens (it grew
+    as w(s)², x2.1e6 for the fiber), and ideal_at carries the same power as at() on the same plane."""
+    cache = _cache(la1131, glass, _laser(w0_mm, waist_s), grid=GridSpec(), preview=True)
+    p0 = _power(cache.at(cache.s_range()[0]))
+    for s in (waist_s + 5.0, 0.5 * (waist_s - 1.0), -1.0, -1e-6):
+        assert _power(cache.at(s)) == pytest.approx(p0, rel=1e-6), s
+        field = cache.at(s)
+        assert float(cache.ideal_at(s).sum()) * field.dx * field.dy == pytest.approx(p0, rel=1e-6), s
+    assert _power(cache.at(2.67)) == pytest.approx(p0, rel=pl.ENERGY_LOSS_WARN_REL)
+
+
+def test_power_is_conserved_with_the_waist_away_from_the_source_plane(la1131, glass):
+    """AC-10 style with a converging laser (waist 30 mm behind SURF 1, w0 50 µm, zR 12 mm): P at a plane in every segment
+    equals the source power within ENERGY_LOSS_WARN_REL (only far-out apertures at 12.7 mm)."""
+    cache = _cache(la1131, glass, _laser(0.05, 30.0), grid=GRID)
+    p0 = _power(cache.at(cache.s_range()[0]))
+    for s in (-5.0, -1e-6, 2.67, 5.34, 20.0, 40.0, cache.s_range()[1]):
+        assert _power(cache.at(s)) == pytest.approx(p0, rel=pl.ENERGY_LOSS_WARN_REL), s
+
+
+def test_surface_warnings_apply_from_their_surface_on(la1131, glass):
+    """I4 R1 re-review N2: a chief ray blocked at SURF 2 warns energy_loss from SURF 2's plane on, not on the
+    source plane or inside the glass before it."""
+    from optray.contracts.zmx_types import Aperture
+
+    obsc = (Aperture("circ", 0.0, 0.5, 0.5, 0.0, 0.0, True),)  # central obscuration on the plano face
+    surfaces = list(la1131.surfaces)
+    surfaces[2] = dataclasses.replace(surfaces[2], apertures=(*surfaces[2].apertures, *obsc))
+    system = dataclasses.replace(la1131, surfaces=tuple(surfaces))
+    cache = _cache(system, glass, _laser(2.0), "thin", preview=True)
+    blocked = [w for w in cache.warnings if w[0] == "energy_loss" and "chief" in w[1]]
+    assert blocked, cache.warnings
+    assert not set(blocked) & set(cache.warnings_at(-5.0))
+    assert not set(blocked) & set(cache.warnings_at(2.67))
+    assert set(blocked) <= set(cache.warnings_at(5.34)) and set(blocked) <= set(cache.warnings_at(30.0))
