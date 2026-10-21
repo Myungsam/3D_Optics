@@ -1,0 +1,15 @@
+# Team scheduler defaults (plan 4A.0). Defaults for this PC (8 cores, 32 GB), not hard limits (OQ-8).
+
+# Concurrent author lanes. LLM work is nearly free locally; pytest/uv are not, and a lane uses up to ~1 GB.
+max_active_lanes = 24
+
+# Concurrent reviewer + verifier lanes.
+max_active_review = 8
+
+# Size of the pytest semaphore (tests/_infra/locks.py N_SLOTS). Changing it requires changing N_SLOTS too.
+pytest_slots = 6
+
+# Perf runs take archive.lock + all slots exclusively and block new pytest sessions
+# (perf-pending.flag) so measurements are not disturbed. Official AC-18/AC-23 numbers
+# are taken in W6 with the scheduler drained (scripts/team/drain.ps1 on).
+perf_exclusive = true
