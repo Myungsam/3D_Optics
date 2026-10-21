@@ -69,20 +69,29 @@ def name_mismatch_warn_rel(constants_path: Path | None = None) -> float:
         return float(tomllib.load(f)["ac06"]["name_mismatch_warn_rel"])
 
 
-def check_name_mismatch(
+def name_mismatch_message(
     name: str, computed_efl_mm: float, tol_rel: float = NAME_MISMATCH_WARN_REL
 ) -> str | None:
-    """Warn (NameMismatchWarning) and return the ``NAME_MISMATCH_WARNING`` message when NAME's
-    |f| differs from |EFL| by more than ``tol_rel``. Magnitudes are compared (a sign-less NAME of
-    a diverging lens is fine). None if consistent, absent, or the EFL is zero / non-finite."""
+    """The ``NAME_MISMATCH_WARNING`` message when NAME's |f| differs from |EFL| by more than
+    ``tol_rel``, without a Python warning (``load_zmx`` reports through ``LoadResult.warnings``).
+    Magnitudes are compared (a sign-less NAME of a diverging lens is fine). None if consistent,
+    absent, or the EFL is zero / non-finite."""
     stated = parse_name_focal_length(name)
     if stated is None or not math.isfinite(computed_efl_mm) or computed_efl_mm == 0.0:
         return None
     rel = abs(abs(stated) - abs(computed_efl_mm)) / abs(computed_efl_mm)
     if rel <= tol_rel:
         return None
-    msg = NAME_MISMATCH_WARNING.format(stated=stated, efl=computed_efl_mm, rel=rel)
-    warnings.warn(msg, NameMismatchWarning, stacklevel=2)
+    return NAME_MISMATCH_WARNING.format(stated=stated, efl=computed_efl_mm, rel=rel)
+
+
+def check_name_mismatch(
+    name: str, computed_efl_mm: float, tol_rel: float = NAME_MISMATCH_WARN_REL
+) -> str | None:
+    """:func:`name_mismatch_message` that also warns (NameMismatchWarning) when it returns a message."""
+    msg = name_mismatch_message(name, computed_efl_mm, tol_rel)
+    if msg is not None:
+        warnings.warn(msg, NameMismatchWarning, stacklevel=2)
     return msg
 
 

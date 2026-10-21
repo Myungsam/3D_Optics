@@ -10,6 +10,7 @@ from optray.zmx.nominal import (
     NameMismatchWarning,
     check_name_mismatch,
     lookup_nominal,
+    name_mismatch_message,
     name_mismatch_warn_rel,
     parse_name_focal_length,
     parse_note_lens,
@@ -123,6 +124,18 @@ def test_message_is_contract_template_and_default_tol_is_contract_constant():
     with pytest.warns(NameMismatchWarning):
         msg = check_name_mismatch(AL_NAME, 200.0)
     assert msg == NAME_MISMATCH_WARNING.format(stated=150.0, efl=200.0, rel=0.25)
+
+
+def test_name_mismatch_message_is_pure_and_check_wraps_it():
+    # i2-r1 LOW-3: the rule without a Python warning (the loader's channel is LoadResult.warnings)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        msg = name_mismatch_message(AL_NAME, 200.0)
+        assert name_mismatch_message(AL_NAME, 150.0) is None
+        assert name_mismatch_message("no focal length", 200.0) is None
+        assert name_mismatch_message(AL_NAME, float("nan")) is None
+    with pytest.warns(NameMismatchWarning):
+        assert check_name_mismatch(AL_NAME, 200.0) == msg
 
 
 def test_check_name_mismatch_does_not_read_tests_data(monkeypatch, tmp_path):

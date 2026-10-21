@@ -19,6 +19,7 @@ from optray.contracts.zmx_types import REJECT_MESSAGES, RejectReason
 _CONSTANTS = Path(__file__).resolve().parents[1] / "data" / "ac_constants.toml"
 _KNOWN_RANGE_ERRORS = Path(__file__).resolve().parents[1] / "data" / "ac01_known_range_errors.csv"
 _SCBD_LINE = re.compile(r"^\s*SCBD\s", re.MULTILINE)
+_MODE_LINE = re.compile(r"^\s*MODE\s+(\S+)", re.MULTILINE)
 _TYPE_MSG = re.compile(r"TYPE (\w+) \(SURF \d+\)")
 _GLASS_MSG = re.compile(r"유리 미해결: (\S+) \(SURF \d+\)")
 # Contract v1.4: only these reasons are "unsupported" and start with "미지원:" (GLASS_UNRESOLVED,
@@ -42,13 +43,17 @@ def _const() -> dict:
         return tomllib.load(fh)["ac01"]
 
 
-def _has_scbd(path: Path) -> bool:
+def _text(path: Path) -> str:
     raw = path.read_bytes()
     if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
-        text = raw.decode("utf-16", errors="replace")
-    else:
-        text = raw.decode("utf-8", errors="replace")
-    return _SCBD_LINE.search(text) is not None
+        return raw.decode("utf-16", errors="replace")
+    return raw.decode("utf-8", errors="replace")
+
+
+def _mode(text: str) -> str | None:
+    """Upper-cased first MODE value, None when the file has no MODE line."""
+    match = _MODE_LINE.search(text)
+    return match.group(1).upper() if match else None
 
 
 @pytest.fixture(scope="module")
@@ -64,11 +69,14 @@ def batch(data_root):
             "part": entry.part,
             "path": entry.zmx_path,
             "scbd": False,
+            "mode": None,
             "exception": None,
             "result": None,
         }
         try:
-            row["scbd"] = _has_scbd(entry.zmx_path)
+            text = _text(entry.zmx_path)
+            row["scbd"] = _SCBD_LINE.search(text) is not None
+            row["mode"] = _mode(text)
             row["result"] = load_zmx(entry.zmx_path)
         except Exception:  # noqa: BLE001 - the test counts unhandled exceptions
             row["exception"] = traceback.format_exc()
@@ -202,11 +210,49 @@ def test_no_glass_resolution_errors(batch):
     assert _reasons(batch)[RejectReason.GLASS_UNRESOLVED] == _const()["n_glass_resolution_errors"]
 
 
-def _known_range_errors() -> set[tuple[str, str, float, str]]:
-    """(vendor, part, wl_um, wl_role) rows of tests/data/ac01_known_range_errors.csv (user decision 2026-10-22)."""
+def _ok_rows(batch) -> list[dict]:
+    return [r for r in batch if r["result"] is not None and r["result"].ok]
+
+
+def test_blank_nd0_placeholders_match_constant(batch):
+    # [ac01].n_blank_nd0_placeholders: a "GLAS ___BLANK" with nd = 0 (not a pickup) is a GLASS_UNRESOLVED reject
+    blank = []
+    for r in batch:
+        res = r["result"]
+        if res is not None and res.reason == RejectReason.GLASS_UNRESOLVED:
+            match = _GLASS_MSG.fullmatch(res.message)
+            if match and match.group(1) == "___BLANK":
+                blank.append(r["part"])
+    assert len(blank) == _const()["n_blank_nd0_placeholders"], blank
+
+
+def test_ok_breakdown_by_mode_line(batch):
+    # [ac01].n_ok_mode_seq_supported / n_ok_no_mode_line (F2, F4): every ok file is MODE SEQ or has no MODE line
+    c = _const()
+    modes = collections.Counter(r["mode"] for r in _ok_rows(batch))
+    assert modes == {"SEQ": c["n_ok_mode_seq_supported"], None: c["n_ok_no_mode_line"]}
+    assert c["n_ok_mode_seq_supported"] + c["n_ok_no_mode_line"] == c["n_ok"]
+
+
+def test_ok_without_scbd_support_is_the_counterfactual(batch):
+    # [ac01].n_ok_without_scbd_support: the ok files that would remain if SCBD files were rejected (plan L422)
+    c = _const()
+    assert sum(1 for r in _ok_rows(batch) if not r["scbd"]) == c["n_ok_without_scbd_support"]
+    assert c["n_ok"] - c["n_scbd_files_must_load"] == c["n_ok_without_scbd_support"]
+
+
+def test_text_parseable_files_match_constant(batch):
+    # [ac01].n_text_parseable: every file except the EC03/binary and ZIP containers reaches the lexer (plan L211)
+    containers = {RejectReason.ZOS_BINARY, RejectReason.UNKNOWN_BINARY, RejectReason.ZIP_NO_ZMX, RejectReason.ZIP_INNER}
+    parseable = [r for r in batch if r["result"] is not None and r["result"].reason not in containers]
+    assert len(parseable) == _const()["n_text_parseable"]
+
+
+def _known_range_errors() -> set[tuple[str, str, str, float, str]]:
+    """(vendor, part, glass, wl_um, wl_role) rows of tests/data/ac01_known_range_errors.csv (2026-10-22)."""
     with _KNOWN_RANGE_ERRORS.open(encoding="utf-8", newline="") as fh:
         rows = list(csv.DictReader(line for line in fh if not line.startswith("#")))
-    known = {(r["vendor"], r["part"], float(r["wl_um"]), r["wl_role"]) for r in rows}
+    known = {(r["vendor"], r["part"], r["glass"], float(r["wl_um"]), r["wl_role"]) for r in rows}
     assert len(known) == len(rows), "duplicate rows in ac01_known_range_errors.csv"
     return known
 
@@ -224,15 +270,15 @@ def test_glass_range_errors_at_active_wavelengths_match_known_list(batch):
         for i, wl in enumerate(res.system.wavelengths_um):
             try:
                 provider.indices(res.system, wl)
-            except GlassRangeError:
+            except GlassRangeError as exc:  # keyed on the glass too (i2-r1 LOW-9)
                 role = "primary" if i == res.system.primary_wl_index else "secondary"
-                found.add((r["vendor"], r["part"], wl, role))
+                found.add((r["vendor"], r["part"], exc.glass_name, wl, role))
     known = _known_range_errors()
     new, vanished = sorted(found - known), sorted(known - found)
     assert not new and not vanished, f"new range errors: {new}\nvanished (still listed): {vanished}"
     c = _const()
     assert len(found) == c["n_glass_range_errors_active_wl"]
-    assert sum(1 for row in found if row[3] == "primary") == c["n_glass_range_errors_primary_wl"]
+    assert sum(1 for row in found if row[4] == "primary") == c["n_glass_range_errors_primary_wl"]
 
 
 def test_rejected_results_carry_reason_and_korean_message(batch):

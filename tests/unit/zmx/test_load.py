@@ -130,7 +130,18 @@ def test_la1131_resolves_glass_once_with_gcat_glas_fields_and_surface(glass):
     assert len(glass.calls) == 1
     name, gcat, fields, surf = glass.calls[0]
     assert (name, gcat, surf) == ("N-BK7", ("SCHOTT", "INFRARED", "MISC"), 1)
-    assert fields[0] == "N-BK7" and len(fields) > 4
+    assert fields == ()  # no model glass: the same arguments GlassCatalog.indices passes
+
+
+def test_model_glass_resolves_with_the_same_fields_as_indices(kor_tmp_path, glass):
+    # the loader check, the batch report and GlassCatalog.indices see one (name, gcat, glas_fields) (i2-r1 MED-1)
+    lens = LENS.replace("GLAS N-BK7 0 0 1.5 40", "GLAS NOSUCHGLASS 0 0 1.6 50")
+    result = load_zmx(_write(kor_tmp_path, _text(lens)), glass=glass)
+    assert result.ok, result.message
+    surface = result.system.surfaces[1]
+    assert load_module.surface_glas_fields(surface) == ("NOSUCHGLASS", "0", "0", "1.6", "50.0")
+    assert glass.calls == [("NOSUCHGLASS", ("SCHOTT",), load_module.surface_glas_fields(surface), 1)]
+    assert load_module.surface_glas_fields(load_zmx(ZMX / "LA1131.zmx", glass=glass).system.surfaces[1]) == ()
 
 
 def test_mirror_is_never_resolved(glass):
@@ -223,6 +234,13 @@ def test_type_is_checked_on_every_block_before_other_keywords(kor_tmp_path, glas
     result = load_zmx(_write(kor_tmp_path, _text(lens)), glass=glass)
     assert result.reason == RejectReason.UNSUPPORTED_TYPE
     assert result.message == _reject_message(RejectReason.UNSUPPORTED_TYPE, type_name="BIRE__IN", surf=2)
+
+
+def test_type_without_a_name_is_malformed(kor_tmp_path, glass):
+    text = _text(LENS.replace("SURF 2\n", "SURF 2\n  TYPE\n"))
+    result = load_zmx(_write(kor_tmp_path, text), glass=glass)
+    assert (result.ok, result.reason) == (False, RejectReason.MALFORMED)
+    assert result.message == _reject_message(RejectReason.MALFORMED, line=text.splitlines().index("  TYPE") + 1)
 
 
 def test_unsupported_unit(kor_tmp_path, glass):
@@ -424,6 +442,141 @@ def test_unreadable_pickup_line_is_skipped(kor_tmp_path, glass):
     assert not [w for w in result.warnings if w.startswith("픽업")]
 
 
+def test_infinite_pickup_value_does_not_warn(kor_tmp_path, glass):
+    # inf == inf is consistent; 0 * inf + offset is NaN and cannot be checked (i2-r1 LOW-1)
+    lens = (
+        LENS.replace("  DISZ 40\n", "  DISZ 40\n  PZUP 0 0 40 0\n")
+        .replace('SURF 3\n  CURV 0.0 0 0 0 0 ""\n  DISZ 0\n', "SURF 3\n  DISZ INFINITY\n  PZUP 0 1 0 0\n")
+    )
+    result = load_zmx(_write(kor_tmp_path, _text(lens)), glass=glass)
+    assert result.ok, result.message
+    assert not [w for w in result.warnings if w.startswith("픽업")]
+
+
+# --- GLAS pickup solve (GLAS <name> 2 <from>, i2-r1 HIGH-1) ---------------------------------
+
+IMAGE = 'SURF 3\n  CURV 0.0 0 0 0 0 ""\n  DISZ 0\n'
+
+
+def _pickup_lens(*glas: str) -> str:
+    """LENS (SURF 1 N-BK7, SURF 2 air) plus one surface per ``glas`` line (SURF 3, 4, ...) and an image."""
+    extra = "".join(f"SURF {3 + i}\n  DISZ 4\n  GLAS {g}\n" for i, g in enumerate(glas))
+    return LENS.replace(IMAGE, extra + IMAGE.replace("SURF 3", f"SURF {3 + len(glas)}"))
+
+
+def _line_of(text: str, needle: str) -> int:
+    return next(i for i, line in enumerate(text.splitlines(), 1) if needle in line)
+
+
+def _medium(surface) -> tuple:
+    return surface.glass_name, surface.model_glass, surface.is_mirror
+
+
+def test_glas_pickup_of_air_is_air_without_model_glass(kor_tmp_path, glass):
+    result = load_zmx(_write(kor_tmp_path, _text(_pickup_lens("___BLANK 2 2 1.5 40 0 0 0 0 0 0"))), glass=glass)
+    assert result.ok, result.message
+    assert _medium(result.system.surfaces[3]) == (None, None, False)
+    assert not [w for w in result.warnings if w.startswith("모델 유리")]
+    assert [w for w in result.warnings if w.startswith("픽업")] == [
+        load_module.GLAS_PICKUP_MISMATCH_WARNING.format(surf=3, stored="___BLANK", computed=load_module.AIR_MEDIUM)
+    ]
+    assert [c[0] for c in glass.calls] == ["N-BK7"]  # the air pickup is never resolved
+
+
+def test_glas_pickup_of_same_glass_takes_source_medium_without_warning(kor_tmp_path, glass):
+    # F810*-405 shape: "SILICA 2 2 <nd> <vd>"; the written nd/vd do not become a model glass
+    result = load_zmx(_write(kor_tmp_path, _text(_pickup_lens("N-BK7 2 1 1.4585 67.8 0 0 0 0 0 0"))), glass=glass)
+    assert result.ok, result.message
+    assert _medium(result.system.surfaces[3]) == _medium(result.system.surfaces[1]) == ("N-BK7", None, False)
+    assert not [w for w in result.warnings if w.startswith(("픽업", "모델 유리"))]
+
+
+def test_glas_pickup_copies_a_model_glass_source(kor_tmp_path, glass):
+    lens = _pickup_lens("___BLANK 2 1 1.5 40 0 0 0 0 0 0").replace("GLAS N-BK7 0 0 1.5 40", "GLAS ___BLANK 1 0 1.6 50")
+    result = load_zmx(_write(kor_tmp_path, _text(lens)), glass=glass)
+    assert result.ok, result.message
+    assert _medium(result.system.surfaces[3]) == ("___BLANK", (1.6, 50.0), False)
+    assert not [w for w in result.warnings if w.startswith("픽업")]
+
+
+def test_glas_pickup_follows_chains(kor_tmp_path, glass):
+    # SURF 4 <- SURF 3 <- SURF 1 (N-BK7); SURF 6 <- SURF 5 <- SURF 2 (air)
+    lens = _pickup_lens("___BLANK 2 1", "N-BK7 2 3", "N-BK7 2 2", "N-BK7 2 5")
+    result = load_zmx(_write(kor_tmp_path, _text(lens)), glass=glass)
+    assert result.ok, result.message
+    media = [_medium(s) for s in result.system.surfaces[3:7]]
+    assert media == [("N-BK7", None, False)] * 2 + [(None, None, False)] * 2
+    picks = [w for w in result.warnings if w.startswith("픽업")]
+    assert picks == [
+        load_module.GLAS_PICKUP_MISMATCH_WARNING.format(surf=s, stored=st, computed=c)
+        for s, st, c in ((3, "___BLANK", "N-BK7"), (5, "N-BK7", load_module.AIR_MEDIUM),
+                         (6, "N-BK7", load_module.AIR_MEDIUM))
+    ]
+
+
+def test_glas_pickup_of_a_mirror_is_a_mirror(kor_tmp_path, glass):
+    lens = _pickup_lens("MIRROR 2 2").replace("  DISZ 40\n", "  DISZ 40\n  GLAS MIRROR 0 0\n")
+    result = load_zmx(_write(kor_tmp_path, _text(lens)), glass=glass)
+    assert result.ok, result.message
+    assert _medium(result.system.surfaces[3]) == (None, None, True)
+
+
+@pytest.mark.parametrize(
+    "glas",
+    [
+        ("N-BK7 2 4", "N-BK7 2 3"),  # cycle 3 -> 4 -> 3
+        ("N-BK7 2 3",),  # picks itself
+        ("N-BK7 2 9",),  # no SURF 9
+        ("N-BK7 2 x",),  # unreadable source
+        ("N-BK7 2",),  # no source field
+    ],
+)
+def test_bad_glas_pickup_is_malformed_at_the_first_bad_line(kor_tmp_path, glass, glas):
+    text = _text(_pickup_lens(*glas))
+    result = load_zmx(_write(kor_tmp_path, text), glass=glass)
+    assert (result.ok, result.reason) == (False, RejectReason.MALFORMED)
+    assert result.message == _reject_message(RejectReason.MALFORMED, line=_line_of(text, f"GLAS {glas[0]}"))
+
+
+def _archive_system(data_root, part: str):
+    from optray.archive.manifest import open_lens_index
+
+    entry = next(e for e in open_lens_index(data_root).search(part) if e.part == part)
+    result = load_zmx(entry.zmx_path)
+    assert result.ok, result.message
+    return result
+
+
+@pytest.mark.parametrize("part", ["PS875-A", "PS879-A", "PS883-A"])
+def test_anamorphic_prism_pair_dummy_pickups_are_air(data_root, part):
+    # SURF 8/16/18 "GLAS ___BLANK 2 <from> 1.5 40" pick up air (SURF 6/14, or SURF 16 itself a pickup of air)
+    result = _archive_system(data_root, part)
+    system = result.system
+    for i in (8, 16, 18):
+        assert _medium(system.surfaces[i]) == (None, None, False), (part, i)
+    assert system.surfaces[4].glass_name == system.surfaces[12].glass_name == "N-KZFS8"
+    n = _default_provider().indices(system, system.wavelengths_um[system.primary_wl_index])
+    assert (n[8], n[16], n[18]) == (1.0, 1.0, 1.0)
+    assert not [w for w in result.warnings if w.startswith("모델 유리")]
+
+
+@pytest.mark.parametrize("part", ["F810APC-405", "F810FC-405", "F810SMA-405"])
+def test_silica_pickups_keep_the_source_glass(data_root, part):
+    # SURF 4 "GLAS SILICA 2 2 1.4584... 67.795..." picks up SURF 2 SILICA: same medium, no warning
+    result = _archive_system(data_root, part)
+    system = result.system
+    assert _medium(system.surfaces[4]) == _medium(system.surfaces[2]) == ("SILICA", None, False)
+    n = _default_provider().indices(system, system.wavelengths_um[system.primary_wl_index])
+    assert n[4] == n[2] > 1.0
+    assert not [w for w in result.warnings if w.startswith("픽업")]
+
+
+def _default_provider():
+    from optray.glass.catalog import default_glass_provider
+
+    return default_glass_provider()
+
+
 def test_glass_resolution_warnings_are_reported_once(kor_tmp_path):
     proxy = "대체 재료(proxy): N-BK7 → N-BK7"
 
@@ -494,6 +647,32 @@ def test_uncomputable_efl_skips_the_name_check(kor_tmp_path):
 
     result = load_zmx(_write(kor_tmp_path, _text(name="lens f = 10 mm")), glass=OutOfRange())
     assert result.ok and result.warnings == ()
+
+
+def test_unexpected_error_in_the_efl_is_not_hidden(kor_tmp_path):
+    # i2-r1 LOW-4: only "EFL cannot be computed" errors skip the NAME check; a TypeError is a bug
+    class Broken(SpyGlass):
+        def indices(self, system, wl_um):
+            raise TypeError("regression")
+
+    result = load_zmx(_write(kor_tmp_path, _text(name="lens f = 10 mm")), glass=Broken())
+    assert (result.ok, result.reason) == (False, RejectReason.INTERNAL_ERROR)
+    assert result.message == _reject_message(RejectReason.INTERNAL_ERROR, detail="TypeError: regression")
+
+
+def test_loader_uses_the_single_nominal_name_rule(kor_tmp_path, glass, monkeypatch):
+    # i2-r1 LOW-3: one rule, nominal.name_mismatch_message; the loader does not keep a copy
+    seen = []
+
+    def fake(name, efl):
+        seen.append((name, efl))
+        return "rule"
+
+    monkeypatch.setattr(load_module.nominal, "name_mismatch_message", fake)
+    result = load_zmx(_write(kor_tmp_path, _text(name="lens f = 10 mm")), glass=glass)
+    efl = cardinal_points(result.system, 0.5876, glass, "y").efl_mm
+    assert result.warnings == ("rule",)
+    assert seen == [("lens f = 10 mm", efl)]
 
 
 def test_synthetic_name_mismatch_uses_primary_wavelength(kor_tmp_path, glass):

@@ -32,6 +32,8 @@ from optray.zmx.surfaces.numeric import finite_number, index_number
 
 IGNORED_UNKNOWN_KEYWORD_WARNING = "무시: 키워드 {keyword} (SURF {surf})"
 """An unlisted surface keyword whose numeric fields are all zero (plan §3.2)."""
+GLAS_PICKUP_SOLVE = "2"
+"""``GLAS name 2 <from> ...``: glass pickup solve (archive: 12 lines, F810*-405 and PS875/879/883-A)."""
 
 
 def _malformed(tok: Token) -> UnsupportedZmx:
@@ -57,12 +59,18 @@ def _num_or(tok: Token, i: int, default: float) -> float:
 
 
 def _glass(tok: Token) -> tuple[str | None, bool, tuple[float, float] | None]:
-    """``GLAS name f1 f2 nd vd ...`` -> (glass_name, is_mirror, model_glass)."""
+    """``GLAS name f1 f2 nd vd ...`` -> (glass_name, is_mirror, model_glass).
+
+    ``f1 = 2`` is a pickup of the medium of SURF ``f2``: the name is kept as written and the
+    loader, which sees the whole system, replaces the medium (written nd/vd are not a model glass).
+    """
     if not tok.fields:
         raise _malformed(tok)
     name = tok.fields[0].strip('"')
     if name.upper() == MIRROR_GLASS:
         return None, True, None
+    if len(tok.fields) > 1 and tok.fields[1] == GLAS_PICKUP_SOLVE:
+        return name, False, None
     if len(tok.fields) < 5:
         if name.upper() == BLANK_GLASS:
             raise _malformed(tok)
