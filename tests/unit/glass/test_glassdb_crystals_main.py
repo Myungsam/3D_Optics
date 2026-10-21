@@ -56,7 +56,7 @@ def raw_db() -> Path:
 def records() -> dict[str, dict]:
     assert PARTS.is_file(), f"{PARTS} 없음: scripts/glassdb/crystals_main.py를 실행한다"
     data = json.loads(PARTS.read_text(encoding="utf-8"))
-    return {r["name"]: r for r in data}
+    return {r["record"]["name"]: r["record"] for r in data}
 
 
 def _to_record(d: dict) -> GlassRecord:
@@ -74,7 +74,12 @@ def _to_record(d: dict) -> GlassRecord:
 
 def test_schema(records):
     fields = set(GlassRecord.__dataclass_fields__)
-    names = [r["name"] for r in json.loads(PARTS.read_text(encoding="utf-8"))]
+    rows = json.loads(PARTS.read_text(encoding="utf-8"))
+    names = [r["record"]["name"] for r in rows]
+    for r in rows:
+        assert set(r) == {"record", "provenance"}
+        assert set(r["provenance"]) == {"db_commit", "db_path", "license"}
+        assert r["provenance"]["db_path"] == "database/data/" + r["record"]["db_path"]
     assert len(names) == len(set(names))
     for d in records.values():
         assert set(d) == fields
