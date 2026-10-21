@@ -1,0 +1,732 @@
+# Frozen acceptance-criteria reference values and tolerances (W0-consts).
+#
+# Sole source: .omc/plans/optical-ray-simulation-plan.md (cited as "plan Lnnn")
+# and .omc/specs/deep-interview-optical-ray-simulation.md (cited as "spec Lnnn").
+# Every value below is copied from the plan; nothing is derived here.
+# Values the plan leaves ambiguous or inconsistent are listed in [_open], not guessed.
+#
+# Conventions
+# - Units are in the key name: _mm, _um, _nm, _deg, _rad, _s, _ms, _lpmm, _px.
+#   _rel = relative fraction (0.005 = 0.5 %), _pp = absolute percentage points,
+#   _waves = multiples of the wavelength. Counts start with n_.
+# - Every key whose name starts with "tol" is a tolerance and must be > 0.
+#   One-sided bounds that are not symmetric tolerances use min_/max_ prefixes.
+# - Every table (including sub-tables) has a `source` string.
+# - This file is part of the contract snapshot hash (plan L585, L807). Change it only
+#   through the contract-change procedure (plan L639).
+
+# ---------------------------------------------------------------------------
+# AC-1  Archive batch load
+# ---------------------------------------------------------------------------
+[ac01]
+source = "plan L775-777 (AC-1), F2 L21-25, §2.3(d) L210-216, §3.2 L422, M1 L469, spec L79"
+status = "provisional"                     # 6,339 is provisional until M1 resolution_report (I2)
+n_manifest_rows = 6500
+n_ok = 6339
+n_rejected = 161
+n_reject_nsc = 61
+n_reject_type = 75
+n_reject_zip = 12
+n_reject_binary_ec03 = 13
+n_scbd_files_must_load = 155
+n_ok_without_scbd_support = 6184           # counterfactual, plan L422 / L976
+n_ok_mode_seq_supported = 6272             # breakdown of the 6,339 (F2)
+n_ok_no_mode_line = 67                     # 66 legacy + 1 LA1116-AB (F4)
+n_text_parseable = 6475                    # 6,500 - 25 (binary + ZIP), plan L211
+n_missing_glass_files_max = 87             # 83 (9 names) + 4 ___BLANK nd = 0 placeholders
+n_missing_glass_files_named = 83
+n_blank_nd0_placeholders_max = 4           # 4 (glass agent) or 0 (Critic); settle at I2 (plan L1062)
+n_glass_resolution_errors = 0
+n_glass_range_errors_active_wl = 0
+n_exceptions = 0
+
+[ac01.reject_type_breakdown]
+source = "plan F2 L21"
+BIRE = 24
+GRINSUR9 = 19
+BLACKBOX = 18
+FRESNELS = 8
+QED_TYPE = 6
+
+# ---------------------------------------------------------------------------
+# AC-2  Reject messages (returned, not raised)
+# ---------------------------------------------------------------------------
+[ac02]
+source = "plan L778 (AC-2), F2 L21-25, §3.2 L413-417, M1 L455-459"
+ec03_header_hex = "EC030000"               # detected before BOM sniffing
+n_zip_no_zmx = 6
+n_zip_inner_nsc = 6
+n_binary_ec03 = 13
+zip_no_zmx_parts = ["M365L2", "M385L2", "M405L2", "M660L3", "M735L3", "MWWHL3"]
+zip_inner_nsc_parts = ["M455L3", "M505L3", "M530L3", "M617L3", "M850L3", "M940L3"]
+binary_ec03_parts = [
+    "RC04SMA-P01", "RC08FC-P01", "RC12APC-P01", "RC12FC-P01", "RC12SMA-P01",
+    "RC02APC-F01", "RC12APC-F01", "RC12FC-F01", "RC12SMA-F01",
+    "MVL7002", "LMUL-10X-UVB", "TTL200-UVB", "TTL200MP",
+]
+
+[ac02.cases]
+source = "plan L778 (AC-2 cases 1-8)"
+grinsur9_file = "GRIN2306A.zmx"
+grinsur9_regex = '^미지원: TYPE GRINSUR9 \(SURF \d+\)$'
+nsc_file = "BSF2550.zmx"
+nsc_message = "미지원: MODE NSC"
+zip_no_zmx_file = "M365L2.zmx"
+zip_no_zmx_message = "미지원: ZIP 컨테이너 (렌즈 ZMX 없음)"
+zip_inner_nsc_file = "M505L3.zmx"
+zip_inner_nsc_message = "미지원: ZIP 내부 ZMX — MODE NSC"
+binary_ec03_file = "RC04SMA-P01.zmx"
+binary_ec03_message = "미지원: 바이너리 ZOS 계열 컨테이너 (텍스트 ZMX 아님)"
+binary_unknown_message_template = "미지원: 이진/알 수 없는 ZMX 형식 (헤더 xxxxxxxx)"
+unknown_keyword_message = "미지원: 키워드 FOOO (SURF 2)"
+scbd_flag_message_template = "미지원: SCBD 플래그 (SURF n)"
+empty_file_message = "미지원: SURF 없음"
+
+# ---------------------------------------------------------------------------
+# AC-3  Encoding invariance
+# ---------------------------------------------------------------------------
+[ac03]
+source = "plan L779 (AC-3), F5 L28, F17 L36"
+utf16_source_file = "AL100200G.zmx"        # UTF-16 LE BOM -> re-save as ASCII and UTF-8-BOM
+ascii_crlf_source_file = "LA1131.zmx"      # ASCII CRLF (F17) -> re-save as UTF-16 LE BOM
+legacy_ascii_source_file = "22-155.zmx"    # legacy format -> re-save as UTF-16 LE BOM
+line_ending_variants = ["CRLF", "LF"]
+equality_excludes = ["source_path", "encoding"]
+n_utf16_bom_files = 4197
+n_other_encoding_files = 2303
+
+# ---------------------------------------------------------------------------
+# AC-4  Glass refractive index
+# ---------------------------------------------------------------------------
+[ac04]
+source = "plan L780 (AC-4), §2.3(d) L204, L244, spec L82"
+tol_abs_index = 1e-5
+lambda_d_um = 0.5875618                    # plan L771
+db_commit = "c5c2f188e848453def5970e347399d653df2ffc2"
+db_path_example = "database/data/specs/schott/optical/N-BK7.yml"
+range_error_glass = "N-BK7"
+range_error_lambda_um = 3.0
+nbk7_valid_range_um = [0.3, 2.5]           # message example, plan L244
+
+[ac04.catalog_values]
+source = "plan L780: SCHOTT/OHARA manufacturer catalog values, hard-coded"
+N-BK7_nd = 1.51680
+N-BK7_nF = 1.52238
+N-BK7_nC = 1.51432
+N-SF10_nd = 1.72828
+N-BAF10_nd = 1.67003
+
+[ac04.db_self_values]
+source = "plan L780: crystals/specials compared against the DB's own formula/table, <= 1e-5 (A8)"
+glasses = ["F_SILICA", "CAF2", "ZNSE"]
+
+[ac04.match_type]
+source = "plan L780, §2.3(d) L218-233"
+N-BK7 = "exact"
+F_SILICA = "alias"
+C79-80 = "proxy"
+QUARTZ = "alias"
+n_proxy_warnings_C79-80 = 1
+quartz_warning = "복굴절: o만"
+
+# ---------------------------------------------------------------------------
+# AC-5  Plane-parallel plate lateral shift
+# ---------------------------------------------------------------------------
+[ac05]
+source = "plan L781 (AC-5), spec L85"
+plate_file = "plate.zmx"
+plate_thickness_mm = 10.0
+plate_glass = "N-BK7"
+lambda_um = 0.5875618                      # default λ_d, plan L771
+incidence_deg = [0.0, 10.0, 30.0, 45.0, 60.0]
+azimuths = ["x", "y"]
+shift_at_30deg_mm = 1.97621
+tol_abs_mm = 1e-6
+coordbrk_tilt_deg = 20.0
+scbd_tilt_deg = 20.0
+
+# ---------------------------------------------------------------------------
+# AC-6  Paraxial EFL / BFL vs nominal
+# ---------------------------------------------------------------------------
+[ac06]
+source = "plan L782 (AC-6), F1 L20, F11 L34, F16 L35, L811-815, spec L86"
+tol_rel_nominal = 0.005                    # stricter than manufacturer ±1% on purpose
+tol_rel_self_consistency = 0.0001
+name_mismatch_warn_rel = 0.05
+nominal_csv = "tests/data/nominal_values.csv"
+nominal_csv_columns = ["part", "quantity", "value", "ref_wl_um", "kind", "source"]
+kinds = ["nominal", "nominal-ref", "self-consistency"]
+
+[ac06.LA1131]
+source = "plan L782, F11 L34 (LA1131.pdf: DESIGN WAVELENGTH 587.6 nm, f = 49.8 ±1%, bf = 46.3 REF)"
+ref_wl_um = 0.5876
+efl_mm = 49.8
+bfl_mm = 46.3
+kind = "nominal"
+expected_efl_mm = 49.826
+expected_bfl_mm = 46.305
+pdf_radius_mm = 25.8
+pdf_center_thickness_mm = 5.3
+
+[ac06.AL100200G]
+source = "plan L782, F1 L20, F11 L34 (AL100200G.pdf: EFL 200.0 ±1.0% @532 nm, WD REF 187.5)"
+ref_wl_um = 0.532
+efl_mm = 200.0
+efl_kind = "nominal"
+wd_mm = 187.5
+wd_kind = "nominal-ref"                    # assumed vertex-to-focus
+expected_efl_mm = 200.000
+expected_bfl_mm = 187.496
+surf2_disz_mm = 187.4963                   # self-consistency, tol_rel_self_consistency
+nbk7_n_at_532 = 1.519473
+surf1_curv_per_mm = 9.625146704e-3
+name_f_mm = 150.0                          # copy error in ZMX NAME -> exactly 1 warning
+n_name_mismatch_warnings = 1
+pdf_na = 0.21
+pdf_clear_aperture_s1_mm = 85.0
+pdf_clear_aperture_s2_mm = 82.1
+
+[ac06."45-089"]
+source = "plan L782, F11 L34 (Edmund, no PDF; NOTE 'LENS ACH 3 X 6')"
+ref_wl_um = 0.5876
+efl_mm = 6.0
+efl_kind = "nominal"
+expected_efl_mm = 6.0035
+bfl_mm = 4.3455
+bfl_kind = "self-consistency"              # tol_rel_self_consistency
+
+[ac06.AL75150G]
+source = "plan L782 (regression row, value from its own PDF), F16 L35"
+ref_wl_um = 0.532
+efl_mm = 150.0
+kind = "nominal"
+
+# ---------------------------------------------------------------------------
+# AC-7  Side-view geometry
+# ---------------------------------------------------------------------------
+[ac07]
+source = "plan L783 (AC-7), spec L87"
+tol_vertex_on_sag_mm = 1e-9
+tol_frame_origin_mm = 1e-12
+tol_render_surf1_px = 1.0
+folded_systems = ["MPD124-M01", "mirror_fold.zmx"]
+
+# ---------------------------------------------------------------------------
+# AC-8  Gaussian focus waist
+# ---------------------------------------------------------------------------
+[ac08]
+source = "plan L784 (AC-8), spec L90"
+tol_rel = 0.02
+radius_definition = "ISO 11146"
+
+[ac08.paraxial]
+source = "plan L784: PARAXIAL f = 100, λ = 0.6328, w = 1 -> w0 = 20.14 µm; also f = 50, w = 2"
+lambda_um = 0.6328
+cases_f_mm = [100.0, 50.0]
+cases_w_mm = [1.0, 2.0]
+w0_um = 20.14
+
+[ac08.MPD124]
+source = "plan L784, F7 L30, F13 L38, M3b L500"
+part = "MPD124-M01"
+lambda_um = 0.55
+w_in_mm = 2.0
+w0_um = 4.447                              # λ·RFL/(πw), x and y each
+rfl_mm = 50.800
+parent_focal_mm = 43.36                    # trap: using f_p gives 3.796 µm (-15 %)
+trap_w0_um = 3.796
+numerics_w0_tangential_um = 4.447
+numerics_w0_sagittal_um = 4.4475
+fresnel_criterion_rad = 0.17               # k·a⁴/(8z³) < 0.5 -> Fresnel path
+
+# ---------------------------------------------------------------------------
+# AC-9  Airy first dark ring
+# ---------------------------------------------------------------------------
+[ac09]
+source = "plan L785-795 (AC-9), §2.3(b) L145-155, R1 L1013, spec L91"
+
+[ac09.paraxial]
+source = "plan L785 (1): PARAXIAL D = 10, f = 100, N = 10 -> 1.2197·λN"
+lambda_um = 0.5875618                      # default λ_d, plan L771
+aperture_diameter_mm = 10.0
+f_mm = 100.0
+f_number = 10.0
+r1_um = 7.167
+tol_rel = 0.02
+min_px_per_r1 = 8
+
+[ac09.physics]
+source = "plan L785-789 (2): ray + Debye, AL100200G @0.532, ENPD 85"
+part = "AL100200G"
+lambda_um = 0.532
+enpd_mm = 85.0
+exit_semidiameter_mm = 41.0568
+u_prime_deg = 12.3513
+sin_u_prime = 0.213906
+wavefront_rms_waves = 0.0083
+r1_um = 1.517                              # 3.8317/(k·sin u′)
+tol_rel = 0.03
+numerics_spread_um = [1.498, 1.522]
+debye_criterion_rad = 637.0                # k·a⁴/(8z³) > 0.5 -> Debye
+
+[ac09.fresnel_consistency]
+source = "plan L791 (3): PARAXIAL parabolic phase, implementation self-consistency only"
+lambda_um = 0.532
+a_mm = 41.06
+z_mm = 187.5
+r1_um = 1.482                              # 0.6098·λ·z/a
+tol_rel = 0.02
+
+[ac09.slow_aperture]
+source = "plan L793 (4): AL100200G with 10 mm aperture, Fresnel path"
+part = "AL100200G"
+lambda_um = 0.532
+aperture_diameter_mm = 10.0
+f_mm = 200.0
+r1_um = 12.98                              # 1.2197·λ·200/10
+tol_rel = 0.02
+fresnel_criterion_rad = 0.14
+
+# ---------------------------------------------------------------------------
+# AC-10  Energy conservation
+# ---------------------------------------------------------------------------
+[ac10]
+source = "plan L796 (AC-10), §2.3(b) L144, spec L92"
+tol_rel_power = 0.01
+free_space_distances_mm = [100.0, 1000.0]
+free_space_methods = ["ASM", "Fresnel", "pop_4case"]
+la1131_w_mm = 2.0
+clipped_w_mm = 8.0
+clip_loss_formula = "exp(-2 a^2 / w^2)"
+aperture = "anti-aliased"
+
+# ---------------------------------------------------------------------------
+# AC-11  Wave vs ABCD sections
+# ---------------------------------------------------------------------------
+[ac11]
+source = "plan L797 (AC-11), spec L93"
+part = "LA1131"
+lambda_um = 0.6328
+w_mm = 1.0
+tol_rel = 0.02
+s_inside_lens_mm = 2.67
+s_after_exit_mm = 10.0
+s_relative_planes = ["BFL-zR", "BFL", "BFL+zR", "2*EFL"]
+surface_models = ["hybrid", "ray"]
+tilt_variant_deg = 1.0                     # COORDBRK-tilted LA1131 vs parabasal pilot
+
+# ---------------------------------------------------------------------------
+# AC-12  Source panel / laser M²
+# ---------------------------------------------------------------------------
+[ac12]
+source = "plan L798 (AC-12), M5 L519-526, R6 L1018, spec L96"
+tol_gui_roundtrip = 1e-12
+
+[ac12.gui_laser]
+source = "plan L798 GUI laser inputs"
+lambda_nm = 1030.0
+w0_mm = 2.5
+waist_mm = -20.0
+m2 = 1.2
+
+[ac12.gui_led]
+source = "plan L798 GUI LED inputs"
+emitter_mm = [1.0, 1.0]
+center_nm = 530.0
+fwhm_nm = 30.0
+pattern = "lambertian"
+lambertian_m = 1
+illumination = "kohler"
+kohler_f_mm = 100.0
+
+[ac12.m2_model]
+source = "plan L798, M5 L522-525, R6 L1018"
+m2 = 1.2
+beta_true = 0.0909                         # (M²-1)/(M²+1)
+power_cut = 0.999
+modes_per_axis = 3                         # n = 0..2
+n_modes_2d = 9
+beta_renorm = 0.0929                       # β′ so that M²_eff = M²
+base_width_rule = "w_b = w0/sqrt(M2)"
+tol_rel_m2_eff = 0.005
+wz_check_at_zR = 3.0
+tol_rel_wz = 0.02
+max_realtime_modes = 16
+
+# ---------------------------------------------------------------------------
+# AC-13  LED coherent limit and defocus/stop
+# ---------------------------------------------------------------------------
+[ac13]
+source = "plan L799 (AC-13), M5 L527-536, R4 L1016, RC-5 L1041, §10.4 #1 L1057, spec L97"
+
+[ac13.coherent_limit]
+source = "plan L799 first part"
+pattern = "gaussian"
+theta_mrad = 2.0
+lambda_um = 0.6328
+laser_w0_um = 100.7                        # λ/(πθ)
+f_mm = 100.0
+emitter_sizes_mm = [0.2, 0.05, 0.01, 0.001]
+max_rel_l2_at_smallest = 0.02              # strict "< 2%"
+tol_rel_l2_explicit_sum = 0.03             # cross-check 1 at s = 0.05 mm
+explicit_sum_emitter_mm = 0.05
+explicit_sum_points = 256
+
+[ac13.defocus_stop]
+source = "plan L799 test_led_defocus_stop, RC-5 L1041, §10.4 #1 L1057"
+emitter_mm = [1.0, 1.0]
+pattern = "lambertian"
+lambertian_m = 1
+lambda_um = 0.53
+led_to_stop_mm = 60.0
+stop_radius_mm = 2.0
+f_mm = 50.0                                # PARAXIAL lens at the STOP
+image_distance_mm = 300.0
+magnification = -5.0
+observation_plane_mm = 100.0               # after the lens (defocus)
+A = -1.000
+A_eff = -1.667
+geometric_blur_radius_mm = 1.333
+oracle_rays = 1_000_000
+diffraction_blur_um = 50.0                 # approx, ≪ 1.3 mm
+coherence_cells = 1.6e4                    # approx
+max_rel_l2_oracle = 0.03                   # (a) J_eff convolution vs geometric oracle
+min_rel_l2_control = 0.10                  # (b) A-only convolution must differ by >= 10 %
+expected_control_rel_l2 = 0.227
+expected_control_rel_l2_at_250mm = 0.112
+expected_control_rel_l2_at_280mm = 0.063
+pupil_image_plane_mm = 0.0                 # (c) at the lens, J_eff -> 0, kernel -> delta, no NaN/Inf
+
+# ---------------------------------------------------------------------------
+# AC-14  2f-2f imaging
+# ---------------------------------------------------------------------------
+[ac14]
+source = "plan L800 (AC-14), spec L100"
+f_mm = 100.0
+mask_s_mm = -200.0
+image_s_mm = 200.0
+mask_glyph = "F"
+mask_size_mm = 2.0
+magnification = -1.0
+tol_rel = 0.01
+la1131_mask_size_mm = 1.0
+
+# ---------------------------------------------------------------------------
+# AC-15  Cutoff frequency, 4f telecentric (values from plan §5 row; see [_open])
+# ---------------------------------------------------------------------------
+[ac15]
+source = "plan L801 (AC-15), K2 L1012, C3 L993, R12 L834, spec L101"
+f1_mm = 100.0
+f2_mm = 100.0
+stop_radius_mm = 1.0                       # at the Fourier plane
+na = 0.01
+magnification = -1.0
+window_mm = 2.5
+tol_rel_cutoff_pass = 0.05
+max_test_s = 30.0
+
+[ac15.coherent]
+source = "plan L801 coherent part"
+lambda_um = 0.5
+cutoff_lpmm = 20.0                         # NA/λ
+k_cutoff = 50
+grating = "t = 0.5 + 0.5 cos"
+k_set = [48, 49, 51, 52]                   # 0.96, 0.98, 1.02, 1.04 f_c
+min_periods = 48
+min_contrast_below = 0.9                   # k = 48, 49
+max_contrast_above = 0.02                  # k = 51, 52
+cutoff_resolution_rel = 0.02
+full_path_k = 48
+full_path_n = 2048
+full_path_center_periods = 48
+tol_full_path_contrast = 0.02
+
+[ac15.incoherent]
+source = "plan L801 incoherent part"
+lambda_um = 0.5
+kohler_f_mm = 100.0
+emitter_mm = 2.4
+na_ill = 0.012
+sigma = 1.2
+grating = "t = 1 + 0.05 cos"
+k_set = [10, 20, 30, 40, 50, 60, 70, 80, 90]
+freq_range_lpmm = [4.0, 36.0]
+contrast_normalizer = 0.1                  # T(ν) = contrast / 0.1
+tol_abs_tcc = 0.02                         # max |Δ| vs Hopkins TCC (σ = 1.2)
+cutoff_lpmm = 40.0                         # 2NA/λ
+tol_rel_cutoff = 0.05
+
+[ac15.cost]
+source = "plan L801 cost budget"
+n_x = 256
+source_spacing_lpmm = 0.4                  # 1/L
+source_disc_radius_lpmm = 24.0             # σNA/λ
+n_source_points = 11300                    # approx
+max_1d_batch_s = 2.0
+stationarity_n = 256
+stationarity_source_points = 1257          # 3/L spacing
+stationarity_s = 3.0                       # approx
+
+[ac15.numerics_check]
+source = "plan L801: 'numerics 검산(같은 구조, NA 0.1, 1024²) k <= 454 -> 1.00, k >= 455 -> 0.00'"
+na = 0.1
+n = 1024
+k_last_pass = 454
+k_first_stop = 455
+
+# ---------------------------------------------------------------------------
+# AC-16  Distortion
+# ---------------------------------------------------------------------------
+[ac16]
+source = "plan L802 (AC-16), R5 L1017, L1049, spec L102"
+lens_file = "landscape.zmx"                # LA1131, convex side toward object
+lambda_um = 0.5875618                      # default λ_d, plan L771
+stop_radius_mm = 3.0
+stop_before_v1_mm = 20.0
+object_before_v1_mm = 100.0
+object_heights_mm = [-10.0, -5.0, 0.0, 5.0, 10.0]   # 5×5 grid
+paraxial_magnification = -0.99306
+paraxial_image_height_mm = 9.930           # at h = 10
+chief_ray_height_mm = 9.750                # at h = 10
+distortion_um = 180.6
+distortion_pct = -1.819
+tol_distortion_pp = 0.1
+distortion_at_5mm_um = 22.4
+n = 1024
+dx_um = 4.0
+distortion_px = 45
+emitter_na_factor = 1.2                    # NA = 1.2 × STOP half-angle seen from the point
+pupil_rays = 64
+tol_centroid_px = 1.0
+tol_chief_vs_oracle_mm = 1e-6
+min_measurable_dx_multiple = 5.0           # |y_chief - m·h| >= 5·dx at h = 10
+
+# ---------------------------------------------------------------------------
+# AC-17  Mask I/O
+# ---------------------------------------------------------------------------
+[ac17]
+source = "plan L803 (AC-17), spec L103"
+mask_file = "마스크.png"
+formats = ["8bit", "16bit", "RGB"]
+tol_amplitude = 1e-6                       # t = sqrt(I/I_max)
+t_range = [0.0, 1.0]
+
+# ---------------------------------------------------------------------------
+# AC-18  Laser latency
+# ---------------------------------------------------------------------------
+[ac18]
+source = "plan L804 (AC-18), §2.3(c) L185-188, M4 L514, L863, spec L106"
+n = 512
+sampling_promotion = false
+m2 = 1.0
+parts = ["LA1131", "45-089", "AL100200G"]
+n_random_z = 30
+max_p95_s = 0.200
+max_median_s = 0.12
+max_cache_preview_256_s = 0.2
+max_cache_full_512_s = 1.0
+m4_gate_max_p95_s = 0.15                   # bench_realtime.py --headless-render, LA1131
+
+# ---------------------------------------------------------------------------
+# AC-19  Progressive LED / mask
+# ---------------------------------------------------------------------------
+[ac19]
+source = "plan L805 (AC-19), §2.3(c) L189-193, spec L107"
+led_emitter_mm = [1.0, 1.0]
+led_pattern = "lambertian"
+led_center_nm = 530.0
+led_fwhm_nm = 30.0
+n = 512
+abbe_points = 500
+preview_n = 256
+max_first_preview_s = 0.2
+heartbeat_ms = 20.0
+max_heartbeat_gap_ms = 100.0
+max_complete_s = 30.0
+max_cancel_s = 1.0
+max_abbe_point_ms = 50.0                   # tests/perf/test_perf_abbe_point.py (M4 gate)
+
+# ---------------------------------------------------------------------------
+# AC-20  Manifest index / lens browser
+# ---------------------------------------------------------------------------
+[ac20]
+source = "plan L806 (AC-20), F3 L26, spec L108"
+n_index_rows = 6500
+search_terms = ["LA1131", "45-089"]
+max_search_ms = 50.0
+
+# ---------------------------------------------------------------------------
+# AC-21  Coverage gate
+# ---------------------------------------------------------------------------
+[ac21]
+source = "plan L807 (AC-21), spec L109"
+ac_first = 1
+ac_last = 23
+headless_ac_last = 17                      # AC-1..17 need >= 1 non-GUI test each
+max_wip_markers = 0
+max_skip_xfail = 0
+
+# ---------------------------------------------------------------------------
+# AC-22  Source overrides ZMX object/wavelength
+# ---------------------------------------------------------------------------
+[ac22]
+source = "plan L808 (AC-22), F14 L39, F17 L36, spec L110"
+part = "LA1131"
+default_lambda_um = 0.5876                 # PWAV 2 of 3 active (FTYP field 4)
+default_object = "infinity"
+default_beam_diameter_mm = 22.86
+n_active_wavelengths = 3
+override_lambda_um = 1.064
+override_object_before_v1_mm = 300.0
+image_after_v2_mm = 57.648
+tol_rel = 1e-9                             # vs (a) H/H′ Gauss formula, (b) independent y-nu trace
+thin_lens_image_mm = 61.19                 # must NOT be used (6 % off)
+h_prime_before_v2_mm_at_1064 = 3.544
+h_prime_before_v2_mm_at_5876 = 3.5206
+h_prime_before_v2_mm_at_6328 = 3.5245
+min_shift_vs_zmx_lambda_mm = 1.0
+
+# ---------------------------------------------------------------------------
+# AC-23  z-cursor sync
+# ---------------------------------------------------------------------------
+[ac23]
+source = "plan L809 (AC-23), spec L111"
+part = "LA1131"
+n = 512
+cursor_s_mm = 60.0
+tol_abs_s_mm = 1e-9
+max_update_s = 0.2
+n_widgets = 3
+
+# ---------------------------------------------------------------------------
+# Decision tests (tests/decisions/*, M3b, SCBD semantics, proxy report)
+# ---------------------------------------------------------------------------
+[decisions]
+source = "plan §2.3(e) L246-260, M2 L477, M3b L488-501, R6 L1018, RC-2 L1038, R4 L826"
+
+[decisions.abcd_conventions]
+source = "plan §2.3(e) L255-259 (tests/decisions/test_abcd_conventions.py)"
+tol_conversion = 1e-12
+tol_rel_wz_e1_vs_e2 = 1e-9
+
+[decisions.parabasal]
+source = "plan M3b L491-501, R6 L1018, RC-2 L1038 (eps = (1e-3, 1e-5))"
+eps_position_mm = 1e-3
+eps_direction_rad = 1e-5
+n_rays = 8
+axisymmetric_parts = ["LA1131", "45-089", "AL100200G"]
+tol_rel_vs_2x2 = 1e-6
+max_offdiag = 1e-7
+max_symplectic_norm = 1e-8
+coddington_part = "MPD124-M01"
+coddington_rfl_mm = 50.8
+tol_coddington = 1e-4
+cyl45_file = "cyl45.zmx"
+tol_cyl45_vs_analytic = 1e-9
+
+[decisions.scbd_semantics]
+source = "plan M2 L477, F13 L38, F15 L40"
+mpd124_surf4_auto_diam_mm = 1.97e-14
+max_mpd124_rms_spot_mm = 1e-6
+ps810_surf4_auto_diam_mm = 12.4316
+tol_rel_ps810_height = 0.001
+ps810_tilt_deg = 3.883
+mpd124_scbd_decenter_mm = -35.92102
+semidiameter_diag_tol_rel = 0.005          # diagnostic only, not an AC
+semidiameter_diag_target_fraction = 0.95
+
+[decisions.proxy_efl]
+source = "plan R4 L826 (report-only, no AC marker)"
+tol_rel_report = 0.005
+proxy_glasses = ["C79-80", "D-ZK3M", "ZNSE"]
+
+# ---------------------------------------------------------------------------
+# Surface / propagation operator tests (K1, RC-1)
+# ---------------------------------------------------------------------------
+[operator]
+source = "plan §2.3(a) L87-101, §2.3(b) L129-160, M4 L509, K1 L1011, RC-1 L1037"
+newton_max_iter = 8
+newton_tol_mm = 1e-9
+jacobian_fd_step_mm = 1e-4
+n_rays_grid = 128
+fresnel_validity_max_rad = 0.5             # ε_F and k·a⁴/(8z³) switch
+nyquist_max_phase_step_rad = 1.5707963267948966   # π/2
+max_n_promoted = 2048
+antialias_supersample = 4
+
+[operator.a2_vs_traced]
+source = "plan L96 tests/decisions/test_surface_op_oracle.py::test_a2_vs_traced_wavefront"
+part = "AL100200G"
+surface = 1
+fill_diameter_mm = 85.0
+lambda_um = 0.532
+tol_rms_waves = 0.05                       # λ/20
+
+[operator.weak_surface]
+source = "plan L100 ::test_weak_surface_agreement; a3 selection L82"
+part = "LA1131"
+surface = 1
+w_mm = 1.0
+tol_rms_waves = 0.02                       # λ/50, also the a3 a1-vs-a2 switch
+
+[operator.a1_negative_control]
+source = "plan L101 ::test_a1_negative_control"
+part = "AL100200G"
+surface = 1
+fill_diameter_mm = 85.0
+min_rms_waves = 0.1                        # λ/10; a3 must choose a2
+a1_error_waves_at_42p5mm = -225.0          # L86
+no_remap_error_waves_at_42p5mm = -458.0
+
+[operator.concentric]
+source = "plan M4 L509 tests/unit/wave/test_concentric.py, RC-1 L1037, §10.4 #5 L1061"
+part = "AL100200G"
+epsilon_f_in_glass_rad = 17.0              # approx
+tol_rms_waves = 0.05                       # λ/20
+min_fresnel_control_rms_waves = 0.25       # forced-Fresnel control must exceed λ/4
+anamorphic_cases = ["cyl45.zmx", "MPD124-M01"]
+tol_rms_waves_anamorphic = 0.05
+
+# ---------------------------------------------------------------------------
+# Open items: ambiguous or inconsistent in the plan. Not guessed.
+# ---------------------------------------------------------------------------
+[_open]
+source = "W0-consts review of plan vs lead brief, 2026-10-21"
+
+[_open.ac15_parameter_set]
+source = "plan L801 vs team-lead brief"
+note = """The team-lead brief lists AC-15 as f = 100 mm, NA 0.1, λ 0.55 µm, coherent k {436, 445, 464, 473}, \
+coherent cutoff 181.82 lp/mm, incoherent k 100..800. The plan §5 AC-15 row specifies NA = 0.01 \
+(ρ = 1 mm), λ = 0.5 µm, f_c = 20 lp/mm, k {48, 49, 51, 52}, incoherent k 10..90, N_x = 256, and \
+σ = 1.2 from NA_ill 0.012. The plan mentions NA 0.1 / 1024² only as a numerics cross-check \
+(k <= 454 pass, k >= 455 stop); λ 0.55, 181.82 and the k set 436..473 do not appear in the plan. \
+[ac15] freezes the plan row. Switching to the NA 0.1 set would also change N_x, σ/NA_ill, \
+source-point counts and the 30 s budget, so it needs a contract decision."""
+
+[_open.ac12_beta_renorm_digits]
+source = "plan M5 L523, R6 L1018"
+note = "Plan gives β′ = 0.0929 (4 digits). The lead brief quotes 0.09289, which is not in the plan. Frozen as 0.0929; no tolerance on β′ itself is defined (the gate is M²_eff ±0.5%)."
+
+[_open.ac01_denominator]
+source = "plan L776-777, §2.3(d) L213, §10.4 #6 L1062"
+note = "n_ok = 6339 is provisional. Final value = 6339 minus unique files with unresolved glass after alias/proxy (83..87, depends on ___BLANK nd = 0 count 4 or 0 and OQ-3), fixed by M1 resolution_report.csv at gate I2."
+
+[_open.ac04_fc_wavelengths]
+source = "plan L780"
+note = "Plan gives nF/nC catalog values for N-BK7 but not the F and C line wavelengths; only λ_d = 0.5875618 µm is stated (L771). Test author must cite the catalog's F/C definitions."
+
+[_open.ac13_cross_check_1]
+source = "plan L799, §10.4 #1 L1057"
+note = "§10.4 #1 says the iteration-3 wording (explicit emitter sum 256 points as reference, control > 3%) was deleted from the defocus test. The AC-13 row still has 'cross-check 1: s = 0.05 mm, explicit 256-point sum <= 3%' for the coherent-limit (Gaussian pattern) case. Kept in [ac13.coherent_limit] as that separate check; confirm it is intended."
+
+[_open.ac10_free_space_beam]
+source = "plan L796"
+note = "AC-10 (1) free-space Gaussian propagation does not give w or λ; only the distances (100 mm, 1 m) and the methods. AC-10 lists '4케이스 각각' (the POP 4 cases), frozen here as methods ASM / Fresnel / pop_4case."
+
+[_open.ac16_rounding]
+source = "plan L802, L1049"
+note = "Rounded heights 9.750 - 9.930 mm give 180.0 µm / -1.813 %, while the plan states 180.6 µm / -1.819 % (from unrounded numerics). The 0.006 pp gap is inside tol_distortion_pp = 0.1. Tests should compare against distortion_pct / distortion_um, not recompute them from the rounded heights."
+
+[_open.lambda_rounding]
+source = "plan L771, L782, L808"
+note = "λ_d appears as 0.5875618 (L771 default) and as 0.5876 (AC-6 ref_wl, AC-22 default). Both frozen as written; tests that need the exact PWAV value should read it from the ZMX."
