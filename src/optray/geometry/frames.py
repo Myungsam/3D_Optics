@@ -15,6 +15,10 @@ coordinate system arriving at the surface):
 MIRROR surfaces do not change the frame: after a mirror Zemax keeps the coordinate system
 and the DISZ sign carries the fold (negative thickness goes along −z).
 
+SURF 0 is the object plane, placed only by ``DISZ_0`` and its SCAD (if any): an SCBD on SURF 0
+is ignored under both ``scbd_after`` rules (it would move the object plane but not the object-space axis,
+which is global +z).
+
 Global origin: ``P_1`` is the identity, so the object-space axis is global +z and SURF 1's
 pre-SCBD vertex is the origin (D19 s = 0). SURF 0 is placed upstream by ``DISZ_0`` (the
 origin may be ``-inf``). Frames after an infinite intermediate gap are non-finite.
@@ -41,6 +45,9 @@ SCBD_AFTER_RULES: tuple[ScbdAfterRule, ...] = ("keep", "restore")
 DEFAULT_SCBD_AFTER: ScbdAfterRule = "keep"
 """Provisional default; MPD124-M01 (OAP focus) and PS810-A (wedge) geometry favour ``keep``.
 The W3 SCBD oracle (``tests/decisions/test_scbd_semantics.py``) fixes the final rule."""
+
+AXIS_ZERO_TOL = 1e-12
+"""Axis direction cosines below this are rounding residue (cos 90 deg = 6e-17) when stepping by an infinite DISZ."""
 
 F64 = NDArray[np.float64]
 _Rigid = tuple[F64, F64]  # (3×3 rotation, origin): local -> global
@@ -74,8 +81,11 @@ def _inverse(a: _Rigid) -> _Rigid:
 
 
 def _advance(a: _Rigid, t: float) -> _Rigid:
-    """Translate along local z by ``t`` (``t`` may be ±inf: zero axis components stay zero)."""
+    """Translate along local z by ``t`` (``t`` may be ±inf: axis components below
+    ``AXIS_ZERO_TOL`` count as zero so a rounding residue cannot become ±inf)."""
     z = a[0][:, 2]
+    if math.isinf(t):
+        z = np.where(np.abs(z) < AXIS_ZERO_TOL, 0.0, z)
     with np.errstate(invalid="ignore"):
         step = np.where(z == 0.0, 0.0, z * t)
     return a[0], a[1] + step
@@ -133,7 +143,7 @@ def surface_frames(system: LensSystem, *, scbd_after: ScbdAfterRule = DEFAULT_SC
     frames: list[_Rigid] = []
 
     # SURF 0, backwards from P_1 = I: Q_0 = T(−DISZ_0), S_0 = Q_0 · A_0⁻¹.
-    _, after0 = _surface_and_after(surfaces[0], scbd_after)
+    after0 = _IDENTITY if surfaces[0].after is None else decenter_transform(surfaces[0].after)
     frames.append(_compose(_advance(_IDENTITY, -surfaces[0].thickness), _inverse(after0)))
 
     pre = _IDENTITY

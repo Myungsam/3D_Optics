@@ -13,11 +13,6 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import NDArray
 
-from optray.contracts.optics_types import (
-    INTERSECT_MAX_ITER,
-    INTERSECT_TOL_MM,
-    RayFailure,
-)
 from optray.contracts.zmx_types import Surface
 
 F64 = NDArray[np.float64]
@@ -31,6 +26,17 @@ def _alphas(surface: Surface) -> F64:
     return a
 
 
+def _poly_dpoly(surface: Surface, s: F64) -> tuple[F64, F64]:
+    """Return (Σ α_i s^i, d/ds of it) for s = r²."""
+    a = _alphas(surface)
+    poly = np.zeros_like(s)
+    dpoly = np.zeros_like(s)
+    for i in range(8, 0, -1):  # Horner on s
+        poly = (poly + a[i - 1]) * s
+        dpoly = dpoly * s + i * a[i - 1]
+    return poly, dpoly
+
+
 def _sag_dzds(surface: Surface, s: F64) -> tuple[F64, F64]:
     """Return (z, dz/d(r²)) for s = r². NaN where the conic root is imaginary."""
     c, k = surface.curv, surface.conic
@@ -38,12 +44,7 @@ def _sag_dzds(surface: Surface, s: F64) -> tuple[F64, F64]:
         q = np.sqrt(1.0 - (1.0 + k) * c * c * s)
         z = c * s / (1.0 + q)
         dz = c / (1.0 + q) + c * s * (1.0 + k) * c * c / (2.0 * q * (1.0 + q) ** 2)
-    a = _alphas(surface)
-    poly = np.zeros_like(s)
-    dpoly = np.zeros_like(s)
-    for i in range(8, 0, -1):  # Horner on s
-        poly = (poly + a[i - 1]) * s
-        dpoly = dpoly * s + i * a[i - 1]
+    poly, dpoly = _poly_dpoly(surface, s)
     return z + poly, dz + dpoly
 
 
@@ -55,47 +56,17 @@ def sag(surface: Surface, x: F64, y: F64) -> tuple[F64, F64, F64]:
 
 
 def normal(surface: Surface, x: F64, y: F64) -> F64:
-    """Unit normal (..., 3) of F = z - sag(x, y), pointing toward +z."""
-    _, gx, gy = sag(surface, x, y)
-    n = np.stack([-gx, -gy, np.ones_like(gx)], axis=-1)
-    return n / np.linalg.norm(n, axis=-1, keepdims=True)
+    """Unit normal (..., 3) of F = z - sag(x, y), pointing toward +z.
 
-
-def intersect(
-    surface: Surface, pos: F64, dir: F64, *, tol: float = INTERSECT_TOL_MM, max_iter: int = INTERSECT_MAX_ITER
-) -> tuple[F64, F64, NDArray[np.int8]]:
-    """Intersect rays ``pos + t·dir`` (local frame, (N, 3)) with the surface.
-
-    Newton on f(t) = z(t) - sag(x(t), y(t)) starting at the vertex plane z = 0.
-    Returns (t, hit points (N, 3), fail codes (N,) of ``RayFailure``). Rays with a
-    non-finite iterate (no real root) are ``MISSED`` (D20: no semi-diameter cut); rays
-    that do not reach ``tol`` are ``NO_CONVERGENCE``. t/points are NaN on failure.
+    Built from the implicit gradient: the conic slope is ``c / (2q)`` with
+    ``q = sqrt(1 - (1+k) c² r²)``, so ``q·(-∇z, 1) = (-x (c + 2q α'), -y (c + 2q α'), q)``
+    (α' = d(Σ α_i r^2i)/d(r²)) stays finite at the rim ``q = 0`` where ∂z/∂x diverges.
     """
-    pos = np.atleast_2d(np.asarray(pos, float))
-    dir = np.atleast_2d(np.asarray(dir, float))
-    ox, oy, oz = pos[:, 0], pos[:, 1], pos[:, 2]
-    dx, dy, dz = dir[:, 0], dir[:, 1], dir[:, 2]
-    with np.errstate(invalid="ignore", divide="ignore"):
-        t = -oz / dz
-        done = np.zeros(len(t), bool)
-        for _ in range(max_iter):
-            x, y = ox + t * dx, oy + t * dy
-            z, dzds = _sag_dzds(surface, x * x + y * y)
-            f = oz + t * dz - z
-            fp = dz - 2.0 * dzds * (x * dx + y * dy)
-            step = f / fp
-            t = np.where(done, t, t - step)
-            done |= ~(np.abs(step) > tol)  # NaN steps count as done (flagged below)
-            if done.all():
-                break
-        x, y = ox + t * dx, oy + t * dy
-        z = _sag_dzds(surface, x * x + y * y)[0]
-        resid = np.abs(oz + t * dz - z)
-    fail = np.zeros(len(t), np.int8)
-    bad = ~np.isfinite(t) | ~np.isfinite(resid)
-    fail[bad] = RayFailure.MISSED
-    fail[~bad & (resid > max(tol, 1e-11) * 10)] = RayFailure.NO_CONVERGENCE
-    t = np.where(fail == 0, t, np.nan)
-    pts = np.stack([x, y, oz + t * dz], axis=-1)
-    pts[fail != 0] = np.nan
-    return t, pts, fail
+    x, y = np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float))
+    s = x * x + y * y
+    c, k = surface.curv, surface.conic
+    with np.errstate(invalid="ignore"):
+        q = np.sqrt(1.0 - (1.0 + k) * c * c * s)
+    f = c + 2.0 * q * _poly_dpoly(surface, s)[1]
+    n = np.stack([-x * f, -y * f, q], axis=-1)
+    return n / np.linalg.norm(n, axis=-1, keepdims=True)

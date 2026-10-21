@@ -14,6 +14,11 @@ from optray.geometry.sag.oddasphe import sag
 
 AC07 = tomllib.loads((Path(__file__).parents[2] / "data" / "ac_constants.toml").read_text("utf8"))["ac07"]
 SAG_TOL = AC07["tol_vertex_on_sag_mm"]
+CONE_SLOPE_RTOL = 1e-14  # axicon slope is a constant; one ulp of PARM 1
+ZERO_SLOPE_ATOL = 1e-15  # gy on the y = 0 line
+GRAD_FD_RTOL = 1e-6  # central difference, h = 1e-6
+GRAD_FD_ATOL = 1e-8
+ORIGIN_SLOPE_RTOL = 1e-12  # r down to 1e-12 mm: slope still the cone slope
 
 
 def make_odd(curv, conic, parm) -> Surface:
@@ -42,8 +47,8 @@ def test_axicon_cone_matches_high_precision():
     z, gx, gy = sag(AX, r, np.zeros_like(r))
     for ri, zi in zip(r, z, strict=True):
         assert abs(zi - ref_sag(0.0, 0.0, [(1, -1.763269807085e-01)], ri)) < SAG_TOL
-    np.testing.assert_allclose(gx[1:], -1.763269807085e-01, rtol=1e-14)
-    np.testing.assert_allclose(gy, 0.0, atol=1e-15)
+    np.testing.assert_allclose(gx[1:], -1.763269807085e-01, rtol=CONE_SLOPE_RTOL)
+    np.testing.assert_allclose(gy, 0.0, atol=ZERO_SLOPE_ATOL)
 
 
 def test_mixed_matches_high_precision():
@@ -64,8 +69,8 @@ def test_gradient_matches_finite_difference():
         _, gx, gy = sag(surf, x, y)
         fx = (sag(surf, x + h, y)[0] - sag(surf, x - h, y)[0]) / (2 * h)
         fy = (sag(surf, x, y + h)[0] - sag(surf, x, y - h)[0]) / (2 * h)
-        np.testing.assert_allclose(gx, fx, rtol=1e-6, atol=1e-8)
-        np.testing.assert_allclose(gy, fy, rtol=1e-6, atol=1e-8)
+        np.testing.assert_allclose(gx, fx, rtol=GRAD_FD_RTOL, atol=GRAD_FD_ATOL)
+        np.testing.assert_allclose(gy, fy, rtol=GRAD_FD_RTOL, atol=GRAD_FD_ATOL)
 
 
 def test_origin_limit_is_finite():
@@ -76,7 +81,7 @@ def test_origin_limit_is_finite():
     # near-origin points approach the cone slope, never overflow
     tiny = np.array([1e-150, 1e-12, 1e-6])
     _, gx, gy = sag(AX, tiny, np.zeros(3))
-    np.testing.assert_allclose(gx, -1.763269807085e-01, rtol=1e-12)
+    np.testing.assert_allclose(gx, -1.763269807085e-01, rtol=ORIGIN_SLOPE_RTOL)
     assert np.all(np.isfinite(gy))
 
 

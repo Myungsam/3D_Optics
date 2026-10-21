@@ -15,7 +15,9 @@ from optray.geometry.apertures import aperture_mask, aperture_pass
 
 AC10 = tomllib.loads((Path(__file__).parents[2] / "data" / "ac_constants.toml").read_text("utf8"))["ac10"]
 TOL_POWER = AC10["tol_rel_power"]
-AREA_TOL = 1e-3
+AREA_TOL = 1e-3  # relative; anti-aliased pixel area vs analytic shape (0.02-0.05 mm pitch)
+CENTROID_TOL = 1e-3  # mm; mask centroid vs aperture decenter (<= 0.05 mm pitch)
+CLIP_LOSS_ABS = 1e-4  # absolute floor for the tiny clip loss of the widest aperture
 
 
 def _surf(*apertures: Aperture, **kw):
@@ -105,8 +107,8 @@ def test_decentred_aperture():
     assert _area(m, dx) == pytest.approx(math.pi * 4.0, rel=AREA_TOL)
     cx = float((m * x).sum() / m.sum())
     cy = float((m * y).sum() / m.sum())
-    assert cx == pytest.approx(1.3, abs=1e-3)
-    assert cy == pytest.approx(-0.7, abs=1e-3)
+    assert cx == pytest.approx(1.3, abs=CENTROID_TOL)
+    assert cy == pytest.approx(-0.7, abs=CENTROID_TOL)
     assert aperture_pass(_surf(ap), np.array([1.3]), np.array([-0.7]))[0]
     assert not aperture_pass(_surf(ap), np.array([-1.0]), np.array([0.5]))[0]  # 2.3 mm from centre
 
@@ -150,4 +152,30 @@ def test_gaussian_clip_loss_through_circular_aperture():
         m = aperture_mask(_surf(Aperture("circ", 0, a, a, 0, 0, False)), x, y, dx, dx)
         frac = float((inten * m).sum() / inten.sum())
         loss = 1.0 - frac
-        assert loss == pytest.approx(math.exp(-2.0 * a**2 / w**2), rel=TOL_POWER, abs=1e-4)
+        assert loss == pytest.approx(math.exp(-2.0 * a**2 / w**2), rel=TOL_POWER, abs=CLIP_LOSS_ABS)
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "expected"),
+    [(0.0, 1.0, [True, False, True]), (1.0, 0.0, [True, True, False]), (0.0, 0.0, [True, False, False])],
+)
+def test_zero_ellipse_axis_does_not_warn_and_degenerates_to_a_segment(a, b, expected):
+    x = np.array([0.0, 0.5, 0.0])
+    y = np.array([0.0, 0.0, 0.5])
+    with np.errstate(all="raise"):
+        ok = aperture_pass(_surf(Aperture("ellip", 0, a, b, 0, 0, False)), x, y)
+    assert ok.tolist() == expected
+
+
+@pytest.mark.parametrize("bad", [0, -1])
+def test_supersample_is_validated_even_without_apertures(bad):
+    x, y = _grid(4, 0.1)
+    with pytest.raises(ValueError, match="supersample"):
+        aperture_mask(make_surface(1), x, y, 0.1, 0.1, bad)
+
+
+@pytest.mark.parametrize("kind", ["rect", "ellip"])
+def test_r_min_is_rejected_for_rect_and_ellip(kind):
+    s = _surf(Aperture(kind, 0.5, 2.0, 1.0, 0, 0, False))
+    with pytest.raises(ValueError, match="r_min"):
+        aperture_pass(s, np.array([1.0]), np.array([0.0]))

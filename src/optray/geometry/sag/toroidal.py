@@ -4,7 +4,7 @@ Zemax Toroidal (plan M2: "y curve + y²…y¹⁴"): the y-z curve
 ``zy(y) = c y² / (1 + sqrt(1 - (1 + k) c² y²)) + Σ_{i=1..7} α_i y^(2i)`` with ``α_i = PARM i+1``
 is rotated about an axis parallel to y at distance ``R = PARM 1`` (rotation radius) from the vertex::
 
-    z(x, y) = R - sgn(R) · sqrt((R - zy(y))² - x²)
+    z(x, y) = R - sgn(R - zy(y)) · sqrt((R - zy(y))² - x²)
 
 ``R = 0`` means a cylinder (x-curvature 0): ``z = zy(y)``, independent of x. That is the only
 case in the archive (F6); the loader rejects ``R != 0`` (D7), so the ``R != 0`` branch is
@@ -48,6 +48,6 @@ def sag(surface: Surface, x: F64, y: F64) -> tuple[F64, F64, F64]:
     w = r - zy
     with np.errstate(invalid="ignore", divide="ignore"):
         root = np.sqrt(w * w - x * x)
-        sg = np.sign(r)
+        sg = np.sign(w)  # element-wise: the sheet follows R - zy if the y curve crosses the axis
         z = r - sg * root
         return z, sg * x / root, np.abs(w) * dzy / root
