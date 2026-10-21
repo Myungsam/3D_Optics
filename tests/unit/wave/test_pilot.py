@@ -210,10 +210,14 @@ def test_debye_criterion_against_ac_constants():
     c = AC["ac09"]["fresnel_consistency"]
     val = debye_criterion_rad(1.0, c["lambda_um"], c["a_mm"], c["z_mm"])
     assert val == pytest.approx(AC["ac09"]["physics"]["debye_criterion_rad"], rel=5e-3)
-    m = AC["ac08"]["MPD124"]  # a = w_in, z = RFL
-    val = debye_criterion_rad(1.0, m["lambda_um"], m["w_in_mm"], m["rfl_mm"])
-    assert val == pytest.approx(m["fresnel_criterion_rad"], rel=0.05)
-    assert out_route(0.0, val) == "fresnel"
+    # MPD124: the criterion uses the field support a = field_support_over_w·w, not the 1/e² radius
+    # (R9). It is above the threshold, so the focus is not on the Fresnel side.
+    m = AC["ac08"]["MPD124"]
+    a = m["field_support_over_w"] * m["w_in_mm"]
+    val = debye_criterion_rad(1.0, m["lambda_um"], a, m["rfl_mm"])
+    assert val == pytest.approx(m["debye_criterion_rad"], rel=m["tol_rel_criterion"])
+    assert val > DEBYE_THRESHOLD_RAD
+    assert out_route(0.0, val) == "debye"
 
 
 def test_out_route_table():

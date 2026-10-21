@@ -101,17 +101,23 @@ def test_debye_criterion_formula_and_threshold():
     z = a * math.sqrt(1.0 - PHYS["sin_u_prime"] ** 2) / PHYS["sin_u_prime"]
     assert debye_criterion_rad(k, a, z) == pytest.approx(k * a**4 / (8.0 * z**3), rel=FORMULA_REL)
     assert debye_criterion_rad(k, a, -z) == debye_criterion_rad(k, a, z)
-    # AL100200G filled to ENPD 85 -> Debye (plan ≈ 637 rad); slow 10 mm aperture and the
-    # MPD124 OAP stay on the Fresnel path.
+    # AL100200G filled to ENPD 85 -> Debye (plan ≈ 637 rad); the slow 10 mm aperture stays on the
+    # Fresnel path.
     assert debye_criterion_rad(k, a, z) > DEBYE_THRESHOLD_RAD
     assert debye_criterion_rad(k, a, z) == pytest.approx(PHYS["debye_criterion_rad"], rel=PHYS["tol_rel"])
     assert debye_criterion_rad(k, SLOW["aperture_diameter_mm"] / 2, z) < DEBYE_THRESHOLD_RAD
     assert debye_criterion_rad(k, SLOW["aperture_diameter_mm"] / 2, z) == pytest.approx(
         SLOW["fresnel_criterion_rad"], rel=SLOW["tol_rel"]
     )
+    # MPD124 OAP: with the field support a = field_support_over_w·w (R9) the criterion is above the
+    # threshold, so its focus is not on the Fresnel side.
     mpd = AC08["MPD124"]
     k8 = 2.0 * math.pi / (mpd["lambda_um"] * 1e-3)
-    assert debye_criterion_rad(k8, mpd["w_in_mm"], mpd["rfl_mm"]) < DEBYE_THRESHOLD_RAD
+    a8 = mpd["field_support_over_w"] * mpd["w_in_mm"]
+    assert debye_criterion_rad(k8, a8, mpd["rfl_mm"]) == pytest.approx(
+        mpd["debye_criterion_rad"], rel=mpd["tol_rel_criterion"]
+    )
+    assert debye_criterion_rad(k8, a8, mpd["rfl_mm"]) > DEBYE_THRESHOLD_RAD
 
 
 # ---------------------------------------------------------------- D18 reference sphere
