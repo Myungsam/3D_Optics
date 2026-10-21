@@ -21,12 +21,49 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from optray.contracts.engine_api import ProgressUpdate, SessionProtocol
 from optray.contracts.source_imaging_types import ABBE_POINTS_DEFAULT, Mask
+from optray.imaging.gratings import grating_mask
+from optray.imaging.usaf import usaf_layout, usaf_mask
 
 LoadMask = Callable[[Path, float], Mask]
 
 _PROGRESS_STEPS = 1000
 _CANCEL_WATCHDOG_MS = 2000  # a session that never reports "cancelled" must not leave the tab running
 _DEFAULT_WIDTH_MM = 5.0
+_BUILTIN_PX = 512  # built-in masks fill a square window of this many pixels
+_USAF_GROUPS = 3  # consecutive groups on a built-in USAF target
+_USAF_G_MIN, _USAF_G_MAX = -2, 7
+_GRATING_PERIODS_DEFAULT = 8
+BUILTIN_USAF = "USAF 1951"
+BUILTIN_SIN_AMP = "격자 (진폭 정현)"
+BUILTIN_SIN_INT = "격자 (세기 정현)"
+BUILTINS = (BUILTIN_USAF, BUILTIN_SIN_AMP, BUILTIN_SIN_INT)
+
+
+def build_builtin_mask(kind: str, width_mm: float, n_periods: int = _GRATING_PERIODS_DEFAULT) -> Mask:
+    """Built-in mask spanning ``width_mm``: a USAF target (finest 3 groups that fit) padded with clear
+    background to a square window, or a sinusoidal grating of ``n_periods`` periods across the width."""
+    if not width_mm > 0.0:
+        raise ValueError(f"마스크 폭은 0보다 커야 합니다: {width_mm}")
+    if kind == BUILTIN_USAF:
+        dx = width_mm / _BUILTIN_PX
+        for g0 in range(_USAF_G_MIN, _USAF_G_MAX):
+            groups = range(g0, g0 + _USAF_GROUPS)
+            if usaf_layout(groups, 2.0 * dx)[1] <= width_mm:
+                break
+        else:
+            raise ValueError("마스크 폭이 너무 좁아 USAF 표적을 넣을 수 없습니다")
+        m = usaf_mask(groups, dx)
+        t = np.ones((_BUILTIN_PX, _BUILTIN_PX))  # clear background
+        ny, nx = m.t.shape
+        y0, x0 = (_BUILTIN_PX - ny) // 2, (_BUILTIN_PX - nx) // 2
+        t[y0 : y0 + ny, x0 : x0 + nx] = m.t
+        return Mask(t=t, dx_mm=dx, dy_mm=dx, periodic=False, name=f"USAF 1951 g{groups[0]}..{groups[-1]}")
+    if kind in (BUILTIN_SIN_AMP, BUILTIN_SIN_INT):
+        profile = "sin_amp" if kind == BUILTIN_SIN_AMP else "sin_int"
+        return grating_mask(n_periods / width_mm, n_periods, profile)
+    raise ValueError(f"알 수 없는 내장 마스크: {kind}")
+
+
 _IMAGE_FILTER = "이미지 (*.png *.jpg *.jpeg *.bmp *.tif *.tiff);;모든 파일 (*)"
 
 _THEMES = {
@@ -79,8 +116,11 @@ class _ImagePlot(pg.PlotWidget):
             self._shape = None
             return
         ny, nx = img.shape[:2]
-        self._item.setImage(np.ascontiguousarray(img, dtype=np.float32), autoLevels=False,
-                            levels=(0.0, max(float(np.nanmax(img)), 1e-30)))
+        self._item.setImage(
+            np.ascontiguousarray(img, dtype=np.float32),
+            autoLevels=False,
+            levels=(0.0, max(float(np.nanmax(img)), 1e-30)),
+        )
         w, h = nx * dx_mm, ny * dy_mm
         self._item.setRect(QtCore.QRectF(-w / 2, -h / 2, w, h))
         if self._shape != (ny, nx):
@@ -120,6 +160,15 @@ class MaskTab(QtWidgets.QWidget):
         self._open_btn = QtWidgets.QPushButton("열기...")
         self._width = self._spin(0.001, 1e4, _DEFAULT_WIDTH_MM, 3, " mm")
         self._out_s = self._spin(-1e6, 1e6, 0.0, 3, " mm")
+        self._out_s_auto = True  # follows session.paraxial().image_s_mm until the user types a value
+        self._image_plane_btn = QtWidgets.QPushButton("근축 상면")
+        self._builtin = QtWidgets.QComboBox()
+        self._builtin.addItems(BUILTINS)
+        self._periods = QtWidgets.QSpinBox()
+        self._periods.setRange(1, 512)
+        self._periods.setValue(_GRATING_PERIODS_DEFAULT)
+        self._periods.setSuffix(" 주기")
+        self._builtin_btn = QtWidgets.QPushButton("내장 마스크 생성")
         self._n_points = QtWidgets.QSpinBox()
         self._n_points.setRange(1, 100_000)
         self._n_points.setValue(ABBE_POINTS_DEFAULT)
@@ -140,7 +189,15 @@ class MaskTab(QtWidgets.QWidget):
         row.addWidget(self._open_btn)
         form.addRow("파일", row)
         form.addRow("마스크 폭", self._width)
-        form.addRow("출력 위치 s", self._out_s)
+        brow = QtWidgets.QHBoxLayout()
+        brow.addWidget(self._builtin, 1)
+        brow.addWidget(self._periods)
+        brow.addWidget(self._builtin_btn)
+        form.addRow("내장", brow)
+        srow = QtWidgets.QHBoxLayout()
+        srow.addWidget(self._out_s, 1)
+        srow.addWidget(self._image_plane_btn)
+        form.addRow("출력 위치 s", srow)
         form.addRow("Abbe 점 수", self._n_points)
         buttons = QtWidgets.QHBoxLayout()
         buttons.addWidget(self._start_btn)
@@ -157,6 +214,11 @@ class MaskTab(QtWidgets.QWidget):
 
         self._open_btn.clicked.connect(self._on_open_clicked)
         self._start_btn.clicked.connect(self.start)
+        self._builtin_btn.clicked.connect(lambda: self.build_builtin(self._builtin.currentText()))
+        self._builtin.currentTextChanged.connect(lambda k: self._periods.setEnabled(k != BUILTIN_USAF))
+        self._periods.setEnabled(self._builtin.currentText() != BUILTIN_USAF)
+        self._out_s.valueChanged.connect(self._on_out_s_edited)
+        self._image_plane_btn.clicked.connect(self.use_paraxial_image_plane)
         self._cancel_btn.clicked.connect(self.cancel)
         self._update_ready.connect(self._drain, QtCore.Qt.ConnectionType.QueuedConnection)
         self._refresh_enabled()
@@ -177,6 +239,8 @@ class MaskTab(QtWidgets.QWidget):
             self.cancel()
         self._invalidate_job()
         self._session = session
+        if self._out_s_auto:
+            self._apply_image_plane()
         self._image_plot.set_image(None, 1.0, 1.0)
         self._progress.setValue(0)
         self._set_status("준비됨" if self._mask is not None else "마스크 파일을 여세요")
@@ -195,7 +259,28 @@ class MaskTab(QtWidgets.QWidget):
         self._width.setValue(width_mm)
 
     def set_out_s_mm(self, s_mm: float) -> None:
-        self._out_s.setValue(s_mm)
+        self._out_s.setValue(s_mm)  # a typed value: stops following the paraxial image plane
+
+    def out_s_mm(self) -> float:
+        return float(self._out_s.value())
+
+    def use_paraxial_image_plane(self) -> bool:
+        """Set the output plane to the paraxial image position and follow it again."""
+        self._out_s_auto = True
+        return self._apply_image_plane()
+
+    def set_n_periods(self, n: int) -> None:
+        self._periods.setValue(n)
+
+    def build_builtin(self, kind: str) -> bool:
+        """Build a USAF / grating mask spanning the current width. False (and why) on failure."""
+        try:
+            mask = build_builtin_mask(kind, float(self._width.value()), int(self._periods.value()))
+        except ValueError as exc:
+            self._set_status(f"내장 마스크 실패: {exc}", error=True)
+            return False
+        self.set_mask(mask)
+        return True
 
     def set_n_points(self, n: int) -> None:
         self._n_points.setValue(n)
@@ -230,6 +315,8 @@ class MaskTab(QtWidgets.QWidget):
         if session is None or mask is None:
             return False
         self._invalidate_job()
+        if self._out_s_auto:  # the source or lens may have changed since the last run
+            self._apply_image_plane()
         token = self._token
         self._running = True
         self._t_start = time.perf_counter()
@@ -274,6 +361,24 @@ class MaskTab(QtWidgets.QWidget):
         return self._status.text()
 
     # -- internals ------------------------------------------------------------
+    def _apply_image_plane(self) -> bool:
+        """Write the session's paraxial image s into the spin without marking it user-edited."""
+        if self._session is None:
+            return False
+        try:
+            s = float(self._session.paraxial().image_s_mm)
+        except Exception:  # no usable lens yet: keep the current value
+            return False
+        if not np.isfinite(s):
+            return False
+        self._out_s.blockSignals(True)
+        self._out_s.setValue(s)
+        self._out_s.blockSignals(False)
+        return True
+
+    def _on_out_s_edited(self, _value: float) -> None:
+        self._out_s_auto = False
+
     def _on_cancel_timeout(self) -> None:
         """No final update arrived after a cancel request: give up on the job locally."""
         if not self._running:
@@ -298,11 +403,27 @@ class MaskTab(QtWidgets.QWidget):
             was_empty = self._pending is None
             prev = self._pending
             # keep an image-bearing estimate when a later heartbeat has none, but never drop final state
-            if prev is not None and prev[0] == token and upd.image is None and prev[1].image is not None \
-                    and not upd.done:
-                upd = ProgressUpdate(upd.kind, upd.generation, upd.progress, upd.n_done, upd.n_total,
-                                     prev[1].image, prev[1].dx_mm, prev[1].dy_mm, prev[1].is_preview,
-                                     upd.done, upd.cancelled, upd.message)
+            if (
+                prev is not None
+                and prev[0] == token
+                and upd.image is None
+                and prev[1].image is not None
+                and not upd.done
+            ):
+                upd = ProgressUpdate(
+                    upd.kind,
+                    upd.generation,
+                    upd.progress,
+                    upd.n_done,
+                    upd.n_total,
+                    prev[1].image,
+                    prev[1].dx_mm,
+                    prev[1].dy_mm,
+                    prev[1].is_preview,
+                    upd.done,
+                    upd.cancelled,
+                    upd.message,
+                )
             self._pending = (token, upd)
         if was_empty:
             try:
@@ -355,6 +476,8 @@ class MaskTab(QtWidgets.QWidget):
         have = self._session is not None
         self._open_btn.setEnabled(not self._running)
         self._width.setEnabled(not self._running)
+        self._builtin_btn.setEnabled(not self._running)
+        self._image_plane_btn.setEnabled(self._session is not None)
         self._start_btn.setEnabled(have and self._mask is not None)
         self._start_btn.setText("다시 시작" if self._running else "결상 시작")
         self._cancel_btn.setEnabled(have and self._running)

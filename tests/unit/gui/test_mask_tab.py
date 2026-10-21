@@ -1,4 +1,5 @@
 """MaskTab tests (pytest-qt, offscreen) against MockSession with an injected fake loader."""
+
 from __future__ import annotations
 
 import time
@@ -280,3 +281,115 @@ def test_cancel_without_job_id_never_cancels_everything(tab, session):
     tab.cancel()
     assert cancels == []
     assert not tab.running
+
+
+# -- built-in masks, image-plane default, preview then refinement ----------------------------
+from optray.gui.tabs.mask_tab import (  # noqa: E402
+    BUILTIN_SIN_AMP,
+    BUILTIN_SIN_INT,
+    BUILTIN_USAF,
+    build_builtin_mask,
+)
+
+
+def test_out_s_defaults_to_paraxial_image_plane(tab, session):
+    assert tab.out_s_mm() == pytest.approx(session.paraxial().image_s_mm)
+
+
+def test_typed_out_s_is_kept_until_image_plane_button(tab, session):
+    tab.set_out_s_mm(12.0)
+    tab.set_session(session)
+    assert tab.out_s_mm() == 12.0
+    tab._image_plane_btn.click()
+    assert tab.out_s_mm() == pytest.approx(session.paraxial().image_s_mm)
+
+
+def test_auto_out_s_follows_session_changes_at_start(qtbot, session):
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    w.set_session(session)
+    w.load_file("a.png")
+    session.paraxial = lambda: type("P", (), {"image_s_mm": 77.0})()
+    with qtbot.waitSignal(w.job_finished, timeout=10_000):
+        w.start()
+    assert w.out_s_mm() == 77.0
+
+
+def test_start_uses_default_image_plane(qtbot, session):
+    calls = []
+    orig = session.start_mask_imaging
+    session.start_mask_imaging = lambda m, s, cb, **kw: (calls.append(s), orig(m, s, cb, **kw))[1]
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    w.set_session(session)
+    w.load_file("a.png")
+    with qtbot.waitSignal(w.job_finished, timeout=10_000):
+        w.start()
+    assert calls == [pytest.approx(session.paraxial().image_s_mm)]
+
+
+def test_paraxial_failure_keeps_value(qtbot, session):
+    def boom():
+        raise RuntimeError("no lens")
+
+    session.paraxial = boom
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    w.set_session(session)
+    assert w.out_s_mm() == 0.0
+
+
+def test_n_points_default(tab):
+    assert tab._n_points.value() == ABBE_POINTS_DEFAULT
+
+
+@pytest.mark.parametrize("kind", [BUILTIN_SIN_AMP, BUILTIN_SIN_INT])
+def test_builtin_grating_spans_width(kind):
+    m = build_builtin_mask(kind, 4.0, 10)
+    assert m.periodic
+    assert m.t.shape[1] * m.dx_mm == pytest.approx(4.0)
+    assert 0.0 <= m.t.min() and m.t.max() <= 1.0
+
+
+def test_builtin_usaf_is_square_window_of_given_width():
+    m = build_builtin_mask(BUILTIN_USAF, 5.0)
+    assert m.t.shape == (512, 512)
+    assert m.t.shape[1] * m.dx_mm == pytest.approx(5.0)
+    assert m.t.min() == 0.0 and m.t.max() == 1.0 and not m.periodic
+
+
+def test_builtin_usaf_too_narrow_raises():
+    with pytest.raises(ValueError):
+        build_builtin_mask(BUILTIN_USAF, 1e-3)
+
+
+def test_builtin_buttons_make_startable_mask(tab):
+    tab._builtin.setCurrentText(BUILTIN_USAF)
+    assert not tab._periods.isEnabled()
+    tab._builtin_btn.click()
+    assert tab.mask is not None and tab._start_btn.isEnabled()
+    assert tab._mask_plot.image_shape() == (512, 512)
+    tab._builtin.setCurrentText(BUILTIN_SIN_AMP)
+    assert tab._periods.isEnabled()
+    tab.set_n_periods(6)
+    tab.set_mask_width_mm(3.0)
+    tab._builtin_btn.click()
+    assert tab.mask.dx_mm * tab.mask.t.shape[1] == pytest.approx(3.0)
+
+
+def test_builtin_failure_is_shown(tab):
+    tab.set_mask_width_mm(0.001)
+    assert not tab.build_builtin(BUILTIN_USAF)
+    assert "내장 마스크 실패" in tab.status_text()
+
+
+def test_preview_then_refinement_updates_in_order(tab, qtbot, session):
+    tab.load_file("a.png")
+    tab._running = True
+    tab._t_start = time.perf_counter()
+    g = session.generation
+    tab._post(tab._token, ProgressUpdate("mask", g, 0.1, 1, 10, np.ones((4, 4)), 1.0, 1.0, True, False))
+    qtbot.waitUntil(lambda: "미리보기" in tab.status_text(), timeout=2_000)
+    tab._post(tab._token, ProgressUpdate("mask", g, 0.6, 6, 10, np.full((8, 8), 2.0), 0.5, 0.5, False, False))
+    qtbot.waitUntil(lambda: "정밀" in tab.status_text(), timeout=2_000)
+    assert tab.result_image().shape == (8, 8)
