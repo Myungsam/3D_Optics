@@ -252,6 +252,50 @@ provenance = "몰드용 SF57_MOLD 는 Schott SF57 기본 유리로 대체."
 wildcard = false
 molded = true
 
+# ---- 사용자 결정 proxy (2026-10-22): DB 에 없는 이름을 가까운 재료로 대체, GUI 배지와 보고서 경고 ----
+# target_db_path 는 parts 레코드 경로 또는 supplement 레코드의 db_path(supplement/...)다.
+[[alias]]
+name = "BAFN11"
+target_db_path = "specs/hoya/optical/BAF11.yml"
+match_type = "proxy"
+provenance = "사용자 결정 2026-10-22: Schott 구 이름 BAFN11 은 DB 에 없어 Hoya BAF11 로 대체 (supplement.yaml unresolved 근거)."
+wildcard = false
+
+[[alias]]
+name = "SK5"
+target_db_path = "specs/schott/optical/N-SK5.yml"
+match_type = "proxy"
+provenance = "사용자 결정 2026-10-22: 구 Schott SK5 계수가 없어 후속 유리 N-SK5 (nd 1.58913, vd 61.27)로 대체."
+wildcard = false
+
+[[alias]]
+name = "FD10"
+target_db_path = "specs/hoya/optical/E-FD10.yml"
+match_type = "proxy"
+provenance = "사용자 결정 2026-10-22: 구 Hoya FD10 자료가 없어 Hoya E-FD10 (formula 3)으로 대체."
+wildcard = false
+
+[[alias]]
+name = "ECO550_E"
+target_db_path = "supplement/LIGHTPATH/ECO550"
+match_type = "proxy"
+provenance = "사용자 결정 2026-10-22: LightPath ECO550 변형, 전용 자료가 없어 supplement ECO550 (LightPath 데이터시트 표)로 대체."
+wildcard = false
+
+[[alias]]
+name = "ECO550M"
+target_db_path = "supplement/LIGHTPATH/ECO550"
+match_type = "proxy"
+provenance = "사용자 결정 2026-10-22: LightPath ECO550 M 변형, 전용 자료가 없어 supplement ECO550 (LightPath 데이터시트 표)로 대체."
+wildcard = false
+
+[[alias]]
+name = "VIG06"
+target_db_path = "specs/vitron/infrared/IG6.yml"
+match_type = "proxy"
+provenance = "사용자 결정 2026-10-22: VIG06 자료가 없어 Vitron IG6 칼코겐화물 (formula 1, 1.0-12.0 um)로 대체."
+wildcard = false
+
 # ---- 접미사 규칙 (step 6): 정확 alias, 카탈로그, supplement 가 모두 실패한 뒤에만 --------
 [[alias]]
 name = "*_MOLD"
@@ -283,33 +327,9 @@ name = "ECO550"
 reason = "LightPath ECO550 전용 항목이 DB 에 없다"
 
 [[missing]]
-name = "ECO550_E"
-reason = "LightPath ECO550 계열, DB 에 없다"
-
-[[missing]]
-name = "ECO550M"
-reason = "LightPath ECO550 계열, DB 에 없다"
-
-[[missing]]
 name = "SLW-1.8"
 reason = "DB 에 없다"
 
 [[missing]]
-name = "BAFN11"
-reason = "Hoya BAF11 proxy 후보이나 supplement 가 결정한다"
-
-[[missing]]
-name = "SK5"
-reason = "Schott 구 SK5, DB 에 없다 (N-SK5 와 다른 유리)"
-
-[[missing]]
-name = "VIG06"
-reason = "DB 에 없다. GLAS 줄 nd 2.7947 은 모델 유리 fallback 대상"
-
-[[missing]]
 name = "PTFE"
 reason = "DB 에 광학 항목이 없다"
-
-[[missing]]
-name = "FD10"
-reason = "Hoya FD10, DB 에 없다"

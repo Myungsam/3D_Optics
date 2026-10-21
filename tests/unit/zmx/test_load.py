@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import io
 import json
+import re
 import warnings
 import zipfile
 from pathlib import Path
@@ -16,6 +17,7 @@ from optray.contracts.zmx_types import (
     MULTI_CONFIG_WARNING,
     NAME_MISMATCH_WARNING,
     PARM_IGNORED_WARNING,
+    PICKUP_MISMATCH_WARNING,
     REJECT_MESSAGES,
     ZIP_INNER_USED_WARNING,
     ZIP_MULTIPLE_INNER_WARNING,
@@ -24,8 +26,9 @@ from optray.contracts.zmx_types import (
 )
 from optray.glass.catalog import GlassCatalog
 from optray.paraxial.cardinal import cardinal_points
-from optray.zmx.load import PICKUP_MISMATCH_WARNING, load_zmx
-from optray.zmx.nominal import NameMismatchWarning
+from optray.zmx import load as load_module
+from optray.zmx.load import load_zmx
+from optray.zmx.nominal import NameMismatchWarning, check_name_mismatch
 
 DATA = Path(__file__).resolve().parents[2] / "data"
 ZMX = DATA / "zmx"
@@ -152,14 +155,12 @@ def test_kinds_are_dispatched_to_their_parsers(glass):
         "45-940": "TOROIDAL",
         "plate_coordbrk20": "COORDBRK",
     }
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", NameMismatchWarning)
-        for stem, kind in kinds.items():
-            result = load_zmx(ZMX / f"{stem}.zmx", glass=SpyGlass())
-            if not result.ok:  # F_SILICA / BK7 need aliases the fixture provider lacks
-                assert result.reason == RejectReason.GLASS_UNRESOLVED, (stem, result.message)
-                continue
-            assert kind in {s.kind for s in result.system.surfaces}, stem
+    for stem, kind in kinds.items():
+        result = load_zmx(ZMX / f"{stem}.zmx", glass=SpyGlass())
+        if not result.ok:  # F_SILICA / BK7 need aliases the fixture provider lacks
+            assert result.reason == RejectReason.GLASS_UNRESOLVED, (stem, result.message)
+            continue
+        assert kind in {s.kind for s in result.system.surfaces}, stem
 
 
 def test_kinds_dispatch_with_default_provider():
@@ -264,20 +265,55 @@ def test_two_stop_surfaces_are_malformed(kor_tmp_path, glass):
     assert result.reason == RejectReason.MALFORMED
 
 
-def test_missing_file_and_directory_never_raise(kor_tmp_path, glass):
+def _template_regex(reason: RejectReason) -> str:
+    """REJECT_MESSAGES template with each ``{field}`` as ``.+`` (D17: compare by fullmatch)."""
+    return re.sub(r"\\{\w+\\}", ".+", re.escape(REJECT_MESSAGES[reason]))
+
+
+def test_missing_file_and_directory_are_io_errors(kor_tmp_path, glass):
     for path in (kor_tmp_path / "absent.zmx", kor_tmp_path):
         result = load_zmx(path, glass=glass)
-        assert (result.ok, result.reason) == (False, RejectReason.MALFORMED)
-        assert result.message == _reject_message(RejectReason.MALFORMED, line=0)
+        assert (result.ok, result.reason, result.system) == (False, RejectReason.IO_ERROR, None)
+        assert re.fullmatch(_template_regex(RejectReason.IO_ERROR), result.message), result.message
+        assert "\n" not in result.message
+        assert not result.message.startswith("미지원")
+    absent = load_zmx(kor_tmp_path / "absent.zmx", glass=glass)
+    assert absent.message.startswith("파일 읽기 실패: FileNotFoundError: ")
+
+
+def test_unreadable_file_is_io_error(kor_tmp_path, glass, monkeypatch):
+    path = _write(kor_tmp_path, _text())
+
+    def denied(self):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "read_bytes", denied)
+    result = load_zmx(path, glass=glass)
+    assert result.reason == RejectReason.IO_ERROR
+    assert result.message == _reject_message(
+        RejectReason.IO_ERROR, detail="PermissionError: [Errno 13] Permission denied"
+    )
 
 
 def test_internal_error_never_raises(kor_tmp_path):
     class Broken(SpyGlass):
         def resolve(self, *args, **kwargs):
-            raise RuntimeError("boom")
+            raise RuntimeError("boom\n  second line")
 
     result = load_zmx(_write(kor_tmp_path, _text()), glass=Broken())
-    assert (result.ok, result.reason, result.system) == (False, RejectReason.MALFORMED, None)
+    assert (result.ok, result.reason, result.system) == (False, RejectReason.INTERNAL_ERROR, None)
+    assert result.message == _reject_message(RejectReason.INTERNAL_ERROR, detail="RuntimeError: boom second line")
+    assert re.fullmatch(_template_regex(RejectReason.INTERNAL_ERROR), result.message)
+
+
+def test_internal_error_in_parsing_is_not_an_io_error(kor_tmp_path, glass, monkeypatch):
+    def broken_lex(decoded):
+        raise KeyError("x")
+
+    monkeypatch.setattr(load_module, "lex", broken_lex)
+    result = load_zmx(_write(kor_tmp_path, _text()), glass=glass)
+    assert result.reason == RejectReason.INTERNAL_ERROR
+    assert result.message == _reject_message(RejectReason.INTERNAL_ERROR, detail="KeyError: 'x'")
 
 
 # --- ZIP (D6) -------------------------------------------------------------------------
@@ -406,13 +442,23 @@ def test_glass_resolution_warnings_are_reported_once(kor_tmp_path):
 # --- NAME mismatch (contract v1.3) ------------------------------------------------------
 
 
+def _no_python_warning(fn):
+    """Run ``fn`` and assert it emitted no ``NameMismatchWarning`` (LoadResult.warnings is the channel)."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = fn()
+    assert not [w for w in caught if issubclass(w.category, NameMismatchWarning)]
+    return result
+
+
 def test_al100200g_name_mismatch_warning_text(glass):
-    with pytest.warns(NameMismatchWarning):
-        result = load_zmx(ZMX / "AL100200G.zmx", glass=glass)
+    result = _no_python_warning(lambda: load_zmx(ZMX / "AL100200G.zmx", glass=glass))
     assert result.ok, result.message
     efl = cardinal_points(result.system, 0.532, glass, "y").efl_mm
     expected = NAME_MISMATCH_WARNING.format(stated=150.0, efl=efl, rel=abs(150.0 - efl) / efl)
     assert [w for w in result.warnings if w.startswith("NAME")] == [expected]
+    with pytest.warns(NameMismatchWarning):  # same rule as nominal.check_name_mismatch (AC-6 tooling)
+        assert check_name_mismatch(result.system.name, efl) == expected
 
 
 def test_al75150g_name_matches_so_no_warning(glass):
@@ -451,7 +497,7 @@ def test_uncomputable_efl_skips_the_name_check(kor_tmp_path):
 
 
 def test_synthetic_name_mismatch_uses_primary_wavelength(kor_tmp_path, glass):
-    with pytest.warns(NameMismatchWarning):
-        result = load_zmx(_write(kor_tmp_path, _text(name="lens f = 10 mm")), glass=glass)
+    path = _write(kor_tmp_path, _text(name="lens f = 10 mm"))
+    result = _no_python_warning(lambda: load_zmx(path, glass=glass))
     efl = cardinal_points(result.system, 0.5876, glass, "y").efl_mm
     assert result.warnings == (NAME_MISMATCH_WARNING.format(stated=10.0, efl=efl, rel=abs(10.0 - efl) / efl),)

@@ -5,6 +5,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+import yaml
 
 from optray.contracts.glass_types import AliasEntry
 
@@ -88,8 +89,13 @@ def test_wildcard_rows(entries):
 
 
 def test_targets_exist(entries, db_data):
+    with open(ROOT / "data" / "glass" / "supplement.yaml", encoding="utf-8") as f:
+        supplement_paths = {e["db_path"] for e in yaml.safe_load(f)["entries"]}
     for e in entries:
         if e.wildcard:
+            continue
+        if e.target_db_path.startswith("supplement/"):  # proxy onto a supplement record (2026-10-22)
+            assert e.target_db_path in supplement_paths, f"{e.name} -> {e.target_db_path}"
             continue
         assert (db_data / e.target_db_path).is_file(), f"{e.name} -> {e.target_db_path}"
 
@@ -136,4 +142,4 @@ def test_zmx_glas_names_all_accounted(entries, doc, catalog_stems, zmx_names):
     # 미해결 이름은 alias 하지 않으며 실제 보고서에 있는 이름이다.
     assert missing_names <= set(zmx_names)
     assert not missing_names & catalog_stems
-    assert len(missing_names) == 9
+    assert missing_names == {"ECO550", "SLW-1.8", "PTFE"}  # 6 became proxies (user decision 2026-10-22)

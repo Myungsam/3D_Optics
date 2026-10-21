@@ -80511,5 +80511,140 @@
       "license": "CC0-1.0"
     },
     "origin": "parts"
+  },
+  {
+    "record": {
+      "name": "IG2",
+      "catalog": "VITRON",
+      "db_path": "specs/vitron/infrared/IG2.yml",
+      "formula": "formula 1",
+      "coefficients": [
+        2.341388,
+        2.962098,
+        0.360017,
+        0.831035,
+        35.023342
+      ],
+      "wl_range_um": [
+        1.0,
+        12.0
+      ],
+      "tabulated": [],
+      "birefringent": false
+    },
+    "provenance": {
+      "db_commit": "c5c2f188e848453def5970e347399d653df2ffc2",
+      "db_path": "database/data/specs/vitron/infrared/IG2.yml",
+      "license": "CC0-1.0"
+    },
+    "origin": "parts"
+  },
+  {
+    "record": {
+      "name": "IG3",
+      "catalog": "VITRON",
+      "db_path": "specs/vitron/infrared/IG3.yml",
+      "formula": "formula 1",
+      "coefficients": [
+        3.885429,
+        2.934475,
+        0.508386,
+        0.573772,
+        32.406166
+      ],
+      "wl_range_um": [
+        1.0,
+        12.0
+      ],
+      "tabulated": [],
+      "birefringent": false
+    },
+    "provenance": {
+      "db_commit": "c5c2f188e848453def5970e347399d653df2ffc2",
+      "db_path": "database/data/specs/vitron/infrared/IG3.yml",
+      "license": "CC0-1.0"
+    },
+    "origin": "parts"
+  },
+  {
+    "record": {
+      "name": "IG4",
+      "catalog": "VITRON",
+      "db_path": "specs/vitron/infrared/IG4.yml",
+      "formula": "formula 1",
+      "coefficients": [
+        2.810961,
+        3.041642,
+        0.398128,
+        0.863445,
+        42.51652
+      ],
+      "wl_range_um": [
+        1.0,
+        12.0
+      ],
+      "tabulated": [],
+      "birefringent": false
+    },
+    "provenance": {
+      "db_commit": "c5c2f188e848453def5970e347399d653df2ffc2",
+      "db_path": "database/data/specs/vitron/infrared/IG4.yml",
+      "license": "CC0-1.0"
+    },
+    "origin": "parts"
+  },
+  {
+    "record": {
+      "name": "IG5",
+      "catalog": "VITRON",
+      "db_path": "specs/vitron/infrared/IG5.yml",
+      "formula": "formula 1",
+      "coefficients": [
+        2.810945,
+        3.046894,
+        0.402147,
+        1.793191,
+        46.757008
+      ],
+      "wl_range_um": [
+        1.0,
+        12.0
+      ],
+      "tabulated": [],
+      "birefringent": false
+    },
+    "provenance": {
+      "db_commit": "c5c2f188e848453def5970e347399d653df2ffc2",
+      "db_path": "database/data/specs/vitron/infrared/IG5.yml",
+      "license": "CC0-1.0"
+    },
+    "origin": "parts"
+  },
+  {
+    "record": {
+      "name": "IG6",
+      "catalog": "VITRON",
+      "db_path": "specs/vitron/infrared/IG6.yml",
+      "formula": "formula 1",
+      "coefficients": [
+        3.110014,
+        3.669697,
+        0.426372,
+        2.358954,
+        59.555103
+      ],
+      "wl_range_um": [
+        1.0,
+        12.0
+      ],
+      "tabulated": [],
+      "birefringent": false
+    },
+    "provenance": {
+      "db_commit": "c5c2f188e848453def5970e347399d653df2ffc2",
+      "db_path": "database/data/specs/vitron/infrared/IG6.yml",
+      "license": "CC0-1.0"
+    },
+    "origin": "parts"
   }
 ]

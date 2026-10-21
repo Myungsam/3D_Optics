@@ -1,13 +1,15 @@
 """default_glass_provider() over the committed data/glass (parts + aliases.toml)."""
 
 import json
+import math
 import tomllib
 from collections import Counter
 from pathlib import Path
 
 import pytest
 
-from optray.glass.catalog import _load_records, default_glass_provider
+from optray.contracts.glass_types import GlassRangeError
+from optray.glass.catalog import PROXY_WARNING, _load_records, _load_supplement, default_glass_provider
 
 GLASS_DIR = Path(__file__).parents[2] / "data" / "glass"
 EXPECTED_MATCH = {
@@ -73,7 +75,7 @@ def test_nbk7_index(prov):
 
 
 def test_alias_targets_exist(records, aliases):
-    paths = {r.db_path for r in records}
+    paths = {r.db_path for r in records} | {r.db_path for r in _load_supplement(GLASS_DIR)}
     for a in aliases:
         if a.get("wildcard") and "{base}" in a.get("target_db_path", ""):
             continue
@@ -135,6 +137,41 @@ def test_eco550_resolves_via_supplement(prov):
 
 def test_unresolved_supplement_entries_are_not_records(prov):
     assert prov.resolve("ECO550_E").record is None or prov.resolve("ECO550_E").match_type != "exact"
+
+
+# User decision 2026-10-22: these ZMX names resolve as proxies (warning badge); PTFE stays unresolved.
+# (ZMX name, target db_path, target record name, wavelength um). VIG06 -> IG6 is IR-only (1.0-12.0 um).
+USER_PROXIES = [
+    ("BAFN11", "specs/hoya/optical/BAF11.yml", "BAF11", LAMBDA_D),
+    ("SK5", "specs/schott/optical/N-SK5.yml", "N-SK5", LAMBDA_D),
+    ("FD10", "specs/hoya/optical/E-FD10.yml", "E-FD10", LAMBDA_D),
+    ("ECO550_E", "supplement/LIGHTPATH/ECO550", "ECO550", LAMBDA_D),
+    ("ECO550M", "supplement/LIGHTPATH/ECO550", "ECO550", LAMBDA_D),
+    ("VIG06", "specs/vitron/infrared/IG6.yml", "IG6", 10.0),
+]
+
+
+@pytest.mark.parametrize("name,db_path,target,wl", USER_PROXIES)
+def test_user_decision_proxies_resolve_with_warning(prov, name, db_path, target, wl):
+    res = prov.resolve(name)
+    assert res.match_type == "proxy", (name, res.match_type, res.provenance)
+    assert res.step.name == "EXACT_ALIAS"
+    assert res.record.db_path == db_path and res.record.name == target
+    assert PROXY_WARNING.format(name=name, target=target) in res.warnings
+    n = prov.index(res, wl)
+    assert math.isfinite(n) and 1.4 < n < 3.0, (name, n)
+
+
+def test_vig06_proxy_is_ir_only(prov):
+    res = prov.resolve("VIG06")
+    assert res.record.wl_range_um == (1.0, 12.0)
+    with pytest.raises(GlassRangeError):
+        prov.index(res, LAMBDA_D)
+
+
+def test_ptfe_stays_unresolved(prov):
+    res = prov.resolve("PTFE")
+    assert (res.match_type, res.record) == ("missing", None)
 
 
 def test_baf2_gcat_infrared_picks_crystran(prov):
