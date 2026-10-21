@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import importlib
 import math
+import tomllib
 import typing
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -11,6 +14,8 @@ import pytest
 from optray.contracts import engine_api as ea
 from optray.contracts import wave_types as wt
 from optray.contracts.optics_types import IDENTITY_FRAME, Frame
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def _tilted_frame() -> Frame:
@@ -116,10 +121,25 @@ def test_imaging_analysis_entrypoints():
     assert ea.ENTRYPOINTS["sources.presets"] == "optray.sources.presets:list_presets"
 
 
-def test_v12_entrypoints_resolve():
-    import importlib
+@pytest.mark.parametrize(
+    "key",
+    ["imaging.centroid", "imaging.magnification", "imaging.contrast", "imaging.mtf_cutoff_fit",
+     "imaging.usaf_mask", "sources.presets"],
+)
+def test_v12_entrypoints_resolve(key):
+    module, _, attr = ea.ENTRYPOINTS[key].partition(":")
+    assert callable(getattr(importlib.import_module(module), attr))
 
-    keys = [k for k in ea.ENTRYPOINTS if k.startswith(("imaging.", "sources."))]
-    for key in keys:
-        module, _, attr = ea.ENTRYPOINTS[key].partition(":")
-        assert callable(getattr(importlib.import_module(module), attr)), key
+
+def test_ac17_luma_weights_match_mask_loader(tmp_path):
+    from PIL import Image
+
+    module, _, attr = ea.ENTRYPOINTS["load_mask"].partition(":")
+    load_mask = getattr(importlib.import_module(module), attr)
+    weights = tomllib.loads((ROOT / "tests" / "data" / "ac_constants.toml").read_text("utf-8"))["ac17"]["luma_weights"]
+    assert weights == [0.2126, 0.7152, 0.0722] and math.isclose(sum(weights), 1.0)
+    rgb = np.array([[[255, 255, 255], [255, 0, 0], [0, 255, 0], [0, 0, 255]]], dtype=np.uint8)
+    path = tmp_path / "primaries.png"
+    Image.fromarray(rgb, "RGB").save(path)
+    t = np.asarray(load_mask(path, 4.0).t)
+    np.testing.assert_allclose(t[0] ** 2, [1.0, *weights], rtol=1e-12)
