@@ -754,7 +754,7 @@ def test_section_results_are_shared_per_generation_cache_and_s(lens_sess, fake):
     fake.calls.clear()
     a = lens_sess.section_at(20.0)
     b = lens_sess.section_at(20.0)
-    assert b is a  # the second panel gets the first panel's result
+    assert b.wave is a.wave  # the second panel gets the first panel's computation
     assert [c for c in fake.calls if c[0] == "at"] == [("at", 20.0)]
     assert not a.wave.flags.writeable and not a.ideal.flags.writeable and not a.medium_mask.flags.writeable
     assert lens_sess.section_at(21.0) is not a
@@ -1047,3 +1047,138 @@ def test_section_at_is_built_by_section_real(lens_sess, monkeypatch):
     res = lens_sess.section_at(12.0, tier="full")
     assert calls == [(lens_sess._full, 12.0, lens_sess.s_range(), lens_sess.generation, "full")]
     assert res.s_mm == 12.0 and not res.wave.flags.writeable and not res.ideal.flags.writeable
+
+
+# --- I5 R3a fixes ----------------------------------------------------------------------------------
+
+
+def test_cancel_of_a_generation_spares_its_laser_cache_build(w5_sess, fake, prog):
+    """H1: cancel(gen) is the background work of gen (mask/LED); the same generation's cache build lives."""
+    fake.full_gate.clear()
+    gen = w5_sess.set_source(_laser())
+    _wait_state(w5_sess, ("building_full",), gen)
+    prog.gate.clear()
+    sink = _Sink()
+    w5_sess.start_mask_imaging(Mask(t=np.ones((8, 8)), dx_mm=0.01, dy_mm=0.01), 150.0, sink)
+    w5_sess.cancel(gen)
+    assert sink.done.wait(WAIT_S) and sink.last().cancelled
+    fake.full_gate.set()
+    assert _wait_state(w5_sess, ("ready", "cancelled"), gen).state == "ready"
+    assert not w5_sess.section_at(20.0).is_preview
+
+
+def test_stale_progressive_submit_never_cancels_the_newer_job(w5_sess, prog):
+    """M2: a start that snapshotted an older generation and submits late is a no-op (cancelled terminal)."""
+    w5_sess.set_source(_led())
+    old = w5_sess.generation
+    w5_sess.set_source(_led(distance=90.0))
+    prog.gate.clear()
+    new_sink, old_sink = _Sink(), _Sink()
+    new = w5_sess.start_led_section(10.0, new_sink)
+    assert new > old
+    w5_sess._start_progressive("led", old, lambda tok: prog.led(None, None, None, 0.0, None, cancel=tok), old_sink)
+    assert old_sink.done.wait(WAIT_S)
+    assert old_sink.last().cancelled and old_sink.last().generation == old
+    assert not new_sink.done.is_set()  # the newer job was not superseded by the stale submit
+    prog.gate.set()
+    assert new_sink.done.wait(WAIT_S) and not new_sink.last().cancelled
+
+
+def test_progressive_updates_carry_the_accumulator_warnings(w5_sess):
+    w5_sess.set_source(_led())
+    sink = _Sink()
+    w5_sess.start_led_section(10.0, sink)
+    assert sink.done.wait(WAIT_S)
+    assert ("nyquist", "fake") in sink.last().warnings  # forwarded by progressive_real, kept by the scheduler
+
+
+def test_progressive_and_gsm_entrypoints_resolve_lazily_inside_the_job(fake, monkeypatch):
+    real_resolve = session_mod._resolve
+
+    def resolve(key: str):
+        if key in ("led_section_iter", "image_mask", "gsm_pipeline"):
+            return importlib.import_module(f"optray.no_such_{key}").fn
+        return real_resolve(key)
+
+    monkeypatch.setattr(session_mod, "_resolve", resolve)
+    s = Session(pipeline_factory=fake)
+    try:
+        s.set_system(_thin_lens())
+        s.set_source(_led())
+        led = _Sink()
+        s.start_led_section(10.0, led)  # no raise at the call: resolved in the job
+        mask = _Sink()
+        s.start_mask_imaging(Mask(t=np.ones((8, 8)), dx_mm=0.01, dy_mm=0.01), 150.0, mask)
+        for sink in (led, mask):
+            assert sink.done.wait(WAIT_S) and sink.last().failed
+            assert "ModuleNotFoundError" in sink.last().message
+        gen = s.set_source(LaserSource(wl_um=WL, w0_mm=(1.0, 1.0), waist_s_mm=-50.0, m2=(1.5, 1.5)))
+        st = _wait_state(s, ("failed",), gen)
+        assert "ModuleNotFoundError" in st.message
+    finally:
+        s.close()
+
+
+def test_progressive_starts_reject_nan_and_clamp_s(w5_sess, prog):
+    w5_sess.set_source(_led())
+    mask = Mask(t=np.ones((8, 8)), dx_mm=0.01, dy_mm=0.01)
+    with pytest.raises(ValueError, match="NaN"):
+        w5_sess.start_led_section(math.nan, _Sink())
+    with pytest.raises(ValueError, match="NaN"):
+        w5_sess.start_mask_imaging(mask, math.nan, _Sink())
+    lo, hi = w5_sess.s_range()
+    for start, s_req in ((w5_sess.start_led_section, hi + 50.0), (w5_sess.start_mask_imaging, lo - 50.0)):
+        sink = _Sink()
+        if start == w5_sess.start_led_section:
+            start(s_req, sink)
+        else:
+            start(mask, s_req, sink)
+        assert sink.done.wait(WAIT_S)
+        assert prog.calls[-1][3 if prog.calls[-1][0] == "led" else 4] == (hi if s_req > hi else lo)
+        assert ("s_clamped", S_CLAMPED_WARNING) in sink.last().warnings
+        assert all(("s_clamped", S_CLAMPED_WARNING) in u.warnings for u in sink.updates)  # from the first on
+
+
+def test_lru_hits_are_copies_sharing_the_read_only_arrays(lens_sess, fake):
+    """L4: a panel may not change another panel's result; the arrays are shared read-only."""
+    a = lens_sess.section_at(20.0)
+    a.s_mm, a.warnings = -1.0, (("near_caustic", "mutated"),)
+    b = lens_sess.section_at(20.0)
+    assert b is not a and b.s_mm == 20.0 and b.warnings == ()
+    assert b.wave is a.wave and not b.wave.flags.writeable
+    assert [c for c in fake.calls if c[0] == "at"] == [("at", 20.0)]  # still one computation
+
+
+def test_mask_imaging_of_an_m2_laser_warns_that_m2_is_not_modelled(w5_sess):
+    """L5: the imager's illumination is coherent; an M² ≠ 1 laser must not be silently coherent."""
+    w5_sess.set_source(LaserSource(wl_um=WL, w0_mm=(1.0, 1.0), waist_s_mm=-50.0, m2=(1.4, 1.0)))
+    sink = _Sink()
+    w5_sess.start_mask_imaging(Mask(t=np.ones((8, 8)), dx_mm=0.01, dy_mm=0.01), 150.0, sink)
+    assert sink.done.wait(WAIT_S)
+    assert session_mod.M2_NOT_MODELLED_WARNING in sink.last().warnings
+    sink = _Sink()
+    w5_sess.set_source(_laser())
+    w5_sess.start_mask_imaging(Mask(t=np.ones((8, 8)), dx_mm=0.01, dy_mm=0.01), 150.0, sink)
+    assert sink.done.wait(WAIT_S)
+    assert session_mod.M2_NOT_MODELLED_WARNING not in sink.last().warnings
+
+
+def test_a_sink_may_start_a_job_from_a_terminal_delivered_inside_a_start(w5_sess, prog):
+    """The superseded job's cancelled terminal is delivered on the starting thread, inside the submit lock;
+    a sink that starts another job from it must not deadlock (the lock is re-entrant)."""
+    w5_sess.set_source(_led())
+    prog.gate.clear()
+    restarted = _Sink()
+    mask = Mask(t=np.ones((8, 8)), dx_mm=0.01, dy_mm=0.01)
+
+    def first(upd: ProgressUpdate) -> None:
+        if upd.done and upd.cancelled and not restarted.updates:
+            w5_sess.start_mask_imaging(mask, 150.0, restarted)
+
+    w5_sess.start_led_section(10.0, first)
+    t = threading.Thread(target=w5_sess.start_led_section, args=(20.0, _Sink()), daemon=True)
+    t.start()
+    t.join(WAIT_S)
+    assert not t.is_alive(), "start_led_section deadlocked in a re-entrant start"
+    prog.gate.set()
+    assert restarted.done.wait(WAIT_S) and not restarted.last().cancelled

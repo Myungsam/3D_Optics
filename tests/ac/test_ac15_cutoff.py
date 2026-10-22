@@ -43,7 +43,7 @@ COH = C["coherent"]  # [ac15.coherent]
 INC = C["incoherent"]  # [ac15.incoherent]
 COST = C["cost"]  # [ac15.cost]
 
-pytestmark = [pytest.mark.ac("AC-15"), pytest.mark.wip, pytest.mark.slow]
+pytestmark = [pytest.mark.ac("AC-15"), pytest.mark.slow]
 
 _L_MM = C["window_mm"]
 _OUT_S_MM = C["f1_mm"] + 2.0 * C["f2_mm"]  # image plane: back focal plane of lens 2 (D19)
@@ -405,6 +405,7 @@ def test_2d_crossed_grating_transfer_is_the_same_in_x_and_y(stationarity_case):
 # --- runtime ------------------------------------------------------------------------
 
 
+@pytest.mark.perf
 def test_whole_ac15_computation_finishes_within_budget(
     coherent_contrast, full_path_contrast, incoherent_case, hopkins_oracle, stationarity_case
 ):
