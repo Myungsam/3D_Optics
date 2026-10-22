@@ -1041,14 +1041,9 @@ def test_tilted_beam_replay_shifts_the_paraxial_focus_by_f_theta(glass):
 
 
 def test_tilt_past_the_frozen_grid_warns_nyquist(glass):
-    """C2: (a) a plane-wave focus window follows the on-axis Airy spot (fresnel2 waist grid ±14 µm), so a tilt that
-    moves the spot 40 µm leaves it: power is lost out of the frozen window and replay warns nyquist; (b) an input
-    tilt stepping the phase by 0.6π per pixel is past the π/2 rule on the input grid itself. An untilted replay is
-    clean again."""
-    cache = _cache(_paraxial(100.0, 150.0), glass, PlaneWaveSource(WL_UM, 10.0))
-    own = _disc_input(cache.plane, 5.0)[0]
-    cache.replay(_tilted(own, 4e-4), 100.0)
-    assert any(code == "nyquist" and "전력 손실" in text for code, text in cache.replay_warnings())
+    """C2: an input tilt stepping the phase by 0.6π per pixel is past the π/2 rule on the input grid itself: replay
+    warns nyquist; an untilted replay is clean again. (The fresnel2 focus-window walk-off that this test also pinned
+    was the fresnel2 waist-grid defect, fixed by lane fresnel2-grid.)"""
     laser, tem00 = _paraxial_laser(glass)
     laser.replay(_tilted(tem00, 0.3 * WL_UM * 1e-3 / tem00.dx), -5.0)
     assert any(code == "nyquist" and "기울기" in text for code, text in laser.replay_warnings())
