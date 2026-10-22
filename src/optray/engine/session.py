@@ -29,9 +29,12 @@ State rules:
   data and the pipeline get a copy whose SURF 0 DISZ is the session distance.
 - Cache: preview (``GridSpec.preview_n``) then full (``GridSpec.n``), states ``building_preview``
   -> ``preview_ready`` -> ``building_full`` -> ``ready``; ``failed`` (message ``"<Type>: <text>"``)
-  or ``cancelled`` end a build (never followed by a building state of that generation). No cache is
-  built without a lens or a source, or for an LED source (state ``idle``; LED sections are
-  ``start_led_section``).
+  or ``cancelled`` end a build (never followed by a building state of that generation). One job builds
+  both tiers in turn: the full build starts as soon as the preview is published, and the preview is
+  served until the full tier is ready (A11; running the two builds concurrently measured slower, the
+  preview losing the GIL to the full build). ``preview_n == n`` builds the full tier once
+  (``building_preview`` -> ``ready``), which then serves every tier. No cache is built without a lens or
+  a source, or for an LED source (state ``idle``; LED sections are ``start_led_section``).
 - ``section_at`` serves the newest cache of the current generation; while none exists yet it waits
   up to ``SECTION_WAIT_S`` for the preview (``TimeoutError`` after that), and it raises
   ``RuntimeError`` when the build failed or was cancelled. The wait is for non-GUI callers (AC tests,
@@ -44,7 +47,10 @@ State rules:
   clamped to ``s_range()`` and to the cache's own range (warning ``s_clamped``) and passed to the cache
   unchanged, so a section at a surface's s is the post-surface field (``FieldCache.at``). The warnings
   are ``s_clamped`` followed by ``FieldCache.warnings_at(s)`` (v1.8), identical tuples once. Radii are
-  ISO 11146 (``wave.metrics``); a dark section gets NaN radii.
+  ISO 11146 (``wave.metrics``); a dark section gets NaN radii. The session keeps the build token of
+  the caches it serves and sets it when it drops them (new generation, ``close``): a GSM cache checks
+  it once per mode, so a stale in-flight section stops and ``section_at`` raises ``RuntimeError``
+  ("section cancelled", I5 N2).
 - ``start_led_section`` (LED source only, else ``ValueError``) and ``start_mask_imaging`` run
   ``gui.adapters.progressive_real.progressive_job`` over ``led_section_iter`` / ``image_mask`` on the
   scheduler's background lane, with the session's system copy (D12), source and grid. The iterators
@@ -63,11 +69,16 @@ State rules:
 - ``cancel(generation)`` cancels that generation's background work only (LED and mask jobs), never its
   laser cache build; ``cancel(None)`` cancels everything, the build included.
 - A laser with M² ≠ (1, 1) builds its cache with ``gsm_pipeline`` (C6), every other source with
-  ``wave_pipeline``. ``section_at`` builds its result with ``gui.adapters.section_real.build_section``.
+  ``wave_pipeline``. The resolved ``GsmPipeline`` builds the preview tier with ``max_modes =
+  GSM_PREVIEW_MODES`` (the embedded Gaussian: HG00 of w_b = w0/√M², with GsmPipeline's truncation note
+  and the nominal-M² ideal) and the full tier with every mode; an injected ``gsm_factory`` is called as
+  for any other tier. ``section_at`` builds its result with ``gui.adapters.section_real.build_section``.
 - A lens query without a lens raises ``ValueError("no lens ...")``.
 
 Threading: state lives behind one condition variable; callbacks run on scheduler threads. Jobs
-reference the session weakly, so a session dropped without ``close()`` cancels its jobs.
+reference the session weakly, so a session dropped without ``close()`` cancels its jobs. The first
+``set_system`` / ``open_lens`` of a session imports ``PREIMPORT_MODULES`` on a daemon thread, so the
+first job does not pay the cold imports (prof-led C3, +0.28 s); an import error is left to the job.
 """
 
 from __future__ import annotations
@@ -80,6 +91,7 @@ import time
 import weakref
 from collections import OrderedDict
 from collections.abc import Callable, Iterable
+from concurrent.futures import CancelledError
 from functools import lru_cache, partial
 from pathlib import Path
 
@@ -123,14 +135,15 @@ from optray.contracts.source_imaging_types import (
 )
 from optray.contracts.wave_types import CancelToken, FieldCache, GridSpec, SurfaceModel, WaveWarning
 from optray.contracts.zmx_types import LensSystem, LoadResult
-from optray.engine.scheduler import ERROR_PREFIX, JobContext, Scheduler
+from optray.engine.scheduler import ERROR_PREFIX, JobContext, Scheduler, Token
 from optray.geometry.frames import vertex_s_mm
 from optray.gui.adapters.lens_data_real import build_lens_data
 from optray.gui.adapters.progressive_real import progressive_job
 from optray.gui.adapters.section_real import build_section
-from optray.gui.adapters.side_view_real import build_side_view, start_s
+from optray.gui.adapters.side_view_real import build_side_view
 from optray.paraxial.gaussian import q_from_waist
 from optray.paraxial.reduced import element_matrices
+from optray.trace.source_start import start_s
 from optray.zmx.load import load_zmx
 
 F64 = NDArray[np.float64]
@@ -147,16 +160,47 @@ M2_NOT_MODELLED_WARNING: WaveWarning = ("m2_not_modelled", "M² 미적용: 마�
 """Mask imaging of a laser with M² ≠ (1, 1) (WarningCode v1.11, I5 R3a L5)."""
 _BACKGROUND_KINDS: tuple[ProgressKind, ...] = ("led", "mask")
 
+PREIMPORT_MODULES: tuple[str, ...] = tuple(
+    dict.fromkeys(
+        ENTRYPOINTS[key].split(":")[0]
+        for key in (
+            "wave_pipeline",
+            *(k for k in ENTRYPOINTS if k.startswith(("propagator.", "surface_op."))),
+            "resample_to_grid",
+            "gsm_pipeline",
+            "led_section_iter",
+            "image_mask",
+        )
+    )
+)
+"""Modules the jobs resolve lazily, imported at the first ``set_system`` / ``open_lens`` (the build's first)."""
+
 _TERMINAL: tuple[CacheState, ...] = ("failed", "cancelled")
-_BUILD_STEPS: tuple[tuple[bool, CacheState, str, CacheState, str], ...] = (
+_BuildStep = tuple[bool, CacheState, str, CacheState, str]
+_BUILD_STEPS: tuple[_BuildStep, ...] = (
     (True, "building_preview", "preview", "preview_ready", "preview ready"),
     (False, "building_full", "full", "ready", "ready"),
 )
+_ONE_BUILD: tuple[_BuildStep, ...] = ((False, "building_preview", "full (preview_n == n)", "ready", "ready"),)
+"""``preview_n == n``: the full tier only (the preview would be a second build of the same grid)."""
+
+GSM_PREVIEW_MODES = 1
+"""Modes of the GSM preview tier: the embedded Gaussian, no replay per section; the modes are the full tier's."""
+
+_import_module = importlib.import_module
 
 
 def _resolve(key: str):
     module, attr = ENTRYPOINTS[key].split(":")
     return getattr(importlib.import_module(module), attr)
+
+
+def _preimport() -> None:
+    for name in PREIMPORT_MODULES:
+        try:
+            _import_module(name)
+        except Exception:  # noqa: BLE001 - the job that needs the module reports the error
+            pass
 
 
 @lru_cache(maxsize=1)
@@ -249,9 +293,11 @@ def _publish(
     on_status: CacheCallback | None,
     cache: FieldCache | None = None,
     preview: bool = False,
+    token: Token | None = None,
 ) -> bool:
-    """Store ``status`` (and a built cache) if its generation is current. False when the session is gone
-    or the generation already ended (failed / cancelled): a late job publish never revives it."""
+    """Store ``status`` (and a built cache with its build ``token``) if its generation is current. False when
+    the session is gone or the generation already ended (failed / cancelled): a late job publish never
+    revives it."""
     sess = ref()
     if sess is None:
         return False
@@ -260,6 +306,8 @@ def _publish(
             if sess._cache.generation == status.generation and sess._cache.state in _TERMINAL:
                 return False
             sess._cache = status
+            if cache is not None:
+                sess._cache_token = token
             if cache is not None and preview:
                 sess._preview = cache
             elif cache is not None:
@@ -275,15 +323,20 @@ def _build_job(
     ctx: JobContext,
 ) -> None:  # fmt: skip
     factory = inputs.factory if inputs.factory is not None else _resolve(inputs.entrypoint)
-    pipeline = factory(inputs.system, inputs.glass, inputs.source, inputs.grid, surface_model=inputs.model)
-    for preview, building, building_msg, built, built_msg in _BUILD_STEPS:
+    args = (inputs.system, inputs.glass, inputs.source, inputs.grid)
+    pipeline = factory(*args, surface_model=inputs.model)
+    preview_pipeline = pipeline
+    if inputs.factory is None and inputs.entrypoint == "gsm_pipeline":
+        preview_pipeline = factory(*args, surface_model=inputs.model, max_modes=GSM_PREVIEW_MODES)
+    steps = _ONE_BUILD if inputs.grid.preview_n == inputs.grid.n else _BUILD_STEPS
+    for preview, building, building_msg, built, built_msg in steps:
         if not _publish(ref, CacheStatus(gen, building, building_msg, time.perf_counter() - t0), on_status):
             return
-        cache = pipeline.build_cache(cancel=ctx.token, preview=preview)
+        cache = (preview_pipeline if preview else pipeline).build_cache(cancel=ctx.token, preview=preview)
         if ctx.token.is_cancelled():
             return
         status = CacheStatus(gen, built, built_msg, time.perf_counter() - t0)
-        if not _publish(ref, status, on_status, cache, preview):
+        if not _publish(ref, status, on_status, cache, preview, ctx.token):
             return
 
 
@@ -327,6 +380,8 @@ class Session:
         self._cache = CacheStatus(0, "idle", NO_LENS)
         self._preview: FieldCache | None = None
         self._full: FieldCache | None = None
+        self._cache_token: Token | None = None  # build token of _preview / _full (set when they are dropped)
+        self._preimport_thread: threading.Thread | None = None
         self._sections: OrderedDict[tuple[Generation, int, float], SectionResult] = OrderedDict()
         self._closed = False
         self._submit_lock = threading.RLock()
@@ -356,9 +411,23 @@ class Session:
 
     def _bump_locked(self) -> Generation:
         self._gen += 1
+        self._drop_caches_locked()
+        return self._gen
+
+    def _drop_caches_locked(self) -> None:
+        """Forget the caches and cancel their in-flight queries (a GSM cache checks its build token per mode)."""
+        if self._cache_token is not None:
+            self._cache_token.set()
+            self._cache_token = None
         self._preview = self._full = None
         self._sections.clear()
-        return self._gen
+
+    def _start_preimport(self) -> None:
+        with self._cond:
+            if self._preimport_thread is not None:
+                return
+            thread = self._preimport_thread = threading.Thread(target=_preimport, name="optray-preimport", daemon=True)
+        thread.start()
 
     def _set_and_schedule(self, update: Callable[[], None], on_status: CacheCallback | None = None) -> Generation:
         with self._cond:
@@ -372,6 +441,7 @@ class Session:
         if not result.ok or result.system is None:
             return result
         system = result.system
+        self._start_preimport()
 
         def update() -> None:
             self._system = system
@@ -383,6 +453,8 @@ class Session:
         return result
 
     def set_system(self, system: LensSystem) -> Generation:
+        self._start_preimport()
+
         def update() -> None:
             self._system = system
             self._defaults = _defaults_of(system)
@@ -522,7 +594,8 @@ class Session:
                 gen, st = self._gen, self._cache
                 if isinstance(self._source, LedSource):
                     raise ValueError(self._idle_reason_locked())
-                cache = self._preview if tier == "preview" or self._full is None else self._full
+                best = self._full if self._full is not None else self._preview
+                cache = self._preview if tier == "preview" and self._preview is not None else best
                 if cache is not None:
                     break
                 if st.generation == gen and st.state in ("failed", "cancelled", "idle"):
@@ -537,7 +610,14 @@ class Session:
                 self._sections.move_to_end(key)
                 return dataclasses.replace(hit)
             lo, hi = self._s_range_locked()
-        result = build_section(cache, s_req, (lo, hi), gen, tier)
+            token = self._cache_token
+        try:
+            result = build_section(cache, s_req, (lo, hi), gen, tier)
+        except CancelledError as exc:
+            if token is None or not token.is_cancelled():
+                raise
+            why = "a newer generation exists" if self.generation != gen else "the session was closed"
+            raise RuntimeError(f"section cancelled: {why}") from exc
         result.ideal = np.array(result.ideal, dtype=np.float64)  # may alias the cache's own arrays
         result.medium_mask = np.array(result.medium_mask, dtype=np.bool_)
         for arr in (result.wave, result.ideal, result.medium_mask):
@@ -687,4 +767,6 @@ class Session:
     def close(self) -> None:
         with self._cond:
             self._closed = True
+            if self._cache_token is not None:  # in-flight sections stop; the caches stay readable
+                self._cache_token.set()
         self._scheduler.shutdown(wait=True)

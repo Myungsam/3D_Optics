@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import gc
 import importlib
+import inspect
 import math
 import threading
 import time
@@ -20,6 +21,7 @@ import numpy as np
 import pytest
 
 from optray.contracts.engine_api import (
+    ENTRYPOINTS,
     ENVELOPE_MIN_SAMPLES,
     S_CLAMPED_WARNING,
     CacheStatus,
@@ -58,15 +60,16 @@ class _FakeCache:
     """Gaussian of radius ``w(s) = w0·(1 + |s|/100)`` on an n×n grid of pitch 8·w/n (FieldCache)."""
 
     def __init__(
-        self, source, grid: GridSpec, preview: bool, s_range: tuple[float, float], calls: list, warnings: list
+        self, source, grid: GridSpec, preview: bool, s_range: tuple[float, float], factory: _FakeFactory, cancel=None
     ) -> None:
         self.is_preview = preview
         self._n = grid.preview_n if preview else grid.n
         self._w0 = source.w0_mm[0] if isinstance(source, LaserSource) else 1.0
         self._wl = getattr(source, "wl_um", WL)
         self._range = s_range
-        self.calls = calls
-        self._warnings = warnings
+        self.calls = factory.calls
+        self._factory = factory
+        self._cancel = cancel  # the build token, checked by at() like GsmCache (I5 N2)
 
     def _w(self, s_mm: float) -> float:
         return self._w0 * (1.0 + abs(s_mm) / 100.0)
@@ -79,6 +82,10 @@ class _FakeCache:
 
     def at(self, s_mm: float) -> Field:
         self.calls.append(("at", s_mm))
+        self._factory.at_started.set()
+        while not self._factory.at_gate.wait(0.005):  # a slow query (a GSM section: K²−1 replays)
+            if self._cancel is not None and self._cancel.is_cancelled():
+                raise CancelledError("gsm pipeline cancelled")
         x, y, d, w = self._xy(s_mm)
         u = np.exp(-(x * x + y * y) / (w * w)).astype(np.complex64)
         return Field(u, d, d, self._wl, 1.0, s_mm, "plane", None, None, IDENTITY_FRAME.translated_along_z(s_mm))
@@ -95,7 +102,8 @@ class _FakeCache:
     def warnings_at(self, s_mm: float) -> list:
         self.calls.append(("warnings_at", s_mm))
         near_focus = [("near_caustic", "focus")] if abs(s_mm - 100.0) < 1.0 else []
-        return [*self._warnings, *near_focus]
+        tier = self._factory.preview_warnings if self.is_preview else []
+        return [*self._factory.warnings, *tier, *near_focus]
 
     def s_range(self) -> tuple[float, float]:
         return self._range
@@ -110,6 +118,7 @@ class _FakePipeline:
     def build_cache(self, cancel=None, preview: bool = False) -> FieldCache:
         f = self.factory
         f.tokens.append(cancel)
+        f.builds.append(preview)
         f.started.set()
         gate = f.preview_gate if preview else f.full_gate
         while not gate.wait(0.005):
@@ -119,7 +128,7 @@ class _FakePipeline:
         if f.error is not None:
             raise f.error
         rng = f.s_range or (-1e3, vertex_s_mm(self.system)[-1])
-        return _FakeCache(self.source, self.grid, preview, rng, f.calls, f.warnings)
+        return _FakeCache(self.source, self.grid, preview, rng, f, cancel)
 
 
 class _FakeFactory:
@@ -128,6 +137,7 @@ class _FakeFactory:
     def __init__(self) -> None:
         self.pipelines: list[_FakePipeline] = []
         self.tokens: list = []
+        self.builds: list[bool] = []  # the preview flag of every build_cache call
         self.calls: list = []
         self.started = threading.Event()
         self.preview_gate = threading.Event()
@@ -138,6 +148,10 @@ class _FakeFactory:
         self.s_range: tuple[float, float] | None = None
         self.cancelled_builds = 0
         self.warnings: list = []
+        self.preview_warnings: list = []
+        self.at_gate = threading.Event()
+        self.at_gate.set()
+        self.at_started = threading.Event()
 
     def __call__(self, system, glass, source, grid, surface_model="ray") -> WavePipeline:
         p = _FakePipeline(self, system, glass, source, grid, surface_model)
@@ -731,11 +745,11 @@ def test_cancel_between_token_check_and_publish_does_not_leave_a_building_status
     real_publish = session_mod._publish
     fired: list[int] = []
 
-    def publish(ref, status, on_status, cache=None, preview=False):
+    def publish(ref, status, on_status, cache=None, preview=False, token=None):
         if status.state == "preview_ready" and not fired:
             fired.append(status.generation)
             sess.cancel(None)  # the terminal "cancelled" is delivered on this thread before we publish
-        return real_publish(ref, status, on_status, cache, preview)
+        return real_publish(ref, status, on_status, cache, preview, token)
 
     monkeypatch.setattr(session_mod, "_publish", publish)
     fake.full_gate.clear()  # if the job went on, its full build would see the cancelled token and raise
@@ -776,7 +790,8 @@ def test_session_s_range_equals_the_real_pipeline_cache_range():
             gen = s.set_source(src)
             st = _wait_state(s, ("preview_ready", "building_full", "ready", "failed"), gen)
             assert st.state != "failed", st.message
-            assert s._preview.s_range() == pytest.approx(s.s_range(), abs=1e-12), src
+            served = s._full if s._full is not None else s._preview  # preview_n == n: one (full) build
+            assert served.s_range() == pytest.approx(s.s_range(), abs=1e-12), src
     finally:
         s.close()
 
@@ -1192,3 +1207,240 @@ def test_a_sink_may_start_a_job_from_a_terminal_delivered_inside_a_start(w5_sess
     assert not t.is_alive(), "start_led_section deadlocked in a re-entrant start"
     prog.gate.set()
     assert restarted.done.wait(WAIT_S) and not restarted.last().cancelled
+
+
+# --- W6 perf-session: rebuild clock, pre-import, section cancel, layering ---------------------------------
+
+
+def test_a_grid_with_preview_n_equal_to_n_builds_once(sess, fake):
+    """A11: ``preview_n == n`` builds the full tier once (no second build of the same grid); it serves every
+    tier, and the status goes from building_preview straight to ready (the rebuild clock's preview event)."""
+    sess.set_system(_thin_lens())
+    sess.set_source(_laser())
+    sess.set_grid(GridSpec(n=64, preview_n=64))
+    _wait_state(sess, ("ready",), sess.generation)
+    seen: list[str] = []
+    done = threading.Event()
+
+    def on_status(st: CacheStatus) -> None:
+        seen.append(st.state)
+        if st.state == "ready":
+            done.set()
+
+    n_builds = len(fake.builds)
+    sess.rebuild_cache(on_status)
+    assert done.wait(WAIT_S)
+    assert seen == ["building_preview", "ready"]
+    assert fake.builds[n_builds:] == [False]  # one build, the full tier
+    for tier in ("auto", "preview", "full"):
+        res = sess.section_at(10.0, tier=tier)
+        assert not res.is_preview and res.wave.shape == (64, 64)
+
+
+def test_a_warned_preview_is_followed_by_the_full_tier_whose_warnings_replace_it(sess, fake):
+    """I5 R3d: the preview carries its warnings; the full tier always follows and its section drops them."""
+    fake.preview_warnings = [("nyquist", "preview tier")]
+    fake.full_gate.clear()
+    sess.set_system(_thin_lens())
+    gen = sess.set_source(_laser())
+    _wait_state(sess, ("building_full",), gen)
+    assert ("nyquist", "preview tier") in sess.section_at(10.0).warnings
+    fake.full_gate.set()
+    _wait_state(sess, ("ready",), gen)
+    assert sess.section_at(10.0).warnings == ()
+
+
+@pytest.mark.parametrize("action", ["set_source", "close"])
+def test_dropping_the_caches_cancels_an_in_flight_section(lens_sess, fake, action):
+    """I5 N2: a GSM section is K²−1 replays that check the build token. The session keeps the token of the
+    caches it serves and sets it when it drops them (new generation, close), so a stale query stops with a
+    RuntimeError (the panels keep polling) instead of running to the end."""
+    fake.at_gate.clear()
+    fake.at_started.clear()
+    errors: list[Exception] = []
+
+    def query() -> None:
+        try:
+            lens_sess.section_at(30.0)
+        except Exception as exc:  # noqa: BLE001 - recorded for the assert
+            errors.append(exc)
+
+    t = threading.Thread(target=query, daemon=True)
+    t.start()
+    assert fake.at_started.wait(WAIT_S)
+    if action == "close":
+        lens_sess.close()
+    else:
+        lens_sess.set_source(_laser(w0=2.0))
+    t.join(WAIT_S)
+    assert not t.is_alive(), "the stale section ran on"
+    assert len(errors) == 1 and isinstance(errors[0], RuntimeError) and "cancelled" in str(errors[0])
+    fake.at_gate.set()
+    if action == "set_source":
+        gen = lens_sess.generation
+        _wait_state(lens_sess, ("ready",), gen)
+        assert lens_sess.section_at(30.0).generation == gen  # the new caches' token is untouched
+
+
+def test_a_section_cancelled_inside_the_cache_without_a_drop_is_not_relabelled(lens_sess, monkeypatch):
+    """Only a query whose caches were dropped becomes a RuntimeError; any other CancelledError passes through."""
+
+    def boom(*args, **kwargs):
+        raise CancelledError("from elsewhere")
+
+    monkeypatch.setattr(session_mod, "build_section", boom)
+    with pytest.raises(CancelledError, match="from elsewhere"):
+        lens_sess.section_at(10.0)
+
+
+def test_set_system_preimports_the_lazy_engine_modules_off_the_calling_thread(fake, monkeypatch):
+    """prof-led C3: the first job would import the pipeline modules (+0.28 s cold). ``set_system`` imports them
+    on a daemon thread, once per session; an import error is left for the job that needs the module."""
+    seen: list[tuple[str, bool]] = []
+    last = threading.Event()
+
+    def spy(name: str):
+        seen.append((name, threading.current_thread() is threading.main_thread()))
+        if name == session_mod.PREIMPORT_MODULES[-1]:
+            last.set()
+        raise ImportError(f"no {name} here")
+
+    monkeypatch.setattr(session_mod, "_import_module", spy)
+    s = Session(pipeline_factory=fake)
+    try:
+        s.set_system(_thin_lens())
+        assert last.wait(WAIT_S)
+        s._preimport_thread.join(WAIT_S)
+        assert [name for name, _ in seen] == list(session_mod.PREIMPORT_MODULES)
+        assert not any(on_main for _, on_main in seen)
+        first = s._preimport_thread
+        s.set_system(_thin_lens())
+        assert s.open_lens(LA1131).ok
+        assert s._preimport_thread is first and len(seen) == len(session_mod.PREIMPORT_MODULES)
+        assert _wait_state(s, ("ready",), s.generation).state == "ready"  # the fake factory is unaffected
+    finally:
+        s.close()
+
+
+def test_open_lens_also_preimports(fake, monkeypatch):
+    names: list[str] = []
+    monkeypatch.setattr(session_mod, "_import_module", names.append)
+    s = Session(pipeline_factory=fake)
+    try:
+        assert s.open_lens(LA1131).ok
+        s._preimport_thread.join(WAIT_S)
+        assert names == list(session_mod.PREIMPORT_MODULES)
+    finally:
+        s.close()
+
+
+def test_preimport_covers_the_lazily_resolved_job_entrypoints():
+    lazy = ("wave_pipeline", "gsm_pipeline", "led_section_iter", "image_mask", "resample_to_grid")
+    keys = [*lazy, *(k for k in ENTRYPOINTS if k.startswith(("propagator.", "surface_op.")))]
+    assert {ENTRYPOINTS[k].split(":")[0] for k in keys} <= set(session_mod.PREIMPORT_MODULES)
+    assert session_mod.PREIMPORT_MODULES[0] == ENTRYPOINTS["wave_pipeline"].split(":")[0]  # the build's first
+
+
+def test_session_takes_start_s_from_the_trace_layer_not_the_gui():
+    """I4 R2 #11: the s-range rule lives in ``trace.source_start``; the engine does not reach into gui.adapters
+    for it."""
+    from optray.trace import source_start
+
+    src = inspect.getsource(session_mod)
+    assert "from optray.trace.source_start import start_s" in src
+    assert "side_view_real import build_side_view, start_s" not in src
+    assert session_mod.start_s is source_start.start_s
+
+
+def test_panels_survive_a_section_cancelled_by_a_new_generation_and_show_the_new_one(qtbot, fake):
+    """I5 N2 + lead Q2 (i): a query cancelled under a panel ends as a RuntimeError (a non-blocking message,
+    polling goes on), never as a hang, and the panels then show the new generation."""
+    from optray.gui.profile_view import ProfileView
+    from optray.gui.section_view import SectionView
+
+    s = Session(pipeline_factory=fake)
+    try:
+        s.set_system(_thin_lens())
+        _wait_state(s, ("ready",), s.set_source(_laser()))
+        fake.at_gate.clear()
+        fake.at_started.clear()
+        new_gen: list[int] = []
+
+        def change_source() -> None:  # the setter lands while the GUI thread is inside the slow query
+            assert fake.at_started.wait(WAIT_S)
+            new_gen.append(s.set_source(_laser(w0=2.0)))
+            fake.at_gate.set()
+
+        t = threading.Thread(target=change_source, daemon=True)
+        t.start()
+        sv, pv = SectionView(parent=None), ProfileView(parent=None)
+        qtbot.addWidget(sv)
+        qtbot.addWidget(pv)
+        t0 = time.perf_counter()
+        sv.set_session(s)
+        pv.set_session(s)
+        t.join(WAIT_S)
+        assert time.perf_counter() - t0 < WAIT_S and new_gen
+        qtbot.waitUntil(
+            lambda: sv._result is not None and pv.result() is not None and sv._result.generation == new_gen[0]
+            and pv.result().generation == new_gen[0],
+            timeout=5000,
+        )  # fmt: skip
+    finally:
+        s.close()
+
+
+def _gsm_laser(m2: float = 1.2) -> LaserSource:
+    return LaserSource(wl_um=WL, w0_mm=(1.0, 1.0), waist_s_mm=-50.0, m2=(m2, m2))
+
+
+def test_gsm_preview_is_the_embedded_gaussian_and_the_full_tier_keeps_every_mode(monkeypatch):
+    """Lead Q1 (A): the resolved GsmPipeline builds the preview with max_modes = 1 (HG00 of w_b, its truncation
+    note, is_preview); the full tier is today's all-mode build, bit for bit."""
+    from optray.gui.adapters.section_real import build_section
+    from optray.sources.gsm_pipeline import GsmPipeline
+
+    made: list[int | None] = []
+    real_resolve = session_mod._resolve
+
+    def resolve(key: str):
+        obj = real_resolve(key)
+        if key != "gsm_pipeline":
+            return obj
+
+        def factory(*args, **kwargs):
+            made.append(kwargs.get("max_modes"))
+            return obj(*args, **kwargs)
+
+        return factory
+
+    monkeypatch.setattr(session_mod, "_resolve", resolve)
+    grid = GridSpec(n=64, preview_n=32, auto_promote=False)
+    s = Session()
+    try:
+        s.set_grid(grid)
+        s.set_system(_thin_lens())
+        gen = s.set_source(_gsm_laser())
+        _wait_state(s, ("ready",), gen)
+        assert sorted(made, key=str) == [1, None]
+        prev = s.section_at(150.0, tier="preview")
+        assert prev.is_preview and len(s._preview.modes) == 1
+        assert any(code == "energy_loss" and "GSM 모드 1개로 절단" in text for code, text in prev.warnings)
+        full = s.section_at(150.0)
+        assert not full.is_preview and len(s._full.modes) > 1
+        assert not any("GSM 모드 1개로 절단" in text for _, text in full.warnings)
+        system = s._system_locked()
+        today = GsmPipeline(system, s._glass_provider(), _gsm_laser(), grid).build_cache(preview=False)
+        ref = build_section(today, 150.0, s.s_range(), gen, "auto")
+        assert np.array_equal(full.wave, ref.wave) and np.array_equal(full.ideal, ref.ideal)
+        assert full.warnings == ref.warnings
+        assert prev.radius_ideal_mm == pytest.approx(full.radius_ideal_mm, rel=0.05)  # nominal-M² ideal, both tiers
+    finally:
+        s.close()
+
+
+def test_an_injected_gsm_factory_builds_both_tiers_as_before(w5_sess):
+    gsm = w5_sess.gsm_fake
+    gen = w5_sess.set_source(_gsm_laser())
+    _wait_state(w5_sess, ("ready",), gen)
+    assert len(gsm.pipelines) == 1 and gsm.builds == [True, False]  # one pipeline, called without max_modes

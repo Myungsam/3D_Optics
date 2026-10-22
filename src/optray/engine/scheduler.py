@@ -1,9 +1,12 @@
 """Job scheduler for the engine session (plan §2(c) thread policy). No Qt.
 
-One ``ThreadPoolExecutor`` serves two lanes: ``interactive`` (1 thread, ``scipy.fft`` workers = 6)
+One ``ThreadPoolExecutor`` serves two lanes: ``interactive`` (1 thread, ``scipy.fft`` workers = 4)
 for z queries and cache rebuilds and ``background`` (2 threads, workers = 1) for LED and mask
-accumulation. Background jobs yield at ``JobContext.checkpoint()`` while interactive work is
-queued or running (bounded, see below).
+accumulation. A job runs inside its lane's ``scipy.fft.set_workers`` context, which the wave layer
+reads (``wave.fft.workers``, F-asm-8); every lane thread at full FFT width stays within 8 cores (R8).
+Measured here, FFT workers > 1 gain nothing (prof-led), so parallel work means threads within that
+budget. Background jobs yield at ``JobContext.checkpoint()`` while interactive work is queued or
+running (bounded, see below).
 
 A job is ``fn(ctx)``. It reports progress through ``ctx.report`` and polls ``ctx.token`` (and calls
 ``ctx.checkpoint()``) at sample boundaries. The scheduler adds:
@@ -53,6 +56,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Literal
 
 import numpy as np
+import scipy.fft
 from numpy.typing import NDArray
 
 from optray.contracts.engine_api import (
@@ -68,7 +72,8 @@ from optray.contracts.wave_types import WaveWarning
 Lane = Literal["interactive", "background"]
 
 LANE_THREADS: dict[Lane, int] = {"interactive": 1, "background": 2}
-LANE_FFT_WORKERS: dict[Lane, int] = {"interactive": 6, "background": 1}
+LANE_FFT_WORKERS: dict[Lane, int] = {"interactive": 4, "background": 1}
+"""``scipy.fft`` workers of a job thread per lane (R8: Σ threads × workers ≤ 8 cores)."""
 
 ERROR_PREFIX = "error: "
 """Message prefix of the terminal update of a job that raised (no error field in the contract)."""
@@ -91,6 +96,7 @@ __all__ = [
     "JobContext",
     "Lane",
     "Scheduler",
+    "Token",
     "is_error",
 ]
 
@@ -100,7 +106,9 @@ def is_error(upd: ProgressUpdate) -> bool:
     return upd.failed  # contract v1.6; the message still starts with ERROR_PREFIX for logs
 
 
-class _Token:
+class Token:
+    """Cancel token of a job (``CancelToken``); ``set`` cancels."""
+
     def __init__(self) -> None:
         self._event = threading.Event()
 
@@ -118,7 +126,7 @@ class Job:
         self.kind = kind
         self.lane = lane
         self.generation = generation
-        self.token = _Token()
+        self.token = Token()
         self._on_progress = on_progress
         self._lock = threading.Lock()  # guards the state below; never held while a callback runs
         self._terminal = False
@@ -402,7 +410,8 @@ class Scheduler:
     def _run(self, job: Job, fn: Callable[[JobContext], None]) -> None:
         try:
             if not job.cancelled:
-                fn(JobContext(job, self))
+                with scipy.fft.set_workers(LANE_FFT_WORKERS[job.lane]):
+                    fn(JobContext(job, self))
         except BaseException as exc:  # report, never crash the pool thread
             error = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
             job._finish(cancelled=job.cancelled, error=error)
