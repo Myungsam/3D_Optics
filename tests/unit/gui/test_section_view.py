@@ -7,9 +7,15 @@ import numpy as np
 import pyqtgraph as pg
 import pytest
 
-from optray.contracts.engine_api import SessionPanel, SPanel
+from optray.contracts.engine_api import CacheStatus, ProgressUpdate, SessionPanel, SPanel
+from optray.contracts.optics_types import IDENTITY_FRAME
+from optray.contracts.source_imaging_types import LedSource, Spectrum
 from optray.engine.mock import MockSession
-from optray.gui.section_view import SectionView, _fmt_radius
+from optray.gui.adapters.section_real import led_section_result
+from optray.gui.led_feed import NO_ABCD_FOR_LED, LedFeed
+from optray.gui.section_view import _THEMES, SectionView, _fmt_radius
+
+LED = LedSource((1.0, 1.0), Spectrum(0.53, 0.03), "lambertian", 1.0, 40.0)
 
 _TIMEOUT = 5000
 _TOL = 1e-6
@@ -193,3 +199,205 @@ def test_image_rect_places_pixel_centres_on_grid_convention(view, session):
     first_centre_y = rect.top() + 0.5 * res.dy_mm
     assert first_centre_x == pytest.approx((0 - nx / 2) * res.dx_mm, abs=_TOL)
     assert first_centre_y == pytest.approx((0 - ny / 2) * res.dy_mm, abs=_TOL)
+
+
+# --- W6 gui-sections: terminal cache states (R3a M1), idle/LED (R3a L3), LedFeed, preview badge -------------
+
+
+class Terminal(Recording):
+    """The full build ended (failed / cancelled) in the current generation; the preview may still be served."""
+
+    def __init__(self, state: str = "failed", has_preview: bool = True) -> None:
+        super().__init__()
+        self.state, self.has_preview = state, has_preview
+
+    def cache_status(self):
+        return CacheStatus(self.generation, self.state, "MemoryError: full grid")
+
+    def section_at(self, s_mm, *, tier="auto"):
+        if not self.has_preview:
+            self.calls.append(float(s_mm))
+            raise RuntimeError(f"no section cache ({self.state}): MemoryError: full grid")
+        return super().section_at(s_mm, tier="preview")
+
+
+class Idle(Recording):
+    def cache_status(self):
+        return CacheStatus(self.generation, "idle", "no source")
+
+
+class LedRecording(Recording):
+    """An LED-source session like engine.session: cache idle, section_at raises, LED jobs by callback."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.led = True
+        self.led_starts: list[float] = []
+        self.led_callbacks: list = []
+        self.led_error: Exception | None = None
+
+    @property
+    def source(self):
+        return LED if self.led else super().source
+
+    def cache_status(self):
+        if self.led:
+            return CacheStatus(self.generation, "idle", "LED source: sections come from start_led_section")
+        return super().cache_status()
+
+    def section_at(self, s_mm, *, tier="auto"):
+        if self.led:
+            self.calls.append(float(s_mm))
+            raise ValueError("LED source: sections come from start_led_section")
+        return super().section_at(s_mm, tier=tier)
+
+    def start_led_section(self, s_mm, on_progress):
+        if self.led_error is not None:
+            raise self.led_error
+        self.led_starts.append(float(s_mm))
+        self.led_callbacks.append(on_progress)
+        return self.generation
+
+
+def led_update(gen: int, *, n: int = 16, preview: bool = True, value: float = 2.0) -> ProgressUpdate:
+    img = np.full((n, n), value)
+    return ProgressUpdate("led", gen, 0.5, 1, 9, img, 0.05, 0.05, preview, not preview)
+
+
+def _view(qtbot, session, feed=None) -> SectionView:
+    v = SectionView()
+    qtbot.addWidget(v)
+    if feed is not None:
+        feed.set_session(session)
+        v.attach_led_feed(feed)
+    v.set_session(session)
+    v.show()
+    return v
+
+
+def _is_error_style(label) -> bool:
+    return any(t["err"] in label.styleSheet() for t in _THEMES.values())
+
+
+@pytest.mark.parametrize("state", ["failed", "cancelled"])
+def test_preview_is_still_shown_after_the_full_build_ended(qtbot, state):
+    """R3a M1: the session serves the preview after a failed/cancelled full build; the panel draws it."""
+    session = Terminal(state)
+    v = _view(qtbot, session)
+    assert session.calls, "section_at was not called in a terminal state"
+    ref = session.section_at(session.calls[-1])
+    np.testing.assert_allclose(v._images["wave"].image, ref.wave)
+    assert ref.is_preview and not v._badge.isHidden() and "preview" in v._badge.text().lower()
+    assert state in v._notes.text() and "MemoryError" in v._notes.text()
+    assert not v._poll_timer.isActive()  # nothing more will come for this generation
+
+
+def test_terminal_state_without_a_preview_shows_the_error_and_stops_polling(qtbot):
+    session = Terminal("failed", has_preview=False)
+    v = _view(qtbot, session)
+    assert "unavailable" in v._header.text() and "MemoryError" in v._header.text()
+    assert _is_error_style(v._header)
+    assert not v._poll_timer.isActive()
+
+
+def test_idle_cache_is_shown_neutrally_without_polling(qtbot):
+    session = Idle()
+    v = _view(qtbot, session)
+    assert "no source" in v._header.text()
+    assert not _is_error_style(v._header)
+    assert not v._poll_timer.isActive()
+    assert session.calls == []
+
+
+def test_led_source_without_a_feed_shows_the_idle_reason_neutrally_and_stops_polling(qtbot):
+    """R3a L3: no permanent error, no polling forever."""
+    session = LedRecording()
+    v = _view(qtbot, session)
+    v.set_current_s(_mid(session))
+    qtbot.waitUntil(lambda: not v._fetch_timer.isActive(), timeout=_TIMEOUT)
+    assert "LED source" in v._header.text()
+    assert not _is_error_style(v._header)
+    assert not v._poll_timer.isActive()
+    assert session.calls == []  # section_at would only raise for an LED source
+
+
+def test_led_source_with_a_feed_draws_the_led_intensity_and_no_ideal(qtbot):
+    session = LedRecording()
+    feed = LedFeed()
+    v = _view(qtbot, session, feed)
+    s = _mid(session)
+    v.set_current_s(s)
+    qtbot.waitUntil(lambda: any(abs(x - s) < _TOL for x in session.led_starts), timeout=_TIMEOUT)
+    sent = led_update(session.generation)
+    session.led_callbacks[-1](sent)
+    qtbot.waitUntil(lambda: v._images["wave"].image is not None, timeout=_TIMEOUT)
+    np.testing.assert_allclose(v._images["wave"].image, sent.image)
+    assert v._images["ideal"].image is None
+    assert NO_ABCD_FOR_LED in v._plots["ideal"].titleLabel.text
+    assert "LED" in v._header.text() and not v._badge.isHidden()
+    assert session.calls == []
+    assert not v._poll_timer.isActive()
+
+
+def test_led_preview_is_replaced_by_the_full_section(qtbot):
+    session = LedRecording()
+    feed = LedFeed()
+    v = _view(qtbot, session, feed)
+    qtbot.waitUntil(lambda: bool(session.led_starts), timeout=_TIMEOUT)
+    session.led_callbacks[-1](led_update(session.generation, n=16, preview=True))
+    qtbot.waitUntil(lambda: v._images["wave"].image is not None, timeout=_TIMEOUT)
+    session.led_callbacks[-1](led_update(session.generation, n=32, preview=False))
+    qtbot.waitUntil(lambda: v._images["wave"].image.shape == (32, 32), timeout=_TIMEOUT)
+    assert v._badge.isHidden()
+
+
+def test_led_section_of_an_older_generation_is_not_drawn(qtbot):
+    session = LedRecording()
+    session.rebuild_cache()  # generation 1 -> 2
+    feed = LedFeed()
+    v = _view(qtbot, session, feed)
+    stale = led_section_result(led_update(session.generation - 1), 0.0, IDENTITY_FRAME)
+    feed.section_updated.emit(stale)
+    assert v._images["wave"].image is None
+
+
+def test_led_start_failure_is_shown_as_an_error(qtbot):
+    session = LedRecording()
+    session.led_error = RuntimeError("LED path broke")
+    feed = LedFeed()
+    v = _view(qtbot, session, feed)
+    qtbot.waitUntil(lambda: "LED path broke" in v._header.text(), timeout=_TIMEOUT)
+    assert _is_error_style(v._header)
+
+
+def test_switching_back_to_a_laser_restores_the_ideal_panel(qtbot):
+    session = LedRecording()
+    feed = LedFeed()
+    v = _view(qtbot, session, feed)
+    qtbot.waitUntil(lambda: bool(session.led_starts), timeout=_TIMEOUT)
+    session.led_callbacks[-1](led_update(session.generation))
+    qtbot.waitUntil(lambda: v._images["wave"].image is not None, timeout=_TIMEOUT)
+    session.led = False
+    session.rebuild_cache()  # a setter bumps the generation; main_window re-attaches the session
+    v.set_session(session)
+    qtbot.waitUntil(lambda: v._images["ideal"].image is not None, timeout=_TIMEOUT)
+    assert NO_ABCD_FOR_LED not in v._plots["ideal"].titleLabel.text
+    assert session.calls
+
+
+def test_preview_badge_follows_the_tier(qtbot, view, session):
+    state = {"preview": True}
+    session.override = lambda r: dataclasses.replace(r, is_preview=state["preview"])
+    view.refresh()
+    assert not view._badge.isHidden() and "preview" in view._badge.text().lower()
+    state["preview"] = False
+    qtbot.waitUntil(lambda: view._badge.isHidden(), timeout=_TIMEOUT)
+
+
+def test_a_status_message_hides_the_badge(qtbot, view, session):
+    session.override = lambda r: dataclasses.replace(r, is_preview=True)
+    view.refresh()
+    assert not view._badge.isHidden()
+    session._system = None
+    view.refresh()
+    assert view._badge.isHidden()
