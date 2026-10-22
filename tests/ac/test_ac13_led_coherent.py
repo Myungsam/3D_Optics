@@ -37,7 +37,7 @@ _CONSTANTS = tomllib.loads((Path(__file__).resolve().parents[1] / "data" / "ac_c
 COH = _CONSTANTS["ac13"]["coherent_limit"]  # [ac13.coherent_limit]
 DEF = _CONSTANTS["ac13"]["defocus_stop"]  # [ac13.defocus_stop]
 
-pytestmark = [pytest.mark.ac("AC-13"), pytest.mark.wip]
+pytestmark = [pytest.mark.ac("AC-13")]
 
 # Numerics of the comparison, not tolerances.
 _COH_N = 256  # coherent-limit grid

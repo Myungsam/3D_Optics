@@ -24,7 +24,7 @@ MASK_FILE = _AC17["mask_file"]  # [ac17].mask_file (non-ASCII file name)
 NY, NX = 24, 40  # non-square on purpose: shape and dx = width/nx must not mix up axes
 WIDTH_MM = 2.0
 
-pytestmark = [pytest.mark.ac("AC-17"), pytest.mark.wip]
+pytestmark = [pytest.mark.ac("AC-17")]
 
 
 def _resolve(name: str):
@@ -179,6 +179,7 @@ def test_rgb_primaries_use_rec709_luma_weights(kor_tmp_path):
 
 
 @pytest.mark.gui
+@pytest.mark.wip
 def test_mask_tab_is_a_session_panel_with_injected_loader():
     # The factory binds the loader with functools.partial (SessionPanel docstring).
     from PySide6.QtWidgets import QApplication
@@ -195,6 +196,7 @@ def test_mask_tab_is_a_session_panel_with_injected_loader():
 
 
 @pytest.mark.gui
+@pytest.mark.wip
 def test_mask_tab_open_button_loads_the_chosen_file_and_previews_it(kor_tmp_path, monkeypatch):
     # GUI file-open path: click "열기..." with the file dialog bypassed (path injected), using the
     # Korean file name; the injected loader must receive that path and the preview must hold data.
