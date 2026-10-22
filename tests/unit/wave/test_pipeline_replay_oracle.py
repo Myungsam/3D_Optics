@@ -461,3 +461,30 @@ def test_wider_band_replay_lands_on_the_build_grid_or_warns_and_is_right_when_si
         chief = tilt * (lead + s * (1.0 - lead / M1_F))
         centroid = float((inten * x).sum() / inten.sum())
         assert abs(centroid - chief) <= SHIFT_TOL_REL * max(abs(chief), ex), (s, centroid, chief)
+
+
+# --- R3c F4: one physical loss, one power warning --------------------------------------------------------------------
+
+
+def _single_loss_case(name, glass):
+    """(cache, replay input, s) of a replay that loses power at exactly one place."""
+    if name == "asm_walk_off":  # the frozen source-segment ASM window, s = −1 (keeps ~ 88 %)
+        cache = _cache(_paraxial(WALK_SYSTEM_F_MM, 500.0), glass, PlaneWaveSource(WL_UM, 2.0))
+        return cache, _tilted(_disc_input(cache.plane, 1.0), WALK_TILT), -1.0
+    system, source = _paraxial(100.0, 150.0), LaserSource(WL_UM, (HG_W_MM, HG_W_MM), HG_WAIST_S, (1.0, 1.0))
+    plane = pl.WavePipeline(system, glass, source, GRID, "ray").input_plane()
+    tem00 = _tem00_input(plane, HG_W_MM, HG_WAIST_S)
+    cache = _cache(system, glass, source, input_field=tem00)
+    return cache, _hg_input(plane, tem00[0], 6), 0.0  # HG60: the source segment's window, just after the lens (~ 97 %)
+
+
+@pytest.mark.parametrize("name", ["asm_walk_off", "hg60_source_window"])
+def test_one_physical_replay_loss_is_reported_once(glass, name):
+    """I5 R3c F4 (red until the replay de-duplicates its loss reports): a replay that loses power in one place (one
+    frozen window of one free segment) reports it with exactly one power warning, not once per accounting layer.
+    int/i5 1691bc1 gives four for the same loss: the leg's and the segment's energy_loss (pop4), the frozen-window
+    nyquist (_pop_notes) and the cumulative energy_loss."""
+    cache, field_in, s = _single_loss_case(name, glass)
+    ratio, warned = _lossy(cache, field_in, cache.replay(field_in, s))
+    assert ratio < 1.0 - TOL_POWER  # premise: the loss is above the warning threshold
+    assert len(warned) == 1, warned
