@@ -307,11 +307,12 @@ def test_replay_freezes_the_debye_criterion_of_the_build_anchor(la1131, glass):
 HG_W_MM, HG_WAIST_S = 0.3, -200.0  # C1 TEM00 build: waist 200 mm before an f = 100 PARAXIAL lens (window ±3 w)
 
 
-def _hg_input(plane, tem00, m):
-    """HG_m0 of the TEM00 ``tem00`` (same q on the input plane): the TEM00 times H_m(√2·x/w(s))."""
+def _hg_input(plane, tem00, m, w=HG_W_MM, waist_s=HG_WAIST_S):
+    """HG_m0 of the TEM00 ``tem00`` (waist ``w`` at ``waist_s``; same q on the input plane): the TEM00 times
+    H_m(√2·x/w(s))."""
     x, _ = grid_coords(plane.shape, plane.dx_mm, plane.dy_mm)
-    z_r = math.pi * HG_W_MM * HG_W_MM / (WL_UM * 1e-3)
-    w_s = HG_W_MM * math.hypot(1.0, (plane.s_mm - HG_WAIST_S) / z_r)
+    z_r = math.pi * w * w / (WL_UM * 1e-3)
+    w_s = w * math.hypot(1.0, (plane.s_mm - waist_s) / z_r)
     coef = np.zeros(m + 1)
     coef[m] = 1.0
     return dataclasses.replace(tem00, u=(tem00.u * hermval(math.sqrt(2.0) * x / w_s, coef)).astype(np.complex64))
@@ -351,3 +352,112 @@ def test_routed_la1131_radius_matches_a_traced_ray_fan_past_the_focus(la1131, gl
     planes = (bfl, bfl + 5.0, bfl + 20.0)
     errors = _radius_errors(routed_la1131, _ray_fan_radii(la1131, glass, P3_W_MM, 2, planes), planes)
     assert max(abs(e) for pair in errors.values() for e in pair) <= TOL_RADIUS, errors
+
+
+# --- R3c F3: the new M4 power notes, each on a case where only that mechanism loses power ----------------------------
+
+
+def _op_step(shape):
+    """A frozen operator step that only re-windows its input (no re-reference, refinement or post reference)."""
+    return pl._OpStep(0.0, None, None, shape, 0, None)
+
+
+def test_operator_input_crop_that_drops_power_warns_a_power_nyquist():
+    """R3b M4 (``_OpStep.prepare``): a replay field wider than the build's operator window (same pitch) is cropped to
+    it; a Gaussian of w = 0.4 mm cropped from 128² to 64² of 10 µm loses ~ 10 %: one power nyquist."""
+    wide, notes = _gaussian_field(128, 0.01, 0.4), []
+    out = _op_step((64, 64)).prepare(wide, notes)
+    assert out.u.shape == (64, 64)
+    assert 1.0 - _power(out) / _power(wide) > TOL_POWER  # premise: the crop costs power
+    assert len(notes) == 1 and _is_loss_nyquist(*notes[0]), notes
+
+
+def test_operator_input_crop_of_zero_padding_is_silent():
+    """The same crop of a Gaussian inside the window (w = 0.08 mm on ±0.32 mm) keeps the power and adds no note."""
+    wide, notes = _gaussian_field(128, 0.01, 0.08), []
+    out = _op_step((64, 64)).prepare(wide, notes)
+    assert _power(out) == pytest.approx(_power(wide), rel=1e-6)
+    assert notes == []
+
+
+def _no_step_loss_notes(res, f_in, ref_in, ref_out, notes):
+    """``_pop_notes`` with every per-step power report removed (the segment's energy_loss and the frozen-window
+    nyquist): only the replay's cumulative check can still see a loss."""
+    notes.extend(w for w in res.warnings if w[0] != "energy_loss")
+
+
+def test_cumulative_check_reports_a_replay_loss_that_no_step_reports(glass, monkeypatch):
+    """R3b M4 (end-of-replay accounting): the ASM walk-off replay (keeps ~ 88 % at s = −1, the build 99.4 %) with the
+    per-step reports switched off (as when each step stays under ENERGY_LOSS_WARN_REL) still warns a power loss: the
+    replay compares P_out/P_in with the build's P(at(s))/P(source) and warns energy_loss."""
+    cache = _cache(_paraxial(WALK_SYSTEM_F_MM, 500.0), glass, PlaneWaveSource(WL_UM, 2.0))
+    own = _disc_input(cache.plane, 1.0)
+    build = _power(cache.at(-1.0)) / _power(own)
+    tilted = _tilted(own, WALK_TILT)
+    monkeypatch.setattr(pl, "_pop_notes", _no_step_loss_notes)
+    ratio, warned = _lossy(cache, tilted, cache.replay(tilted, -1.0))
+    assert ratio < build - TOL_POWER  # premise: the replay loses power beyond the build
+    assert any(code == "energy_loss" for code, _ in warned), cache.replay_warnings()
+
+
+# --- R3c F5: M1 in the unsafe direction (wider-band inputs onto a fresnel2-route build) -------------------------------
+
+M1_W, M1_WAIST_S, M1_F = 1.0, -10.0, 100.0  # C1 TEM00 build through f = 100 PARAXIAL: fresnel2 into the focus
+M1_PLANES = (50.0, 95.0, 100.0, 140.0)
+
+
+@pytest.fixture(scope="module")
+def fresnel2_build(glass):
+    system, source = _paraxial(M1_F, 150.0), LaserSource(WL_UM, (M1_W, M1_W), M1_WAIST_S, (1.0, 1.0))
+    plane = pl.WavePipeline(system, glass, source, GRID, "ray").input_plane()
+    tem00 = _tem00_input(plane, M1_W, M1_WAIST_S)
+    return _cache(system, glass, source, input_field=tem00), plane, tem00[0]
+
+
+def _gauss_w(w0, s):
+    """Analytic 1/e² radius at ``s`` of a TEM00 with waist ``w0`` at M1_WAIST_S through the f = M1_F thin lens at
+    s = 0 (q law: q → q + d, 1/q → 1/q − 1/f)."""
+    wl_mm = WL_UM * 1e-3
+    q = complex(-M1_WAIST_S, math.pi * w0 * w0 / wl_mm)
+    q = 1.0 / (1.0 / q - 1.0 / M1_F) + s
+    return math.sqrt(-wl_mm / (math.pi * (1.0 / q).imag))
+
+
+def _m1_case(name, plane, tem00):
+    """(input field, analytic (w_x, w_y) at s, tilt): HG_m0 has w_x = √(2m+1)·w (D4σ), same q."""
+    if name == "narrower_tem00":
+        return _tem00_input(plane, 0.5 * M1_W, M1_WAIST_S)[0], lambda s: (_gauss_w(0.5 * M1_W, s),) * 2, 0.0
+    if name == "tilt_1e-3":
+        return _tilted(tem00, 1e-3), lambda s: (_gauss_w(M1_W, s),) * 2, 1e-3
+    m = int(name[2])
+    mode = _hg_input(plane, tem00, m, M1_W, M1_WAIST_S)
+    return mode, lambda s: (math.sqrt(2 * m + 1) * _gauss_w(M1_W, s), _gauss_w(M1_W, s)), 0.0
+
+
+@pytest.mark.parametrize("name", ["narrower_tem00", "tilt_1e-3", "hg20", "hg50"])
+def test_wider_band_replay_lands_on_the_build_grid_or_warns_and_is_right_when_silent(fresnel2_build, name):
+    """R3c F5: M1's unsafe direction. Onto a C1 TEM00 build (w = 1 mm) whose focus segment is fresnel2, replay inputs
+    with a wider band than the build's: a narrower TEM00 (w = 0.5), a 1e-3 tilt, HG20 and HG50. On every plane (before,
+    near, at and past the focus) the replay either lands on at(s)'s grid or notes nyquist, either keeps 1 − tol_rel_power
+    of its power or warns a power loss, and when it warns no power loss it is right: second-moment radii within
+    [ac08].tol_rel of the analytic Gaussian/Hermite-Gauss beam and the centroid on the tilted chief θ·(L0 + s(1 − L0/f))
+    (int/i5 1691bc1: every case lands on another pitch with a nyquist, HG50 loses ~ 47 % warned, the rest within 1 %)."""
+    cache, plane, tem00 = fresnel2_build
+    field_in, radii, tilt = _m1_case(name, plane, tem00)
+    lead = -plane.s_mm
+    for s in M1_PLANES:
+        out, ref = cache.replay(field_in, s), cache.at(s)
+        warnings = cache.replay_warnings()
+        same = (out.u.shape, out.dx, out.dy) == (ref.u.shape, ref.dx, ref.dy)
+        assert same or any(code == "nyquist" for code, _ in warnings), (s, out.dx, ref.dx, warnings)
+        ratio, warned = _lossy(cache, field_in, out)
+        assert ratio >= 1.0 - TOL_POWER or warned, (s, ratio, warnings)
+        if warned:
+            continue
+        inten = np.abs(out.u.astype(np.complex128)) ** 2
+        (wx, wy), (ex, ey) = second_moment_radii(inten, out.dx, out.dy), radii(s)
+        assert abs(wx / ex - 1.0) <= TOL_RADIUS and abs(wy / ey - 1.0) <= TOL_RADIUS, (s, wx, ex, wy, ey)
+        x, _ = grid_coords(out.u.shape, out.dx, out.dy)
+        chief = tilt * (lead + s * (1.0 - lead / M1_F))
+        centroid = float((inten * x).sum() / inten.sum())
+        assert abs(centroid - chief) <= SHIFT_TOL_REL * max(abs(chief), ex), (s, centroid, chief)
