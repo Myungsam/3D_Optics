@@ -36,7 +36,6 @@ from optray.wave.propagators.asm import asm
 from optray.wave.propagators.concentric import concentric
 from optray.wave.propagators.debye import AIRY_R1_COEF, debye, subtract_reference_sphere
 from optray.wave.propagators.pop4 import (
-    BAND_TAIL_REL,
     MAX_PITCH_COARSEN,
     Pop4,
     _beam_radii,
@@ -400,9 +399,10 @@ def test_astigmatic_fresnel_invalid_route_is_no_worse_than_twice_one_asm_leg():
 def test_window_widening_coarsens_the_pitch_when_n_max_binds():
     """I2 R3 L1: with n_max too small for the zero-padded window, the pitch is coarsened further
     (down to one sample per Nyquist interval of the band at the window's loss budget) instead of capping
-    the window (was energy 0.960 at n_max = 1024; ×9 now). At n_max = 300 even the ×16 limit does not fit:
-    the window is capped and both the grid warning and the segment say so. (The ×7 that passed here before
-    W5 P3b came from a float32 band estimate reading 35 px for a 45 px band at BAND_TAIL_REL.)"""
+    the window (was energy 0.960 at n_max = 1024). At n_max = 128 even the ×16 limit does not fit: the window
+    is capped and the grid warning says so; the segment reports energy_loss exactly when the cap costs power.
+    (W5 P3b: the ×7 that passed here came from a float32 band estimate; with the concentric → ASM hand-off the
+    ASM leg now starts on a 3× coarser pitch and fits down to n_max ≈ 200, losing 0.27 % at 128.)"""
     field, pilot = _astigmatic()
     res = Pop4(grid=GridSpec(n_max=1024), theta_max_rad=ASTIG_THETA)(field, pilot, 150.0, AIR)
     assert res.diagnostics["energy_ratio"] == pytest.approx(1.0, abs=TOL_POWER)
@@ -411,10 +411,11 @@ def test_window_widening_coarsens_the_pitch_when_n_max_binds():
     promoted = [text for c, text in res.warnings if c == "grid_promoted"]
     assert promoted and all("성김" in text for text in promoted)  # the warning says the pitch was coarsened
 
-    capped = Pop4(grid=GridSpec(n_max=300), theta_max_rad=ASTIG_THETA)(field, pilot, 150.0, AIR)
+    capped = Pop4(grid=GridSpec(n_max=128), theta_max_rad=ASTIG_THETA)(field, pilot, 150.0, AIR)
     codes = [c for c, _ in capped.warnings]
-    assert "energy_loss" in codes
     assert any(c == "grid_promoted" and "성김" in t and "창 제한" in t for c, t in capped.warnings)
+    lost = abs(capped.diagnostics["energy_ratio"] - 1.0) > TOL_POWER
+    assert ("energy_loss" in codes) == lost  # the cap is reported as a grid change; a loss only when there is one
 
 
 def test_window_widening_caps_the_pitch_coarsening():
@@ -759,9 +760,12 @@ def test_one_sided_pair_keeps_fresnel2_when_the_exact_sphere_would_alias():
 # --- W5 P3b: noise-aware band estimate (rule shared with fresnel2) ----------------------------------------------
 
 
+STRICT_TAIL = 1e-8  # the pre-D1 BAND_TAIL_REL: the tail where round-off can pass for band
+
+
 def _plain_band_px(u, axis):
     spec = np.abs(np.fft.fftshift(np.fft.fft2(np.fft.ifftshift(np.asarray(u, np.complex128))))) ** 2
-    return max(_tail_half_width_px(spec.sum(axis=1 - axis), BAND_TAIL_REL), 1)
+    return max(_tail_half_width_px(spec.sum(axis=1 - axis), STRICT_TAIL), 1)
 
 
 def test_band_estimate_is_stable_under_round_off_noise():
@@ -771,12 +775,12 @@ def test_band_estimate_is_stable_under_round_off_noise():
     n, w = 1024, 8.0
     x = np.arange(n) - n // 2
     g = np.exp(-(x[None, :] ** 2 + x[:, None] ** 2) / (w * w))
-    exact = band_half_width_px(g.astype(np.complex128), 1)
+    exact = band_half_width_px(g.astype(np.complex128), 1, STRICT_TAIL)
     rng = np.random.default_rng(7)
     noisy = g + 1e-6 * (rng.standard_normal((n, n)) + 1j * rng.standard_normal((n, n)))
     for u in (g.astype(FIELD_DTYPE), noisy.astype(FIELD_DTYPE)):
-        assert abs(band_half_width_px(u, 1) - exact) <= 1
-        assert abs(band_half_width_px(u, 0) - exact) <= 1
+        assert abs(band_half_width_px(u, 1, STRICT_TAIL) - exact) <= 1
+        assert abs(band_half_width_px(u, 0, STRICT_TAIL) - exact) <= 1
     assert _plain_band_px(noisy.astype(FIELD_DTYPE), 1) > exact + 20  # what the rule protects against
 
 
@@ -786,7 +790,7 @@ def test_band_estimate_keeps_a_real_hard_edge_tail():
     n = 512
     x = np.arange(n) - n // 2
     disc = (np.hypot(x[None, :], x[:, None]) <= 60).astype(FIELD_DTYPE)
-    assert band_half_width_px(disc, 1) == _plain_band_px(disc, 1)
+    assert band_half_width_px(disc, 1, STRICT_TAIL) == _plain_band_px(disc, 1)
 
 
 def test_band_of_a_complex64_spectrum_is_the_complex128_one():
@@ -794,8 +798,8 @@ def test_band_of_a_complex64_spectrum_is_the_complex128_one():
     BAND_TAIL_REL whether its spectrum is taken from the complex64 or the complex128 samples."""
     field, pilot = _astigmatic()
     u = _to_plane(concentric(field, pilot, 48.0, AIR).field).u
-    band = band_half_width_px(u, 1)
-    assert band == band_half_width_px(np.asarray(u, np.complex128), 1)
+    band = band_half_width_px(u, 1, STRICT_TAIL)
+    assert band == band_half_width_px(np.asarray(u, np.complex128), 1, STRICT_TAIL)
     assert band >= 40  # the float32 marginal read 35; float64 reads 45, 43 once its 6e-12 round-off floor is removed
 
 
@@ -807,3 +811,50 @@ def test_tail_half_width_resolves_a_tail_below_float32_eps():
     m[n // 2 + 20] = 5e-8  # 5e-8 of the power 20 px out
     assert _tail_half_width_px(m, 1e-8) == 20
     assert _tail_half_width_px(m, 1e-7) == 0
+
+
+# --- W5 P3b D3: concentric → ASM hand-off before the caustic -----------------------------------------------------
+
+
+def _caustic_disc(n, d=0.011):
+    """arch-caustic red_handoff: a hard-edged disc (r 3.6 mm) on its exact sphere R = −93.2 mm, embedded-M² pilot with
+    zR 1.1 mm (AC-16's routed beam after LA1131), λ 0.5876 µm."""
+    wl, a, radius, zr = 0.5876, 3.6, -93.2, 1.1
+    x = (np.arange(n) - n // 2)[None, :] * d
+    y = (np.arange(n) - n // 2)[:, None] * d
+    u = ((x * x + y * y) <= a * a).astype(FIELD_DTYPE)
+    field = Field(u, d, d, wl, 1.0, 0.0, "sphere_exact", None, (radius, radius), IDENTITY_FRAME)
+    pilot = PilotState(np.diag([radius + 1j * zr, radius + 1j * zr]), 0.0, 1.0, wl, IDENTITY_FRAME)
+    return field, pilot
+
+
+_CAUSTIC_POP4 = Pop4(grid=GridSpec(n_max=2048), theta_max_rad=0.05, debye_rad=0.0)
+
+
+@pytest.mark.parametrize("n", [1024, 2048])
+@pytest.mark.parametrize("ds", [92.2, 95.8], ids=["before_focus", "past_focus"])
+def test_inbound_concentric_leg_hands_off_to_asm_before_its_window_fails(n, ds):
+    """The concentric leg into the caustic shrinks its window with |R| while the residual's spread does not: it runs
+    only while the scaled window holds that spread (|R| ≥ R_min), then ASM continues (the input zero-padded when the
+    cut would come too late for the plane field's sampling). Without it: E 0.95–0.99 with energy_loss."""
+    field, pilot = _caustic_disc(n)
+    res = _CAUSTIC_POP4(field, pilot, ds, AIR)
+    assert res.diagnostics["energy_ratio"] == pytest.approx(1.0, abs=TOL_POWER)
+    assert not any(code == "energy_loss" for code, _ in res.warnings)
+
+
+def test_hand_off_is_a_window_adaptation_and_binds_for_replay():
+    """With auto_promote off the route's legs are kept (AC-18). The plan of a build call bound into the prop is used
+    as it is for another input (replay): the same cut and padding, so the same output grid for a tilted disc."""
+    field, pilot = _caustic_disc(1024)
+    plan = _CAUSTIC_POP4.handoff_plan(field, pilot, 92.2)
+    assert plan is not None and plan[0] is not None  # this call hands off
+    off = dataclasses.replace(_CAUSTIC_POP4, grid=GridSpec(n_max=2048, auto_promote=False))
+    assert off.handoff_plan(field, pilot, 92.2) is None
+    bound = dataclasses.replace(_CAUSTIC_POP4, handoff=plan)
+    x = (np.arange(1024) - 512)[None, :] * field.dx
+    tilted = dataclasses.replace(field, u=(field.u * np.exp(-1j * field.k0_per_mm * 2e-3 * x)).astype(FIELD_DTYPE))
+    a, b = bound(field, pilot, 92.2, AIR), bound(tilted, pilot, 92.2, AIR)
+    assert (b.field.u.shape, b.field.dx) == (a.field.u.shape, a.field.dx)
+    free = _CAUSTIC_POP4(field, pilot, 92.2, AIR)
+    np.testing.assert_array_equal(a.field.u, free.field.u)  # bound == computed for the build's own input

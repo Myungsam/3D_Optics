@@ -48,6 +48,7 @@ def fresnel_validity(k_m, ds, sin_t):
     """RC-1 ε_F through the shared pilot.fresnel_eps_rad, in (k_m, Δs, sinθ) form."""
     return fresnel_eps_rad(k_m / K0, WL_UM, ds, math.asin(sin_t))
 
+
 # AL100200G-like glass segment (plan l.130-133): converging sphere inside the lens.
 N_GLASS = 1.5195
 R1_GLASS = -300.0  # signed (D18): focus 300 mm downstream
@@ -470,3 +471,24 @@ def test_reports_the_actual_pop_case():
     res = concentric(f, pilot, 10.0, Medium(N_GLASS, None))
     assert res.pop_case == "out_in"
     assert get_args(PopCase)[int(res.diagnostics["pop_case"])] == "out_in"
+
+
+# --- W5 P3b D2: rotated principal axes on an anisotropic grid ------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("shape", "dx", "dy"), [((512, 512), 0.004, 0.004), ((256, 512), 0.004, 0.008), ((512, 256), 0.008, 0.004)]
+)
+def test_rotated_pilot_keeps_the_whole_window_on_an_anisotropic_grid(shape, dx, dy):
+    """arch-caustic red_rot: a plane Gaussian whose pilot axes are rotated 45° (waists 50/55 mm ahead, zR 2 mm) on a
+    grid with dy = 2·dx: the principal-axis resample covers the ellipse inscribed in the input window, not a window
+    of the input's pixel counts at the finer pitch (which dropped half of one axis: E 0.959 / 0.976)."""
+    th = math.pi / 4
+    pilot = _pilot_waist((50.0, 55.0), (2.0, 2.0), theta=th)
+    x, y = _grid(shape, dx, dy)
+    qi = np.linalg.inv(np.asarray(pilot.Q))
+    u = np.exp(-0.5j * K0 * (qi[0, 0] * x * x + 2.0 * qi[0, 1] * x * y + qi[1, 1] * y * y))
+    res = ConcentricTransfer()(_field(u, dx, dy), pilot, 10.0, Medium(1.0, None))
+    assert res.diagnostics["energy_ratio"] == pytest.approx(1.0, abs=1e-3)
+    if dx == dy:
+        assert res.field.u.shape == shape  # square input with dx = dy: unchanged
