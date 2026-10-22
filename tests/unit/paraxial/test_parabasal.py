@@ -170,9 +170,7 @@ def test_axisymmetric_system_with_chief_gaps_matches_reduced(part):
     tol = PB["tol_rel_vs_2x2"]
     for axis, idx in (("x", _X), ("y", _Y)):
         expected = _reduced_system(system, wl, axis)
-        np.testing.assert_allclose(
-            total[np.ix_(idx, idx)], expected, rtol=tol, atol=tol * np.abs(expected).max()
-        )
+        np.testing.assert_allclose(total[np.ix_(idx, idx)], expected, rtol=tol, atol=tol * np.abs(expected).max())
     assert np.abs(total[_CROSS]).max() <= PB["max_offdiag"]
 
 
@@ -230,7 +228,9 @@ def test_mpd124_coddington_foci_through_the_aimed_chief_on_the_aperture_centre()
     part = PB["coddington_part"]
     system = _system(part)
     ap = system.surfaces[system.stop_index].apertures[0]
-    chief = trace(system, aim_chief_ray(system, (0.0, 0.0, 0.0), _wl(part), _glass(), target_local=(ap.dx, ap.dy)), _glass())
+    chief = trace(
+        system, aim_chief_ray(system, (0.0, 0.0, 0.0), _wl(part), _glass(), target_local=(ap.dx, ap.dy)), _glass()
+    )
     assert chief.valid[0]
     mirror = next(s.index for s in system.surfaces if s.is_mirror)
     m = _mats(part, chief)[mirror - chief.start_surface]
@@ -292,7 +292,9 @@ def test_flat_fold_mirror_keeps_x_and_negates_y():
     np.testing.assert_allclose(m, np.diag([1.0, -1.0, 1.0, -1.0]), rtol=0, atol=ANALYTIC_TOL)
 
 
-@pytest.mark.parametrize(("part", "how", "field"), [("MPD124-M01", "axial", None), ("mirror_fold", "aimed", (2.0, -3.0))])
+@pytest.mark.parametrize(
+    ("part", "how", "field"), [("MPD124-M01", "axial", None), ("mirror_fold", "aimed", (2.0, -3.0))]
+)
 def test_mirror_basis_follows_the_lead_rule(part, how, field):
     """Lead decision (shared with surface_op a1/a2): x′ = x − 2(x·N)N, z′ = outgoing chief direction,
     y′ = z′ × x′ (= −reflect(y)); N is the surface normal at the chief hit (from the sag gradient)."""
@@ -383,8 +385,11 @@ def test_entries_follow_the_chief_start_surface():
 
 def _thin_lens(f_mm: float):
     system = zt.build_system(
-        [zt.make_surface(0, thickness=math.inf), zt.paraxial_surface(1, f_mm, 2.0 * f_mm, is_stop=True),
-         zt.make_surface(2)]
+        [
+            zt.make_surface(0, thickness=math.inf),
+            zt.paraxial_surface(1, f_mm, 2.0 * f_mm, is_stop=True),
+            zt.make_surface(2),
+        ]
     )
 
     class Air:
@@ -481,17 +486,26 @@ def test_multi_ray_chief_raises():
         _mats("LA1131", chief)
 
 
-def test_truncated_sub_systems_keep_the_stop_inside_the_system(monkeypatch):
-    """MPD124-M01 stop (surface 2) sits behind the k = 1 sub-system has two surfaces, so its stop must clamp to the last one."""
+def test_truncated_sub_systems_keep_the_lens_system_stop_invariant(monkeypatch):
+    """LA1131 with its stop moved to surface 3: the k = 1 and k = 2 sub-systems end before it, so they have
+    no ``is_stop`` surface and (LensSystem invariant) ``stop_index`` = 1, not the clamped last surface."""
+    from dataclasses import replace
+
     from optray.paraxial import parabasal
 
+    base = _system("LA1131")
+    surfaces = tuple(replace(s, is_stop=s.index == 3) for s in base.surfaces)
+    system = replace(base, surfaces=surfaces, stop_index=3)
     seen = []
 
     def recording_trace(system, rays, glass, *, start_surface=1):
-        seen.append((system.stop_index, len(system.surfaces)))
+        stops = [s.index for s in system.surfaces if s.is_stop]
+        seen.append((len(system.surfaces), system.stop_index, stops[0] if stops else 1))
         return trace(system, rays, glass, start_surface=start_surface)
 
     monkeypatch.setattr(parabasal, "trace", recording_trace)
-    _mats("MPD124-M01", _axial("MPD124-M01"))
-    assert seen
-    assert all(stop < n for stop, n in seen), seen
+    bundle = RayBundle(np.array([[0.0, 0.0, -1.0]]), np.array([[0.0, 0.0, 1.0]]), _wl("LA1131"))
+    chief = trace(system, bundle, _glass())
+    parabasal_matrices(system, chief, _wl("LA1131"), _glass())
+    assert {n for n, _, _ in seen} == {2, 3, 4}
+    assert all(stop == expected for _, stop, expected in seen), seen

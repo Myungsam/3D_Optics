@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -22,7 +23,7 @@ tool = importlib.import_module("batch_semidiameter_oracle")
 def _row(part, within, vendor="thorlabs", surf=3):
     return {"part": part, "vendor": vendor, "path": f"{part}.zmx", "surf": surf, "kind": "STANDARD",
             "auto_diam_mm": 1.0, "traced_mm": 1.0, "ratio": 1.0, "within": within,
-            "ring_mm": 1.0, "ring_radius_mm": 1.0, "clipped": False, "vers": "120928"}
+            "ring_mm": 1.0, "ring_radius_mm": 1.0, "ring_complete": True, "clipped": False, "vers": "120928"}
 
 
 def test_within_tolerance_is_relative_with_an_absolute_floor():
@@ -164,3 +165,34 @@ def test_a_vignetted_ring_ray_does_not_clip_or_exclude_when_the_fan_passes(monke
 def test_report_rows_carry_the_zmx_version():
     rows, _ = tool.evaluate_file(("thorlabs", "LA1131", ROOT / "tests" / "data" / "zmx" / "LA1131.zmx"))
     assert "vers" in tool.COLUMNS and "vers" in rows[0]
+
+
+def test_a_partial_ring_is_flagged_not_silently_reported(monkeypatch):
+    """I4 R2 #10: when ring rays fail at a surface, ``ring_mm`` is the maximum of the surviving part, so the
+    row says so with ``ring_complete`` = False; the fan still decides ``traced_mm``."""
+    from dataclasses import replace
+
+    import optray.trace.tracer as tracer
+    from optray.glass.catalog import default_glass_provider
+    from optray.zmx.load import load_zmx
+
+    glass = default_glass_provider()
+    system = load_zmx(ROOT / "tests" / "data" / "zmx" / "LA1131.zmx", glass=glass).system
+    real = tracer.trace
+    broken = {"surface": None}
+
+    def partial_ring(system, rays, glass, **kw):
+        res = real(system, rays, glass, **kw)
+        pos = np.array(res.pos)
+        if broken["surface"] is not None:
+            pos[broken["surface"], : tool.RING_RAYS // 2] = np.nan  # half the ring misses that surface
+        return replace(res, pos=pos)
+
+    monkeypatch.setattr(tracer, "trace", partial_ring)
+    full, _ = tool.marginal_heights(system, glass)
+    assert all(complete for _, _, complete in full.values())
+    broken["surface"] = 2
+    part, _ = tool.marginal_heights(system, glass)
+    assert part[2][2] is False and part[1][2] is True
+    assert part[2][0] == full[2][0]  # the fan is untouched
+

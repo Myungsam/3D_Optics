@@ -16,7 +16,9 @@ Files are taken from the manifest CSVs only (no folder scans).
 
 A DIAM of exactly 0 means Zemax stored no value (many Edmund files): not compared.
 Columns: part, vendor, path, surf, kind, auto_diam_mm, traced_mm, ratio, within, ring_mm, ring_radius_mm,
-clipped, vers (``ring_radius_mm`` is the pupil radius used; ``clipped`` when it is below ENPD/2).
+ring_complete, clipped, vers (``ring_radius_mm`` is the pupil radius used; ``ring_complete`` is False when a ring
+ray failed at that surface, so ``ring_mm`` is the maximum of the surviving part; ``clipped`` when the radius
+is below ENPD/2).
 Excluded files (rejected, off-axis or several fields, finite object, no ENPD, pupil blocked, ray failure, error)
 are counted by reason in the summary and carry no rows.
 """
@@ -37,7 +39,7 @@ import numpy as np
 
 REPORT_NAME = "semidiameter_report.csv"
 COLUMNS = ["part", "vendor", "path", "surf", "kind", "auto_diam_mm", "traced_mm", "ratio", "within",
-           "ring_mm", "ring_radius_mm", "clipped", "vers"]
+           "ring_mm", "ring_radius_mm", "ring_complete", "clipped", "vers"]
 _CONST = tomllib.loads(
     (Path(__file__).resolve().parents[1] / "tests" / "data" / "ac_constants.toml").read_text(encoding="utf-8")
 )["decisions"]["scbd_semantics"]
@@ -119,8 +121,8 @@ def _trace_pupil(system, glass, radius: float, wl_um: float):
 
 
 def marginal_radius(system, glass) -> float | None:
-    """Largest pupil radius <= ENPD/2 whose rays all survive the explicit apertures (primary wavelength),
-    by bisection when the ENPD pupil itself is clipped; None if even the smallest pupil is blocked."""
+    """Largest pupil radius <= ENPD/2 whose two fan rays (Py = +/-1) survive the explicit apertures (primary
+    wavelength), by bisection when the ENPD pupil itself is clipped; None if even the smallest pupil is blocked."""
     wl_um = system.wavelengths_um[system.primary_wl_index]
     hi = system.enpd_mm / 2.0
     if _trace_pupil(system, glass, hi, wl_um) is not None:
@@ -137,12 +139,14 @@ def marginal_radius(system, glass) -> float | None:
     return lo
 
 
-def marginal_heights(system, glass) -> tuple[dict[int, tuple[float, float]], float] | None:
-    """(surface index -> (fan_mm, ring_mm), pupil radius), or None if the pupil is blocked.
+def marginal_heights(system, glass) -> tuple[dict[int, tuple[float, float, bool]], float] | None:
+    """(surface index -> (fan_mm, ring_mm, ring_complete), pupil radius), or None if the pupil is blocked.
 
     ``fan_mm`` is the largest local radial height of the Py = +/-1 rays and ``ring_mm`` that of the full
-    ring, each maximised over all active wavelengths (Zemax takes the maximum over them). A ray that
-    fails at any wavelength excludes the file (PupilExcluded; a vignetted one reads "pupil vignetted").
+    ring, each maximised over all active wavelengths (Zemax takes the maximum over them). ``ring_complete`` is
+    False when a ring ray missed that surface at any wavelength (``ring_mm`` is then the surviving maximum).
+    A fan ray that fails at any wavelength excludes the file (PupilExcluded; a vignetted one reads "pupil
+    vignetted"); failed ring rays never do.
     """
     from optray.geometry.frames import surface_frames
 
@@ -150,7 +154,7 @@ def marginal_heights(system, glass) -> tuple[dict[int, tuple[float, float]], flo
     if radius is None:
         return None
     frames = surface_frames(system)
-    heights: dict[int, tuple[float, float]] = {}
+    heights: dict[int, tuple[float, float, bool]] = {}
     for wl_um in system.wavelengths_um:
         res = _trace_pupil(system, glass, radius, wl_um)
         if res is None:
@@ -165,8 +169,9 @@ def marginal_heights(system, glass) -> tuple[dict[int, tuple[float, float]], flo
             ring_radial = radial[:RING_RAYS]
             fan = float(np.nanmax(radial[FAN_Y_ROWS]))
             ring = float(np.nanmax(ring_radial)) if np.any(np.isfinite(ring_radial)) else 0.0
-            old_fan, old_ring = heights.get(k, (0.0, 0.0))
-            heights[k] = (max(old_fan, fan), max(old_ring, ring))
+            complete = bool(np.all(np.isfinite(ring_radial)))
+            old_fan, old_ring, old_complete = heights.get(k, (0.0, 0.0, True))
+            heights[k] = (max(old_fan, fan), max(old_ring, ring), old_complete and complete)
     return heights, radius
 
 
@@ -201,13 +206,14 @@ def evaluate_file(task: tuple[str, str, Path]) -> tuple[list[dict], str | None]:
     for s in system.surfaces[1:]:
         if not s.semi_diameter_auto or s.semi_diameter <= 0.0 or s.kind == "COORDBRK" or s.index not in heights:
             continue
-        traced, ring = heights[s.index]
+        traced, ring, ring_complete = heights[s.index]
         rows.append({
             "part": part, "vendor": vendor, "path": str(path), "surf": s.index, "kind": s.kind,
             "auto_diam_mm": s.semi_diameter, "traced_mm": traced,
             "ratio": traced / s.semi_diameter,
             "within": within_tolerance(s.semi_diameter, traced),
-            "ring_mm": ring, "ring_radius_mm": radius, "clipped": clipped, "vers": system.vers,
+            "ring_mm": ring, "ring_radius_mm": radius, "ring_complete": ring_complete,
+            "clipped": clipped, "vers": system.vers,
         })
     return rows, None
 
