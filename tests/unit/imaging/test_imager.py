@@ -559,11 +559,9 @@ def test_cancel_is_checked_per_batch():
     token.flag = True
     with pytest.raises(CancelledError):
         next(it)
-    done = FakePipeline.caches[-1].replays
-    # the first batch (on-axis point via at()) plus at most the one batch the pool had queued ahead
-    assert imager.BATCH_POINTS - 1 <= done <= 2 * imager.BATCH_POINTS - 1
-    time.sleep(10 * imager.POLL_S)
-    assert FakePipeline.caches[-1].replays == done  # nothing runs after the cancel
+    time.sleep(10 * imager.POLL_S)  # tasks already past their cancel check finish their replay
+    # the first batch (on-axis point via at()) plus at most the one batch the pool had queued ahead, never more
+    assert imager.BATCH_POINTS - 1 <= FakePipeline.caches[-1].replays <= 2 * imager.BATCH_POINTS - 1
 
 
 def test_cancel_before_start_raises_on_the_first_pull():
