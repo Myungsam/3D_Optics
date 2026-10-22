@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import types
 
 import numpy as np
 import pytest
@@ -190,3 +191,63 @@ def test_slow_first_batch_heartbeats_precede_single_terminal(sched):
     last = assert_single_terminal(ups)
     assert not last.failed and not last.cancelled and last.progress == 1.0
     assert all(u.image is None for u in ups[:-1])
+
+
+class _Scripted:
+    """Accumulator whose reported progress, preview flag and n_done are scripted."""
+
+    n_total = 10
+
+    def __init__(self, progress: float, is_preview: bool, n_done: int) -> None:
+        self._p, self.is_preview, self.n_done = progress, is_preview, n_done
+
+    @property
+    def progress(self) -> float:
+        return self._p
+
+    def add(self, intensity, weight=1.0) -> None: ...
+
+    def image(self):
+        return np.ones((2, 2))
+
+
+def _scripted_run(sched, script):
+    def make(tok):
+        for p, prev in script:
+            yield _Scripted(p, prev, 1)
+
+    ups = run(sched, make)
+    return [u for u in ups if u.image is not None and not u.done]
+
+
+def test_progress_never_decreases_when_the_accumulator_regresses():
+    """Calls the job fn with a recording ctx: the scheduler clamps too, so only this sees the job's own values."""
+
+    class Ctx:
+        token = types.SimpleNamespace(is_cancelled=lambda: False)
+        kind, generation = "led", 1
+
+        def __init__(self) -> None:
+            self.progress: list[float] = []
+
+        def checkpoint(self) -> bool:
+            return False
+
+        def report(self, progress, **kw) -> None:
+            self.progress.append(progress)
+
+    ctx = Ctx()
+    script = [0.2, 0.6, 0.4, 0.5, 0.9]
+    progressive_job(lambda tok: (_Scripted(p, False, 1) for p in script))(ctx)
+    assert len(ctx.progress) == len(script)
+    assert ctx.progress == sorted(ctx.progress)
+    assert ctx.progress[2] == ctx.progress[1]  # the regression is clamped, not passed on
+
+
+def test_preview_tier_stays_below_share_and_full_tier_above(sched):
+    real = _scripted_run(sched, [(0.5, True), (1.0, True), (0.0, False), (0.3, False), (1.0, False)])
+    prev = [u.progress for u in real if u.is_preview]
+    full = [u.progress for u in real if not u.is_preview]
+    assert prev and full
+    assert max(prev) <= PREVIEW_SHARE
+    assert min(full) >= PREVIEW_SHARE
