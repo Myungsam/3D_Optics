@@ -20,6 +20,14 @@ it), a chief or a field a1 refuses (factory or call time), or a probe where a2 c
 Debug attributes (``PropResult`` has no key for them): ``selection`` (``"thin"``, ``"ray"`` or
 ``None`` before the first call), ``selection_reason`` and ``probe_rms_waves`` (``None`` when no probe
 ran) describe the last decision.
+
+Decision reuse (W6 row 4a, replay): the decisions of the last ``DECISION_CACHE_SIZE`` probes are kept
+(thread-safe LRU), so the build's own input is not probed again. Any other envelope is probed afresh (its
+decision is never assumed from another input). Its probe grid is the one last decided on the same plane,
+grid, reference and pilot (``map_cache.plane_key``) when the support half-widths agree within
+``PROBE_SNAP_REL`` (a tilted envelope keeps its intensity up to complex64 round-off), so the probe a1 and
+a2 apply their cached maps and the probe costs two map applications on ``A3_PROBE_GRID``². Another support
+gets its own probe grid, traced afresh.
 """
 
 from __future__ import annotations
@@ -45,11 +53,14 @@ from optray.contracts.wave_types import (
 )
 from optray.contracts.zmx_types import LensSystem
 from optray.wave.surface_op import inverse_aim, thin
+from optray.wave.surface_op.map_cache import MapCache, plane_key
 
 __all__ = ["HybridOperator", "build_operator"]
 
 SUPPORT_SIGMA = 5.0  # probe half-width in rms radii (per axis) of the intensity
 MIN_SUPPORT_PX = 2.0  # probe half-width floor in input pixels
+DECISION_CACHE_SIZE = 64  # probe decisions kept per operator (each key holds the probe envelope)
+PROBE_SNAP_REL = 1e-6  # support half-widths this close (relative) reuse the plane's last probe grid
 
 F64 = NDArray[np.float64]
 
@@ -87,11 +98,11 @@ def _support_half_width(field: Field) -> tuple[float, float]:
     return out[0], out[1]
 
 
-def _probe_field(field: Field) -> Field:
-    """``field`` resampled to ``A3_PROBE_GRID``² over its beam support, same representation and reference."""
+def _probe_field(field: Field, hx: float, hy: float) -> Field:
+    """``field`` resampled to ``A3_PROBE_GRID``² over the support half-widths ``hx``, ``hy`` (mm), same
+    representation and reference."""
     ny, nx = field.u.shape
     n = A3_PROBE_GRID
-    hx, hy = _support_half_width(field)
     dx, dy = 2.0 * hx / n, 2.0 * hy / n
     rows = (np.arange(n) - n // 2) * dy / field.dy + ny // 2
     cols = (np.arange(n) - n // 2) * dx / field.dx + nx // 2
@@ -128,7 +139,8 @@ class HybridOperator:
     ) -> None:
         self.surface_index = surface_index
         self._ray, self._thin, self._probe_ray = ray, thin_op, probe_ray
-        self._decisions: dict[tuple, tuple[str, float | None, str]] = {}
+        self._decisions = MapCache(DECISION_CACHE_SIZE)
+        self._supports = MapCache(DECISION_CACHE_SIZE)  # plane_key -> support half-widths of its last probe
         self.selection: str | None = None
         self.selection_reason = reason
         self.probe_rms_waves: float | None = None
@@ -137,25 +149,48 @@ class HybridOperator:
     def model(self) -> str:
         return "thin" if self.selection == "thin" else "ray"
 
+    @property
+    def decisions_cached(self) -> int:
+        return len(self._decisions)
+
+    @property
+    def map_nbytes(self) -> int:
+        """Bytes held by the cached maps of the operators this hybrid delegates to (module docstring)."""
+        ops = (self._ray, self._thin, self._probe_ray)
+        return sum(getattr(op, "map_nbytes", 0) for op in ops if op is not None)
+
+    def _probe_support(self, field: Field, pilot: PilotState) -> tuple[float, float]:
+        """The support half-widths, snapped to the plane's last probe grid (module docstring)."""
+        hx, hy = _support_half_width(field)
+        key = plane_key(field, pilot)
+        last = self._supports.get(key)
+        if isinstance(last, tuple):
+            lx, ly = last
+            if math.isclose(hx, lx, rel_tol=PROBE_SNAP_REL) and math.isclose(hy, ly, rel_tol=PROBE_SNAP_REL):
+                return lx, ly
+        self._supports.put(key, (hx, hy))
+        return hx, hy
+
     def _decide(self, field: Field, pilot: PilotState) -> tuple[str, float | None, str]:
         if self._thin is None or self._probe_ray is None:
             return "ray", None, self.selection_reason
-        probe = _probe_field(field)
-        ref = (probe.ref_Q.tobytes() if probe.ref_Q is not None else b"", repr(probe.ref_R))
-        key = (probe.u.tobytes(), probe.dx, probe.dy, probe.n, probe.representation, ref, probe.frame.matrix)
-        if key not in self._decisions:
+        probe = _probe_field(field, *self._probe_support(field, pilot))
+        key = (probe.u.tobytes(), plane_key(probe, pilot))
+        decision = self._decisions.get(key)
+        if decision is None:
             try:
                 rms = _rms_waves(self._thin(probe, pilot).field, self._probe_ray(probe, pilot).field)
             except ValueError as err:
-                self._decisions[key] = ("ray", None, f"a1 refused at call: {err}")
-                return self._decisions[key]
-            if rms is None:
-                self._decisions[key] = ("ray", None, "a2 probe carries no power")
-            elif rms <= A3_RMS_THRESHOLD_WAVES:
-                self._decisions[key] = ("thin", rms, "a1 within the probe threshold of a2")
+                decision = ("ray", None, f"a1 refused at call: {err}")
             else:
-                self._decisions[key] = ("ray", rms, "a1 differs from a2 beyond the probe threshold")
-        return self._decisions[key]
+                if rms is None:
+                    decision = ("ray", None, "a2 probe carries no power")
+                elif rms <= A3_RMS_THRESHOLD_WAVES:
+                    decision = ("thin", rms, "a1 within the probe threshold of a2")
+                else:
+                    decision = ("ray", rms, "a1 differs from a2 beyond the probe threshold")
+            self._decisions.put(key, decision)
+        return decision  # type: ignore[return-value]
 
     def __call__(self, field: Field, pilot: PilotState) -> PropResult:
         self.selection, self.probe_rms_waves, self.selection_reason = self._decide(field, pilot)

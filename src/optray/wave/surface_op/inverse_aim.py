@@ -83,11 +83,28 @@ Diagnostics and warnings
 Ray grid by tier (lead decision, I3 R2 M2): without ``n_rays`` each call uses
 :func:`n_rays_for_grid` of the field grid, ``PREVIEW_N_RAYS`` = 64 up to the 256² preview and
 ``FULL_N_RAYS`` = ``A2_GRID`` = 128 above it (512² full). An explicit ``n_rays`` overrides the tier.
+
+Map reuse (W6 row 4a; replay, contract v1.9 C2)
+-----------------------------------------------
+The rays, their landings, OPL, Jacobian, holes, aperture masks and the output plane, pilot and reference
+depend on the input's plane, grid, medium, reference and pilot (``map_cache.plane_key``), never on the
+envelope ``u``. A call keeps them as an :class:`_A2Map` (per output pixel: the input-grid coordinates it
+samples and the multiplier ``|det J|^(−1/2)·soft·apertures·exp(i·D)`` in complex64, plus the u-free parts
+of the diagnostics) in a thread-safe LRU (``map_cache.MapCache``) of ``MAP_CACHE_SIZE``; a later call with
+the same key samples its own ``u`` there and multiplies, without tracing. The sampling runs on
+``SAMPLE_WORKERS`` threads for large grids. Everything that depends on ``u`` is the call's own: the field,
+``energy_ratio`` and its warnings, ``nyquist_ratio`` (the envelope's phase step through the map) and
+``theta_max_rad``. So a cached call equals a fresh trace of the same input to round-off, whatever the
+envelope's tilt (the rays follow the input reference, not the envelope), and a tilt the map cannot carry
+warns ``nyquist`` as on a fresh trace. Any other key (pitch, grid, plane or its tilt, medium, reference,
+pilot) traces afresh, and that map is kept too. The build's own input reproduces its output bit for bit.
 """
 
 from __future__ import annotations
 
 import math
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -125,6 +142,7 @@ from optray.geometry.frames import surface_frames
 from optray.trace.tracer import trace
 from optray.wave.pilot import apply_abcd, is_in
 from optray.wave.propagators._common import check_inputs
+from optray.wave.surface_op.map_cache import MapCache, plane_key
 from optray.wave.surface_op.s_rule import SPAN_TOL_MM, check_out_s, chief_hit_s
 
 F64 = NDArray[np.float64]
@@ -151,6 +169,15 @@ EDGE_SNAP_PX = 1e-6
 """Input sample points this far (pixels) past the grid edge read the edge sample (Newton and spline round-off)."""
 SINGULAR_LIN_DET = 1e-12
 """A linear start map with |det| below this (mm²/mm²) falls back to the identity start."""
+MAP_CACHE_SIZE = 2
+"""Maps kept per operator (least recently used dropped): the build's own and one other input plane."""
+SAMPLE_WORKERS = 4
+"""Threads of the input sampling (``scipy.ndimage`` releases the GIL), the per-lane budget of plan R8."""
+SAMPLE_CHUNK_MIN = 1 << 16
+"""Points per thread below which the sampling runs on the calling thread."""
+
+_POOL: ThreadPoolExecutor | None = None
+_POOL_LOCK = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -178,6 +205,37 @@ class _Landing:
     opl: F64  # (M,) optical path from the start point to the output plane
     ok: B1  # (M,)
     ap_hits: tuple[F64, ...]  # (M, 2) local hit points, one per aperture surface
+
+
+@dataclass(frozen=True, eq=False)
+class _A2Map:
+    """The u-free part of one call (module docstring, "Map reuse"); arrays are read-only."""
+
+    coords: F64  # (2, ny, nx) input-grid pixel coordinates (row, col) sampled by each output pixel
+    mult: NDArray[np.complex64]  # |det J|^(−1/2)·soft·apertures·exp(i·D)
+    weight2: NDArray[np.float32]  # (|det J|^(−1/2)·soft)²: the map without the apertures (map loss)
+    nyquist: NDArray[np.float32] | None  # (6, ny, nx) scaled chain-rule terms of the stored phase (_nyquist_ratio)
+    node_coords: F64  # (2, M) input-grid pixel coordinates of the ray nodes (0 for holes)
+    node_valid: B1  # (M,)
+    node_sin2: F64  # (M,) squared transverse direction cosines of the output rays
+    diagnostics: dict[DiagnosticKey, float]  # u-free: Newton residual, holes
+    s_out: float
+    representation: Representation
+    ref_r: tuple[float, float] | None
+    frame: Frame
+    pilot: PilotState
+
+    def _arrays(self) -> tuple[NDArray, ...]:
+        arrays = (self.coords, self.mult, self.weight2, self.nyquist, self.node_coords, self.node_valid, self.node_sin2)
+        return tuple(a for a in arrays if a is not None)
+
+    def __post_init__(self) -> None:
+        for a in self._arrays():
+            a.setflags(write=False)
+
+    @property
+    def nbytes(self) -> int:
+        return sum(a.nbytes for a in self._arrays())
 
 
 def _ref_cosines(field: Field, x: F64, y: F64) -> tuple[F64, F64]:
@@ -290,6 +348,8 @@ class InverseAimOperator:
         self._source = system
         self._glass = glass
         self._siblings: dict[int, InverseAimOperator] = {}
+        self._siblings_lock = threading.Lock()
+        self._maps = MapCache(MAP_CACHE_SIZE)
         surfaces = system.surfaces[: last_surface_index + 1]
         self._system = replace(
             system,
@@ -309,6 +369,13 @@ class InverseAimOperator:
     @property
     def n_out(self) -> float:
         return self._media[self._last]
+
+    @property
+    def map_nbytes(self) -> int:
+        """Bytes held by the cached maps of this operator and its siblings (module docstring, "Map reuse")."""
+        with self._siblings_lock:
+            siblings = list(self._siblings.values())
+        return self._maps.nbytes + sum(s.map_nbytes for s in siblings)
 
     # --- tracing -----------------------------------------------------------------------------------
 
@@ -484,12 +551,31 @@ class InverseAimOperator:
         if field.representation == "pupil_dc":
             raise ValueError("a2 surface operator needs a spatial field, not pupil_dc")
         check_inputs(field, pilot, 0.0, Medium(self.n_in, None))
+        key = plane_key(field, pilot)
+        cached = self._maps.get(key)
+        if isinstance(cached, _A2Map):
+            return self._apply(cached, field)
         inp, out, s_out, seg, opl_chief, hits = self._planes(field)
         if self.out_s_mm is not None and not self._pinned:
             check_out_s(hits, self.out_s_mm)
             last = _pick_last(self.surface_index, hits, self.out_s_mm)
             if last != self._last:
                 return self._sibling(last)(field, pilot)
+        built = self._map(field, pilot, inp, out, s_out, seg, opl_chief)
+        self._maps.put(key, built)
+        return self._apply(built, field)
+
+    def _map(
+        self,
+        field: Field,
+        pilot: PilotState,
+        inp: _Plane,
+        out: _Plane,
+        s_out: float,
+        seg: list[float],
+        opl_chief: float,
+    ) -> _A2Map:
+        """Trace the map of this input plane, grid, reference and pilot (module docstring)."""
         out_frame = out.frame()
         m_self = self._abcd(inp, out)
         pilot_out = replace(apply_abcd(pilot, m_self, self.n_out, frame=out_frame), s_mm=s_out)
@@ -537,27 +623,56 @@ class InverseAimOperator:
                 surface, pix[4 + 2 * i], pix[5 + 2 * i], scale * field.dx, scale * field.dy, APERTURE_SUPERSAMPLE
             )
 
-        sample = _Sampler(field)
         x_in, y_in, d_pix, a_pix = pix[:4]
-        u_map = sample(x_in, y_in) * a_pix * soft
-        u_out = u_map * apertures * np.exp(1j * d_pix)
-
+        weight = a_pix * soft
+        nyquist = None
+        if ny >= 2 and nx >= 2:
+            dx, dy = field.dx, field.dy
+            d_y, d_x = np.gradient(d_pix, dy, dx)
+            xin_y, xin_x = np.gradient(x_in, dy, dx)
+            yin_y, yin_x = np.gradient(y_in, dy, dx)
+            terms = (d_x * dx, d_y * dy, xin_x * dx, yin_x * dx, xin_y * dy, yin_y * dy)
+            nyquist = np.stack(terms).astype(np.float32)
         diagnostics: dict[DiagnosticKey, float] = {
             "newton_max_residual_mm": float(np.max(resid[valid])) if valid.any() else math.nan,
             "n_holes": float(np.count_nonzero(~valid)),
         }
-        lit = np.abs(sample(np.where(valid, xs[:, 0], 0.0), np.where(valid, xs[:, 1], 0.0)))
+        return _A2Map(
+            coords=_pixel_coords(field, x_in, y_in),
+            mult=(weight * apertures * np.exp(1j * d_pix)).astype(np.complex64),
+            weight2=(weight * weight).astype(np.float32),
+            nyquist=nyquist,
+            node_coords=_pixel_coords(field, np.where(valid, xs[:, 0], 0.0), np.where(valid, xs[:, 1], 0.0)),
+            node_valid=valid,
+            node_sin2=np.sum(np.nan_to_num(cos) ** 2, axis=1),
+            diagnostics=diagnostics,
+            s_out=s_out,
+            representation=rep,
+            ref_r=ref_r,
+            frame=out_frame,
+            pilot=pilot_out,
+        )
+
+    def _apply(self, m: _A2Map, field: Field) -> PropResult:
+        """The call's own envelope through the map ``m`` (module docstring, "Map reuse")."""
+        sample = _Sampler(field)
+        u_samp = sample.at(m.coords)
+        u_out = u_samp * m.mult
+
+        diagnostics = dict(m.diagnostics)
+        valid = m.node_valid
+        lit = np.abs(sample.at(m.node_coords))
         lit = valid & (lit > LIT_REL * lit.max(initial=0.0))
         if lit.any():
-            sin2 = np.sum(cos[lit] ** 2, axis=1)
-            diagnostics["theta_max_rad"] = float(np.arcsin(np.sqrt(np.clip(sin2.max(), 0.0, 1.0))))
+            diagnostics["theta_max_rad"] = float(np.arcsin(np.sqrt(np.clip(m.node_sin2[lit].max(), 0.0, 1.0))))
         warnings: list[WaveWarning] = []
         span = f"{self.surface_index}..{self._last}"
-        p_in = float(np.sum(np.abs(field.u.astype(np.complex128)) ** 2))
+        p_in = float(np.sum(np.abs(field.u) ** 2, dtype=np.float64))
+        amp_out = np.abs(u_out)
         if p_in > 0.0:
-            ratio = float(np.sum(np.abs(u_out) ** 2)) / p_in
+            ratio = float(np.sum(amp_out**2)) / p_in
             diagnostics["energy_ratio"] = ratio
-            map_ratio = float(np.sum(np.abs(u_map) ** 2)) / p_in
+            map_ratio = float(np.sum(np.abs(u_samp) ** 2 * m.weight2)) / p_in
             if abs(map_ratio - 1.0) > ENERGY_LOSS_WARN_REL:
                 text = f"면 {span} a2 사상 손실 (구멍, 창 밖): P = {map_ratio:.4f} (허용 ±{ENERGY_LOSS_WARN_REL:g})"
                 warnings.append(("energy_loss", text))
@@ -567,8 +682,7 @@ class InverseAimOperator:
                 )
             elif ratio < BLOCKED_POWER_REL:
                 warnings.append(("energy_loss", f"면 {span} 구경이 빔을 모두 가림: P_out/P_in = {ratio:.2e}"))
-        amp_out = np.abs(u_out)
-        ratio = _nyquist_ratio(field, x_in, y_in, d_pix, amp_out > LIT_REL * amp_out.max(initial=0.0))
+        ratio = _nyquist_ratio(field, m.coords, m.nyquist, amp_out > LIT_REL * amp_out.max(initial=0.0))
         diagnostics["nyquist_ratio"] = ratio
         if ratio > 1.0:
             warnings.append(("nyquist", f"면 {self.surface_index} a2 잔여 위상이 Nyquist 한계를 넘음 (비 {ratio:.2f})"))
@@ -579,49 +693,77 @@ class InverseAimOperator:
             dy=field.dy,
             wl0_um=field.wl0_um,
             n=self.n_out,
-            s_mm=s_out,
-            representation=rep,
+            s_mm=m.s_out,
+            representation=m.representation,
             ref_Q=None,
-            ref_R=ref_r,
-            frame=out_frame,
+            ref_R=m.ref_r,
+            frame=m.frame,
         )
-        return PropResult(field=new_field, pilot=pilot_out, diagnostics=diagnostics, warnings=tuple(warnings))
+        return PropResult(field=new_field, pilot=m.pilot, diagnostics=diagnostics, warnings=tuple(warnings))
 
     def _sibling(self, last: int) -> InverseAimOperator:
         """The operator whose rays stop after surface ``last`` (picked by the call-time s rule)."""
         blocked = self._chief_blocked_at  # a block behind the sibling's last surface never reaches it
-        if last not in self._siblings:
-            self._siblings[last] = InverseAimOperator(
-                self._source,
-                self._glass,
-                self.surface_index,
-                last,
-                self._wl_um,
-                end_surface_index=self.end_surface_index,
-                out_s_mm=self.out_s_mm,
-                n_rays=self._n_rays,
-                jacobian_seed=self._seed,
-                chief_blocked_at=blocked if blocked is not None and blocked <= last else None,
-                pinned=True,
-            )
-        return self._siblings[last]
+        with self._siblings_lock:
+            if last not in self._siblings:
+                self._siblings[last] = InverseAimOperator(
+                    self._source,
+                    self._glass,
+                    self.surface_index,
+                    last,
+                    self._wl_um,
+                    end_surface_index=self.end_surface_index,
+                    out_s_mm=self.out_s_mm,
+                    n_rays=self._n_rays,
+                    jacobian_seed=self._seed,
+                    chief_blocked_at=blocked if blocked is not None and blocked <= last else None,
+                    pinned=True,
+                )
+            return self._siblings[last]
+
+
+def _pool() -> ThreadPoolExecutor:
+    global _POOL
+    with _POOL_LOCK:
+        if _POOL is None:
+            _POOL = ThreadPoolExecutor(SAMPLE_WORKERS, thread_name_prefix="a2-sample")
+        return _POOL
+
+
+def _run(calls: list[tuple], threaded: bool) -> list[NDArray]:
+    """``fn(*args, **kw)`` for each ``(fn, args, kw)``, on the shared pool when ``threaded``, else inline."""
+    if not threaded or len(calls) < 2:
+        return [fn(*args, **kw) for fn, args, kw in calls]
+    return [f.result() for f in [_pool().submit(fn, *args, **kw) for fn, args, kw in calls]]
 
 
 class _Sampler:
-    """Cubic regular-grid spline of a field's envelope at frame-plane points (zero outside the grid)."""
+    """Cubic regular-grid spline of a field's envelope at input-grid pixel coordinates (zero outside the grid).
+    Large grids run the real and imaginary parts, and chunks of the points, on ``SAMPLE_WORKERS`` threads
+    (``scipy.ndimage`` releases the GIL; every point is evaluated alone, so the result is the same)."""
 
     def __init__(self, field: Field) -> None:
         u = field.u.astype(np.complex128)
-        self._re = spline_filter(u.real, order=A2_SPLINE_ORDER)
-        self._im = spline_filter(u.imag, order=A2_SPLINE_ORDER)
-        self._field = field
+        filt = [(spline_filter, (part,), {"order": A2_SPLINE_ORDER}) for part in (u.real, u.imag)]
+        self._re, self._im = _run(filt, u.size >= SAMPLE_CHUNK_MIN)
 
-    def __call__(self, x: F64, y: F64) -> NDArray[np.complex128]:
-        f = self._field
-        ny, nx = f.u.shape
-        coords = [_snap_edges(np.asarray(y) / f.dy + ny // 2, ny), _snap_edges(np.asarray(x) / f.dx + nx // 2, nx)]
+    def at(self, coords: F64) -> NDArray[np.complex128]:
+        """Samples at ``coords`` (row, col) from :func:`_pixel_coords`."""
         kw = {"order": A2_SPLINE_ORDER, "mode": "constant", "cval": 0.0, "prefilter": False}
-        return map_coordinates(self._re, coords, **kw) + 1j * map_coordinates(self._im, coords, **kw)
+        flat = coords.reshape(2, -1)
+        k = max(1, min(SAMPLE_WORKERS // 2, flat.shape[1] // SAMPLE_CHUNK_MIN))
+        parts = np.array_split(flat, k, axis=1)
+        calls = [(map_coordinates, (a, p), kw) for a in (self._re, self._im) for p in parts]
+        out = _run(calls, flat.shape[1] >= SAMPLE_CHUNK_MIN)
+        re, im = np.concatenate(out[:k]), np.concatenate(out[k:])
+        return (re + 1j * im).reshape(coords.shape[1:])
+
+
+def _pixel_coords(field: Field, x: F64, y: F64) -> F64:
+    """(row, col) input-grid pixel coordinates of frame-plane points, edge-snapped (:func:`_snap_edges`)."""
+    ny, nx = field.u.shape
+    rows = _snap_edges(np.asarray(y) / field.dy + ny // 2, ny)
+    return np.stack([rows, _snap_edges(np.asarray(x) / field.dx + nx // 2, nx)])
 
 
 def n_rays_for_grid(n_grid: int) -> int:
@@ -648,9 +790,11 @@ def _footprint_scale(hx: F64, hy: F64, gx: F64, gy: F64, valid: B1) -> float:
 
 def _envelope_gradient(field: Field) -> tuple[F64, F64]:
     """Phase gradient (rad/mm) of the field envelope on its own grid: wrap-safe forward differences
-    ``arg(u[i+1]·conj(u[i]))`` (exact up to π per pixel), the last row/column repeated."""
-    u = field.u.astype(np.complex128)
-    gx, gy = np.zeros(u.shape), np.zeros(u.shape)
+    ``arg(u[i+1]·conj(u[i]))`` (exact up to π per pixel), the last row/column repeated; in the envelope's
+    own precision (complex64: float32 steps, ample for a ratio against the Nyquist limit)."""
+    u = np.asarray(field.u)
+    real = np.finfo(u.dtype).dtype
+    gx, gy = np.zeros(u.shape, real), np.zeros(u.shape, real)
     if u.shape[1] > 1:
         gx[:, :-1] = np.angle(u[:, 1:] * np.conj(u[:, :-1])) / field.dx
         gx[:, -1] = gx[:, -2]
@@ -660,20 +804,20 @@ def _envelope_gradient(field: Field) -> tuple[F64, F64]:
     return gx, gy
 
 
-def _nyquist_ratio(field: Field, x_in: F64, y_in: F64, phase: F64, lit: B1) -> float:
-    """``max|∇φ|·d / NYQUIST_GRADIENT_LIMIT`` over lit pixels, φ = arg u_in(x_in) + D (module docstring)."""
-    if phase.shape[0] < 2 or phase.shape[1] < 2 or not lit.any():
+def _nyquist_ratio(field: Field, coords: F64, terms: NDArray[np.float32] | None, lit: B1) -> float:
+    """``max|∇φ|·d / NYQUIST_GRADIENT_LIMIT`` over lit pixels, φ = arg u_in(x_in) + D (module docstring):
+    ``terms`` = (∂D/∂x·dx, ∂D/∂y·dy, ∂x_in/∂x·dx, ∂y_in/∂x·dx, ∂x_in/∂y·dy, ∂y_in/∂y·dy) of the map, the input
+    envelope's gradient sampled at ``coords`` and carried through it (chain rule)."""
+    if terms is None or not lit.any():
         return 0.0
-    dx, dy = field.dx, field.dy
-    gy, gx = np.gradient(phase, dy, dx)
-    ny, nx = field.u.shape
-    coords = [np.asarray(y_in) / dy + ny // 2, np.asarray(x_in) / dx + nx // 2]
-    ex, ey = (map_coordinates(g, coords, order=1, mode="nearest") for g in _envelope_gradient(field))
-    xin_y, xin_x = np.gradient(x_in, dy, dx)
-    yin_y, yin_x = np.gradient(y_in, dy, dx)
-    gx = gx + ex * xin_x + ey * yin_x
-    gy = gy + ex * xin_y + ey * yin_y
-    return float(np.hypot(gx * dx, gy * dy)[lit].max()) / NYQUIST_GRADIENT_LIMIT
+    at = coords[:, lit]
+    kw = {"order": 1, "mode": "nearest"}
+    calls = [(map_coordinates, (g, at), kw) for g in _envelope_gradient(field)]
+    ex, ey = _run(calls, at.shape[1] >= SAMPLE_CHUNK_MIN)
+    t = terms[:, lit]
+    tx = t[0] + ex * t[2] + ey * t[3]
+    ty = t[1] + ex * t[4] + ey * t[5]
+    return float(np.hypot(tx, ty).max()) / NYQUIST_GRADIENT_LIMIT
 
 
 def build_operator(

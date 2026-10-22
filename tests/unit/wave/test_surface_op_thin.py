@@ -1,6 +1,8 @@
 """a1 thin-element surface operator (wave/surface_op/thin.py): D18 sign, sag phase, D20 apertures."""
 
+import dataclasses
 import math
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
@@ -13,6 +15,7 @@ from optray.glass.catalog import default_glass_provider
 from optray.trace.tracer import trace
 from optray.wave.metrics import second_moment_radius
 from optray.wave.propagators.asm import AngularSpectrum
+from optray.wave.surface_op import thin as thin_module
 from optray.wave.surface_op.thin import build_operator
 
 WL_UM = 0.5
@@ -324,3 +327,109 @@ def test_concave_mirror_focuses_at_half_radius_with_reversed_axis():
     assert res.field.n == pytest.approx(1.0)
     # reduced power of a mirror (n′ = -n in the unfolded sense) is 2/R: the focus lies R/2 ahead
     assert res.pilot.s_waist_mm[0] == pytest.approx(radius / 2.0, rel=MIRROR_FOCUS_TOL_REL)
+
+
+# --- map reuse (W6 lane perf-surfaceop, row 4a) ------------------------------------------------------
+
+REPLAY_TOL_REL = 1e-6  # row 4a: a cached call vs the build output / a fresh operator
+
+
+@pytest.fixture
+def opl_calls(monkeypatch):
+    """Points per ``_ThinOperator._opl`` call (empty: the call applied a cached map)."""
+    calls: list[int] = []
+    original = thin_module._ThinOperator._opl
+
+    def spy(self, xs, *args):
+        calls.append(np.size(xs))
+        return original(self, xs, *args)
+
+    monkeypatch.setattr(thin_module._ThinOperator, "_opl", spy)
+    return calls
+
+
+def _with_u(field, u):
+    return dataclasses.replace(field, u=np.asarray(u, dtype=np.complex64))
+
+
+def _assert_same(got, want):
+    u, v = got.field.u.astype(np.complex128), want.field.u.astype(np.complex128)
+    assert np.max(np.abs(u - v)) <= REPLAY_TOL_REL * np.max(np.abs(v))
+    for attr in ("dx", "dy", "n", "s_mm", "representation", "ref_R"):
+        assert getattr(got.field, attr) == getattr(want.field, attr), attr
+    assert got.field.frame.matrix == want.field.frame.matrix and got.pilot.frame is got.field.frame
+    np.testing.assert_array_equal(got.pilot.Q, want.pilot.Q)
+    if want.field.ref_Q is not None:
+        np.testing.assert_array_equal(got.field.ref_Q, want.field.ref_Q)
+
+
+def _mirror_and_lens():
+    """A refracting sphere with an aperture (the mask is part of the map) and a concave mirror (array flip)."""
+    ap = Aperture("circ", 0.0, 1.5, 1.5, 0.3, 0.0, False)
+    lens = _system(make_surface(1, curv=0.02, apertures=(ap,), **GLASS))
+    mirror = _system(make_surface(1, curv=-1.0 / 200.0, is_mirror=True, thickness=-50.0))
+    return [lens, mirror]
+
+
+@pytest.mark.parametrize("which", [0, 1], ids=["lens_with_aperture", "mirror"])
+def test_repeated_and_new_envelope_calls_apply_the_cached_map(opl_calls, which):
+    """Row 4a: the OPL and the aperture mask depend on the plane, grid, reference and pilot, not on ``u``.
+    The build's own input again returns the build output bit for bit, and a tilted or shifted envelope on
+    the same plane equals a fresh operator, both without recomputing the OPL."""
+    system = _mirror_and_lens()[which]
+    glass = default_glass_provider()
+    chief, field, pilot, x, y = _gaussian(system, glass, 64, 0.1, 1.0)
+    op = _operator(system, glass, chief)
+    build = op(field, pilot)
+    assert opl_calls  # premise: the build computed the OPL
+    opl_calls.clear()
+    again = op(field, pilot)
+    np.testing.assert_array_equal(again.field.u, build.field.u)
+    _assert_same(again, build)
+    for u in (field.u * np.exp(0.7j * x / field.dx), np.exp(-((x - 0.8) ** 2 + y * y) / 0.5)):
+        other = _with_u(field, u)
+        cached = op(other, pilot)
+        assert opl_calls == []
+        _assert_same(cached, _operator(system, glass, chief)(other, pilot))
+        opl_calls.clear()
+
+
+def test_an_input_off_the_build_plane_or_pilot_is_computed_afresh(opl_calls):
+    """Row 4a fallback: another pitch, reference or pilot recomputes the OPL and equals a fresh operator; the
+    build's map stays cached next to it (``MAP_CACHE_SIZE``)."""
+    system = _mirror_and_lens()[0]
+    glass = default_glass_provider()
+    chief, field, pilot, _, _ = _gaussian(system, glass, 64, 0.1, 1.0)
+    op = _operator(system, glass, chief)
+    build = op(field, pilot)
+    others = [
+        _gaussian(system, glass, 64, 0.11, 1.0, chief=chief)[1:3],
+        (dataclasses.replace(field, representation="sphere_quad", ref_Q=pilot.Q), pilot),
+        (field, pilot_from_waist((2.0, 2.0), (-30.0, -30.0), 0.0, 1.0, WL_UM, field.frame)),
+    ]
+    for f2, p2 in others:
+        opl_calls.clear()
+        res = op(f2, p2)
+        assert opl_calls
+        _assert_same(res, _operator(system, glass, chief)(f2, p2))
+        opl_calls.clear()
+        _assert_same(op(field, pilot), build)
+        assert opl_calls == []
+    assert 0 < op.map_nbytes <= thin_module.MAP_CACHE_SIZE * 16 * field.u.size
+
+
+def test_concurrent_calls_match_serial_results():
+    """Sessions replay from worker threads: concurrent calls on two planes and several envelopes each return
+    what a fresh operator returns."""
+    system = _mirror_and_lens()[0]
+    glass = default_glass_provider()
+    chief, field, pilot, x, _ = _gaussian(system, glass, 64, 0.1, 1.0)
+    other = _gaussian(system, glass, 64, 0.11, 1.0, chief=chief)[1:3]
+    jobs = [(_with_u(field, field.u * np.exp(1j * t * x / field.dx)), pilot) for t in (0.0, 0.3, 0.9)]
+    jobs = [*jobs, other] * 4
+    want = [_operator(system, glass, chief)(f, p) for f, p in jobs]
+    op = _operator(system, glass, chief)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        got = list(pool.map(lambda job: op(*job), jobs))
+    for g, w in zip(got, want, strict=True):
+        _assert_same(g, w)

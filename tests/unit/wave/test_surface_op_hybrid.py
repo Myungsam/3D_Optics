@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 
@@ -273,3 +274,93 @@ def test_probe_rms_matches_the_full_field_rms(w, s_waist):
     assert op.probe_rms_waves == pytest.approx(true, rel=PROBE_TRUE_TOL_REL)
     if s_waist == -30.0:
         assert true > A3_RMS_THRESHOLD_WAVES and op.selection == "ray"
+
+
+# --- probe-decision reuse (W6 lane perf-surfaceop, row 4a) -------------------------------------------
+
+REPLAY_TOL_REL = 1e-6  # a cached decision and maps vs a fresh hybrid on the same input
+
+
+@pytest.fixture
+def work(monkeypatch):
+    """Probe RMS evaluations, a2 traces and a1 OPL evaluations, by kind."""
+    calls: list[str] = []
+    rms, trace_, opl = hybrid._rms_waves, inverse_aim.InverseAimOperator._trace, thin._ThinOperator._opl
+    monkeypatch.setattr(hybrid, "_rms_waves", lambda a, b: calls.append("rms") or rms(a, b))
+    monkeypatch.setattr(inverse_aim.InverseAimOperator, "_trace", lambda s, *a: calls.append("trace") or trace_(s, *a))
+    monkeypatch.setattr(thin._ThinOperator, "_opl", lambda s, *a: calls.append("opl") or opl(s, *a))
+    return calls
+
+
+def _tilted(field, step):
+    c = (np.arange(field.u.shape[1]) - field.u.shape[1] // 2) * step
+    return replace(field, u=(field.u * np.exp(1j * c)[None, :]).astype(np.complex64))
+
+
+def _same(got, want):
+    u, v = got.field.u.astype(np.complex128), want.field.u.astype(np.complex128)
+    assert np.max(np.abs(u - v)) <= REPLAY_TOL_REL * np.max(np.abs(v))
+    assert got.field.frame.matrix == want.field.frame.matrix and got.field.n == want.field.n
+
+
+@pytest.mark.parametrize(("part", "w"), [("LA1131", WEAK_W_MM), ("AL100200G", 0.5 * STRONG_FILL_MM)], ids=["a1", "a2"])
+def test_a_new_envelope_with_the_same_support_is_probed_on_the_cached_maps(work, part, w):
+    """Row 4a, a3: the build's own input reuses its decision (no probe). A tilted envelope of the same intensity
+    is probed afresh (its decision is its own, never assumed) on the decided probe grid, so the probe a1 and a2
+    apply their cached maps: no trace, no OPL. Selection and field equal a fresh hybrid's."""
+    lens = _Lens(part, 1)
+    field = lens.gaussian(w) if part == "LA1131" else lens.filled(STRONG_FILL_MM)
+    pilot = lens.pilot(field, w)
+    op = lens.operator()
+    op(field, pilot)
+    work.clear()
+    op(field, pilot)
+    assert "rms" not in work
+    for step in (0.2, 0.6):
+        other = _tilted(field, step)
+        work.clear()
+        res = op(other, pilot)
+        assert work == ["rms"]
+        fresh = lens.operator()
+        _same(res, fresh(other, pilot))
+        assert (op.selection, op.probe_rms_waves) == (fresh.selection, pytest.approx(fresh.probe_rms_waves, rel=1e-3))
+
+
+def test_a_new_support_is_probed_with_fresh_maps(work):
+    """Row 4a fallback, a3: a beam of another size needs another probe grid, so the probe operators trace and
+    evaluate afresh, and the result equals a fresh hybrid (the build's decision is not reused)."""
+    lens = _Lens("AL100200G", 1)
+    op = lens.operator()
+    narrow = lens.gaussian(WEAK_W_MM)
+    op(narrow, lens.pilot(narrow, WEAK_W_MM))
+    wide = lens.filled(STRONG_FILL_MM)
+    work.clear()
+    res = op(wide, lens.pilot(wide, 0.5 * STRONG_FILL_MM))
+    assert {"rms", "trace", "opl"} <= set(work) and op.selection == "ray"
+    _same(res, lens.operator()(wide, lens.pilot(wide, 0.5 * STRONG_FILL_MM)))
+
+
+def test_decision_cache_is_bounded():
+    lens = _Lens("LA1131", 1)
+    field = lens.gaussian(WEAK_W_MM)
+    pilot = lens.pilot(field, WEAK_W_MM)
+    op = lens.operator()
+    for k in range(hybrid.DECISION_CACHE_SIZE + 3):
+        op(_tilted(field, 0.01 * (k + 1)), pilot)
+    assert op.decisions_cached == hybrid.DECISION_CACHE_SIZE
+    assert op.map_nbytes > 0
+
+
+def test_concurrent_calls_match_a_fresh_hybrid():
+    """Sessions replay from worker threads: concurrent calls with several envelopes each return a fresh
+    hybrid's field for that input."""
+    lens = _Lens("LA1131", 1)
+    field = lens.gaussian(WEAK_W_MM)
+    pilot = lens.pilot(field, WEAK_W_MM)
+    jobs = [_tilted(field, step) for step in (0.0, 0.1, 0.3, 0.5)] * 3
+    want = [lens.operator()(f, pilot) for f in jobs]
+    op = lens.operator()
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        got = list(pool.map(lambda f: op(f, pilot), jobs))
+    for g, w in zip(got, want, strict=True):
+        _same(g, w)
