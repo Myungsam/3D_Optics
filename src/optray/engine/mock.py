@@ -733,10 +733,11 @@ class MockSession:
 
     # -- lifecycle --------------------------------------------------------------
 
-    def cancel(self, generation: Generation | None = None) -> None:
+    def cancel(self, generation: Generation | None = None, kind: ProgressKind | None = None) -> None:
+        """v1.12: ``kind`` narrows the cancel to one task kind ("cache", "led", "mask")."""
         with self._lock:
             for t in self._tasks.values():
-                if generation is None or t.gen == generation:
+                if (generation is None or t.gen == generation) and (kind is None or t.kind == kind):
                     t.event.set()
 
     def close(self) -> None:

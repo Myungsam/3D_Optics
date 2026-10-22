@@ -99,6 +99,9 @@ DiagnosticKey = Literal[
     "nyquist_fx_per_mm",
     "nyquist_fy_per_mm",
     "pad",
+    # v1.12 (W6 perf-surfaceop): an a1/a2 operator's output/input power ratio from its numeric map alone
+    # (holes, window, Jacobian), excluding aperture clipping (D20), for the build-side loss ledger
+    "map_energy_ratio",
 ]
 """Keys of ``PropResult.diagnostics`` (F-asm-10). Values are float; ``pop_case`` and ``route``
 are indices into ``get_args(PopCase)`` / ``get_args(OutRoute)``. ASM (v1.1b): ``band_limit_f*_per_mm``
@@ -457,16 +460,20 @@ class FieldCache(Protocol):
 
     is_preview: bool
 
-    def at(self, s_mm: float) -> Field:
+    def at(self, s_mm: float, *, cancel: CancelToken | None = None) -> Field:
         """Field at ``s_mm``. At exactly a surface's s it is the field just AFTER that surface
         (post-operator, post-aperture) (v1.2, CCR ac13-led-coherent 2). v1.8: outside ``s_range()``
         the first and last free segments are extrapolated along the chief ray (except behind a point
-        source, where there is no field: ``ValueError``); the session clamps."""
+        source, where there is no field: ``ValueError``); the session clamps. v1.12 (CCR perf-session 1):
+        ``cancel`` is a per-query token. A cache whose query takes more than one transform (GsmCache: one
+        replay per mode) checks it between steps and raises ``concurrent.futures.CancelledError`` when it
+        is set, leaving its per-s LRU unchanged (no partial sum is stored). A one-transform cache may
+        ignore it."""
         ...
 
-    def warnings_at(self, s_mm: float) -> list[WaveWarning]:
+    def warnings_at(self, s_mm: float, *, cancel: CancelToken | None = None) -> list[WaveWarning]:
         """v1.8 (CCR engine-session 1): warnings of the build that apply to the section at ``s_mm``
-        (operators and propagators from the source up to that plane)."""
+        (operators and propagators from the source up to that plane). v1.12: ``cancel`` as in ``at``."""
         ...
 
     def medium_mask(self, s_mm: float) -> NDArray[np.bool_]: ...
