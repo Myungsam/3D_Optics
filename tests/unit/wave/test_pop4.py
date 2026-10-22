@@ -945,14 +945,14 @@ def test_caustic_debye_leg_keeps_the_power_and_binds_its_grid():
 
 
 def _caustic_cap_notes(res):
-    return [text for code, text in res.warnings if code in ("nyquist", "energy_loss") and "caustic 창 제한" in text]
+    return [text for code, text in res.warnings if code == "energy_loss" and "caustic 창 제한" in text]
 
 
 def test_caustic_gate_measures_the_full_leg_span():
     """R3d N12: the D5 gate measures e/NA over the leg's full physical span, not over the span up to the D3 cut, which
     the grid cap moves: at n_max = the input N (1024) the cut came earlier, e/NA fell under 1e-2 and D3 ran
     (radius 3.22 mm vs 0.38 mm 5 mm past the centre, with only nyquist notes). The capped call keeps D5 and lands
-    within 2 % of the n_max = 2048 radius, or says its caustic grid is capped (N3)."""
+    within 2 % of the n_max = 2048 radius, or its caustic leg warns the fold (N14: energy_loss "caustic 창 제한")."""
     field, pilot = _aberrated_exit()
     capped, full = (Pop4(grid=GridSpec(n_max=n), theta_max_rad=0.29, debye_rad=0.0) for n in (1024, 2048))
     _, _, route, cur = capped._route(field, pilot, 50.0)
