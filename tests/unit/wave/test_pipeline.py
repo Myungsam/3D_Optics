@@ -1051,6 +1051,17 @@ def test_tilt_past_the_frozen_grid_warns_nyquist(glass):
     assert not any(code == "nyquist" for code, _ in laser.replay_warnings())
 
 
+def test_tilted_plane_wave_replay_keeps_its_power_through_the_fresnel2_focus(glass):
+    """fresnel2-grid (W5 P3b): the plane-wave focus window is now the step-1 DFT period, not the on-axis Airy spot
+    (±14 µm): a 4e-4 tilt that moves the spot 40 µm keeps its power on the frozen grid, with no window warning."""
+    cache = _cache(_paraxial(100.0, 150.0), glass, PlaneWaveSource(WL_UM, 10.0))
+    own = _disc_input(cache.plane, 5.0)[0]
+    focus = cache.replay(_tilted(own, 4e-4), 100.0)
+    assert _power(focus) == pytest.approx(_power(cache.at(100.0)), rel=pl.ENERGY_LOSS_WARN_REL)
+    assert not any(code in ("nyquist", "energy_loss") for code, _ in cache.replay_warnings()), cache.replay_warnings()
+    assert _centroid(focus)[0] - _centroid(cache.at(100.0))[0] == pytest.approx(100.0 * 4e-4, rel=FOCUS_TOL_REL)
+
+
 def test_replay_rejects_what_it_cannot_reproduce(la1131, glass):
     """C2: an analytic TEM00 source leg has no pop4 call to replay (build with input_field instead); a field off
     the input plane is rejected; a point source has no field before its input plane."""
@@ -1183,3 +1194,25 @@ def test_segment_binds_the_build_hand_off_plan(la1131, glass):
     seg = segs[-1]
     unbound = dataclasses.replace(seg.prop, handoff=None)
     assert seg.prop.handoff == unbound.handoff_plan(*seg.start, seg.length)
+
+
+def test_replay_through_a_padded_hand_off_lands_on_the_build_grid(glass):
+    """I5 V3b LOW: behaviourally, a replay through a segment whose hand-off plan pads the input (landscape.zmx point
+    source: cut at s ≈ 102, input 128² → 166²) lands on at(s)'s grid: the untilted replay equals at(s), and an input
+    whose own plan would differ (a disc of half the radius: another band, another cut and padding) still lands on the
+    build's grid, because the replay takes the bound plan."""
+    system = _load("landscape")
+    cache = _cache(system, glass, PointSource(0.5876, (0.0, 0.0), 100.0, 0.045))
+    segs = [p for p in cache.chain if isinstance(p, pl._Segment) and not p.analytic and p.length > 0.0]
+    plans = [dataclasses.replace(p.prop, handoff=None).handoff_plan(*p.start, p.length) for p in segs]
+    cut, pad = next(plan for plan in plans if plan and plan[1])  # the build's own plan pads
+    own = cache.chain[0].start[0]
+    x, y = _plane_coords(pl._plane_of(own))
+    half = 0.5 * pl._support_half_widths(own)[0]
+    small = dataclasses.replace(own, u=(own.u * (np.hypot(x, y) <= half)).astype(np.complex64))
+    for s in (cut + 2.0, cache.s_range()[1]):
+        a, b = cache.at(s), cache.replay(own, s)
+        assert (b.u.shape, b.dx, b.dy) == (a.u.shape, a.dx, a.dy), s
+        np.testing.assert_allclose(b.u, a.u, rtol=0.0, atol=1e-6 * float(np.abs(a.u).max()))
+        other = cache.replay(small, s)
+        assert (other.u.shape, other.dx, other.dy) == (a.u.shape, a.dx, a.dy), s

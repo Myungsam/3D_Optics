@@ -42,7 +42,7 @@ R1_MM = 1.0 / _CURV1
 V2_S_MM = THICKNESS_MM  # second vertex sits one centre thickness behind the SURF 1 vertex
 # Wavelengths that name the 0.6328 reference line in AC-22 (F17); the table gives only the H' value.
 WL_HENE_UM = 0.6328
-pytestmark = [pytest.mark.ac("AC-22"), pytest.mark.wip]
+pytestmark = [pytest.mark.ac("AC-22")]
 
 
 def _resolve(name: str):
@@ -302,6 +302,7 @@ def test_set_object_distance_replaces_led_distance_last_write_wins():
 
 
 @pytest.mark.gui
+@pytest.mark.wip
 def test_source_panel_shows_zmx_defaults_after_attach():
     # GUI part of AC-22 (W6): panel widgets are filled from SourceDefaults.
     # Spin boxes are located by the objectNames fixed in source_panel.py.

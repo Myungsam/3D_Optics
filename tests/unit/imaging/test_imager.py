@@ -1029,3 +1029,182 @@ def test_a_wavelength_left_without_points_is_reported():
     assert any("스펙트럼" in msg for _, msg in accs[-1].warnings)
     accs = _drain(imager.image_mask(_system_4f(), FakeGlass(), led, mask, 3 * F, _grid(), None, n_points=9))
     assert not any("스펙트럼" in msg for _, msg in accs[-1].warnings)
+
+
+# --- I5 re-review N1 (_split recursion) and _kind of integer-looking floats -------------------------------
+
+
+@pytest.mark.parametrize("total", [2000, 100_000])
+@pytest.mark.parametrize("weights", [[1.0], [1 / 9] * 9, [0.4, 0.25, 0.15, 0.1, 0.05, 0.03, 0.01, 0.007, 0.003]])
+def test_split_is_iterative_exact_and_follows_the_weights(total, weights):
+    """Independent statement of the rule: one point per λ first, then the rest by largest remainder."""
+    w = np.asarray(weights)
+    counts = imager._split(total, w)
+    assert counts.dtype.kind == "i" and counts.sum() == total and np.all(counts >= 1)
+    ideal = 1 + (total - len(w)) * w / w.sum()
+    assert np.all(np.abs(counts - ideal) < 1.0)
+    # largest remainder: no λ is more than one point from its ideal, and the rounding favours larger remainders
+    frac = ideal - np.floor(ideal)
+    up = counts > np.floor(ideal)
+    assert not up.any() or frac[up].min() >= frac[~up].max(initial=0.0) - 1e-12
+
+
+def test_split_below_the_number_of_wavelengths_follows_the_weights():
+    w = np.array([0.5, 0.3, 0.1, 0.1])
+    counts = imager._split(3, w)
+    assert counts.sum() == 3 and np.all(np.abs(counts - 3 * w) < 1.0)
+
+
+@pytest.mark.parametrize("n_points", [2000, 100_000])
+@pytest.mark.parametrize("fwhm", [0.0, 0.03])
+def test_abbe_points_with_thousands_of_points_keeps_the_exact_count(n_points, fwhm):
+    """Repro of I5 re-review N1: n_points = 2000 raised RecursionError (the GUI allows 100k)."""
+    led = _kohler(emitter=2.4, fwhm=fwhm)
+    full = imager.abbe_points(led, (L, L))
+    pts = imager.abbe_points(led, (L, L), n_points=n_points)
+    total = sum(len(p.weight) for p in full)
+    assert sum(len(p.weight) for p in pts) == min(n_points, total)
+    np.testing.assert_allclose([p.weight.sum() for p in pts], [p.weight.sum() for p in full])  # λ weights kept
+    for p in pts:
+        steps = np.rint(p.nu * L)
+        assert len(np.unique(steps, axis=0)) == len(steps)  # distinct lattice points
+        np.testing.assert_array_equal(p.nu[0], [0.0, 0.0])
+
+
+def test_large_subsets_keep_voronoi_weights_and_spread():
+    (full,) = imager.abbe_points(_kohler(), (L, L))
+    (sub,) = imager.abbe_points(_kohler(), (L, L), n_points=3000)
+    from scipy.spatial import cKDTree
+
+    a, b = np.rint(full.nu * L), np.rint(sub.nu * L)
+    dist, _ = cKDTree(b).query(a)
+    assert dist.max() <= 2.0 * math.sqrt(len(a) / 3000)  # every lattice point has a chosen point nearby
+    nearest_d = cKDTree(b).query(a, k=4)[0]
+    ties = np.isclose(nearest_d[:, 0], nearest_d[:, 1])
+    owner = cKDTree(b).query(a[~ties])[1]
+    lo = np.bincount(owner, minlength=3000)
+    counts = sub.weight * len(full.weight)
+    assert np.all(counts >= lo - 1e-9) and counts.sum() == pytest.approx(len(full.weight))
+
+
+def test_kind_ignores_every_measured_value_but_keeps_surface_ids():
+    """A .3g ratio that happens to print as an integer ("비 3") is the same check as "비 2.4"; a surface id is not
+    (I5 re-review LOW)."""
+    k = imager._kind
+    assert k(("nyquist", "면 1 a2 잔여 위상이 Nyquist 한계를 넘음 (비 2.4)")) == k(
+        ("nyquist", "면 1 a2 잔여 위상이 Nyquist 한계를 넘음 (비 3)")
+    )
+    assert k(("nyquist", "초점 표본 부족: waist 2.5 px/w0 < 4 (창 제한 N 512)")) == k(
+        ("nyquist", "초점 표본 부족: waist 3 px/w0 < 4 (창 제한 N 1024)")
+    )
+    assert k(("nyquist", "면 2..4: Nyquist 비 1.50 → 격자 N 512")) == k(
+        ("nyquist", "면 2..4: Nyquist 비 2 → 격자 N 1024")
+    )
+    assert k(("nyquist", "면 2..4: Nyquist 비 1.50")) != k(("nyquist", "면 2..5: Nyquist 비 1.50"))
+    assert k(("nyquist", "면 1 a2 (비 2.4)")) != k(("nyquist", "면 3 a2 (비 2.4)"))
+    assert k(("energy_loss", "chief ray failed at surface 3 (x)")) != k(
+        ("energy_loss", "chief ray failed at surface 4 (x)")
+    )
+    FakePipeline.build_warn = (("nyquist", "면 1 a2 잔여 위상 (비 2.4)"),)
+    FakePipeline.replay_warn = staticmethod(lambda f: [("nyquist", "면 1 a2 잔여 위상 (비 3)")])
+    accs = _drain(
+        imager.image_mask(
+            _system_4f(), FakeGlass(), _kohler(emitter=0.3), _grating(periodic=False), 3 * F, _grid(), None
+        )
+    )
+    assert accs[-1].n_own_builds == 0
+
+
+# --- rca-mask C3: coherent fields are resampled band-limited, then squared ----------------------------------
+
+
+def _analytic_field(x: np.ndarray, y: np.ndarray, nux: float, nuy: float) -> np.ndarray:
+    """A smooth band-limited coherent field (band nux, nuy) whose intensity has twice that band."""
+    return (
+        (1.0 + 0.5 * np.cos(2 * np.pi * nux * x))
+        * (1.0 + 0.4 * np.cos(2 * np.pi * nuy * y + 0.3))
+        * np.exp(0.5j * np.cos(2 * np.pi * 0.25 * nux * x))
+    )
+
+
+def test_field_intensity_on_a_non_commensurate_grid_matches_the_analytic_intensity():
+    """Oracle: |u|² of the analytic field evaluated at the output pixel centres (I5 rca-mask C3)."""
+    n_in, d_in, n_out, d_out = 256, 0.01953, 240, 0.020
+    nux, nuy = 11.0, 7.0  # field band ≈ 19 lp/mm < both Nyquists (25.6, 25); intensity reaches ≈ 38
+    ax_in = (np.arange(n_in) - n_in // 2) * d_in
+    u = _analytic_field(ax_in[None, :], ax_in[:, None], nux, nuy) * np.exp(
+        -(((ax_in[None, :] ** 2 + ax_in[:, None] ** 2) / 1.6**2) ** 4)
+    )
+    field = Field(u.astype(np.complex64), d_in, d_in, WL, 1.0, 300.0, "plane", None, None, IDENTITY_FRAME)
+    img = imager._field_intensity(field, n_out, d_out, d_out)
+    ax = (np.arange(n_out) - n_out // 2) * d_out
+    want = (
+        np.abs(
+            _analytic_field(ax[None, :], ax[:, None], nux, nuy)
+            * np.exp(-(((ax[None, :] ** 2 + ax[:, None] ** 2) / 1.6**2) ** 4))
+        )
+        ** 2
+    )
+    core = slice(30, -30)  # away from the window edge (finite sinc support)
+    err = np.linalg.norm(img[core, core] - want[core, core]) / np.linalg.norm(want[core, core])
+    assert err <= 0.005
+    # the area-resampled intensity of the same field (the old path) misses the oracle
+    old = fake_area_resample(np.abs(u) ** 2, d_in, n_out, d_out)
+    assert np.linalg.norm(old[core, core] - want[core, core]) / np.linalg.norm(want[core, core]) > 0.02
+
+
+def fake_area_resample(img: np.ndarray, d_in: float, n_out: int, d_out: float) -> np.ndarray:
+    """Area-overlap (box) intensity resampling, chief at the centre pixel: the kernel C3 replaces."""
+
+    def op(n_o, n_i):
+        e_out = (np.arange(n_o + 1) - n_o // 2 - 0.5) * d_out
+        e_in = (np.arange(n_i + 1) - n_i // 2 - 0.5) * d_in
+        lo = np.maximum(e_out[:-1, None], e_in[None, :-1])
+        hi = np.minimum(e_out[1:, None], e_in[None, 1:])
+        return np.clip(hi - lo, 0.0, None) / d_out
+
+    a = op(n_out, img.shape[0])
+    return a @ img @ a.T
+
+
+def test_equal_pitch_field_resampling_is_an_exact_crop_or_pad():
+    rng = np.random.default_rng(3)
+    u = (rng.normal(size=(64, 64)) + 1j * rng.normal(size=(64, 64))).astype(np.complex64)
+    field = Field(u, 0.01, 0.01, WL, 1.0, 0.0, "plane", None, None, IDENTITY_FRAME)
+    np.testing.assert_allclose(
+        imager._field_intensity(field, 64, 0.01, 0.01), np.abs(u.astype(np.complex128)) ** 2, rtol=1e-6
+    )
+    big = imager._field_intensity(field, 80, 0.01, 0.01)
+    np.testing.assert_allclose(big[8:72, 8:72], np.abs(u.astype(np.complex128)) ** 2, rtol=1e-6)
+    assert np.all(big[:8] == 0) and np.all(big[:, :8] == 0)
+
+
+def _taper(ax: np.ndarray) -> np.ndarray:
+    """Smooth super-Gaussian window (radius 0.9 mm) so the window edge adds no band."""
+    return np.exp(-(((ax[None, :] ** 2 + ax[:, None] ** 2) / 0.9**2) ** 4))
+
+
+def test_replay_path_squares_the_band_limited_field_on_the_output_grid(monkeypatch):
+    """Through image_mask: the (fake) pipeline lands every point's field at 19.53 µm; the image on the 20 µm
+    GridSpec must be the analytic |u|² there, not an area-resampled intensity."""
+    d_in, d_out, n = 0.01953, 0.020, 128
+    nux, nuy = 11.0, 7.0
+
+    def analytic(field_in, out_s_mm):
+        ax = (np.arange(n) - n // 2) * d_in
+        u = _analytic_field(ax[None, :], ax[:, None], nux, nuy) * _taper(ax)
+        return Field(u.astype(np.complex64), d_in, d_in, WL, 1.0, out_s_mm, "plane", None, None, IDENTITY_FRAME)
+
+    monkeypatch.setattr(FakeCache, "_image", lambda self, field_in, out_s_mm: analytic(field_in, out_s_mm))
+    grid = GridSpec(n=n, preview_n=n // 2, n_max=n, auto_promote=False, dx_mm=d_out, dy_mm=d_out)
+    mask = _grating(n=n, periodic=False)
+    accs = _drain(imager.image_mask(_system_4f(), FakeGlass(), _kohler(emitter=0.3), mask, 3 * F, grid, None))
+    img = accs[-1].image()
+    ax = (np.arange(n) - n // 2) * d_out
+    want = np.abs(_analytic_field(ax[None, :], ax[:, None], nux, nuy) * _taper(ax)) ** 2
+    core = slice(16, -16)
+    assert np.linalg.norm(img[core, core] - want[core, core]) / np.linalg.norm(want[core, core]) <= 0.005
+    assert accs[-1].dx_mm == d_out and img.shape == (n, n)
+    prev = accs[0]  # the preview: n/2 pixels at 2·d_out (band-limited to its own Nyquist)
+    assert prev.is_preview and prev.image().shape == (n // 2, n // 2) and prev.dx_mm == pytest.approx(2 * d_out)
+    assert np.all(np.isfinite(prev.image())) and prev.image().min() >= 0.0
