@@ -17,6 +17,8 @@ a2 is used without a probe when a1 cannot stand in for it: element mode (a1 is s
 chief ray vignetted inside the span (N3: a1 rejects it, a2 re-traces it without apertures and accepts
 it), a chief or a field a1 refuses (factory or call time), or a probe where a2 carries no power.
 
+The result, ``map_energy_ratio`` included (contract v1.12), is the chosen operator's.
+
 Debug attributes (``PropResult`` has no key for them): ``selection`` (``"thin"``, ``"ray"`` or
 ``None`` before the first call), ``selection_reason`` and ``probe_rms_waves`` (``None`` when no probe
 ran) describe the last decision.

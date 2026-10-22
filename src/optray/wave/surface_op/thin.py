@@ -35,6 +35,10 @@ plane, grid, reference and pilot (``map_cache.plane_key``), not on ``u``. A call
 complex64 multiplier ``exp(i·(φ_ref + φ))·mask`` plus the output metadata in a thread-safe LRU of
 ``MAP_CACHE_SIZE``; a later call with the same key multiplies its own ``u`` (and flips it for a mirror)
 without recomputing them, so it equals a fresh call; any other key computes afresh.
+
+``map_energy_ratio`` (contract v1.12): the map alone is a pure phase screen, so its only numeric loss is the
+input points whose ray misses the surface (zero there); the ratio is the input power on the points that
+hit, the aperture clipping (D20) excluded. Computed per call from the cached hit mask (1 when all hit).
 """
 
 from __future__ import annotations
@@ -50,6 +54,7 @@ from optray.contracts.engine_api import ENTRYPOINTS
 from optray.contracts.glass_types import GlassProvider
 from optray.contracts.optics_types import Frame, TraceResult
 from optray.contracts.wave_types import (
+    DiagnosticKey,
     Field,
     JacobianSeed,
     Medium,
@@ -108,6 +113,7 @@ class _ThinMap:
     """The u-free part of one call (module docstring, "Map reuse")."""
 
     mult: NDArray[np.complex64]  # exp(i·(φ_ref + φ))·mask on the input grid (before a mirror flip)
+    hit: NDArray[np.bool_] | None  # input points whose ray meets the surface (None: all of them)
     representation: Representation
     ref_q: NDArray[np.complex128] | None
     frame: Frame
@@ -115,10 +121,12 @@ class _ThinMap:
 
     def __post_init__(self) -> None:
         self.mult.setflags(write=False)
+        if self.hit is not None:
+            self.hit.setflags(write=False)
 
     @property
     def nbytes(self) -> int:
-        return self.mult.nbytes
+        return self.mult.nbytes + (0 if self.hit is None else self.hit.nbytes)
 
 
 class _ThinOperator:
@@ -218,7 +226,12 @@ class _ThinOperator:
             ref_R=None,
             frame=m.frame,
         )
-        return PropResult(field=out_field, pilot=m.pilot)
+        diagnostics: dict[DiagnosticKey, float] = {}
+        p_in = float(np.sum(np.abs(field.u) ** 2, dtype=np.float64))
+        if p_in > 0.0:
+            p_hit = p_in if m.hit is None else float(np.sum(np.abs(field.u[m.hit]) ** 2, dtype=np.float64))
+            diagnostics["map_energy_ratio"] = p_hit / p_in
+        return PropResult(field=out_field, pilot=m.pilot, diagnostics=diagnostics)
 
     def _map(self, field: Field, pilot: PilotState) -> _ThinMap:
         """OPL, mask, output frame and pilot of this input plane, grid, reference and pilot (module docstring)."""
@@ -262,6 +275,7 @@ class _ThinOperator:
         quad = field.representation == "sphere_quad"
         return _ThinMap(
             mult=(np.exp(1j * phase) * mask).astype(np.complex64),
+            hit=None if hit.all() else hit,
             representation="sphere_quad" if quad else "plane",
             ref_q=ref_q if quad else None,
             frame=frame_out,
