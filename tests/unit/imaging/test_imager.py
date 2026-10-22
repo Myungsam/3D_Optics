@@ -61,6 +61,7 @@ class FakeCache:
 
     def replay(self, field_in: Field, out_s_mm: float) -> Field:
         self.replays += 1
+        self.last_warnings = FakePipeline.replay_warn(field_in)
         return self._image(field_in, out_s_mm)
 
     def _image(self, field_in: Field, out_s_mm: float) -> Field:
@@ -92,13 +93,13 @@ class FakeCache:
         )
 
     def replay_warnings(self) -> list:
-        return []
+        return list(self.last_warnings)
 
     def at(self, s_mm: float) -> Field:
         return self._image(self.field, s_mm)
 
     def warnings_at(self, s_mm: float) -> list:
-        return []
+        return list(FakePipeline.build_warn)
 
     def medium_mask(self, s_mm: float) -> np.ndarray:
         return np.zeros(self.plane.shape, bool)
@@ -112,6 +113,8 @@ class FakeCache:
 
 class FakePipeline:
     na = math.inf
+    build_warn: tuple = ()
+    replay_warn = staticmethod(lambda field_in: [])
     built: list[tuple[Field, object]] = []
     caches: list[FakeCache] = []
 
@@ -185,6 +188,8 @@ class Token:
 @pytest.fixture(autouse=True)
 def fakes(monkeypatch):
     FakePipeline.na = math.inf
+    FakePipeline.build_warn = ()
+    FakePipeline.replay_warn = staticmethod(lambda field_in: [])
     FakePipeline.built = []
     FakePipeline.caches = []
     F4_CALLS.clear()
@@ -367,25 +372,77 @@ def test_n_points_larger_than_the_lattice_takes_the_lattice():
         imager.abbe_points(_kohler(), (L, L), n_points=0)
 
 
-def test_direct_led_points_are_emitter_chief_directions_on_the_lattice():
+def test_direct_led_backlight_points_tilt_toward_the_vertex_with_sin_theta_x_over_d():
     led = LedSource((0.1, 0.1), Spectrum(0.55, 0.0), "lambertian", 1.0, 200.0)
     (pts,) = imager.abbe_points(led, (2.56, 2.56))
-    # radius n·(0.05/√(0.05² + 200²))/λ = 0.4545 lp/mm against the 1/L = 0.3906 lp/mm lattice
+    # radius (0.05/200)/λ = 0.4545 lp/mm against the 1/L = 0.3906 lp/mm lattice
     assert len(pts.weight) == 5
-    lam = 0.55e-3
-    a = lam * pts.nu
-    xe = -200.0 * a[:, 0] / np.sqrt(1 - (a * a).sum(1))
+    sin_x = 0.55e-3 * pts.nu[:, 0]  # n = 1
+    xe = -200.0 * sin_x  # sin θ = −x_e / D
     assert np.max(np.abs(xe)) <= 0.05 * (1 + 1e-12)
-    cos = 1.0 / np.sqrt(1 + (xe / 200.0) ** 2)
-    np.testing.assert_allclose(pts.weight / pts.weight[0], cos**4 / cos[0] ** 4)  # cos^(m+3), m = 1
+    cos = np.sqrt(1 - sin_x**2)
+    np.testing.assert_allclose(pts.weight / pts.weight[0], cos**4)  # emission cos^m · cos³, m = 1
 
 
-def test_point_source_is_one_wave_along_its_chief_direction():
+def test_direct_backlight_is_koehler_with_f_cond_equal_to_the_distance():
+    direct = LedSource((1.2, 0.8), Spectrum(WL, 0.0), "lambertian", 0.0, F)
+    kohler = dataclasses.replace(direct, illumination="kohler", f_condenser_mm=F)
+    (a,) = imager.abbe_points(direct, (L, L))
+    (b,) = imager.abbe_points(kohler, (L, L))
+    np.testing.assert_allclose(a.nu, b.nu)
+    np.testing.assert_allclose(a.weight, b.weight, rtol=1e-3)  # m = 0: only cos³ ≈ 1 − 1e-4 differs
+    with pytest.raises(ValueError, match="f_condenser_mm"):
+        imager.abbe_points(dataclasses.replace(direct, illumination="kohler"), (L, L))
+
+
+def test_point_source_is_one_backlight_point():
     src = PointSource(WL, (0.3, -0.4), 100.0, 0.1)
     (pts,) = imager.abbe_points(src, (L, L), n_obj=1.5)
-    rho = math.sqrt(0.09 + 0.16 + 1e4)
-    np.testing.assert_allclose(pts.nu, [[-1.5 * 0.3 / rho / 5e-4, 1.5 * 0.4 / rho / 5e-4]])
+    np.testing.assert_allclose(pts.nu, [[-1.5 * 0.3 / 100.0 / 5e-4, 1.5 * 0.4 / 100.0 / 5e-4]])
     assert pts.weight.tolist() == [1.0]
+
+
+def _hopkins_weak_object_T(nu: np.ndarray, pupil: float, source: float) -> np.ndarray:
+    """Hopkins weak-object transfer TCC(ν, 0)/TCC(0, 0), uniform disc source and pupil (lp/mm)."""
+    rows = 20000
+    sy = (np.arange(rows) + 0.5) / rows * 2 * pupil - pupil
+    a = np.sqrt(np.maximum(pupil**2 - sy**2, 0.0))
+    b = np.sqrt(np.maximum(source**2 - sy**2, 0.0))
+    den = np.sum(np.clip(np.minimum(a, b) - np.maximum(-a, -b), 0.0, None))
+    out = []
+    for v in nu:
+        lo = np.maximum.reduce([-a, -v - a, -b])
+        hi = np.minimum.reduce([a, -v + a, b])
+        out.append(np.sum(np.clip(hi - lo, 0.0, None)) / den)
+    return np.asarray(out)
+
+
+def test_direct_backlight_sigma_to_zero_is_coherent_and_a_larger_emitter_follows_hopkins(monkeypatch):
+    """Direct LED behind a periodic weak grating on the 4f system (real fourier4f): σ = e/2/(D·NA)."""
+    from optray.imaging.fourier4f import fourier4f_image
+
+    monkeypatch.setattr(imager, "_fourier4f", lambda: fourier4f_image)
+    na, n = RHO / F, 256
+    ks = np.array([10, 30, 45, 55, 70])  # ν = 4, 12, 18, 22, 28 lp/mm; NA/λ = 20
+    nu = ks / L
+
+    def transfer(emitter: float) -> np.ndarray:
+        led = LedSource((emitter, emitter), Spectrum(WL, 0.0), "lambertian", 1.0, F)
+        out = []
+        for k in ks:
+            mask = _grating(k=int(k), n=n)
+            img = _final(_drain(imager.image_mask(_system_4f(), FakeGlass(), led, mask, 3 * F, _grid(n, L / n), None)))
+            spec = np.fft.fft2(img)
+            out.append(2 * abs(spec[0, k]) / abs(spec[0, 0]) / 0.1)
+        return np.asarray(out)
+
+    coherent = transfer(1e-4)  # σ = 5e-5: the on-axis point only
+    np.testing.assert_allclose(coherent, [1, 1, 1, 0, 0], atol=2e-3)  # 1/(1 + 0.05²/2) from the DC term
+    sigma = 0.6
+    partial = transfer(2 * sigma * na * F)
+    expected = _hopkins_weak_object_T(nu, na / (WL * 1e-3), sigma * na / (WL * 1e-3))
+    np.testing.assert_allclose(partial, expected, atol=0.02)
+    assert partial[2] < 0.9 and partial[3] > 0.1  # finer gratings lose contrast, past NA/λ some passes
 
 
 def test_kohler_without_condenser_focal_length_is_rejected():
@@ -713,3 +770,97 @@ def test_kohler_envelope_is_the_lambertian_projected_solid_angle():
 
 def test_input_plane_protocol_is_satisfied_by_the_fake():
     assert isinstance(FakePipeline(None, None, LaserSource(WL, (1, 1), -20.0, (1, 1)), _grid()), InputFieldPipeline)
+
+
+# --- P2 caveats: wide pilot, replay warnings ---------------------------------------------------------------
+
+
+def test_full_build_pilot_spans_every_tilt_and_the_preview_pilot_only_the_axis():
+    led = _kohler(emitter=1.2)
+    mask = _grating(periodic=False)
+    ax = np.abs((np.arange(N) - N // 2) * L / N) < L / 4
+    mask = dataclasses.replace(mask, t=mask.t * (ax[:, None] & ax[None, :]))  # sharp edges: M² well above 1
+    _drain(imager.image_mask(_system_4f(), FakeGlass(), led, mask, 3 * F, _grid(), None))
+    (_, preview), (field, full) = FakePipeline.built
+    plane = FakePipeline.caches[1].plane
+    (pts,) = imager.abbe_points(led, (L, L))
+    axis = imager._moment_pilot(np.asarray(field.u, np.complex128), plane, -F, WL)
+    np.testing.assert_allclose(full.Q, imager._moment_pilot(np.asarray(field.u, np.complex128), plane, -F, WL, pts).Q)
+    np.testing.assert_allclose(full.s_waist_mm, (-F, -F), atol=1e-9)  # flat light, symmetric tilts
+    # same W0, ⟨α²⟩ grows by Σ w α_p²: z_R = W0 / (2 √⟨α²⟩)
+    lam = WL * 1e-3
+    for k in (0, 1):
+        tilt2 = float(pts.weight @ (lam * pts.nu[:, k]) ** 2) / pts.weight.sum()
+        growth = (axis.zR_mm[k] / full.zR_mm[k]) ** 2  # ⟨α²⟩_full / ⟨α²⟩_axis
+        assert growth == pytest.approx(1.0 + tilt2 / _axis_a2(field, plane, k), rel=1e-6)
+        assert growth > 2.0
+    assert preview.zR_mm[0] > 2 * full.zR_mm[0]
+
+
+def _axis_a2(field: Field, plane: InputPlane, k: int) -> float:
+    """⟨α²⟩ of the on-axis input along axis k (x = 0, y = 1)."""
+    u = np.asarray(field.u, np.complex128)
+    spec = np.abs(np.fft.fft2(u)) ** 2
+    d = plane.dx_mm if k == 0 else plane.dy_mm
+    f = np.fft.fftfreq(u.shape[1 - k], d)
+    f2 = f[None, :] ** 2 if k == 0 else f[:, None] ** 2
+    return (WL * 1e-3) ** 2 * float((spec * f2).sum() / spec.sum())
+
+
+def test_a_point_that_breaks_the_frozen_grids_gets_its_own_build_and_a_warning():
+    FakePipeline.na = RHO / F
+    FakePipeline.build_warn = (("energy_loss", "build"),)
+
+    def warn(field_in):  # the fake flags inputs whose mean tilt is large
+        spec = np.abs(np.fft.fft2(np.asarray(field_in.u, np.complex128))) ** 2
+        fx = np.fft.fftfreq(field_in.u.shape[1], field_in.dx)
+        mean = float((spec * fx[None, :]).sum() / spec.sum())
+        return (
+            [("nyquist", "replay 입력 기울기"), ("energy_loss", "build")] if abs(mean) > 5.0 else [("energy_loss", "x")]
+        )
+
+    FakePipeline.replay_warn = staticmethod(warn)
+    led = _kohler(emitter=1.2)  # ν up to 12 lp/mm
+    mask = _grating(periodic=False)
+    accs = _drain(imager.image_mask(_system_4f(), FakeGlass(), led, mask, 3 * F, _grid(), None))
+    (pts,) = imager.abbe_points(led, (L, L))
+    n_bad = int(np.count_nonzero(np.abs(pts.nu[:, 0]) > 5.0 + 1e-9))
+    assert 0 < n_bad < len(pts.weight)
+    assert len(FakePipeline.caches) == 2 + n_bad  # preview, reference, one own build per bad point
+    final = accs[-1]
+    assert final.n_done == final.n_total == len(pts.weight)
+    assert final.n_own_builds == n_bad
+    assert [w for w in final.warnings if w[0] == "nyquist"] == [
+        ("nyquist", "Abbe 점이 replay 고정 격자를 벗어남 → 그 점만 단독 빌드")
+    ]
+    assert ("energy_loss", "build") in final.warnings and ("energy_loss", "x") in final.warnings
+    assert ("nyquist", "replay 입력 기울기") not in final.warnings  # replaced by the fallback note
+    # the fallback builds are exact: the image equals the 4f path's
+    ref = _final(_drain(imager.image_mask(_system_4f(), FakeGlass(), led, _grating(), 3 * F, _grid(), None)))
+    np.testing.assert_allclose(final.image(), ref, rtol=2 * imager.ILLUMINATION_FLAT_TOL)
+
+
+def test_preview_carries_the_build_warnings():
+    FakePipeline.build_warn = (("nyquist", "초점 표본 부족"),)
+    accs = _drain(
+        imager.image_mask(
+            _system_4f(), FakeGlass(), _kohler(emitter=0.3), _grating(periodic=False), 3 * F, _grid(), None
+        )
+    )
+    assert isinstance(accs[0], imager.MaskImageAccumulator)
+    assert accs[0].warnings == (("nyquist", "초점 표본 부족"),)
+    assert ("nyquist", "초점 표본 부족") in accs[-1].warnings
+
+
+def test_warnings_that_differ_only_in_numbers_are_one_kind_and_do_not_trigger_a_build():
+    FakePipeline.build_warn = (("nyquist", "면 1 a2 잔여 위상이 Nyquist 한계를 넘음 (비 2.40)"),)
+    FakePipeline.replay_warn = staticmethod(
+        lambda f: [("nyquist", "면 1 a2 잔여 위상이 Nyquist 한계를 넘음 (비 2.71)")]
+    )
+    accs = _drain(
+        imager.image_mask(
+            _system_4f(), FakeGlass(), _kohler(emitter=0.6), _grating(periodic=False), 3 * F, _grid(), None
+        )
+    )
+    assert len(FakePipeline.caches) == 2 and accs[-1].n_own_builds == 0
+    assert accs[-1].warnings == FakePipeline.build_warn
