@@ -463,6 +463,33 @@ def test_wider_band_replay_lands_on_the_build_grid_or_warns_and_is_right_when_si
         assert abs(centroid - chief) <= SHIFT_TOL_REL * max(abs(chief), ex), (s, centroid, chief)
 
 
+# --- R3c F4: one physical loss, one power warning --------------------------------------------------------------------
+
+
+def _single_loss_case(name, glass):
+    """(cache, replay input, s) of a replay that loses power at exactly one place."""
+    if name == "asm_walk_off":  # the frozen source-segment ASM window, s = −1 (keeps ~ 88 %)
+        cache = _cache(_paraxial(WALK_SYSTEM_F_MM, 500.0), glass, PlaneWaveSource(WL_UM, 2.0))
+        return cache, _tilted(_disc_input(cache.plane, 1.0), WALK_TILT), -1.0
+    system, source = _paraxial(100.0, 150.0), LaserSource(WL_UM, (HG_W_MM, HG_W_MM), HG_WAIST_S, (1.0, 1.0))
+    plane = pl.WavePipeline(system, glass, source, GRID, "ray").input_plane()
+    tem00 = _tem00_input(plane, HG_W_MM, HG_WAIST_S)
+    cache = _cache(system, glass, source, input_field=tem00)
+    return cache, _hg_input(plane, tem00[0], 6), 0.0  # HG60: the source segment's window, just after the lens (~ 97 %)
+
+
+@pytest.mark.parametrize("name", ["asm_walk_off", "hg60_source_window"])
+def test_one_physical_replay_loss_is_reported_once(glass, name):
+    """I5 R3c F4 (red until the replay de-duplicates its loss reports): a replay that loses power in one place (one
+    frozen window of one free segment) reports it with exactly one power warning, not once per accounting layer.
+    int/i5 1691bc1 gives four for the same loss: the leg's and the segment's energy_loss (pop4), the frozen-window
+    nyquist (_pop_notes) and the cumulative energy_loss."""
+    cache, field_in, s = _single_loss_case(name, glass)
+    ratio, warned = _lossy(cache, field_in, cache.replay(field_in, s))
+    assert ratio < 1.0 - TOL_POWER  # premise: the loss is above the warning threshold
+    assert len(warned) == 1, warned
+
+
 # --- V3c: the cumulative check on a natural replay whose every step stays under the threshold ------------------------
 
 RELAY_W, RELAY_L = 0.3, 60.0  # C1 TEM00 (w 0.3 mm, waist on the input plane s = −60) through three f = 1e5 lenses
@@ -504,3 +531,28 @@ def test_cumulative_check_reports_sub_threshold_losses_that_add_up(glass, s):
     assert ratio < build - TOL_POWER  # premise: the replay loses more than the threshold beyond the build
     cumulative = [text for code, text in cache.replay_warnings() if code == "energy_loss" and "누적 전력 손실" in text]
     assert len(cumulative) == 1, cache.replay_warnings()
+
+
+# --- build side: sub-threshold segment losses that add up in at(s) ---------------------------------------------------
+
+
+def test_build_section_keeps_the_source_power_or_warns_after_sub_threshold_losses(glass):
+    """Red (build-side M4, found by this lane): a 2 mm plane-wave disc (window ±1.25 mm) through two f = 1e4 PARAXIAL
+    lenses at s = 0 and s = 100; nothing clips. Each 100 mm segment loses ~ 0.65 % of the disc's edge diffraction past
+    its window (under ENERGY_LOSS_WARN_REL, so no energy reroute and no warning), and at(100) keeps 0.9869 of the source
+    power with no energy_loss in warnings_at(100). The section must keep 1 − ENERGY_LOSS_WARN_REL (= [ac10].
+    tol_rel_power, the contract's warning threshold) of the source power or carry a power warning."""
+    system = build_system(
+        [
+            make_surface(0, thickness=math.inf),
+            paraxial_surface(1, WALK_SYSTEM_F_MM, 100.0),
+            paraxial_surface(2, WALK_SYSTEM_F_MM, 400.0),
+            make_surface(3),
+        ],
+        wavelengths_um=(WL_UM,),
+    )
+    cache = _cache(system, glass, PlaneWaveSource(WL_UM, 2.0))
+    assert cache.plane.s_mm == -100.0
+    kept = _power(cache.at(100.0)) / cache._power
+    warned = [w for w in cache.warnings_at(100.0) if w[0] == "energy_loss" or _is_loss_nyquist(*w)]
+    assert kept >= 1.0 - TOL_POWER or warned, (kept, cache.warnings_at(100.0))
