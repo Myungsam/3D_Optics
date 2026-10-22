@@ -36,11 +36,15 @@ from optray.wave.propagators.asm import asm
 from optray.wave.propagators.concentric import concentric
 from optray.wave.propagators.debye import AIRY_R1_COEF, debye, subtract_reference_sphere
 from optray.wave.propagators.pop4 import (
+    BAND_TAIL_REL,
     MAX_PITCH_COARSEN,
     Pop4,
     _beam_radii,
     _decimate,
     _fit_window,
+    _tail_half_width_px,
+    _to_plane,
+    band_half_width_px,
     debye_estimate_rad,
     fresnel_cuts_beam,
     pop4,
@@ -395,9 +399,10 @@ def test_astigmatic_fresnel_invalid_route_is_no_worse_than_twice_one_asm_leg():
 
 def test_window_widening_coarsens_the_pitch_when_n_max_binds():
     """I2 R3 L1: with n_max too small for the zero-padded window, the pitch is coarsened further
-    (down to one sample per Nyquist interval) instead of capping the window (was energy 0.960 at
-    n_max = 1024). At n_max = 600 even the Nyquist pitch does not fit: the window is capped and both
-    the grid warning and the segment say so."""
+    (down to one sample per Nyquist interval of the band at the window's loss budget) instead of capping
+    the window (was energy 0.960 at n_max = 1024; ×9 now). At n_max = 300 even the ×16 limit does not fit:
+    the window is capped and both the grid warning and the segment say so. (The ×7 that passed here before
+    W5 P3b came from a float32 band estimate reading 35 px for a 45 px band at BAND_TAIL_REL.)"""
     field, pilot = _astigmatic()
     res = Pop4(grid=GridSpec(n_max=1024), theta_max_rad=ASTIG_THETA)(field, pilot, 150.0, AIR)
     assert res.diagnostics["energy_ratio"] == pytest.approx(1.0, abs=TOL_POWER)
@@ -406,7 +411,7 @@ def test_window_widening_coarsens_the_pitch_when_n_max_binds():
     promoted = [text for c, text in res.warnings if c == "grid_promoted"]
     assert promoted and all("성김" in text for text in promoted)  # the warning says the pitch was coarsened
 
-    capped = Pop4(grid=GridSpec(n_max=600), theta_max_rad=ASTIG_THETA)(field, pilot, 150.0, AIR)
+    capped = Pop4(grid=GridSpec(n_max=300), theta_max_rad=ASTIG_THETA)(field, pilot, 150.0, AIR)
     codes = [c for c, _ in capped.warnings]
     assert "energy_loss" in codes
     assert any(c == "grid_promoted" and "성김" in t and "창 제한" in t for c, t in capped.warnings)
@@ -749,3 +754,56 @@ def test_one_sided_pair_keeps_fresnel2_when_the_exact_sphere_would_alias():
     route = segment_route(pilot, 5.0, 0.0)  # θ_max = 0: the PARAXIAL binding (Fresnel route)
     assert route.out_route == "fresnel"
     assert [kind for kind, _, _ in Pop4()._legs(route, field, pilot)] != ["concentric"]
+
+
+# --- W5 P3b: noise-aware band estimate (rule shared with fresnel2) ----------------------------------------------
+
+
+def _plain_band_px(u, axis):
+    spec = np.abs(np.fft.fftshift(np.fft.fft2(np.fft.ifftshift(np.asarray(u, np.complex128))))) ** 2
+    return max(_tail_half_width_px(spec.sum(axis=1 - axis), BAND_TAIL_REL), 1)
+
+
+def test_band_estimate_is_stable_under_round_off_noise():
+    """perf-fft FYI: the 1e-8 band tail must not read complex64 round-off as band. A Gaussian (w = 8 px on 1024²)
+    stored in complex64, and the same with white noise at 1e-6 of the peak amplitude (a c64 chain's floor and
+    then some), give the band of the exact complex128 field; the plain tail rule widens to the noisy floor."""
+    n, w = 1024, 8.0
+    x = np.arange(n) - n // 2
+    g = np.exp(-(x[None, :] ** 2 + x[:, None] ** 2) / (w * w))
+    exact = band_half_width_px(g.astype(np.complex128), 1)
+    rng = np.random.default_rng(7)
+    noisy = g + 1e-6 * (rng.standard_normal((n, n)) + 1j * rng.standard_normal((n, n)))
+    for u in (g.astype(FIELD_DTYPE), noisy.astype(FIELD_DTYPE)):
+        assert abs(band_half_width_px(u, 1) - exact) <= 1
+        assert abs(band_half_width_px(u, 0) - exact) <= 1
+    assert _plain_band_px(noisy.astype(FIELD_DTYPE), 1) > exact + 20  # what the rule protects against
+
+
+def test_band_estimate_keeps_a_real_hard_edge_tail():
+    """A hard-edged disc's sinc² tail stays above NOISE_FLOOR_REL of the marginal peak: nothing is subtracted and the
+    band is the plain tail rule's."""
+    n = 512
+    x = np.arange(n) - n // 2
+    disc = (np.hypot(x[None, :], x[:, None]) <= 60).astype(FIELD_DTYPE)
+    assert band_half_width_px(disc, 1) == _plain_band_px(disc, 1)
+
+
+def test_band_of_a_complex64_spectrum_is_the_complex128_one():
+    """perf-fft repro: the astigmatic case's field before its ASM leg (concentric 0→48) has the same x band at
+    BAND_TAIL_REL whether its spectrum is taken from the complex64 or the complex128 samples."""
+    field, pilot = _astigmatic()
+    u = _to_plane(concentric(field, pilot, 48.0, AIR).field).u
+    band = band_half_width_px(u, 1)
+    assert band == band_half_width_px(np.asarray(u, np.complex128), 1)
+    assert band >= 40  # the float32 marginal read 35; float64 reads 45, 43 once its 6e-12 round-off floor is removed
+
+
+def test_tail_half_width_resolves_a_tail_below_float32_eps():
+    """A float32 marginal whose tail fraction lies between 1e-8 and 1e-7: the cumulative sum runs in float64."""
+    n = 101
+    m = np.zeros(n, np.float32)
+    m[n // 2] = 1.0
+    m[n // 2 + 20] = 5e-8  # 5e-8 of the power 20 px out
+    assert _tail_half_width_px(m, 1e-8) == 20
+    assert _tail_half_width_px(m, 1e-7) == 0
