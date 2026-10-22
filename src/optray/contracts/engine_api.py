@@ -89,6 +89,9 @@ class ProgressUpdate:
     failed: bool = False
     """v1.6 (CCR fix-i2-engine): terminal update of a job that raised. Implies ``done`` and not
     ``cancelled``; ``image`` is None and ``message`` holds ``"<Type>: <text>"``."""
+    warnings: tuple[WaveWarning, ...] = ()
+    """v1.10 (CCR imager): wave warnings of the accumulated result so far (de-duplicated, arrival
+    order), forwarded from the accumulator's optional ``warnings`` attribute."""
 
 
 CacheCallback = Callable[[CacheStatus], None]

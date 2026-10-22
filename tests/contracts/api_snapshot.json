@@ -239,6 +239,10 @@
             },
             "progress": {
               "type": "float"
+            },
+            "warnings": {
+              "default": "()",
+              "type": "tuple[WaveWarning, ...]"
             }
           },
           "frozen": false,
