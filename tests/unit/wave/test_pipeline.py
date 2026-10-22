@@ -1183,3 +1183,25 @@ def test_segment_binds_the_build_hand_off_plan(la1131, glass):
     seg = segs[-1]
     unbound = dataclasses.replace(seg.prop, handoff=None)
     assert seg.prop.handoff == unbound.handoff_plan(*seg.start, seg.length)
+
+
+def test_replay_through_a_padded_hand_off_lands_on_the_build_grid(glass):
+    """I5 V3b LOW: behaviourally, a replay through a segment whose hand-off plan pads the input (landscape.zmx point
+    source: cut at s ≈ 102, input 128² → 166²) lands on at(s)'s grid: the untilted replay equals at(s), and an input
+    whose own plan would differ (a disc of half the radius: another band, another cut and padding) still lands on the
+    build's grid, because the replay takes the bound plan."""
+    system = _load("landscape")
+    cache = _cache(system, glass, PointSource(0.5876, (0.0, 0.0), 100.0, 0.045))
+    segs = [p for p in cache.chain if isinstance(p, pl._Segment) and not p.analytic and p.length > 0.0]
+    plans = [dataclasses.replace(p.prop, handoff=None).handoff_plan(*p.start, p.length) for p in segs]
+    cut, pad = next(plan for plan in plans if plan and plan[1])  # the build's own plan pads
+    own = cache.chain[0].start[0]
+    x, y = _plane_coords(pl._plane_of(own))
+    half = 0.5 * pl._support_half_widths(own)[0]
+    small = dataclasses.replace(own, u=(own.u * (np.hypot(x, y) <= half)).astype(np.complex64))
+    for s in (cut + 2.0, cache.s_range()[1]):
+        a, b = cache.at(s), cache.replay(own, s)
+        assert (b.u.shape, b.dx, b.dy) == (a.u.shape, a.dx, a.dy), s
+        np.testing.assert_allclose(b.u, a.u, rtol=0.0, atol=1e-6 * float(np.abs(a.u).max()))
+        other = cache.replay(small, s)
+        assert (other.u.shape, other.dx, other.dy) == (a.u.shape, a.dx, a.dy), s

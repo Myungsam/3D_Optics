@@ -291,7 +291,7 @@ def _one_side_sphere(field: Field, pilot: PilotState) -> Field | None:
 def _concentric_handoff(
     field: Field, pilot: PilotState, legs: list[tuple[str, float, float]], n_max: int
 ) -> tuple[float | None, tuple[int, int] | None]:
-    """Cut and padding of an inbound concentric leg followed by ASM (W5 P3b, arch-caustic D3; module docstring).
+    """Cut and padding of an inbound first concentric leg (W5 P3b, arch-caustic D3; module docstring).
 
     The leg shrinks its window with |R| while the residual's spread does not: per inbound axis the residual half-band
     ``B`` (all but ``HANDOFF_TAIL_REL`` of the marginal spectral power) moves by ``λ_m·B·Δs·|R1|/|R2|`` in the scaled
@@ -300,7 +300,7 @@ def _concentric_handoff(
     edge frequency within π/2 per pixel while ``|R| ≤ R_max = |R1| / (4·d·(h/(|R1|·λ_m) + B))``; when
     ``R_min > R_max`` the input is zero-padded (same pitch, up to ``n_max``) to the ``H`` that gives
     ``R_min = R_max``. Returns ``(s_cut, (ny, nx))``, each None when not needed."""
-    if len(legs) < 2 or legs[0][0] != "concentric" or legs[1][0] != "asm":
+    if not legs or legs[0][0] != "concentric":
         return None, None
     _, a, b = legs[0]
     if field.representation == "sphere_exact":
@@ -673,7 +673,12 @@ class Pop4:
         if self.grid.auto_promote:
             plan = self.handoff if self.handoff is not None else _concentric_handoff(cur, pilot, legs, self.grid.n_max)
             if plan[1] is not None:
+                before = cur.u.shape
                 cur = _pad_at_least(cur, plan[1])
+                if cur.u.shape != before:
+                    grown = f"N {before[1]}×{before[0]} → {cur.u.shape[1]}×{cur.u.shape[0]}"
+                    text = f"격자 조정: 동심 → ASM 전환 전 창 확대 ({grown})"
+                    warnings.append(("grid_promoted", text))
             legs = _hand_off(legs, plan[0])
         for kind, a, b in legs:
             d = b - a
