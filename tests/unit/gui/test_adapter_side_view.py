@@ -221,3 +221,27 @@ def test_ninety_degree_field_raises_value_error():
     system, wl = _load("LA1131")
     with pytest.raises(ValueError):
         build_side_view(system, _GLASS, wl, 3, fields=((0.0, 90.0),))
+
+
+@pytest.mark.parametrize(
+    ("aps", "plane", "expected"),
+    [
+        (((3.0, 3.0, 0.0, 0.0), (5.0, 5.0, 0.0, 0.0)), "yz", 5.0),
+        (((5.0, 5.0, 0.0, 0.0), (3.0, 3.0, 0.0, 0.0)), "yz", 5.0),
+        (((3.0, 3.0, 0.0, 1.0), (4.0, 4.0, 0.0, 0.0)), "yz", 4.0),
+        (((3.0, 3.0, 0.0, 2.5), (4.0, 4.0, 0.0, 0.0)), "yz", 5.5),
+    ],
+    ids=["clap-then-flap", "flap-then-clap", "centred-wins", "decentred-wins"],
+)
+def test_outline_covers_the_union_of_the_apertures(aps, plane, expected):
+    """I3 R3 LOW 6: a surface with CLAP + FLAP (or any two clear apertures) is drawn over the largest
+    half width, not over whichever aperture comes first."""
+    from dataclasses import replace
+
+    from optray.contracts.zmx_types import Aperture
+    from optray.gui.adapters.side_view_real import _clear_half_width
+
+    system, _ = _load("LA1131")
+    apertures = tuple(Aperture("circ", 0.0, a, b, dx, dy, False) for a, b, dx, dy in aps)
+    surface = replace(system.surfaces[1], apertures=apertures)
+    assert _clear_half_width(surface, plane) == pytest.approx(expected)

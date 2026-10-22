@@ -34,18 +34,17 @@ from optray.contracts.engine_api import (
 )
 from optray.contracts.glass_types import GlassProvider
 from optray.contracts.optics_types import Frame, RayBundle
-from optray.contracts.source_imaging_types import LaserSource, LedSource, PointSource, Source
+from optray.contracts.source_imaging_types import LedSource, PointSource, Source
 from optray.contracts.zmx_types import LensSystem, Surface
 from optray.geometry.frames import surface_frames, vertex_s_mm
 from optray.trace.aiming import aim_chief_ray
+from optray.trace.source_start import start_s
 from optray.trace.tracer import trace
 
 F64 = NDArray[np.float64]
 
 FAN_FILL = 0.8
 """Fan radius as a fraction of the entrance-pupil radius (ENPD / 2, else the stop semi-diameter)."""
-MIN_LEAD_MM = 10.0
-"""Rays of a laser or an infinite object start at least this far before the SURF 1 vertex (F-gui-7)."""
 GOLDEN_ANGLE = 2.399963229728653
 MIN_DIR_NORM = 1e-9
 """Smallest |cross| / direction z that the pupil basis and the extension to the start plane tolerate."""
@@ -57,15 +56,16 @@ def _sag_fn(kind: str):
 
 
 def _clear_half_width(surface: Surface, plane: SideViewPlane) -> float:
-    """Half extent about the vertex that covers the clear aperture along the display axis (an aperture
-    decentred on an OAP counts with its offset); the semi-diameter without one."""
-    for ap in surface.apertures:
-        if ap.obscuration or ap.a <= 0.0:
-            continue
-        if ap.kind == "circ":
-            return ap.a + abs(ap.dx if plane == "xz" else ap.dy)
-        return (ap.a + abs(ap.dx)) if plane == "xz" else (ap.b + abs(ap.dy))
-    return surface.semi_diameter
+    """Half extent about the vertex that covers the clear apertures along the display axis (the union of
+    CLAP + FLAP etc.; an aperture decentred on an OAP counts with its offset); the semi-diameter without one."""
+    widths = [
+        (ap.a + abs(ap.dx if plane == "xz" else ap.dy))
+        if ap.kind == "circ"
+        else ((ap.a + abs(ap.dx)) if plane == "xz" else (ap.b + abs(ap.dy)))
+        for ap in surface.apertures
+        if not ap.obscuration and ap.a > 0.0
+    ]
+    return max(widths, default=surface.semi_diameter)
 
 
 def _stop_target(stop: Surface) -> F64:
@@ -75,16 +75,6 @@ def _stop_target(stop: Surface) -> F64:
         if not ap.obscuration and ap.a > 0.0:
             return np.array([ap.dx, ap.dy])
     return np.zeros(2)
-
-
-def start_s(system: LensSystem, vs: list[float], source: Source | None) -> float:
-    if isinstance(source, LaserSource):
-        return min(source.waist_s_mm, -MIN_LEAD_MM)
-    if isinstance(source, LedSource | PointSource):
-        return -source.distance_mm
-    if source is None and math.isfinite(system.surfaces[0].thickness):
-        return vs[0]
-    return min(-0.2 * vs[-1], -MIN_LEAD_MM)
 
 
 def _gap_media(system: LensSystem) -> tuple[str | None, ...]:
@@ -178,9 +168,7 @@ def build_side_view(
     starts, dirs, ray_field = [], [], []
     for fi, (fx, fy) in enumerate(fields):
         if from_source:
-            chief = aim_chief_ray(
-                finite_obj, (src_xy[0] + fx, src_xy[1] + fy, s0), wl_um, glass, target_local=target
-            )
+            chief = aim_chief_ray(finite_obj, (src_xy[0] + fx, src_xy[1] + fy, s0), wl_um, glass, target_local=target)
         else:
             obj = (fx, fy, 0.0) if infinite else (fx, fy, float(mats[0][2, 3]))
             chief = aim_chief_ray(system, obj, wl_um, glass, target_local=target)

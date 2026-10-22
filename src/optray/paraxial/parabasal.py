@@ -95,8 +95,11 @@ def parabasal_matrices(
     free = replace(system, surfaces=tuple(replace(s, apertures=()) for s in system.surfaces))
     # one-surface-deep sub-system per entry: row 1 of the trace is surface k, later surfaces are not needed
     first = chief.start_surface
+    # a stop behind surface k leaves no ``is_stop`` surface, so the LensSystem invariant says stop_index = 1
     free_to = {
-        k: replace(free, surfaces=free.surfaces[: k + 1], stop_index=min(free.stop_index, k))
+        k: replace(
+            free, surfaces=free.surfaces[: k + 1], stop_index=free.stop_index if free.stop_index <= k else min(1, k)
+        )
         for k in range(first, first + len(pos) - 1)
     }
     out: list[F64] = []
