@@ -10,12 +10,19 @@ draw) and the cache rebuild. The set_z-to-widget render time is not measured in 
 covered by ``bench_realtime.py --headless-render`` against ``[ac18].m4_gate_max_p95_s`` (M4 gate,
 p95 <= 0.15 s on LA1131), and AC-23 asserts widget updates after a real drag. See
 ccr/fix-ac-misc.md.
+
+Clocks (A11, ``[perf].rebuild_clock``): the rebuild clocks start at the ``set_source`` call and are
+cumulative; both come from ``scripts/bench_realtime.py::time_rebuild_clocks`` (one definition for the
+bench and this file). The default beam (w0 = ENPD/2) is reported as info rows, not gated.
 """
+
 from __future__ import annotations
 
 import csv
 import importlib
+import importlib.util
 import math
+import sys
 import time
 import tomllib
 from pathlib import Path
@@ -44,6 +51,17 @@ _CSV_FIELDS = ["test", "lens", "metric", "value", "limit", "n", "idle_pct"]
 _LASER_WL_UM = 0.6328
 _LASER_W0_MM = 1.0
 _LASER_WAIST_S_MM = -50.0
+
+
+def _bench_module():
+    """``scripts/bench_realtime.py`` (not a package): the shared A11 rebuild clock lives there."""
+    path = Path(__file__).resolve().parents[2] / "scripts" / "bench_realtime.py"
+    spec = importlib.util.spec_from_file_location("bench_realtime", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules.setdefault("bench_realtime", module)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _resolve(name: str):
@@ -213,12 +231,10 @@ def ready_session_name(session) -> str:
 
 
 def _rebuild_after_source_change(session, w0_mm: float) -> tuple[float, float]:
-    """Change the laser; return (seconds to a usable preview, seconds to the full cache)."""
-    t0 = time.perf_counter()
-    gen = session.set_source(_laser(C["m2"], w0_mm=w0_mm))
-    t_preview = _wait_state(session, ("preview_ready", "building_full", "ready"), t0, gen)
-    t_full = _wait_state(session, ("ready",), t0, gen)
-    return t_preview, t_full
+    """Change the laser; return (seconds to a usable preview, seconds to the full cache), both from the setter
+    call (``[perf].rebuild_clock``)."""
+    source = _laser(C["m2"], w0_mm=w0_mm)
+    return _bench_module().time_rebuild_clocks(lambda: session.set_source(source), session.cache_status)
 
 
 @pytest.mark.parametrize("ready_session", PARTS, indirect=True)
@@ -247,3 +263,26 @@ def test_preview_tier_is_256_and_full_tier_is_512_after_rebuild(ready_session):
     s = 0.5 * (lo + hi)
     assert session.section_at(s, tier="preview").wave.shape == (N_PREVIEW, N_PREVIEW)
     assert session.section_at(s, tier="full").wave.shape == (N_FULL, N_FULL)
+
+
+@pytest.mark.parametrize("part", PARTS)
+def test_default_beam_rows_are_reported_not_gated(bench, part):
+    """A11: the default beam (w0 = ENPD/2, as ``open_lens`` leaves it) is info only: build and section p95."""
+    session = _session_factory()()
+    try:
+        result = session.open_lens(_DATA / "zmx" / f"{part}.zmx")
+        assert result.ok, f"{part}: {result.message}"
+        grid = GridSpec(n=N_FULL, preview_n=N_PREVIEW, auto_promote=False)
+        t_preview, t_full = _bench_module().time_rebuild_clocks(lambda: session.set_grid(grid), session.cache_status)
+        _warm_up(session)
+        p95 = _percentile(_timed_pass(session, 2018), 95)
+        name = ready_session_name(session)
+        nan = float("nan")
+        bench("default_beam", name, "build_preview_s", t_preview, nan)
+        bench("default_beam", name, "build_full_s", t_full, nan)
+        bench("default_beam", name, "section_p95_s", p95, nan)
+        assert t_full >= t_preview > 0.0 and math.isfinite(p95)
+    finally:
+        close = getattr(session, "close", None)
+        if close is not None:
+            close()
