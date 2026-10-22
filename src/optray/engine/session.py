@@ -28,11 +28,17 @@ State rules:
   data and the pipeline get a copy whose SURF 0 DISZ is the session distance.
 - Cache: preview (``GridSpec.preview_n``) then full (``GridSpec.n``), states ``building_preview``
   -> ``preview_ready`` -> ``building_full`` -> ``ready``; ``failed`` (message ``"<Type>: <text>"``)
-  or ``cancelled`` end a build. No cache is built without a lens or a source, or for an LED source
-  (state ``idle``; LED sections are ``start_led_section``).
+  or ``cancelled`` end a build (never followed by a building state of that generation). No cache is
+  built without a lens or a source, or for an LED source (state ``idle``; LED sections are
+  ``start_led_section``).
 - ``section_at`` serves the newest cache of the current generation; while none exists yet it waits
   up to ``SECTION_WAIT_S`` for the preview (``TimeoutError`` after that), and it raises
-  ``RuntimeError`` when the build failed or was cancelled. ``s`` is clamped to ``s_range()`` and to
+  ``RuntimeError`` when the build failed or was cancelled. The wait is for non-GUI callers (AC tests,
+  scripts, the bench): GUI code must not block, so it calls ``section_at`` only while
+  ``cache_status()`` of the current generation is ``preview_ready``, ``building_full`` or ``ready`` and
+  keeps polling otherwise (``gui.section_view``, ``gui.profile_view``). The last ``SECTION_LRU``
+  results are kept per generation and cache, keyed by the requested s, so the panels that follow the
+  same cursor share one computation; their arrays are read-only. ``s`` is clamped to ``s_range()`` and to
   the cache's own range (warning ``s_clamped``) and passed to the cache unchanged, so a section at a
   surface's s is the post-surface field (``FieldCache.at``). The warnings are ``s_clamped`` followed by
   ``FieldCache.warnings_at(s)`` (v1.8), identical tuples once. Radii are ISO 11146 (``wave.metrics``);
@@ -53,6 +59,7 @@ import math
 import threading
 import time
 import weakref
+from collections import OrderedDict
 from collections.abc import Callable
 from functools import lru_cache, partial
 from pathlib import Path
@@ -106,11 +113,14 @@ F64 = NDArray[np.float64]
 DEFAULT_W0_MM = 1.0
 """Waist radius of the default laser when the ZMX has no ENPD."""
 SECTION_WAIT_S = 10.0
-"""Longest ``section_at`` waits for the first (preview) cache of the current generation."""
+"""Longest ``section_at`` waits for the first (preview) cache of the current generation (non-GUI callers)."""
+SECTION_LRU = 8
+"""Section results kept per generation (two panels on one cursor, plus their polls)."""
 NO_LENS = "no lens: call open_lens or set_system first"
 LED_SECTION_UNAVAILABLE = "LED sections are not available yet (W5: sources.led_section)"
 MASK_IMAGING_UNAVAILABLE = "mask imaging is not available yet (W5: imaging.imager)"
 
+_TERMINAL: tuple[CacheState, ...] = ("failed", "cancelled")
 _BUILD_STEPS: tuple[tuple[bool, CacheState, str, CacheState, str], ...] = (
     (True, "building_preview", "preview", "preview_ready", "preview ready"),
     (False, "building_full", "full", "ready", "ready"),
@@ -220,12 +230,15 @@ def _publish(
     cache: FieldCache | None = None,
     preview: bool = False,
 ) -> bool:
-    """Store ``status`` (and a built cache) if its generation is current; False when the session is gone."""
+    """Store ``status`` (and a built cache) if its generation is current. False when the session is gone
+    or the generation already ended (failed / cancelled): a late job publish never revives it."""
     sess = ref()
     if sess is None:
         return False
     with sess._cond:
         if sess._gen == status.generation:
+            if sess._cache.generation == status.generation and sess._cache.state in _TERMINAL:
+                return False
             sess._cache = status
             if cache is not None and preview:
                 sess._preview = cache
@@ -260,8 +273,9 @@ def _on_cache_update(
     """Terminal scheduler update of a build: ``failed`` or ``cancelled`` (success is published by the job)."""
     if not upd.done or not (upd.failed or upd.cancelled):
         return
-    state: CacheState = "failed" if upd.failed else "cancelled"
-    message = upd.message.removeprefix(ERROR_PREFIX) if upd.failed else "cancelled"
+    # the worker's CancelledError can reach the scheduler before the cancel: both flags, a user cancel
+    state: CacheState = "cancelled" if upd.cancelled else "failed"
+    message = "cancelled" if upd.cancelled else upd.message.removeprefix(ERROR_PREFIX)
     _publish(ref, CacheStatus(gen, state, message, time.perf_counter() - t0), on_status)
 
 
@@ -284,6 +298,7 @@ class Session:
         self._cache = CacheStatus(0, "idle", NO_LENS)
         self._preview: FieldCache | None = None
         self._full: FieldCache | None = None
+        self._sections: OrderedDict[tuple[Generation, int, float], SectionResult] = OrderedDict()
         self._closed = False
         self._submit_lock = threading.Lock()
         self._last_submitted: Generation = 0
@@ -313,6 +328,7 @@ class Session:
     def _bump_locked(self) -> Generation:
         self._gen += 1
         self._preview = self._full = None
+        self._sections.clear()
         return self._gen
 
     def _set_and_schedule(self, update: Callable[[], None], on_status: CacheCallback | None = None) -> Generation:
@@ -363,6 +379,9 @@ class Session:
         return self._set_and_schedule(update)
 
     def set_object_distance(self, distance_mm: float) -> Generation:
+        if math.isnan(distance_mm):
+            raise ValueError("object distance is NaN")
+
         def update() -> None:
             self._object_distance = float(distance_mm)
             if isinstance(self._source, LedSource | PointSource):
@@ -481,6 +500,11 @@ class Session:
                 if remaining <= 0.0:
                     raise TimeoutError(f"no section cache after {SECTION_WAIT_S} s ({st.state})")
                 self._cond.wait(remaining)
+            key = (gen, id(cache), s_req)
+            hit = self._sections.get(key)
+            if hit is not None:
+                self._sections.move_to_end(key)
+                return hit
             lo, hi = self._s_range_locked()
         c_lo, c_hi = cache.s_range()
         s = min(max(s_req, lo, c_lo), hi, c_hi)
@@ -489,13 +513,21 @@ class Session:
         field = cache.at(s)
         amp = np.abs(field.u).astype(np.float64)
         wave = amp * amp
-        ideal = np.asarray(cache.ideal_at(s), dtype=np.float64)
-        medium = np.asarray(cache.medium_mask(s), dtype=np.bool_)
-        return SectionResult(
+        ideal = np.array(cache.ideal_at(s), dtype=np.float64)
+        medium = np.array(cache.medium_mask(s), dtype=np.bool_)
+        for arr in (wave, ideal, medium):
+            arr.flags.writeable = False  # shared between panels
+        result = SectionResult(
             s_mm=s, generation=gen, wave=wave, ideal=ideal, medium_mask=medium, dx_mm=field.dx, dy_mm=field.dy,
             frame=field.frame, radius_wave_mm=_radius(wave, field.dx, field.dy),
             radius_ideal_mm=_radius(ideal, field.dx, field.dy), is_preview=cache.is_preview, warnings=warnings,
         )  # fmt: skip
+        with self._cond:
+            if self._gen == gen:
+                self._sections[key] = result
+                while len(self._sections) > SECTION_LRU:
+                    self._sections.popitem(last=False)
+        return result
 
     def side_view(
         self,

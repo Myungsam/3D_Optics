@@ -313,13 +313,14 @@ def test_fourier4f_layout_needs_a_stop_and_bare_lenses():
 # --- source points (C4) ----------------------------------------------------------------------------------
 
 
-def test_kohler_lattice_is_the_full_ac15_source_disc():
+def test_kohler_lattice_is_the_full_ac15_source_square():
     (pts,) = imager.abbe_points(_kohler(), (L, L))
-    assert len(pts.weight) == 11289  # rim included: AC-15 bounds 11,277 .. 11,289
+    assert len(pts.weight) == 121**2  # USER DECISION: rectangular emitter, rim included (AC-15: 14,641)
     np.testing.assert_array_equal(pts.nu[0], [0.0, 0.0])
     steps = pts.nu * L
     np.testing.assert_allclose(steps, np.rint(steps), atol=1e-9)  # 1/L spacing
-    assert np.max(np.hypot(*pts.nu.T)) <= 24.0 * (1 + 1e-12)  # σ NA / λ
+    assert np.max(np.abs(pts.nu)) == pytest.approx(24.0)  # σ NA / λ per axis, corners included
+    assert {(24.0, 24.0), (-24.0, 24.0)} <= {tuple(np.round(v, 9)) for v in pts.nu}
     assert len(np.unique(np.rint(steps), axis=0)) == len(steps)
     np.testing.assert_allclose(pts.weight, 1.0 / len(pts.weight))
 
@@ -330,7 +331,7 @@ def test_lattice_spacing_follows_the_window_per_axis():
     np.testing.assert_allclose(steps, np.rint(steps), atol=1e-9)
     assert np.min(np.diff(np.unique(pts.nu[:, 0]))) == pytest.approx(1 / L)
     assert np.min(np.diff(np.unique(pts.nu[:, 1]))) == pytest.approx(1 / (2 * L))
-    assert np.ptp(pts.nu[:, 1]) == pytest.approx(np.ptp(pts.nu[:, 0]), abs=1.01 / L)  # one disc in ν
+    assert np.ptp(pts.nu[:, 1]) == pytest.approx(np.ptp(pts.nu[:, 0]), abs=1.01 / L)  # one square in ν
 
 
 def test_stratified_subset_has_the_requested_size_spread_and_weights():
@@ -343,7 +344,7 @@ def test_stratified_subset_has_the_requested_size_spread_and_weights():
 
     cover = cKDTree(sub.nu * L).query(full.nu * L)[0].max()
     assert cover <= 2.0 * math.sqrt(len(full.weight) / 500)  # every lattice point has a chosen point nearby
-    # the first points of the order already span the disc
+    # the first points of the order already span the source square
     assert np.max(np.hypot(*sub.nu[:5].T)) > 20.0
 
 
@@ -375,23 +376,23 @@ def test_n_points_larger_than_the_lattice_takes_the_lattice():
 def test_direct_led_backlight_points_are_emitter_chief_directions_to_the_vertex():
     led = LedSource((0.1, 0.1), Spectrum(0.55, 0.0), "lambertian", 1.0, 200.0)
     (pts,) = imager.abbe_points(led, (2.56, 2.56))
-    # radius (0.05/√(0.05² + 200²))/λ = 0.4545 lp/mm against the 1/L = 0.3906 lp/mm lattice
-    assert len(pts.weight) == 5
+    # half side (0.05/√(0.05² + 200²))/λ = 0.4545 lp/mm against the 1/L = 0.3906 lp/mm lattice: 3 × 3
+    assert len(pts.weight) == 9
     a = 0.55e-3 * pts.nu  # direction cosines, n = 1
     g = np.sqrt(1 - (a * a).sum(1))
     xe = -200.0 * a / g[:, None]  # α = −x_e/√(x_e² + y_e² + D²)
     np.testing.assert_allclose(-xe[:, 0] / np.sqrt((xe**2).sum(1) + 200.0**2), a[:, 0], atol=1e-15)
     assert np.max(np.abs(xe)) <= 0.05 * (1 + 1e-12)
-    np.testing.assert_allclose(pts.weight / pts.weight[0], g**4)  # emission cos^m · cos³, m = 1
+    np.testing.assert_allclose(pts.weight / pts.weight[0], 1.0)  # cos^(m−1), m = 1: uniform per cell
 
 
 def test_direct_backlight_is_koehler_with_f_cond_equal_to_the_distance_to_first_order():
-    direct = LedSource((1.2, 0.8), Spectrum(WL, 0.0), "lambertian", 0.0, F)
+    direct = LedSource((1.25, 0.85), Spectrum(WL, 0.0), "lambertian", 0.0, F)  # rims off the lattice
     kohler = dataclasses.replace(direct, illumination="kohler", f_condenser_mm=F)
     (a,) = imager.abbe_points(direct, (L, L))
     (b,) = imager.abbe_points(kohler, (L, L))
     sa, sb = {tuple(np.rint(v * L).astype(int)) for v in a.nu}, {tuple(np.rint(v * L).astype(int)) for v in b.nu}
-    assert sa <= sb and len(sb - sa) <= 0.01 * len(sb)  # only rim points differ: √(x² + D²) vs D
+    assert sa == sb  # √(x² + D²) vs D only moves the rim by O((x/D)²), less than one lattice step here
     np.testing.assert_allclose(a.weight / a.weight.max(), 1.0, atol=3e-4)  # m = 0: cos³ ≥ 1 − 3·(0.6/100)²
     with pytest.raises(ValueError, match="f_condenser_mm"):
         imager.abbe_points(dataclasses.replace(direct, illumination="kohler"), (L, L))
@@ -406,11 +407,12 @@ def test_point_source_is_one_backlight_point():
 
 
 def _hopkins_weak_object_T(nu: np.ndarray, pupil: float, source: float) -> np.ndarray:
-    """Hopkins weak-object transfer TCC(ν, 0)/TCC(0, 0), uniform disc source and pupil (lp/mm)."""
+    """Hopkins weak-object transfer TCC(ν, 0)/TCC(0, 0): uniform SQUARE source of half side ``source``,
+    circular pupil (lp/mm)."""
     rows = 20000
     sy = (np.arange(rows) + 0.5) / rows * 2 * pupil - pupil
     a = np.sqrt(np.maximum(pupil**2 - sy**2, 0.0))
-    b = np.sqrt(np.maximum(source**2 - sy**2, 0.0))
+    b = np.where(np.abs(sy) <= source, source, 0.0)
     den = np.sum(np.clip(np.minimum(a, b) - np.maximum(-a, -b), 0.0, None))
     out = []
     for v in nu:
@@ -676,7 +678,7 @@ def test_direct_led_2f2f_image_is_the_inverted_mask():
     grid = GridSpec(n=256, auto_promote=False, dx_mm=mask.dx_mm, dy_mm=mask.dy_mm)
     accs = _drain(imager.image_mask(_system_2f2f(), FakeGlass(), led, mask, 200.0, grid, None))
     img = accs[-1].image()
-    assert accs[-1].n_total == len(imager.abbe_points(led, (5.12, 5.12))[0].weight) == 21
+    assert accs[-1].n_total == len(imager.abbe_points(led, (5.12, 5.12))[0].weight) == 25
     field, pilot = FakePipeline.built[-1]
     assert field.s_mm == -200.0 and field.representation == "plane"
     np.testing.assert_allclose(img, _reverse(mask.t), atol=1e-5)  # unlimited pupil: tilts do not change |u|²
@@ -763,12 +765,12 @@ def test_converging_laser_illumination_phase_grows_with_radius():
     assert phase[-1] > phase[0]
 
 
-def test_kohler_envelope_is_the_lambertian_projected_solid_angle():
+def test_kohler_envelope_is_pattern_over_cos_phi():
     led = dataclasses.replace(_kohler(), pattern_param=2.0)
     env = imager._envelope(led, -F, WL, 1.0, (1, 101), 0.5, 0.5)
     x = (np.arange(101) - 50) * 0.5
     cos = np.sqrt(1 - (x / F) ** 2)
-    np.testing.assert_allclose(env[0].real, np.sqrt(cos ** (2 + 3)), rtol=1e-12)
+    np.testing.assert_allclose(env[0].real, np.sqrt(cos ** (2 - 1)), rtol=1e-12)  # cos^m / cos
 
 
 def test_input_plane_protocol_is_satisfied_by_the_fake():
@@ -867,3 +869,163 @@ def test_warnings_that_differ_only_in_numbers_are_one_kind_and_do_not_trigger_a_
     )
     assert len(FakePipeline.caches) == 2 and accs[-1].n_own_builds == 0
     assert accs[-1].warnings == list(FakePipeline.build_warn)
+
+
+# --- I5 R2 (radiometry, centring, warnings, preview, cancel, Voronoi) --------------------------------------
+
+
+def _patch_power_per_direction_cell(m: float, d_alpha: float, n_cells: int) -> np.ndarray:
+    """Independent oracle: power a Lambertian (cos^m per steradian) patch emits into each direction-cosine cell
+    (i, j), |α − i·dα| ≤ dα/2, |β − j·dα| ≤ dα/2, by brute-force quadrature over the sphere in (θ, φ) with the
+    sin θ dθ dφ measure (no Jacobian of the imager's own sampling is used). Cells are indexed −n..n."""
+    theta_max = math.asin(min(0.99, math.sqrt(2) * (n_cells + 0.5) * d_alpha))
+    nt, nphi = 3000, 3000
+    th = (np.arange(nt) + 0.5) / nt * theta_max
+    ph = (np.arange(nphi) + 0.5) / nphi * 2 * math.pi
+    tt, pp = np.meshgrid(th, ph, indexing="ij")
+    w = np.cos(tt) ** m * np.sin(tt) * (theta_max / nt) * (2 * math.pi / nphi)
+    a, b = np.sin(tt) * np.cos(pp), np.sin(tt) * np.sin(pp)
+    edges = (np.arange(-n_cells, n_cells + 2) - 0.5) * d_alpha
+    hist, _, _ = np.histogram2d(a.ravel(), b.ravel(), bins=[edges, edges], weights=w.ravel())
+    return hist  # [i + n, j + n]
+
+
+@pytest.mark.parametrize("m", [1.0, 3.0])
+def test_direct_backlight_weights_are_the_emitted_power_per_direction_cosine_cell(m):
+    """Each lattice point stands for one direction-cosine cell (dα = λ/(n·L)); its weight must be the power the
+    Lambertian emitter sends into that cell: ∝ cos^(m−1) θ, not cos^(m+3) (I5 R2 M3)."""
+    lam_um, window, d = 0.5, 0.01, 100.0  # dα = 0.05
+    led = LedSource((80.0, 80.0), Spectrum(lam_um, 0.0), "lambertian", m, d)  # x_e/D up to 0.4
+    (pts,) = imager.abbe_points(led, (window, window))
+    d_alpha = lam_um * 1e-3 / window
+    idx = np.rint(pts.nu * window).astype(int)  # lattice steps; α = λ ν (n = 1)
+    n_cells = 6
+    oracle = _patch_power_per_direction_cell(m, d_alpha, n_cells)
+    inner = np.all(np.abs(idx) <= n_cells, axis=1)
+    assert inner.sum() >= 150 and np.max(np.hypot(*(idx[inner] * d_alpha).T)) > 0.3
+    got = pts.weight[inner] / pts.weight[0]
+    want = oracle[idx[inner, 0] + n_cells, idx[inner, 1] + n_cells] / oracle[n_cells, n_cells]
+    np.testing.assert_allclose(got, want, rtol=2e-3)
+
+
+def test_koehler_envelope_is_the_irradiance_of_a_lambertian_emitter_through_a_sine_condition_condenser():
+    """Mask irradiance at r = f·sin φ (n = 1) from one emitter point: power per direction-cosine cell divided by
+    the cell's mask area f²·dα², i.e. ∝ cos^(m−1) φ (I5 R2 M3). Oracle: the same brute-force sphere quadrature."""
+    m, f, d_alpha, n_cells = 2.0, 10.0, 0.05, 6
+    led = LedSource((1.0, 1.0), Spectrum(WL, 0.0), "lambertian", m, F, "kohler", f)
+    pitch = f * d_alpha  # one mask pixel per direction-cosine cell
+    n = 2 * n_cells + 1
+    env = imager._envelope(led, -F, WL, 1.0, (n, n), pitch, pitch)
+    oracle = _patch_power_per_direction_cell(m, d_alpha, n_cells)  # [ix, iy]
+    irradiance = np.abs(env) ** 2  # [iy, ix]
+    np.testing.assert_allclose(
+        irradiance.T / irradiance[n_cells, n_cells], oracle / oracle[n_cells, n_cells], rtol=2e-3
+    )
+
+
+@pytest.mark.parametrize("factor", [2, 3, 4])
+def test_coarsened_mask_keeps_its_centroid(factor):
+    """A mask coarsened by an even factor must not move by half a mask pixel (I5 R2 M2)."""
+    n, dx = 256, 0.01
+    ax = (np.arange(n) - n // 2) * dx
+    x, y = np.meshgrid(ax, ax)
+    blob = np.exp(-((x - 0.1) ** 2 + (y + 0.05) ** 2) / (2 * 0.15**2))
+    mask = Mask(blob, dx, dx)
+    out = np.abs(imager._mask_on_grid(mask, blob, (n // factor, n // factor), factor * dx, factor * dx))
+    axo = (np.arange(n // factor) - n // factor // 2) * factor * dx
+    cx = float((out.sum(0) * axo).sum() / out.sum())
+    cy = float((out.sum(1) * axo).sum() / out.sum())
+    assert cx == pytest.approx(0.1, abs=0.02 * dx) and cy == pytest.approx(-0.05, abs=0.02 * dx)
+
+
+def test_warning_kind_keeps_surface_indices():
+    assert imager._kind(("nyquist", "면 1 a2 (비 2.40)")) == imager._kind(("nyquist", "면 1 a2 (비 2.71)"))
+    assert imager._kind(("nyquist", "면 1 a2 (비 2.40)")) != imager._kind(("nyquist", "면 3 a2 (비 2.40)"))
+    FakePipeline.build_warn = (("nyquist", "면 1 a2 잔여 위상 (비 2.40)"),)
+    FakePipeline.replay_warn = staticmethod(lambda f: [("nyquist", "면 3 a2 잔여 위상 (비 1.10)")])
+    accs = _drain(
+        imager.image_mask(
+            _system_4f(), FakeGlass(), _kohler(emitter=0.3), _grating(periodic=False), 3 * F, _grid(), None
+        )
+    )
+    assert accs[-1].n_own_builds == accs[-1].n_total - 1  # every tilted point broke surface 3
+
+
+def test_point_source_preview_and_image_are_the_tilted_point():
+    """The single Abbe point of an off-axis PointSource is tilted: the reference build (and the preview) must
+    use it, not the straight-through illumination (I5 R2 L4)."""
+    FakePipeline.na = RHO / F
+    src = PointSource(WL, (0.3, 0.0), F, 0.1)  # ν = −6: the one-sided order (ν = −16) moves to −22, outside
+    mask = _grating(k=40, n=256, amp=0.3, complex_order=True, periodic=False)
+    grid = dataclasses.replace(_grid(256, L / 256), preview_n=128)
+    accs = _drain(imager.image_mask(_system_4f(), FakeGlass(), src, mask, 3 * F, grid, None))
+    for acc in (accs[0], accs[-1]):  # an un-tilted input would pass the order (ν = −16) and modulate
+        spec = np.fft.fft(acc.image()[acc.image().shape[0] // 2])
+        assert 2 * abs(spec[40]) / abs(spec[0]) < 0.02  # 0.55 if un-tilted; the rest is off-lattice tilt leakage
+    assert all(c.replays == 0 for c in FakePipeline.caches)  # the one point is each build's own input
+    field, _ = FakePipeline.built[0]
+    assert np.ptp(np.unwrap(np.angle(np.asarray(field.u[0], np.complex128)))) > 1.0  # the preview input is tilted
+
+
+def test_cancel_reaches_own_builds_and_2d_fourier4f_batches(monkeypatch):
+    token = Token()
+    FakePipeline.replay_warn = staticmethod(lambda f: [("nyquist", "replay 입력 기울기")])
+    seen = []
+    orig = imager._build_input
+
+    def spy(system, glass, tier, u, preview, cancel):
+        seen.append(cancel)
+        return orig(system, glass, tier, u, preview, cancel)
+
+    monkeypatch.setattr(imager, "_build_input", spy)
+    _drain(
+        imager.image_mask(
+            _system_4f(),
+            FakeGlass(),
+            _kohler(emitter=0.3),
+            _grating(periodic=False),
+            3 * F,
+            _grid(),
+            token,
+            n_points=3,
+        )
+    )
+    assert len(seen) == 1 + 1 + 2 and all(c is token for c in seen)  # preview, reference, two own builds
+    # a 2D (not y-invariant) mask goes to fourier4f in small batches so cancel is seen often
+    F4_CALLS.clear()
+    t = _grating().t * (1 + 0.05 * np.cos(2 * np.pi * 10 / L * ((np.arange(N) - N // 2) * L / N))[:, None])
+    _drain(
+        imager.image_mask(
+            _system_4f(), FakeGlass(), _kohler(), Mask(t, L / N, L / N, periodic=True), 3 * F, _grid(), None
+        )
+    )
+    assert max(F4_CALLS) <= imager.FOURIER4F_BATCH_POINTS_2D < imager.FOURIER4F_BATCH_POINTS
+    F4_CALLS.clear()
+    _drain(imager.image_mask(_system_4f(), FakeGlass(), _kohler(), _grating(), 3 * F, _grid(), None))
+    assert max(F4_CALLS) == imager.FOURIER4F_BATCH_POINTS  # y-invariant: 1D, large batches
+
+
+def test_voronoi_weights_are_the_lattice_counts_of_the_cells():
+    """Each subset weight is the summed weight of the lattice points nearest to that chosen point (uniform weights
+    here, so a count); ties may go to either neighbour (I5 R2 L6)."""
+    (full,) = imager.abbe_points(_kohler(), (L, L))
+    (sub,) = imager.abbe_points(_kohler(), (L, L), n_points=60)
+    a, b = np.rint(full.nu * L), np.rint(sub.nu * L)
+    d2 = ((a[:, None, :] - b[None, :, :]) ** 2).sum(-1)
+    nearest = d2 == d2.min(axis=1, keepdims=True)
+    unique = nearest.sum(1) == 1
+    lo = np.bincount(np.argmax(nearest[unique], axis=1), minlength=60)
+    hi = nearest.sum(0)
+    counts = sub.weight * len(full.weight)
+    assert np.all(counts >= lo - 1e-9) and np.all(counts <= hi + 1e-9)
+    assert np.ptp(counts) > 0.5 * counts.mean()  # cells differ: uniform weights would fail the bounds
+
+
+def test_a_wavelength_left_without_points_is_reported():
+    led = _kohler(emitter=0.6, fwhm=0.03)
+    mask = _grating(periodic=False)
+    accs = _drain(imager.image_mask(_system_4f(), FakeGlass(), led, mask, 3 * F, _grid(), None, n_points=4))
+    assert accs[-1].n_total == 4
+    assert any("스펙트럼" in msg for _, msg in accs[-1].warnings)
+    accs = _drain(imager.image_mask(_system_4f(), FakeGlass(), led, mask, 3 * F, _grid(), None, n_points=9))
+    assert not any("스펙트럼" in msg for _, msg in accs[-1].warnings)

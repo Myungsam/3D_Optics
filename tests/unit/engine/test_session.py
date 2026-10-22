@@ -12,6 +12,7 @@ import importlib
 import math
 import threading
 import time
+from concurrent.futures import CancelledError
 from dataclasses import replace
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from optray.contracts.engine_api import (
     ENVELOPE_MIN_SAMPLES,
     S_CLAMPED_WARNING,
     CacheStatus,
+    ProgressUpdate,
     SessionProtocol,
 )
 from optray.contracts.optics_types import IDENTITY_FRAME
@@ -111,7 +113,7 @@ class _FakePipeline:
         while not gate.wait(0.005):
             if cancel is not None and cancel.is_cancelled():
                 f.cancelled_builds += 1
-                raise RuntimeError("cancelled")  # a cancelled job's error is never reported
+                raise CancelledError("wave pipeline build cancelled")  # as the real pipeline (contract v1.8)
         if f.error is not None:
             raise f.error
         rng = f.s_range or (-1e3, vertex_s_mm(self.system)[-1])
@@ -306,6 +308,8 @@ def test_open_lens_seeds_defaults_and_a_laser_filling_the_entrance_pupil(sess):
     src = sess.source
     assert isinstance(src, LaserSource)
     assert src.wl_um == d.wl_um and src.w0_mm == (d.beam_diameter_mm / 2.0,) * 2 and src.m2 == (1.0, 1.0)
+    assert src.waist_s_mm == 0.0  # the waist sits on the SURF 1 vertex
+    assert sess.s_range()[0] == -10.0  # laser start s = min(waist, -10) (F-gui-7)
     assert sess.paraxial().wl_um == d.wl_um and math.isinf(sess.paraxial().object_distance_mm)
 
 
@@ -682,3 +686,187 @@ def test_led_section_and_mask_imaging_are_value_errors_until_w5(lens_sess):
     mask = Mask(t=np.ones((8, 8)), dx_mm=0.01, dy_mm=0.01)
     with pytest.raises(ValueError, match="W5"):
         lens_sess.start_mask_imaging(mask, 10.0, cb)
+
+
+# --- I4 R3 fixes ------------------------------------------------------------------------------------
+
+
+def test_set_object_distance_rejects_nan(sess):
+    sess.set_system(_thin_lens())
+    gen = sess.generation
+    with pytest.raises(ValueError, match="NaN"):
+        sess.set_object_distance(math.nan)
+    assert sess.generation == gen and sess.paraxial().object_distance_mm == 100.0
+    sess.set_object_distance(math.inf)  # an object at infinity stays allowed
+    assert math.isinf(sess.paraxial().object_distance_mm)
+
+
+def test_cancelled_build_raising_cancelled_error_ends_cancelled(sess, fake):
+    sess.set_system(_thin_lens())
+    _wait_state(sess, ("ready",), sess.generation)
+    fake.preview_gate.clear()
+    fake.started.clear()
+    gen = sess.set_source(_laser())
+    assert fake.started.wait(WAIT_S)
+    sess.cancel(None)
+    assert _wait_state(sess, ("cancelled", "failed"), gen).state == "cancelled"
+    deadline = time.monotonic() + WAIT_S
+    while fake.cancelled_builds == 0:  # the pipeline's CancelledError arrives after the terminal update
+        assert time.monotonic() < deadline
+        time.sleep(0.005)
+    time.sleep(0.05)
+    assert sess.cache_status().state == "cancelled"
+
+
+def test_terminal_update_with_both_flags_is_cancelled(sess):
+    """The worker's CancelledError can reach the scheduler's terminal first: cancelled and failed both set."""
+    sess.set_system(_thin_lens())
+    _wait_state(sess, ("ready",), sess.generation)
+    gen = sess.generation
+    upd = ProgressUpdate(
+        "cache", gen, 0.3, 0, 0, None, 0.0, 0.0, True, True,
+        cancelled=True, failed=True, message="error: CancelledError: wave pipeline build cancelled",
+    )  # fmt: skip
+    session_mod._on_cache_update(session_mod.weakref.ref(sess), gen, None, time.perf_counter(), upd)
+    assert sess.cache_status().state == "cancelled"
+
+
+def test_cancel_between_token_check_and_publish_does_not_leave_a_building_status(sess, fake, monkeypatch):
+    """Fixed interleaving (I4 R3 MEDIUM-1): cancel(None) lands after the job's token check and before it
+    publishes preview_ready; the job then publishes preview_ready and building_full. The status must stay
+    cancelled instead of sticking at building_full with no job running."""
+    sess.set_system(_thin_lens())
+    _wait_state(sess, ("ready",), sess.generation)
+    real_publish = session_mod._publish
+    fired: list[int] = []
+
+    def publish(ref, status, on_status, cache=None, preview=False):
+        if status.state == "preview_ready" and not fired:
+            fired.append(status.generation)
+            sess.cancel(None)  # the terminal "cancelled" is delivered on this thread before we publish
+        return real_publish(ref, status, on_status, cache, preview)
+
+    monkeypatch.setattr(session_mod, "_publish", publish)
+    fake.full_gate.clear()  # if the job went on, its full build would see the cancelled token and raise
+    gen = sess.set_source(_laser())
+    deadline = time.monotonic() + WAIT_S
+    while not fired:
+        assert time.monotonic() < deadline
+        time.sleep(0.005)
+    sess.close()  # waits for the job to return: nothing publishes after this
+    assert fired == [gen]
+    st = sess.cache_status()
+    assert st.generation == gen and st.state == "cancelled", st
+
+
+def test_section_results_are_shared_per_generation_cache_and_s(lens_sess, fake):
+    fake.calls.clear()
+    a = lens_sess.section_at(20.0)
+    b = lens_sess.section_at(20.0)
+    assert b is a  # the second panel gets the first panel's result
+    assert [c for c in fake.calls if c[0] == "at"] == [("at", 20.0)]
+    assert not a.wave.flags.writeable and not a.ideal.flags.writeable and not a.medium_mask.flags.writeable
+    assert lens_sess.section_at(21.0) is not a
+    assert lens_sess.section_at(20.0, tier="preview") is not a  # another cache, another result
+    gen = lens_sess.rebuild_cache()
+    _wait_state(lens_sess, ("ready",), gen)
+    c = lens_sess.section_at(20.0)
+    assert c is not a and c.generation == gen
+
+
+def test_session_s_range_equals_the_real_pipeline_cache_range():
+    """The session and pipeline lead rules are separate constants (I4 R3 LOW-4): pin them together."""
+    s = Session()
+    try:
+        s.set_grid(GridSpec(n=64, preview_n=64, auto_promote=False))
+        s.set_system(_thin_lens())
+        for src in (_laser(waist=-3.0), _laser(waist=-50.0), PlaneWaveSource(WL, 5.0),
+                    PointSource(wl_um=WL, xy_mm=(0.0, 0.0), distance_mm=60.0, na=0.02)):  # fmt: skip
+            gen = s.set_source(src)
+            st = _wait_state(s, ("preview_ready", "building_full", "ready", "failed"), gen)
+            assert st.state != "failed", st.message
+            assert s._preview.s_range() == pytest.approx(s.s_range(), abs=1e-12), src
+    finally:
+        s.close()
+
+
+# --- GUI panels never block on the build (I4 R3 HIGH-1) --------------------------------------------
+
+GUI_CALL_MAX_S = 0.05
+
+
+def test_panels_never_block_while_building_and_recover_when_ready(qtbot, fake):
+    from optray.gui.profile_view import ProfileView
+    from optray.gui.section_view import SectionView
+
+    s = Session(pipeline_factory=fake)
+    try:
+        s.set_system(_thin_lens())
+        _wait_state(s, ("ready",), s.generation)
+        fake.preview_gate.clear()
+        fake.full_gate.clear()
+        gen = s.set_source(_laser(w0=2.0))
+        sv, pv = SectionView(parent=None), ProfileView(parent=None)
+        qtbot.addWidget(sv)
+        qtbot.addWidget(pv)
+        times: list[float] = []
+
+        def timed(fn, *args) -> None:
+            t0 = time.perf_counter()
+            fn(*args)
+            times.append(time.perf_counter() - t0)
+
+        timed(sv.set_session, s)
+        timed(pv.set_session, s)
+        timed(sv.set_current_s, 20.0)
+        timed(pv.set_current_s, 20.0)
+        for _ in range(3):  # what the poll timers do while the preview is building
+            timed(sv.refresh)
+            timed(pv.refresh)
+        assert max(times) < GUI_CALL_MAX_S, times
+        assert sv._poll_timer.isActive() and pv._poll_timer.isActive()  # they keep polling to recover
+        fake.preview_gate.set()
+        _wait_state(s, ("building_full",), gen)
+        for _ in range(3):  # the preview is served (computed once, then shared)
+            timed(sv.refresh)
+            timed(pv.refresh)
+        assert max(times) < GUI_CALL_MAX_S, times
+        fake.full_gate.set()
+
+        def shows_full() -> bool:
+            r1, r2 = sv._result, pv.result()
+            return all(r is not None and r.generation == gen and not r.is_preview for r in (r1, r2))
+
+        qtbot.waitUntil(shows_full, timeout=5000)
+    finally:
+        s.close()
+
+
+def test_panels_recover_after_a_section_timeout(qtbot, fake, monkeypatch):
+    """A TimeoutError/RuntimeError from section_at shows a message but keeps the poll timer running."""
+    from optray.gui.profile_view import ProfileView
+    from optray.gui.section_view import SectionView
+
+    s = Session(pipeline_factory=fake)
+    try:
+        s.set_system(_thin_lens())
+        gen = s.set_source(_laser())
+        _wait_state(s, ("ready",), gen)
+        real = s.section_at
+        failures = [TimeoutError("slow"), RuntimeError("raced"), TimeoutError("slow"), RuntimeError("raced")]
+
+        def flaky(s_mm, **kw):
+            if failures:
+                raise failures.pop(0)
+            return real(s_mm, **kw)
+
+        monkeypatch.setattr(s, "section_at", flaky)
+        sv, pv = SectionView(parent=None), ProfileView(parent=None)
+        qtbot.addWidget(sv)
+        qtbot.addWidget(pv)
+        sv.set_session(s)
+        pv.set_session(s)
+        qtbot.waitUntil(lambda: sv._result is not None and pv.result() is not None, timeout=5000)
+        assert not sv._result.is_preview and not pv.result().is_preview
+    finally:
+        s.close()

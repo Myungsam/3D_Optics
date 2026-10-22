@@ -25,20 +25,35 @@ Illumination and source points (D18: a point of spatial frequency ν multiplies 
 - ``LedSource`` ``kohler``: an ideal (sine-condition) condenser of focal length ``f_condenser_mm`` maps
   the emitter point ``x_e`` to the plane wave ``n·sin θ = −x_e/f``, so ``ν = −x_e/(f·λ)``. Every point
   has the same weight (uniform emitter). The emission pattern becomes the mask envelope
-  ``√(pattern·cos³φ)``, with ``n·sin φ = r/f``.
+  ``√(pattern(φ)/cos φ)`` with ``n·sin φ = r/f`` (radiometry below).
 - ``LedSource`` ``direct`` (LEAD DECISION, W5): the emitter lies on the mask plane (D12), so the LED is a
   backlight. Each emitter sample ``x_e`` lights the whole mask as a unit-amplitude plane wave along its
   chief direction to the SURF 1 vertex, ``α = −x_e/√(x_e² + y_e² + D²)`` (``D = distance_mm``,
-  ``ν = n·α/λ``), with weight ``emission_weight·cos^(m+3)`` at that slope
-  (:func:`_direct_backlight_lattice`). This is partially coherent illumination with
+  ``ν = n·α/λ``), with the weight of the emitted power in its lattice cell, ``pattern(θ)/cos θ``
+  (radiometry below, :func:`_direct_backlight_lattice`). This is partially coherent illumination with
   ``σ = (emitter half size)/(D·NA_obj)``, Köhler with ``f_cond = D`` to first order in ``x_e/D``: an
   emitter point at +x tilts the wave toward −x in both. (The lead brief writes Köhler as
   ``sin θ = x_e/f`` and so calls the direct sign opposite.) The sphere case "mask after the emitter"
   (``s_m > s_e``) cannot occur, because the mask plane IS ``−distance_mm`` for an LED.
-- The emitter is the hard-edged ellipse inscribed in ``emitter_mm`` (a disc for a square emitter). This is
-  the σ = NA_ill/NA of AC-15 and the uniform disc source of its Hopkins oracle (w2-notes l.39). Note that
-  ``sources.led.make_patches`` (LED sections) splits the full RECTANGLE ``emitter_mm`` instead. The two
-  emitter shapes differ (I5 review item).
+- Radiometry (I5 R2 M3; LEAD DECISION: a weight is the emitted power into its lattice cell for the
+  sampling measure used). ``pattern(θ) = emission_weight`` is the radiant intensity per steradian of an
+  emitter patch (``cos^m θ`` for Lambertian m). Both LED lattices are uniform in the direction cosines
+  (α, β) of the wave, so a lattice cell is ``dα·dβ``, and its solid angle is ``dΩ = dα·dβ/cos θ`` (the
+  Jacobian of (α, β) on the unit sphere). Its power is therefore ``pattern(θ)·dΩ ∝ pattern(θ)/cos θ``,
+  which is ``cos^(m−1) θ``. Lambertian m = 1 gives uniform weights: radiance is invariant.
+
+  The same result comes per unit emitter area. The lead rule ``pattern·cos³θ`` (pattern × the lens's
+  projected solid angle) holds per unit emitter area. A direction cell covers the emitter area
+  ``dA_e = D²·dα·dβ/cos⁴θ`` (``x_e = −D·α/γ``), and ``cos^(m+3)/cos⁴ = cos^(m−1)``.
+
+  Köhler with a sine-condition condenser maps mask height to direction cosine, ``r = n·f·α``. The mask
+  irradiance is the power per direction cell divided by the cell's mask area ``(n f)²·dα·dβ``, again
+  ``∝ pattern(φ)/cos φ``, so the amplitude envelope is its square root. The tests check this against a
+  brute-force sphere quadrature, not against this formula.
+- The emitter is the hard-edged RECTANGLE ``emitter_mm`` (full x/y sizes), as in
+  ``sources.led.make_patches`` (USER DECISION 2026-10-22, replacing the inscribed ellipse). So the Köhler
+  source is the square of half side σNA/λ in ν (AC-15: σ = NA_ill/NA with NA_ill = (emitter/2)/f, and a
+  uniform square source in its Hopkins oracle).
 - Spectrum: ``sources.led.sample_spectrum`` gives the λ samples. Each λ has its own lattice, its own
   reference build, and the weight of its spectrum sample.
 
@@ -46,14 +61,15 @@ Source lattice (C4)
 -------------------
 The points are the lattice ``ν = (i/L_x, j/L_y)`` (L = the mask window ``n·d``) whose emitter position
 lies inside the emitter (rim included, 1e-12). For a window-periodic mask this sampling makes the
-incoherent sum exact. AC-15 gives 11,289 points (L = 2.5 mm, radius 24 lp/mm). The on-axis point comes
+incoherent sum exact. AC-15 gives 121² = 14,641 points (L = 2.5 mm, half side 24 lp/mm). The on-axis point comes
 first, then the rest in van der Corput order of their raster index, so every prefix is spread over the
-disc.
+source.
 
 ``n_points=None`` uses the whole lattice. ``n_points = K`` takes a stratified subset of K points over all
-λ: K is split over λ by largest remainder of ``K·w_λ``. Within one λ the subset is a farthest-point
-selection from the on-axis point, in lattice steps, and every lattice point adds its weight to the
-nearest selected point (Voronoi weights), so each λ keeps its total weight.
+λ: K is split over λ by largest remainder of ``K·w_λ``, at least one point per λ when K reaches the number
+of λ. Below that, some λ get no point, and a ``nyquist`` note says how many were computed. Within one λ the
+subset is a farthest-point selection from the on-axis point, in lattice steps, and every lattice point adds
+its weight to the nearest selected point (Voronoi weights), so each λ keeps its total weight.
 
 Build and replay (C1, C2; plan l.195 isoplanatic reuse)
 -------------------------------------------------------
@@ -75,7 +91,9 @@ masked field is carried there by ``propagator.asm`` (forward or backward) in the
   windows of the build (the Fresnel focus grid follows the pilot waist) also fit the tilted points. The
   preview build carries the on-axis point only. The input field is ``plane``, or ``sphere_quad`` when the
   mask plane lies outside the pilot's Rayleigh range.
-- The on-axis point is the reference build's own ``cache.at(out_s_mm)``. Every other point is
+- The reference build's input is the λ's first point: the on-axis point of a lattice, or the single tilted
+  point of an off-axis ``PointSource`` (the preview too). That point is the build's own
+  ``cache.at(out_s_mm)``. Every other point is
   ``cache.replay(illumination_p · t, out_s_mm)``: a linear phase in the shared axial-chief frame (A5) on
   the frozen grids of that build. ``replay_warnings()`` is read after every replay. A ``nyquist`` warning
   of a kind the build itself does not carry at ``out_s_mm`` (numbers ignored) means the tilted point broke
@@ -103,14 +121,18 @@ Positions agree within ``FOURIER4F_GEOM_TOL·(f1 + f2)``. The 4f image is comput
 mask orientation. It is turned onto the image (``m = −f2/f1``: both axes reversed about the centre pixel,
 pitch ``|m|·d``) and resampled to the output ``GridSpec``. The 4f stop is paraxial
 (``|ν| ≤ ρ/(λ f1)``, NA = ρ/f1), as AC-15 defines it.
+The 4f result equals the periodic ASM on the same grid. The non-periodic build/replay path through the real
+pipeline currently differs from it by 20-25 % (rel. L2) on hard-edged asymmetric masks (I5 R2 H2). That is a
+pipeline routing issue for pilot-m2 P3; gratings (AC-15 full-path check) are not affected.
 
 Output and progress
 -------------------
-- The preview (``IntensityAccumulator(1, is_preview=True)``) is the on-axis point of the centre λ, built at
+- The preview (``IntensityAccumulator(1, is_preview=True)``) is the first point of the centre λ, built at
   the preview tier (``preview_n``) and resampled with ``tier="preview"``. When ``preview_n >= n`` the full
   build of the centre λ gives it (one build less). The centre λ is processed first.
 - Then one full accumulator (``n_total`` = all points over all λ) is yielded after every batch
-  (``BATCH_POINTS`` replays, ``FOURIER4F_BATCH_POINTS`` 4f points). The last one has
+  (``BATCH_POINTS`` replays; ``FOURIER4F_BATCH_POINTS`` 4f points, ``FOURIER4F_BATCH_POINTS_2D`` for a mask
+  that is not y-invariant). The last one has
   ``n_done == n_total``.
 - ``image()`` is the weight-normalised incoherent sum. The accumulators are :class:`MaskImageAccumulator`
   and carry ``warnings``: the build warnings at ``out_s_mm``, the replay warnings, and the fallback notes,
@@ -162,6 +184,7 @@ from optray.sources.led import emission_weight, sample_spectrum
 __all__ = [
     "BATCH_POINTS",
     "FOURIER4F_BATCH_POINTS",
+    "FOURIER4F_BATCH_POINTS_2D",
     "FOURIER4F_GEOM_TOL",
     "ILLUMINATION_FLAT_TOL",
     "AbbePoints",
@@ -173,11 +196,12 @@ __all__ = [
 ]
 
 BATCH_POINTS = 8  # replays per yielded full accumulator
-FOURIER4F_BATCH_POINTS = 2048  # source points per fourier4f call / yield
+FOURIER4F_BATCH_POINTS = 2048  # source points per fourier4f call / yield (y-invariant mask: 1D transforms)
+FOURIER4F_BATCH_POINTS_2D = 64  # the same for a 2D mask, so cancel is checked every few hundred ms
 FOURIER4F_GEOM_TOL = 1e-9  # relative to f1 + f2
 ILLUMINATION_FLAT_TOL = 1e-3  # |u/u(0) − 1| over the mask window for the 4f dispatch
 _RIM_TOL = 1e-12  # lattice points on the emitter rim are inside
-_NUMBER = re.compile(r"[-+]?\d+(?:\.\d*)?(?:[eE][-+]?\d+)?")
+_NUMBER = re.compile(r"[-+]?(?:\d+\.\d*|\.\d+)(?:[eE][-+]?\d+)?|[-+]?\d+[eE][-+]?\d+")  # floats only
 
 F64 = NDArray[np.float64]
 C128 = NDArray[np.complex128]
@@ -295,13 +319,13 @@ class AbbePoints:
     weight: F64
 
 
-def _inside_ellipse(x: F64, y: F64, full: tuple[float, float]) -> NDArray[np.bool_]:
-    """Inside the ellipse inscribed in the full sizes ``full`` (rim included); a zero size keeps v = 0."""
-    total = np.zeros(np.broadcast_shapes(x.shape, y.shape))
+def _inside_emitter(x: F64, y: F64, full: tuple[float, float]) -> NDArray[np.bool_]:
+    """Inside the rectangular emitter of full sizes ``full`` centred on the axis (rim included, USER
+    DECISION 2026-10-22); a zero size keeps only v = 0."""
+    inside = np.ones(np.broadcast_shapes(x.shape, y.shape), bool)
     for v, size in ((x, full[0]), (y, full[1])):
-        a = 0.5 * size
-        total = total + ((v / a) ** 2 if a > 0.0 else np.where(v == 0.0, 0.0, np.inf))
-    return total <= 1.0 + _RIM_TOL
+        inside &= np.abs(v) <= 0.5 * size * (1.0 + _RIM_TOL)
+    return inside
 
 
 def _radical_inverse(i: NDArray[np.int64]) -> F64:
@@ -321,27 +345,27 @@ def _direct_backlight_lattice(
 ) -> tuple[F64, F64]:
     """LEAD DECISION (W5, direct LED as a backlight): emitter point ``x_e`` on the mask plane lights the whole
     mask as a unit-amplitude plane wave along its chief direction to the SURF 1 vertex,
-    ``α = −x_e/√(x_e² + y_e² + D²)`` (``D = distance_mm``, ``ν = n·α/λ``), weighted by
-    ``emission_weight·cos^(m+3)`` at that slope (pattern × projected solid angle). Partially coherent
+    ``α = −x_e/√(x_e² + y_e² + D²)`` (``D = distance_mm``, ``ν = n·α/λ``), weighted by the emitted power in
+    its direction-cosine cell, ``emission_weight/cos θ`` (module docstring, "Radiometry"). Partially coherent
     illumination with σ = (emitter half size)/(D·NA_obj), i.e. Köhler with ``f_cond = D`` to first order.
-    Points are the 1/L lattice inside the emitter ellipse; unordered."""
+    Points are the 1/L lattice inside the emitter rectangle; unordered."""
     lam = wl_um * 1e-3
     d = float(led.distance_mm)
     ex, ey = led.emitter_mm
-    nux, nuy = _lattice_disc(
+    nux, nuy = _lattice_box(
         window, n_obj * 0.5 * ex / math.hypot(0.5 * ex, d) / lam, n_obj * 0.5 * ey / math.hypot(0.5 * ey, d) / lam
     )
     a, b = lam * nux / n_obj, lam * nuy / n_obj  # direction cosines of the wave
     g2 = 1.0 - a * a - b * b
     g = np.sqrt(np.where(g2 > 0.0, g2, 1.0))  # cos θ
     xe, ye = -d * a / g, -d * b / g  # the emitter point whose chief ray has that direction
-    keep = (g2 > 0.0) & _inside_ellipse(xe, ye, led.emitter_mm)
-    w = emission_weight(led, xe[keep] / d, ye[keep] / d) * g[keep] ** 3
+    keep = (g2 > 0.0) & _inside_emitter(xe, ye, led.emitter_mm)
+    w = emission_weight(led, xe[keep] / d, ye[keep] / d) / g[keep]  # pattern · dΩ/(dα dβ)
     return np.stack([nux[keep], nuy[keep]], axis=1), np.asarray(w, dtype=np.float64)
 
 
-def _lattice_disc(window: tuple[float, float], rx: float, ry: float) -> tuple[F64, F64]:
-    """Every 1/L lattice frequency (x, y) of the bounding box of radii (rx, ry) in lp/mm, one step of margin."""
+def _lattice_box(window: tuple[float, float], rx: float, ry: float) -> tuple[F64, F64]:
+    """Every 1/L lattice frequency (x, y) of the box of half sides (rx, ry) in lp/mm, one step of margin."""
     lx, ly = window
     mx, my = math.ceil(rx * lx) + 1, math.ceil(ry * ly) + 1
     jj, ii = np.meshgrid(np.arange(-my, my + 1), np.arange(-mx, mx + 1), indexing="ij")
@@ -364,8 +388,8 @@ def _lattice(
     if source.f_condenser_mm is None or not source.f_condenser_mm > 0.0:
         raise ValueError("image_mask: a Köhler LED needs f_condenser_mm > 0")
     f = float(source.f_condenser_mm)  # ν = −x_e/(f·λ) holds in any object medium
-    nux, nuy = _lattice_disc(window, 0.5 * source.emitter_mm[0] / (f * lam), 0.5 * source.emitter_mm[1] / (f * lam))
-    keep = _inside_ellipse(-f * lam * nux, -f * lam * nuy, source.emitter_mm)
+    nux, nuy = _lattice_box(window, 0.5 * source.emitter_mm[0] / (f * lam), 0.5 * source.emitter_mm[1] / (f * lam))
+    keep = _inside_emitter(-f * lam * nux, -f * lam * nuy, source.emitter_mm)
     return np.stack([nux[keep], nuy[keep]], axis=1), np.ones(int(keep.sum()))
 
 
@@ -395,7 +419,10 @@ def _subset(steps: F64, w: F64, k: int) -> tuple[NDArray[np.int64], F64]:
 
 
 def _split(total: int, w: F64) -> NDArray[np.int64]:
-    """Largest-remainder split of ``total`` points over the λ weights ``w``."""
+    """Largest-remainder split of ``total`` points over the λ weights ``w``; every λ gets at least one point
+    when ``total >= len(w)``."""
+    if total >= len(w):
+        return 1 + _split(total - len(w), w) if total > len(w) else np.ones(len(w), np.int64)
     share = total * w / w.sum()
     out = np.floor(share).astype(np.int64)
     out[np.argsort(-(share - out), kind="stable")[: total - int(out.sum())]] += 1
@@ -476,7 +503,7 @@ def _envelope(
         s2 = (x * x + y * y) / (n * f) ** 2  # sin²φ of the emitter ray landing at r
         inside = s2 < 1.0
         c = np.sqrt(np.where(inside, 1.0 - s2, 1.0))
-        amp = np.sqrt(emission_weight(source, x / (n * f) / c, y / (n * f) / c) * c**3)
+        amp = np.sqrt(emission_weight(source, x / (n * f) / c, y / (n * f) / c) / c)  # pattern · dΩ/dA_mask
         return np.where(inside, amp, 0.0).astype(np.complex128)
     return np.ones(shape, np.complex128)
 
@@ -513,8 +540,10 @@ def _mask_on_grid(mask: Mask, t: NDArray, shape: tuple[int, ...], dx: float, dy:
     parts = [src.real, src.imag]
     if size != (1, 1):  # coarser target: box anti-alias first
         parts = [ndimage.uniform_filter(p, size, mode="constant") for p in parts]
+    # an even box is centred half a pixel before its index (scipy origin 0): sample half a pixel later
+    shift = [0.5 if s % 2 == 0 else 0.0 for s in size]
     x, y = _coords(shape, dx, dy)
-    coords = np.stack(np.broadcast_arrays(y / mask.dy_mm + nym // 2, x / mask.dx_mm + nxm // 2))
+    coords = np.stack(np.broadcast_arrays(y / mask.dy_mm + nym // 2 + shift[0], x / mask.dx_mm + nxm // 2 + shift[1]))
     re, im = (ndimage.map_coordinates(p, coords, order=1, mode="constant", cval=0.0) for p in parts)
     return re + 1j * im
 
@@ -528,7 +557,8 @@ def _reverse_about_centre(img: F64) -> F64:
 
 
 def _kind(warning: WaveWarning) -> tuple[str, str]:
-    """A warning with its numbers blanked: the same check on another point or call is the same kind."""
+    """A warning with its floating-point values blanked: the same check on another point or call is the same
+    kind. Integers (surface indices, segment labels) are kept, so a new surface is a new kind."""
     return warning[0], _NUMBER.sub("#", warning[1])
 
 
@@ -632,12 +662,13 @@ def _image_4f(
         )
         return _reverse_about_centre(np.asarray(img, dtype=np.float64))  # m < 0
 
+    batch = FOURIER4F_BATCH_POINTS if bool(np.all(t == t[:1])) else FOURIER4F_BATCH_POINTS_2D
     _check(cancel)
     yield out.preview(image(points[preview_wl], slice(0, 1)), dx, dy)
     for p in points:
-        for a in range(0, len(p.weight), FOURIER4F_BATCH_POINTS):
+        for a in range(0, len(p.weight), batch):
             _check(cancel)
-            sl = slice(a, a + FOURIER4F_BATCH_POINTS)
+            sl = slice(a, a + batch)
             yield out.add(image(p, sl), dx, dy, float(p.weight[sl].sum()), len(p.weight[sl]))
 
 
@@ -799,11 +830,20 @@ def _build(
     grid: GridSpec,
     preview: bool,
     cancel: CancelToken | None,
-    points: AbbePoints | None = None,
+    points: AbbePoints,
 ) -> tuple[ReplayableFieldCache, _Tier]:
-    """Reference build of one λ: ``input_field`` = on-axis illumination · t (C1), pilot spanning ``points``."""
+    """Reference build of one λ (C1): ``input_field`` = illumination · t of the λ's FIRST point (the on-axis
+    point of a lattice, the one tilted point of an off-axis ``PointSource``); pilot spanning ``points``."""
     tier = _tier(system, glass, source, mask, t, s_mask, wl_um, grid, preview, points)
-    return _build_input(system, glass, tier, tier.base, preview, cancel), tier
+    return _build_input(system, glass, tier, _point_input(tier, points.nu[0]), preview, cancel), tier
+
+
+def _point_input(tier: _Tier, nu: F64) -> C128:
+    """Illumination · t of the Abbe point ``nu`` on the mask plane (the tier's grid)."""
+    if not nu.any():
+        return tier.base
+    x, y = _coords(tier.plane.shape, tier.plane.dx_mm, tier.plane.dy_mm)
+    return tier.base * _tilt(nu, x, y)
 
 
 def _build_input(
@@ -841,29 +881,30 @@ def _image_replay(
 ) -> Iterator[ProgressiveAccumulator]:
     _check(cancel)
     shared = grid.preview_n >= grid.n  # the preview tier is the full tier: one build serves both
-    if not shared:
-        cache, _ = _build(system, glass, source, mask, t, s_mask, points[preview_wl].wl_um, grid, True, cancel)
+    if not shared:  # the preview is the first point of the centre λ, with a pilot for that point only
+        pv = points[preview_wl]
+        first = AbbePoints(pv.wl_um, pv.nu[:1], pv.weight[:1])
+        cache, _ = _build(system, glass, source, mask, t, s_mask, pv.wl_um, grid, True, cancel, first)
         yield out.preview(*_intensity(cache.at(out_s_mm)), cache.warnings_at(out_s_mm))
     for p in [points[preview_wl], *points[:preview_wl], *points[preview_wl + 1 :]]:
         _check(cancel)
         cache, tier = _build(system, glass, source, mask, t, s_mask, p.wl_um, grid, False, cancel, p)
         build_warnings = cache.warnings_at(out_s_mm)
         out.note(build_warnings)
-        on_axis = _intensity(cache.at(out_s_mm))  # the reference input is the on-axis point itself
+        reference = _intensity(cache.at(out_s_mm))  # the reference input is the λ's first point itself
         if shared:
-            yield out.preview(*on_axis, build_warnings)
+            yield out.preview(*reference, build_warnings)
             shared = False
-        x, y = _coords(tier.plane.shape, tier.plane.dx_mm, tier.plane.dy_mm)
         for a in range(0, len(p.weight), BATCH_POINTS):
             _check(cancel)
             groups: dict[tuple[tuple[int, ...], float, float], list] = {}  # native grid -> [Σ w·I, Σ w, count]
             for i in range(a, min(a + BATCH_POINTS, len(p.weight))):
-                if p.nu[i].any():
-                    img, dx, dy = _replay_point(
-                        system, glass, cache, tier, p.nu[i], x, y, out_s_mm, build_warnings, out
-                    )
+                if i == 0:
+                    img, dx, dy = reference
                 else:
-                    img, dx, dy = on_axis
+                    img, dx, dy = _replay_point(
+                        system, glass, cache, tier, p.nu[i], out_s_mm, build_warnings, out, cancel
+                    )
                 g = groups.setdefault((img.shape, dx, dy), [0.0, 0.0, 0])
                 g[0], g[1], g[2] = g[0] + p.weight[i] * img, g[1] + float(p.weight[i]), g[2] + 1
             for (_, dx, dy), (img_sum, w_sum, count) in groups.items():
@@ -877,23 +918,22 @@ def _replay_point(
     cache: ReplayableFieldCache,
     tier: _Tier,
     nu: F64,
-    x: F64,
-    y: F64,
     out_s_mm: float,
     build_warnings: list[WaveWarning],
     out: _Output,
+    cancel: CancelToken | None,
 ) -> tuple[F64, float, float]:
     """One tilted Abbe point by replay. A ``nyquist`` warning of a kind (:func:`_kind`) the build itself does
     not carry at ``out_s_mm`` means the point broke the frozen grids. It then gets a build of its own (exact
     for that point, one build more)."""
-    u = tier.base * _tilt(nu, x, y)
+    u = _point_input(tier, nu)
     img = _intensity(cache.replay(_input(tier, u)[0], out_s_mm))
     warnings = cache.replay_warnings()
     known = {_kind(w) for w in build_warnings}
     if not any(w[0] == "nyquist" and _kind(w) not in known for w in warnings):
         out.note(warnings)
         return img
-    own = _build_input(system, glass, tier, u, False, None)
+    own = _build_input(system, glass, tier, u, False, cancel)
     out.own_builds += 1
     out.note([("nyquist", "Abbe 점이 replay 고정 격자를 벗어남 → 그 점만 단독 빌드"), *own.warnings_at(out_s_mm)])
     return _intensity(own.at(out_s_mm))
@@ -933,6 +973,9 @@ def image_mask(
     centre = source.spectrum.center_um if isinstance(source, LedSource) else points[0].wl_um
     preview_wl = int(np.argmin([abs(p.wl_um - centre) for p in points]))
     out = _Output(grid, sum(len(p.weight) for p in points))
+    n_wl = len(_wavelengths(source)[0])
+    if len(points) < n_wl:  # n_points below the number of λ samples: some λ get no point
+        out.note([("nyquist", f"스펙트럼 샘플 {n_wl}개 중 {len(points)}개만 계산 (n_points {n_points} < λ 수)")])
     if layout is not None:
         return _image_4f(t, mask, layout, points, preview_wl, out, cancel)
     return _image_replay(system, glass, source, mask, t, s_mask, out_s_mm, grid, points, preview_wl, out, cancel)
