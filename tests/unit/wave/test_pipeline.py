@@ -1375,6 +1375,23 @@ def test_caustic_past_an_la1131_focus_in_both_tiers(la1131, glass, la1131_w5):
     assert any(code == "energy_loss" for code, _ in warned), warned
 
 
+def _caustic_pupil_notes(warnings):
+    return [text for code, text in warnings if code == "nyquist" and text.startswith("[debye_caustic")]
+
+
+def test_caustic_debye_pupil_is_judged_on_lit_pixels_at_its_pad(la1131, glass, la1131_w5):
+    """I5 R3d N2: DebyeFocus judged every caustic pupil against π/2 over |P| > 1e-4·max, where the pad-1 pupil's
+    sign-flipping rim read 2.00 on every leg and every plane after it (LA1131 w 5, full tier). The leg now uses the
+    shared lit-pixel step (|P| ≥ 0.1·max) against 3π/4 (a wrapped step reads at most π, the pad-1 alias limit). Both
+    sides: the full tier (pupil steps ≈ 1.3–1.5 rad) is silent; at n_max 512 the lens-exit field and so the pupil
+    are under-sampled (3.14 rad/px) and the leg warns."""
+    full = la1131_w5[1]
+    for s in (51.81, 56.64):  # the BFL and past it
+        assert not _caustic_pupil_notes(full.warnings_at(s)), full.warnings_at(s)
+    capped = _cache(la1131, glass, _laser(5.0))  # GRID: n_max 512
+    assert any("동공 위상 계단" in text for text in _caustic_pupil_notes(capped.warnings_at(56.64)))
+
+
 def test_capped_caustic_grid_keeps_the_caustic_or_warns_at_the_caustic_leg(la1131_w5):
     """I5 R3d N14 (rca-asm53 red test 2): pop4 at n_max 512 on the preview's lens-exit field either matches the
     uncapped run (n_max 2048: P and radius) past the focus, or the caustic leg itself says that light falls outside its

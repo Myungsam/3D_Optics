@@ -117,7 +117,7 @@ from optray.wave.pilot import (
 from optray.wave.propagators._common import PLANE_MATCH_TOL_MM, check_inputs, make_result
 from optray.wave.propagators.asm import AngularSpectrum
 from optray.wave.propagators.concentric import ConcentricTransfer
-from optray.wave.propagators.debye import REF_R_ISOTROPY_TOL, DebyeFocus, energy_jacobian, pupil_na
+from optray.wave.propagators.debye import REF_R_ISOTROPY_TOL, DebyeFocus, _defocused, energy_jacobian, pupil_na
 from optray.wave.propagators.fresnel1 import Fresnel1
 from optray.wave.propagators.fresnel1 import _support_box as _fresnel_support_box
 from optray.wave.propagators.fresnel2 import TwoStepFresnel, band_half_width_px, fresnel2_grids
@@ -506,13 +506,19 @@ def _caustic_debye(field: Field, pilot: PilotState, ds: float, medium: Medium, g
     res = DebyeFocus(pad=1)(pupil, pilot, ds, medium)
     p_in = _power(field)
     ratio = _power(res.field) / p_in if p_in > 0.0 else 1.0
-    warnings = res.warnings
+    # R3d N2: DebyeFocus judges a pupil against π/2 over |P| > 1e-4·max, where a pad-1 caustic pupil's sign-flipping rim
+    # read 2.00 on every leg; the leg is judged by the shared lit-pixel step against MEASURED_STEP_LIMIT instead
+    step = lit_phase_step(_defocused(pupil, ds + radius))
+    warnings = tuple(w for w in res.warnings if w[0] != "nyquist")
     if fold > ENERGY_LOSS_WARN_REL:
         text = (
             f"caustic 창 제한: 필요 N {wanted} > 사용 N {n} (상한), 초점 창 밖 빛 {fold:.3g}이 접혀 다음 구간에서 잘림"
         )
         warnings = (*warnings, ("energy_loss", text))
-    return dataclasses.replace(res, diagnostics={**res.diagnostics, "energy_ratio": ratio}, warnings=warnings)
+    elif step > MEASURED_STEP_LIMIT:  # the fold note already stands for an over-steep pupil (one cause, one warning)
+        warnings = (*warnings, ("nyquist", f"Debye 동공 위상 계단 측정 {step:.2f} rad/px > 3π/4 (pad 1, 초점 창 접힘)"))
+    diagnostics = {**res.diagnostics, "energy_ratio": ratio, "nyquist_ratio": step / MEASURED_STEP_LIMIT}
+    return dataclasses.replace(res, diagnostics=diagnostics, warnings=warnings)
 
 
 def _hand_off(legs: list[tuple[str, float, float]], s_cut: float | None) -> list[tuple[str, float, float]]:
