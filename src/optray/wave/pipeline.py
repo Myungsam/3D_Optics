@@ -32,7 +32,7 @@ Flow
    the gap from the source to the first operator is analytic instead (free-space TEM00, exact; I4 R1 H1).
 4. The cache keeps, per free segment, the start field (just after the previous operator), the end field,
    and the pilot-waist field when the waist lies in the segment; per element the input field and the
-   operator factory for interior planes.
+   operator factory for interior planes (below, "In-glass sections").
 
 s labels (D19, the one rule for off-vertex hits)
 ------------------------------------------------
@@ -168,8 +168,8 @@ Window and grid
 Field cache
 -----------
 ``at(s)`` is one pop4 call from the nearer anchor of the segment along the chief path (the pilot-waist
-field, else the segment start), bound like the build (a2 θ_max, or the PARAXIAL Fresnel route), or the
-element operator to the interior plane (``out_s_mm``). Outside ``s_range()`` the first and last free
+field, else the segment start), bound like the build (a2 θ_max, or the PARAXIAL Fresnel route), or, inside an
+element, the hop from its glass gap's entry plane (below). Outside ``s_range()`` the first and last free
 segments are extrapolated along the chief ray (free space continues; the session clamps per F-gui-14).
 ``ideal_at(s)`` is the pilot Gaussian intensity
 ``exp(k0·rᵀ Im(Q⁻¹) r)`` of the same plane (parabasal Q through the surfaces, ABCD in the gaps) on the
@@ -179,9 +179,25 @@ surfaces of a glass gap (inside their semi-diameters). A small LRU keeps the las
 :meth:`PipelineCache.warnings_at` (CCR engine-session 1, contract v1.8) returns, as a list, the warnings that
 apply to the section at s: those of the source, of every operator and segment passed before the plane, the
 grid adaptations of its piece, and the call that produces the section (the element operator to the interior
-plane, or the pop4 call from the anchor, plus the call that made the waist anchor when it is used). A
+plane's entry and hop, or the pop4 call from the anchor, plus the call that made the waist anchor when it is used). A
 warning from a later part of the same segment (e.g. a Debye leg past the plane) is not included.
 ``at(s)`` always returns a spatial field (never ``pupil_dc``).
+
+In-glass sections (W6 perf-cache)
+--------------------------------
+A plane inside an a2/a3 element lies in the glass gap after one of its surfaces. Its field is the element operator
+to that gap's entry plane (the plane through the surface's chief hit, ``out_s_mm`` = its label; one operator call per
+gap and tier, made on first use and kept with its map), then one pop4 call in the gap's medium over the chief path to
+the plane, θ_max bound to the entry's a2 value as after any a2 element. The free gap is homogeneous, so the hop is
+the scalar wave solution (exact-sphere concentric transfer plus residual BL-ASM for these converging beams): it keeps
+the power exactly and adds the diffraction the geometric a2 map to each plane left out. Against that former a2-to-
+the-plane section (AC-18 beam, 512²): complex rel L2 ≤ 4.2e-4 for LA1131 and ≤ 1.6e-3 for AL100200G over their
+glass, intensity ≤ 3.1e-5; 45-089 at w0 = 1 mm (over twice its 1.25 mm semi-diameter, 11 rad of residual phase)
+≤ 2.7e-2 / 6.8e-3. A section costs the hop (~0.07 s at 512²) instead of a fresh a2 trace (0.35-0.72 s); the first
+query of a gap also pays its entry call. The entry planes are not made in the build, which would add an a2 call
+per gap to the AC-18 rebuild clock. Surface planes (path 0) are the entry itself, as before. pop4's route note
+``fresnel_invalid`` is left out of a hop's warnings (a section of the a2 path had none); a replay to an interior
+plane runs the entry operator's kept map and the hop on the plan of the ``at()`` call for that plane.
 
 Power ledger (I5 R3c F4, build side): every free segment and every operator whose span has no explicit aperture
 multiplies its unwarned power ratio into a numeric-loss ledger (a step that warned ``energy_loss`` already reported
@@ -202,12 +218,14 @@ import dataclasses
 import importlib
 import math
 import threading
+import weakref
 from collections import OrderedDict
 from collections.abc import Callable
 from concurrent.futures import CancelledError
 from dataclasses import dataclass, replace
 
 import numpy as np
+import scipy.fft as sfft
 from numpy.typing import NDArray
 
 from optray.contracts.engine_api import ENTRYPOINTS
@@ -271,6 +289,8 @@ CLIP_RADII = 9  # an iris is tested on this many rings (centre included) of the 
 CLIP_AZIMUTHS = 32  # ... times this many azimuths
 S_TOL_MM = 1e-9  # labels this close are the same plane
 LRU_QUERIES = 8  # at/ideal_at/medium_mask of the last planes
+FROZEN_QUERIES = 64  # frozen at()/replay calls and waist-anchor decisions kept per segment
+TILT_SCREEN_RAD = 1e-3  # _tilt_note: a complex64 step this far below the limit is clean (its error is ~1e-5 rad)
 FRAME_MATCH_TOL = 1e-9  # field axes vs tangent_bases before the parabasal seed is passed
 ROUTE_RAYS = 41  # routing ray fan per axis over the unclipped element input support (pilot_m2)
 
@@ -288,8 +308,17 @@ def _coords(shape: tuple[int, ...], dx: float, dy: float) -> tuple[F64, F64]:
     return (np.arange(nx) - nx // 2)[None, :] * dx, (np.arange(ny) - ny // 2)[:, None] * dy
 
 
+_POWERS: weakref.WeakKeyDictionary[Field, float] = weakref.WeakKeyDictionary()  # a Field is frozen: P never changes
+
+
 def _power(field: Field) -> float:
-    return float(np.sum(np.abs(field.u) ** 2, dtype=np.float64)) * field.dx * field.dy
+    """Σ|u|²·dx·dy, kept per Field object (a replay asks again for the build's own fields and its input)."""
+    p = _POWERS.get(field) if isinstance(field, Field) else None
+    if p is None:
+        p = float(np.sum(np.abs(field.u) ** 2, dtype=np.float64)) * field.dx * field.dy
+        if isinstance(field, Field):
+            _POWERS[field] = p
+    return p
 
 
 def _ref_phase(field: Field, x: F64, y: F64) -> F64:
@@ -302,14 +331,21 @@ def _ref_phase(field: Field, x: F64, y: F64) -> F64:
     return sphere_exact_phase(x, y, field.ref_R, field.k0_per_mm, field.n)
 
 
-def _as_sphere_quad(field: Field, ref_q: NDArray[np.complex128]) -> Field:
-    """The same full field against ``sphere_quad`` about ``ref_q`` (phases in float64)."""
+def _sphere_quad_factor(field: Field, ref_q: NDArray[np.complex128]) -> NDArray[np.complex128]:
+    """``exp(i(φ_ref − φ_new))`` that re-references ``field`` to ``sphere_quad`` about ``ref_q`` (phases in float64)."""
     if field.representation == "pupil_dc":
         raise ValueError("pipeline: a pupil_dc field cannot be re-referenced")
     x, y = _coords(field.u.shape, field.dx, field.dy)
     c = np.linalg.inv(np.asarray(ref_q, np.complex128)).real
     new_ref = -0.5 * field.k0_per_mm * (c[0, 0] * x * x + (c[0, 1] + c[1, 0]) * x * y + c[1, 1] * y * y)
-    u = (field.u * np.exp(1j * (_ref_phase(field, x, y) - new_ref))).astype(FIELD_DTYPE)
+    return np.exp(1j * (_ref_phase(field, x, y) - new_ref))
+
+
+def _as_sphere_quad(field: Field, ref_q: NDArray[np.complex128], factor: NDArray[np.complex128] | None = None) -> Field:
+    """The same full field against ``sphere_quad`` about ``ref_q``; ``factor`` is that field's
+    :func:`_sphere_quad_factor` when the caller keeps it."""
+    factor = _sphere_quad_factor(field, ref_q) if factor is None else factor
+    u = (field.u * factor).astype(FIELD_DTYPE)
     return replace(field, u=u, representation="sphere_quad", ref_Q=ref_q, ref_R=None)
 
 
@@ -387,6 +423,30 @@ def _even_cells(half_mm: float, d: float, n_now: int, cap: int) -> int:
     return max(n_now, min(max(cap, n_now), want + want % 2))
 
 
+def _hop_warnings(res: PropResult) -> tuple[WaveWarning, ...]:
+    """An in-glass hop's warnings without pop4's route note ``fresnel_invalid`` (ε_F too large, "concentric 경로
+    사용"): it names the route taken, not a defect of the section, and the a2 section the hop replaces had none."""
+    return tuple(w for w in res.warnings if w[0] != "fresnel_invalid")
+
+
+def _recording(prop: Callable[..., PropResult]) -> tuple[Callable[..., PropResult], list | None]:
+    """``prop`` set to record its leg plan (``Pop4.record``) and the list it records into; ``prop`` itself and None
+    when it cannot (not a pop4, or a plan bound already)."""
+    if getattr(prop, "record", 0) is not None or getattr(prop, "plan", 0) is not None:
+        return prop, None
+    record: list = []
+    return replace(prop, record=record), record  # type: ignore[type-var]
+
+
+def _keep(lru: OrderedDict, key: object, value: object, lock: threading.Lock) -> None:
+    """``lru[key] = value``, the oldest entries dropped beyond ``FROZEN_QUERIES``."""
+    with lock:
+        lru[key] = value
+        lru.move_to_end(key)
+        while len(lru) > FROZEN_QUERIES:
+            lru.popitem(last=False)
+
+
 def _relabel(field: Field, pilot: PilotState, s_mm: float) -> tuple[Field, PilotState]:
     if field.s_mm == s_mm and pilot.s_mm == s_mm:
         return field, pilot
@@ -440,8 +500,11 @@ class _Segment:
     analytic: bool = False  # the TEM00 source leg (no pop4 call to replay)
     ideal: PilotState | None = None  # paraxial pilot at ``start`` when a routing pilot walks the field (ideal_at)
     waist_call_d: float | None = None  # the waist anchor came from its own call over this path (None: segment extras)
-    plans: dict = dataclasses.field(default_factory=dict)  # replay: the build anchor's leg plan per (anchor, ds)
+    plans: dict = dataclasses.field(default_factory=dict)  # replay: frozen props of the build's calls per (anchor, ds)
     kept_before: float = 1.0  # build: the numeric power ledger at ``start`` (R3c F4, ``_unwarned_ratio``)
+    queried: OrderedDict = dataclasses.field(default_factory=OrderedDict)  # the same for at() calls (bounded)
+    anchors: OrderedDict = dataclasses.field(default_factory=OrderedDict)  # waist_anchor(d) per d (bounded)
+    lock: threading.Lock = dataclasses.field(default_factory=threading.Lock)
 
     def path(self, s: float) -> float:
         return 0.0 if self.hi <= self.lo else (s - self.lo) * self.length / (self.hi - self.lo)
@@ -449,7 +512,17 @@ class _Segment:
     def waist_anchor(self, d: float) -> bool:
         """Whether the plane at path offset ``d`` comes from the pilot-waist anchor: the nearer anchor, except that a
         plane the start anchor reaches with ONE concentric leg comes from the start (W5 P3, arch-caustic D6: the
-        backward concentric from a caustic-Debye waist read +2 % at s = 30 for LA1131 at w = 5 mm)."""
+        backward concentric from a caustic-Debye waist read +2 % at s = 30 for LA1131 at w = 5 mm). Kept per ``d``:
+        the build is frozen, and the leg check costs an FFT (I5 R3d)."""
+        with self.lock:
+            hit = self.anchors.get(d)
+        if hit is not None:
+            return hit
+        out = self._waist_anchor(d)
+        _keep(self.anchors, d, out, self.lock)
+        return out
+
+    def _waist_anchor(self, d: float) -> bool:
         if self.waist is None or not abs(d - self.waist_d) < abs(d - self.origin_d):
             return False
         prop, (f0, p0) = self.prop, self.start
@@ -462,6 +535,23 @@ class _Segment:
             return True
         cut = prop.handoff[0] if getattr(prop, "handoff", None) else None
         return cut is not None and min(legs[0][1], legs[0][2]) < cut < max(legs[0][1], legs[0][2])  # a D3 cut: 2 legs
+
+    def keep(self, anchor: Field, ds: float, res: PropResult, record: list | None, build: bool) -> None:
+        """Freeze the segment prop's call of ``ds`` from ``anchor`` as it just ran (``res``, ``record``) for
+        :meth:`frozen`: the Debye criterion that call estimated (``debye_criterion_rad``; 0 when it gave none) and
+        its recorded plan. A build call is kept for the cache's life, an ``at()`` call in a bounded LRU."""
+        if record is None:
+            return
+        prop = self.prop
+        if getattr(prop, "debye_rad", 0.0) is None:
+            est = res.diagnostics.get("debye_criterion_rad")
+            prop = replace(prop, debye_rad=0.0 if est is None else est)  # type: ignore[type-var]
+        prop = replace(prop, plan=tuple(record))  # type: ignore[type-var]
+        if build:
+            with self.lock:
+                self.plans[(id(anchor), ds)] = prop
+        else:
+            _keep(self.queried, (id(anchor), ds), prop, self.lock)
 
     def ideal_at(self, d: float, s: float, frame: Frame) -> PilotState | None:
         """The paraxial pilot at path offset ``d`` (label ``s``, on ``frame``), None without a routing pilot."""
@@ -479,26 +569,32 @@ class _Segment:
         already, the Debye criterion is the one pop4 estimates from the build's anchor field (0 when it gives none,
         the same route), and the leg plan (kinds, cuts, Fresnel pads: ``Pop4.plan``) is the one the call on the
         build's anchor field makes (recorded once per anchor and ``ds``), so another input on the same plane takes
-        the same legs and grids (rca-mask C2)."""
+        the same legs and grids (rca-mask C2). The build's own calls and recent ``at()`` calls froze themselves as
+        they ran (:meth:`keep`); any other call is re-run once on the anchor to record it (prof-mask: −1.6 s per
+        mask job)."""
+        key = (id(anchor[0]), ds)
+        with self.lock:
+            prop = self.plans.get(key) or self.queried.get(key)
+        if prop is not None:
+            return prop
         prop = self.prop
         if getattr(prop, "debye_rad", 0.0) is None:
             est = debye_estimate_rad(anchor[0], anchor[1], ds)
             prop = replace(prop, debye_rad=0.0 if est is None else est)  # type: ignore[type-var]
         if getattr(prop, "plan", 0) is None:
-            key = (id(anchor[0]), ds)
-            plan = self.plans.get(key)
-            if plan is None:
-                record: list = []
-                replace(prop, record=record)(anchor[0], anchor[1], ds, self.medium)  # type: ignore[type-var]
-                plan = self.plans[key] = tuple(record)
-            prop = replace(prop, plan=plan)  # type: ignore[type-var]
+            record: list = []
+            replace(prop, record=record)(anchor[0], anchor[1], ds, self.medium)  # type: ignore[type-var]
+            prop = replace(prop, plan=tuple(record))  # type: ignore[type-var]
+        _keep(self.queried, key, prop, self.lock)
         return prop
 
 
 @dataclass(eq=False)
 class _Interior:
-    """Element ``[lo, hi]`` (labels of its first and last hit); an interior plane is the element operator
-    to ``out_s_mm`` (a2 labelling ``a2_s``) applied to the input field."""
+    """Element ``[lo, hi]`` (labels of its first and last hit). An interior plane lies in the glass gap after one of
+    its surfaces: the element operator to that gap's entry plane (``out_s_mm`` = the surface's hit, a2 labelling
+    ``a2_s``; computed once per gap and kept), then a same-medium ``hop`` (pop4, θ_max bound to the entry's a2 value
+    as after any a2 element) over the path to the plane (module docstring, "In-glass sections")."""
 
     lo: float
     hi: float
@@ -506,6 +602,76 @@ class _Interior:
     build: Callable[[float], Callable[[Field, PilotState], PropResult]]
     a2_s: Callable[[float], float]
     prior: tuple[WaveWarning, ...] = ()  # warnings up to the element input, its grid adaptations included
+    gaps: tuple[tuple[float, Medium], ...] = ()  # per glass gap: entry plane (a2 labelling) and medium
+    hop: Callable[..., PropResult] | None = None
+    entries: dict = dataclasses.field(default_factory=dict)  # gap -> (entry operator, its build result, bound hop)
+    queried: OrderedDict = dataclasses.field(default_factory=OrderedDict)  # frozen hops per (gap, path), bounded
+    lock: threading.Lock = dataclasses.field(default_factory=threading.Lock)
+
+    def gap(self, s: float) -> tuple[int, float]:
+        """The glass gap holding plane ``s`` (the last entry at or before it, as a2's s rule) and the path to it."""
+        t = self.a2_s(s)
+        i = max(j for j, (a, _) in enumerate(self.gaps) if a <= t + S_TOL_MM or j == 0)
+        return i, t - self.gaps[i][0]
+
+    def entry(self, i: int) -> tuple[Callable[[Field, PilotState], PropResult], PropResult, Callable[..., PropResult]]:
+        """Gap ``i``'s entry operator, its result on the element input and the hop bound to it (first use builds)."""
+        with self.lock:
+            hit = self.entries.get(i)
+            if hit is None:
+                op = self.build(self.gaps[i][0])
+                res = op(*self.start)
+                theta = res.diagnostics.get("theta_max_rad")
+                hop = self.hop
+                if theta is not None and getattr(hop, "theta_max_rad", 0.0) is None:
+                    hop = replace(hop, theta_max_rad=float(theta))  # type: ignore[type-var]
+                hit = self.entries[i] = (op, res, hop)
+            return hit
+
+    def section(self, s: float) -> tuple[PropResult, tuple[WaveWarning, ...]]:
+        """The field on plane ``s`` and the warnings of the calls that made it (entry operator, hop)."""
+        i, d = self.gap(s)
+        _, res, hop = self.entry(i)
+        if abs(d) <= S_TOL_MM:
+            return res, res.warnings
+        call, record = _recording(hop)
+        out = call(res.field, res.pilot, d, self.gaps[i][1])
+        if record is not None:
+            est = out.diagnostics.get("debye_criterion_rad")
+            frozen = replace(hop, debye_rad=0.0 if est is None else est, plan=tuple(record))  # type: ignore[type-var]
+            _keep(self.queried, (i, d), frozen, self.lock)
+        return out, (*res.warnings, *_hop_warnings(out))
+
+    def replay_entry(self, i: int, field: Field, pilot: PilotState, notes: list[WaveWarning]) -> PropResult:
+        """A replay's operator input ``field`` (the build's input pilot) to gap ``i``'s entry plane: the entry
+        operator's kept map, no trace."""
+        res = self.entry(i)[0](field, pilot)
+        notes.extend(res.warnings)
+        return res
+
+    def replay_hop(self, s: float, res: PropResult, ref: Field, notes: list[WaveWarning]) -> Field:
+        """A replayed entry ``res`` to plane ``s``: the hop on the route and plan of the ``at()`` call for that plane
+        (frozen); ``ref`` = ``at(s)``."""
+        i, d = self.gap(s)
+        _, built, hop = self.entry(i)
+        if abs(d) <= S_TOL_MM:
+            return res.field
+        with self.lock:
+            frozen = self.queried.get((i, d))
+        if frozen is None:  # not queried lately: freeze the build's call as frozen() does
+            frozen = hop
+            if getattr(hop, "debye_rad", 0.0) is None:
+                est = debye_estimate_rad(built.field, built.pilot, d)
+                frozen = replace(hop, debye_rad=0.0 if est is None else est)  # type: ignore[type-var]
+            call, record = _recording(frozen)
+            if record is not None:
+                call(built.field, built.pilot, d, self.gaps[i][1])
+                frozen = replace(frozen, plan=tuple(record))  # type: ignore[type-var]
+            _keep(self.queried, (i, d), frozen, self.lock)
+        out = frozen(res.field, res.pilot, d, self.gaps[i][1])
+        out = replace(out, warnings=_hop_warnings(out))
+        _pop_notes(out, res.field, built.field, ref, notes)
+        return out.field
 
 
 Piece = _Segment | _Interior
@@ -525,12 +691,19 @@ class _OpStep:
     interior: _Interior | None = None
     refine: tuple[int, int] | None = None  # routed element: the one band-limited refinement of its input
     post: tuple[Representation, tuple[float, float] | None] | None = None  # routed element: the fitted reference
+    factor: tuple[tuple, NDArray[np.complex128]] | None = None  # the last re-reference factor and its field key
 
     def prepare(self, field: Field, notes: list[WaveWarning] | None = None) -> Field:
         """The operator input as the build prepared it; a replay field cropped to the build's window by more than
-        ``ENERGY_LOSS_WARN_REL`` of its power adds a power ``nyquist`` to ``notes`` (I5 R3b M4)."""
+        ``ENERGY_LOSS_WARN_REL`` of its power adds a power ``nyquist`` to ``notes`` (I5 R3b M4). The re-reference
+        factor depends on the field's grid and reference only, the same on every replay of the frozen chain: kept."""
         if self.ref_q is not None:
-            field = _as_sphere_quad(field, self.ref_q)
+            ref_q = None if field.ref_Q is None else np.asarray(field.ref_Q).tobytes()
+            key = (field.u.shape, field.dx, field.dy, field.wl0_um, field.n, field.representation, ref_q, field.ref_R)
+            kept = self.factor
+            if kept is None or kept[0] != key:
+                kept = self.factor = (key, _sphere_quad_factor(field, self.ref_q))
+            field = _as_sphere_quad(field, self.ref_q, kept[1])
         p_in = _power(field) if notes is not None and field.u.shape != self.shape else 0.0
         field = _pad_to(field, self.shape)
         if p_in > 0.0 and 1.0 - _power(field) / p_in > ENERGY_LOSS_WARN_REL:
@@ -600,16 +773,18 @@ class PipelineCache:
     def s_range(self) -> tuple[float, float]:
         return self._range
 
-    def at(self, s_mm: float) -> Field:
+    def at(self, s_mm: float, *, cancel: CancelToken | None = None) -> Field:
+        """The field at ``s_mm`` (module docstring, "Field cache"). One transform per query: the per-query ``cancel``
+        (contract v1.12) is accepted and ignored."""
         return self._query(s_mm)[0]
 
     def pilot_at(self, s_mm: float) -> PilotState:
         return self._query(s_mm)[1]
 
-    def warnings_at(self, s_mm: float) -> list[WaveWarning]:
+    def warnings_at(self, s_mm: float, *, cancel: CancelToken | None = None) -> list[WaveWarning]:
         """Operator and propagator warnings that apply to the section at ``s_mm``: those accumulated from the
         source up to that plane (operators passed, grid adaptations, the free-segment call that reaches it)."""
-        return list(dict.fromkeys(self._query(s_mm)[2]))
+        return list(dict.fromkeys(self._query(s_mm)[2]))  # ``cancel`` ignored, as in at()
 
     def ideal_at(self, s_mm: float) -> NDArray[np.float64]:
         field, pilot, _ = self._query(s_mm)
@@ -683,9 +858,9 @@ class PipelineCache:
     def _evaluate(self, s: float) -> tuple[Field, PilotState, tuple[WaveWarning, ...]]:
         piece, at_end = self._piece(s)
         if isinstance(piece, _Interior):
-            res = piece.build(piece.a2_s(s))(*piece.start)
+            res, local = piece.section(s)
             field, pilot = _relabel(res.field, res.pilot, s)
-            return field, pilot, (*piece.prior, *res.warnings)
+            return field, pilot, (*piece.prior, *local)
         if at_end:
             field, pilot = _relabel(*piece.end, s)
             warnings = (*piece.prior, *piece.notes, *piece.end_warnings)
@@ -698,10 +873,13 @@ class PipelineCache:
             else:
                 local: tuple[WaveWarning, ...] = piece.notes
                 if piece.waist_anchor(d):
-                    res = piece.prop(*piece.waist, d - piece.waist_d, piece.medium)
+                    anchor, dd = piece.waist, d - piece.waist_d
                     local = (*local, *piece.waist_warnings)
                 else:
-                    res = piece.prop(*piece.start, d - piece.origin_d, piece.medium)
+                    anchor, dd = piece.start, d - piece.origin_d
+                call, record = _recording(piece.prop)  # a replay to this plane takes the call's plan (frozen)
+                res = call(*anchor, dd, piece.medium)
+                piece.keep(anchor[0], dd, res, record, build=False)
                 field, pilot = _relabel(res.field, res.pilot, s)
                 warnings = (*piece.prior, *local, *res.warnings)
         ideal = piece.ideal_at(d, s, pilot.frame)  # ideal_at and pilot_at stay paraxial under a routing pilot
@@ -714,8 +892,15 @@ class PipelineCache:
 
     # --- replay (contract v1.9 C2) ------------------------------------------------------------------
 
-    def replay(self, field_in: Field, out_s_mm: float) -> Field:
-        """``field_in`` (on :attr:`plane`) through the frozen build to ``out_s_mm`` (module docstring, "Replay")."""
+    def replay(self, field_in: Field, out_s_mm: float, *, memo: dict | None = None) -> Field:
+        """``field_in`` (on :attr:`plane`) through the frozen build to ``out_s_mm`` (module docstring, "Replay").
+
+        ``memo`` (keyword extension, not in ``ReplayableFieldCache``): a caller-owned dict for one input field, used by
+        one thread. A replay keeps there the field entering each chain step up to its target, the target segment's
+        waist anchor and an interior target's entry-plane field, each with the warnings up to it; a later replay of
+        the same ``field_in`` object, to any ``out_s_mm``, resumes from the last kept state before its target (GSM:
+        one memo per mode). Field and :meth:`replay_warnings` equal a plain replay's bit for bit. A memo filled by
+        another cache raises ``ValueError``; another ``field_in`` object clears it."""
         s = self._snap(out_s_mm)
         if self.plane is None or not self.chain:
             raise ValueError("replay: this cache has no frozen build")
@@ -726,31 +911,55 @@ class PipelineCache:
             raise ValueError(f"replay: field_in does not lie on the input plane ({', '.join(bad)} differ)")
         if s < self.plane.s_mm - S_TOL_MM and self.floor_s_mm is not None:
             raise ValueError(f"replay: s = {s} mm lies before the input plane at s = {self.plane.s_mm} mm")
-        notes: list[WaveWarning] = []
-        _tilt_note(field_in, notes)
+        if memo is not None:
+            if memo.get("cache", self) is not self:
+                raise ValueError("replay: the memo was filled by another cache")
+            if memo.get("input") is not field_in:
+                memo.clear()
+                memo["cache"], memo["input"] = self, field_in
         ref = self.at(s)  # the build's section: the grid the replay lands on (LRU-cached for repeated s)
         target, at_end = self._piece(s)
-        field = field_in
+        stop = next(  # every s has a piece of the chain (the backward point leg is excluded above)
+            j for j, st in enumerate(self.chain) if st is target or (isinstance(st, _OpStep) and st.interior is target)
+        )
+        first = max((j for j in range(stop + 1) if memo is not None and ("in", j) in memo), default=None)
+        if memo is None or first is None:
+            notes: list[WaveWarning] = []
+            _tilt_note(field_in, notes)
+            field, first = field_in, 0
+        else:
+            field, kept = memo[("in", first)]
+            notes = list(kept)
         out: Field | None = None
-        for step in self.chain:
+        for j in range(first, stop + 1):
+            step = self.chain[j]
+            if memo is not None:
+                memo.setdefault(("in", j), (field, tuple(notes)))
             if isinstance(step, _Segment):
                 if step is target:
-                    out = self._replay_in_segment(step, field, s, at_end, ref, notes)
+                    out = self._replay_in_segment(step, field, s, at_end, ref, notes, memo, j)
                     break
                 field = self._replay_segment(step, field, notes)[0]
                 continue
-            prepared = step.prepare(field, notes)
             if step.interior is not None and step.interior is target:
-                res = target.build(target.a2_s(s))(prepared, step.pilot)  # type: ignore[union-attr]
-                notes.extend(res.warnings)
-                out = replace(res.field, s_mm=s)
+                inner = step.interior
+                key = ("entry", j, inner.gap(s)[0])
+                if memo is not None and key in memo:
+                    entry, kept = memo[key]
+                    notes[:] = kept
+                else:
+                    entry = inner.replay_entry(key[2], step.prepare(field, notes), step.pilot, notes)
+                    if memo is not None:
+                        memo[key] = (entry, tuple(notes))
+                out = replace(inner.replay_hop(s, entry, ref, notes), s_mm=s)
                 break
+            prepared = step.prepare(field, notes)
             res = step.call(prepared, step.pilot)
             notes.extend(w for w in res.warnings if step.post is None or w[0] != "nyquist")
             field = replace(step.finish(res.field), s_mm=step.end_label)
             if step.post is not None:
                 _residual_note(field, notes)
-        assert out is not None  # every s has a piece of the chain (the backward point leg is excluded above)
+        assert out is not None
         out = _onto(out, ref, notes, f"s = {s:.6g} mm")
         p_in = _power(field_in)
         if p_in > 0.0 and self._power > 0.0:  # cumulative (I5 R3b M4): small per-step losses add up silently
@@ -779,9 +988,18 @@ class PipelineCache:
         return replace(res.field, s_mm=seg.hi), res
 
     def _replay_in_segment(
-        self, seg: _Segment, field: Field, s: float, at_end: bool, ref: Field, notes: list[WaveWarning]
+        self,
+        seg: _Segment,
+        field: Field,
+        s: float,
+        at_end: bool,
+        ref: Field,
+        notes: list[WaveWarning],
+        memo: dict | None = None,
+        j: int = 0,
     ) -> Field:
-        """The plane ``s`` inside ``seg`` from the anchor ``at`` uses (segment start or pilot-waist field)."""
+        """The plane ``s`` inside ``seg`` (chain step ``j``) from the anchor ``at`` uses (segment start or pilot-waist
+        field); a replayed waist anchor is kept in ``memo``."""
         if at_end:
             return replace(self._replay_segment(seg, field, notes)[0], s_mm=s)
         f = _onto(field, seg.start[0], notes, f"s = {seg.lo:.6g} mm")
@@ -790,12 +1008,17 @@ class PipelineCache:
             return replace(f, s_mm=s)
         anchor, f_anchor = seg.start, f
         if seg.waist_anchor(d):
-            if seg.waist_call_d is None:  # the anchor is the waist extra of the whole-segment call
+            if memo is not None and ("waist", j) in memo:
+                f_anchor, kept = memo[("waist", j)]
+                notes[:] = kept
+            elif seg.waist_call_d is None:  # the anchor is the waist extra of the whole-segment call
                 f_anchor = self._replay_segment(seg, field, notes)[1].extras["waist"]  # type: ignore[union-attr]
             else:
                 res = seg.frozen(seg.start, seg.waist_call_d)(f, seg.start[1], seg.waist_call_d, seg.medium)
                 _pop_notes(res, f, seg.start[0], seg.waist[0], notes)
                 f_anchor = res.field
+            if memo is not None:
+                memo.setdefault(("waist", j), (f_anchor, tuple(notes)))
             anchor, d = seg.waist, d - seg.waist_d
         else:
             d -= seg.origin_d
@@ -863,19 +1086,28 @@ def _residual_note(field: Field, notes: list[WaveWarning]) -> None:
 def _tilt_note(field: Field, notes: list[WaveWarning]) -> None:
     """``nyquist`` when the input's mean tilt (power-spectrum centroid) steps the phase by more than
     ``NYQUIST_GRADIENT_LIMIT`` per pixel: the frozen windows downstream (a Fresnel focus keeps ``1/pad`` of
-    its alias period) no longer hold the tilted beam."""
-    spec = np.abs(np.fft.fft2(np.asarray(field.u, np.complex128))) ** 2
-    total = float(spec.sum())
-    if total <= 0.0:
+    its alias period) no longer hold the tilted beam. A complex64 FFT screens it; only a step within
+    ``TILT_SCREEN_RAD`` of the limit is measured again in complex128, which decides and is reported, as before."""
+    u = np.asarray(field.u)
+    spec = sfft.fft2(u.astype(np.complex64, copy=False))
+    if _tilt_step(spec.real * spec.real + spec.imag * spec.imag) <= NYQUIST_GRADIENT_LIMIT - TILT_SCREEN_RAD:
         return
-    ny, nx = field.u.shape
-    steps = (
-        abs(float((spec.sum(axis=0) * np.fft.fftfreq(nx)).sum()) / total),
-        abs(float((spec.sum(axis=1) * np.fft.fftfreq(ny)).sum()) / total),
-    )
-    step = 2.0 * math.pi * max(steps)  # rad per pixel
+    step = _tilt_step(np.abs(np.fft.fft2(np.asarray(u, np.complex128))) ** 2)
     if step > NYQUIST_GRADIENT_LIMIT:
         notes.append(("nyquist", f"replay 입력 기울기: 위상 {step:.2f} rad/px > π/2 (고정 격자)"))
+
+
+def _tilt_step(spec: NDArray) -> float:
+    """Phase step per pixel (rad) of the power-spectrum centroid ``spec``; 0 for a zero field."""
+    total = float(spec.sum(dtype=np.float64))
+    if total <= 0.0:
+        return 0.0
+    ny, nx = spec.shape
+    steps = (
+        abs(float((spec.sum(axis=0, dtype=np.float64) * np.fft.fftfreq(nx)).sum()) / total),
+        abs(float((spec.sum(axis=1, dtype=np.float64) * np.fft.fftfreq(ny)).sum()) / total),
+    )
+    return 2.0 * math.pi * max(steps)
 
 
 # --- pipeline -----------------------------------------------------------------------------------------
@@ -1438,7 +1670,8 @@ class _Build:
             end = _relabel(res.field, res.pilot, hi)
             return _Segment(lo, hi, length, medium, analytic, start, end, prior=prior, analytic=True)
         field, focus_note = self._fit_fresnel_focus(field, pilot, length, bind, m)
-        res = prop(field, pilot, length, medium)
+        call, record = _recording(prop)  # the leg plan as the build runs it (frozen for replay)
+        res = call(field, pilot, length, medium)
         notes: list[WaveWarning] = [] if focus_note is None else [focus_note]
         while self._lost(res) and 2 * max(field.u.shape) <= self.cap:
             self._check_cancel()
@@ -1447,7 +1680,8 @@ class _Build:
             notes.append(
                 ("grid_promoted", f"구간 {lo:.6g}→{hi:.6g} mm: P_out/P_in {ratio:.4f} → 창 확대 N {field.u.shape[1]}")
             )
-            res = prop(field, pilot, length, medium)
+            call, record = _recording(prop)
+            res = call(field, pilot, length, medium)
         self.warnings.extend((*notes, *res.warnings))
         diag = res.diagnostics
         if bind.get("theta_max_rad") is None and "theta_max_rad" in diag:
@@ -1460,6 +1694,7 @@ class _Build:
         end = _relabel(res.field, res.pilot, hi)
         seg = _Segment(lo, hi, length, medium, prop, (field, pilot), end, prior=prior, notes=tuple(notes))
         seg.end_warnings = res.warnings
+        seg.keep(field, length, res, record, build=True)
         self._waist(seg, res)
         return seg
 
@@ -1480,7 +1715,9 @@ class _Build:
             waist = (extra, w_pilot)
             seg.waist_warnings = res.warnings  # the segment build made it (its legs past the waist included)
         else:
-            out = seg.prop(field, pilot, d_w, seg.medium)
+            call, record = _recording(seg.prop)
+            out = call(field, pilot, d_w, seg.medium)
+            seg.keep(field, d_w, out, record, build=True)
             waist = (out.field, out.pilot)
             seg.waist_warnings = out.warnings
             seg.waist_call_d = d_w
@@ -1690,7 +1927,11 @@ class _Build:
         def build(out_s: float) -> Callable[[Field, PilotState], PropResult]:
             return self._operator(op, seed, out_s)
 
-        return _Interior(self.labels[first], self.labels[op.end], start, build, a2_s, prior)
+        gaps = tuple(
+            (self.labels[first] + self.paths[k] - self.paths[first], Medium(float(self.media[k]), self._medium_name(k)))
+            for k in range(first, op.end)
+        )
+        return _Interior(self.labels[first], self.labels[op.end], start, build, a2_s, prior, gaps, self.pop4)
 
     def _near_caustic(self, op: _Op, pilot: PilotState, mats: list[F64]) -> None:
         """near_caustic when the pilot waist falls inside the element (parabasal pilot in each glass gap)."""

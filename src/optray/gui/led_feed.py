@@ -18,7 +18,9 @@ every panel that has ``attach_led_feed``. With an LED source the views call ``re
 Signals (GUI thread): ``section_updated(SectionResult)``, the LED intensity at the job's s
 (``section_real.led_section_result``: ideal zeros, ideal radius NaN, no medium mask) with the update's
 warnings; ``progress_updated(ProgressUpdate)``, every delivered update of the newest job (status panel).
-The feed never calls ``session.cancel``: ``cancel(gen)`` would also stop a same-generation mask job.
+The feed stops its own job with ``session.cancel(generation, "led")`` (v1.12): a bare ``cancel(gen)`` would also
+stop a same-generation mask job. It does so when a new job supersedes it, when the source stops being an LED and
+when the session is replaced.
 """
 
 from __future__ import annotations
@@ -67,6 +69,7 @@ class LedFeed(QtCore.QObject):
         """Attach (or replace) the session; a replacement forgets the old session's job and result."""
         if session is self._session:
             return
+        self._cancel_job()
         with self._lock:
             self._seq += 1
             self._parked = None
@@ -86,7 +89,10 @@ class LedFeed(QtCore.QObject):
     # -- jobs -----------------------------------------------------------------------
     def _start(self) -> None:
         session, s = self._session, self._want_s
-        if session is None or s is None or not isinstance(session.source, LedSource):
+        if session is None or s is None:
+            return
+        if not isinstance(session.source, LedSource):
+            self._cancel_job()  # the source changed under a running job
             return
         try:
             lo, hi = session.s_range()
@@ -97,6 +103,7 @@ class LedFeed(QtCore.QObject):
         gen = session.generation
         if self._key == (gen, s):
             return
+        self._cancel_job()
         with self._lock:
             self._seq += 1
             seq = self._seq
@@ -110,6 +117,18 @@ class LedFeed(QtCore.QObject):
                 is_preview=False, done=True, failed=True, message=f"{type(exc).__name__}: {exc}",
             )  # fmt: skip
             self.progress_updated.emit(failed)
+
+    def _cancel_job(self) -> None:
+        """Stop the newest job of this feed (LED kind only) and forget it."""
+        session, key = self._session, self._key
+        self._key = None
+        cancel = getattr(session, "cancel", None)
+        if key is None or not callable(cancel):
+            return
+        try:
+            cancel(key[0], "led")
+        except Exception:  # noqa: BLE001 - stopping is best effort; the new job supersedes it anyway
+            pass
 
     def _on_progress(self, seq: int, update: ProgressUpdate) -> None:
         """Worker thread: park the newest update of the newest job and wake the GUI thread once."""

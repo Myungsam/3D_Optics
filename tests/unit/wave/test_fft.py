@@ -224,3 +224,28 @@ def test_quadrant_helpers_rebuild_an_even_function_of_f(shape):
     want = spec * full
     wfft.apply_quadrant(spec, quad)
     np.testing.assert_array_equal(spec, want)
+
+
+def test_thread_map_keeps_order_and_runs_nested_calls_serially():
+    seen = []
+
+    def inner(x):
+        seen.append(threading.current_thread().name)
+        return x * 2
+
+    def outer(x):
+        return sum(wfft.thread_map(inner, range(x)))  # nested: must not wait on the shared pool
+
+    assert wfft.thread_map(lambda x: x + 1, range(10)) == list(range(1, 11))
+    assert wfft.thread_map(outer, [3, 4, 5, 6]) == [6, 12, 20, 30]
+    assert wfft.thread_map(lambda x: x, []) == []
+
+
+def test_thread_map_propagates_errors():
+    def boom(x):
+        if x == 2:
+            raise RuntimeError("boom")
+        return x
+
+    with pytest.raises(RuntimeError, match="boom"):
+        wfft.thread_map(boom, range(5))

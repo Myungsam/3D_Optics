@@ -255,7 +255,7 @@ def test_cancel_watchdog_ends_run_when_session_never_reports(qtbot, monkeypatch)
     monkeypatch.setattr(mask_tab, "_CANCEL_WATCHDOG_MS", 50)
     s = MockSession(step_s=0.2)
     cancels: list = []
-    s.cancel = lambda generation=None: cancels.append(generation)
+    s.cancel = lambda generation=None, kind=None: cancels.append(generation)
     w = MaskTab(load_mask=fake_loader)
     qtbot.addWidget(w)
     w.set_session(s)
@@ -274,7 +274,7 @@ def test_cancel_watchdog_ends_run_when_session_never_reports(qtbot, monkeypatch)
 def test_cancel_without_job_id_never_cancels_everything(tab, session):
     """Review R7 M5: session.cancel(None) cancels all work, so it must not be called."""
     cancels: list = []
-    session.cancel = lambda generation=None: cancels.append(generation)
+    session.cancel = lambda generation=None, kind=None: cancels.append(generation)
     tab.load_file("a.png")
     tab._running = True
     tab._job_gen = None
@@ -458,7 +458,7 @@ def test_close_and_session_swap_never_cancel_everything(qtbot):
     """Closing the tab or swapping the session cancels only the job's generation (never cancel(None))."""
     cancels: list = []
     s1, s2 = MockSession(step_s=0.2), MockSession(step_s=0.0)
-    s1.cancel = lambda generation=None: cancels.append(generation)
+    s1.cancel = lambda generation=None, kind=None: cancels.append(generation)
     w = MaskTab(load_mask=fake_loader)
     qtbot.addWidget(w)
     w.set_session(s1)
@@ -476,3 +476,42 @@ def test_close_and_session_swap_never_cancel_everything(qtbot):
     MockSession.cancel(s1)
     s1.close()
     s2.close()
+
+
+def test_mask_cancel_leaves_same_generation_led_job_running(qtbot):
+    """v1.12: the tab cancels kind "mask" only; a same-generation LED job must finish normally."""
+    s = MockSession(step_s=0.1)
+    led_updates: list[ProgressUpdate] = []
+    gen_led = s.start_led_section(0.0, led_updates.append)
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    w.set_session(s)
+    w.load_file("a.png")
+    w.start()
+    assert w._job_gen == gen_led  # same generation: a bare cancel(gen) would kill both
+    qtbot.waitUntil(lambda: w._progress.value() > 0, timeout=5_000)
+    with qtbot.waitSignal(w.job_finished, timeout=3_000) as sig:
+        w.cancel()
+    assert sig.args == [True]
+    qtbot.waitUntil(lambda: any(u.done for u in led_updates), timeout=10_000)
+    assert not any(u.cancelled for u in led_updates)
+    s.close()
+
+
+def test_every_tab_cancel_passes_mask_kind(qtbot):
+    calls: list = []
+    s = MockSession(step_s=0.2)
+    orig = s.cancel
+    s.cancel = lambda generation=None, kind=None: (calls.append((generation, kind)), orig(generation, kind))[1]
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    w.set_session(s)
+    w.load_file("a.png")
+    w.start()
+    w.cancel()
+    w.start()
+    w.set_session(MockSession(step_s=0.0))  # swap cancels the running job
+    w.start()
+    w.close()
+    assert calls and all(isinstance(g, int) and k == "mask" for g, k in calls)
+    s.close()
