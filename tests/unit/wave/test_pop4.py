@@ -399,10 +399,10 @@ def test_astigmatic_fresnel_invalid_route_is_no_worse_than_twice_one_asm_leg():
 def test_window_widening_coarsens_the_pitch_when_n_max_binds():
     """I2 R3 L1: with n_max too small for the zero-padded window, the pitch is coarsened further
     (down to one sample per Nyquist interval of the band at the window's loss budget) instead of capping
-    the window (was energy 0.960 at n_max = 1024). At n_max = 128 even the ×16 limit does not fit: the window
-    is capped and the grid warning says so; the segment reports energy_loss exactly when the cap costs power.
-    (W5 P3b: the ×7 that passed here came from a float32 band estimate; with the concentric → ASM hand-off the
-    ASM leg now starts on a 3× coarser pitch and fits down to n_max ≈ 200, losing 0.27 % at 128.)"""
+    the window (was energy 0.960 at n_max = 1024). At n_max = 96 even the ×16 limit does not fit: the window is
+    capped, the grid warning says so and the segment reports energy_loss (E 0.975). (W5 P3b: the ×7 that passed
+    here came from a float32 band estimate; with the concentric → ASM hand-off the ASM leg starts on a 3× coarser
+    pitch and fits down to n_max ≈ 200, losing 0.27 % at 128.)"""
     field, pilot = _astigmatic()
     res = Pop4(grid=GridSpec(n_max=1024), theta_max_rad=ASTIG_THETA)(field, pilot, 150.0, AIR)
     assert res.diagnostics["energy_ratio"] == pytest.approx(1.0, abs=TOL_POWER)
@@ -411,11 +411,10 @@ def test_window_widening_coarsens_the_pitch_when_n_max_binds():
     promoted = [text for c, text in res.warnings if c == "grid_promoted"]
     assert promoted and all("성김" in text for text in promoted)  # the warning says the pitch was coarsened
 
-    capped = Pop4(grid=GridSpec(n_max=128), theta_max_rad=ASTIG_THETA)(field, pilot, 150.0, AIR)
+    capped = Pop4(grid=GridSpec(n_max=96), theta_max_rad=ASTIG_THETA)(field, pilot, 150.0, AIR)
     codes = [c for c, _ in capped.warnings]
     assert any(c == "grid_promoted" and "성김" in t and "창 제한" in t for c, t in capped.warnings)
-    lost = abs(capped.diagnostics["energy_ratio"] - 1.0) > TOL_POWER
-    assert ("energy_loss" in codes) == lost  # the cap is reported as a grid change; a loss only when there is one
+    assert "energy_loss" in codes
 
 
 def test_window_widening_caps_the_pitch_coarsening():
@@ -858,3 +857,33 @@ def test_hand_off_is_a_window_adaptation_and_binds_for_replay():
     assert (b.field.u.shape, b.field.dx) == (a.field.u.shape, a.field.dx)
     free = _CAUSTIC_POP4(field, pilot, 92.2, AIR)
     np.testing.assert_array_equal(a.field.u, free.field.u)  # bound == computed for the build's own input
+
+
+# --- rca-mask C2: a Fresnel1 leg's window and pad from the pre-chirped input's band ---------------------------
+
+
+def test_hard_disc_fresnel_leg_keeps_the_exact_in_window_power():
+    """A hard disc (r 0.4 mm, plane, N 256 at 10 µm, λ 0.5 µm) on a short-zR pilot (w0 50 µm, waist on the input
+    plane: ASM 0→zR then a Fresnel leg) over 100 mm: the Fresnel1 leg at pad 2 kept half its alias period and lost
+    3.5 % of the power, which an exact ASM keeps inside the same output window; the leg runs at pad 1 when the
+    pre-chirped input's band (tail 1e-3) is wider than 1/pad of the grid."""
+    wl, n, dx = 0.5, 256, 0.01
+    pilot = pilot_from_waist((0.05, 0.05), (0.0, 0.0), 0.0, 1.0, wl, IDENTITY_FRAME)
+    x = (np.arange(n) - n // 2) * dx
+    u = (np.hypot(x[None, :], x[:, None]) <= 0.4).astype(FIELD_DTYPE)
+    field = Field(u, dx, dx, wl, 1.0, 0.0, "plane", None, None, IDENTITY_FRAME)
+    res = Pop4(grid=GridSpec(n_max=256, auto_promote=False))(field, pilot, 100.0, AIR)
+    big = 4096  # exact ASM on a 41 mm window, then the power inside the pop4 output window
+    ub = np.zeros((big, big), complex)
+    ub[big // 2 - n // 2 : big // 2 + n // 2, big // 2 - n // 2 : big // 2 + n // 2] = u
+    k = 2.0 * math.pi / (wl * 1e-3)
+    f = np.fft.fftfreq(big, dx)
+    fx, fy = np.meshgrid(f, f)
+    kz = np.sqrt(np.maximum(k * k - (2.0 * math.pi) ** 2 * (fx * fx + fy * fy), 0.0))
+    out = np.fft.fftshift(np.fft.ifft2(np.fft.fft2(np.fft.ifftshift(ub)) * np.exp(-1j * (kz - k) * 100.0)))
+    xb = (np.arange(big) - big // 2) * dx
+    hx, hy = 0.5 * res.field.u.shape[1] * res.field.dx, 0.5 * res.field.u.shape[0] * res.field.dy
+    inside = (np.abs(xb)[None, :] <= hx) & (np.abs(xb)[:, None] <= hy)
+    exact = float((np.abs(out) ** 2)[inside].sum() / (np.abs(ub) ** 2).sum())
+    assert res.diagnostics["energy_ratio"] == pytest.approx(exact, abs=1e-3)
+    assert exact > 0.999  # the output window holds the beam
