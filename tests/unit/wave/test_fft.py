@@ -249,3 +249,50 @@ def test_thread_map_propagates_errors():
 
     with pytest.raises(RuntimeError, match="boom"):
         wfft.thread_map(boom, range(5))
+
+
+# --- thread budget (W6: one budget owned by wave.fft, R8 = threads) ---------------------------------------------
+
+
+def test_fft_threads_default_scope_and_pool_workers():
+    assert wfft.fft_threads() == wfft.FFT_THREADS_DEFAULT <= 4
+    with wfft.fft_threads_scope(2):
+        assert wfft.fft_threads() == 2
+        with wfft.fft_threads_scope(1):
+            assert wfft.fft_threads() == 1
+        assert wfft.fft_threads() == 2
+    assert wfft.fft_threads() == wfft.FFT_THREADS_DEFAULT
+    inside = wfft.thread_map(lambda _: wfft.fft_threads(), range(4))
+    assert inside == [1, 1, 1, 1]  # a pool worker never opens a second level of threads
+    with pytest.raises(ValueError, match="threads"):
+        with wfft.fft_threads_scope(0):
+            pass
+
+
+def test_thread_map_respects_the_budget_and_reuses_one_pool():
+    def names(n_items):
+        return set(wfft.thread_map(lambda _: threading.current_thread().name, range(n_items)))
+
+    with wfft.fft_threads_scope(1):
+        assert names(8) == {threading.current_thread().name}  # serial in the caller
+    with wfft.fft_threads_scope(2):
+        assert len(names(8)) <= 2
+    pool = wfft._pool
+    names(8)
+    assert wfft._pool is pool  # created once per process
+
+
+@pytest.mark.parametrize("fn", ["fft2", "ifft2"])
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+def test_batched_fft_split_over_the_leading_axis_is_bit_identical(monkeypatch, fn, dtype):
+    rng = np.random.default_rng(9)
+    x = (rng.standard_normal((6, 48, 40)) + 1j * rng.standard_normal((6, 48, 40))).astype(dtype)
+    want = getattr(sfft, fn)(x, axes=(-2, -1))
+    monkeypatch.setattr(wfft, "BATCH_SPLIT_MIN_ELEMENTS", 1)  # force the split on a small batch
+    calls = []
+    real = getattr(sfft, fn)
+    monkeypatch.setattr(sfft, fn, lambda a, *args, **kw: calls.append(a.shape) or real(a, *args, **kw))
+    got = getattr(wfft, fn)(x)
+    np.testing.assert_array_equal(got, want)
+    assert got.dtype == want.dtype and len(calls) > 1  # really split
+    assert getattr(wfft, fn)(x[0]).shape == (48, 40)  # a single field keeps one fft2 call

@@ -1,17 +1,22 @@
 """Shared FFT layer of the wave propagators (W6 perf-fft, plan R3/R8).
 
-- ``workers()``: the ``scipy.fft.set_workers`` context of the calling thread (the scheduler sets it per lane,
-  F-asm-8), capped at ``MAX_WORKERS`` so two lanes stay within 8 cores (R8). ``fft2``/``ifft2`` pass it on.
+- Threads, not FFT workers (R8 = threads). On this build (scipy 1.18.1 duccfft, Windows) ``scipy.fft``'s ``workers``
+  gives no speedup at any value, while Python threads do: numpy and duccfft release the GIL (W6 workers study).
+  ``workers()`` still caps the ``set_workers`` context at ``MAX_WORKERS``; that is harmless and changes nothing.
+- One thread budget, owned here: ``fft_threads()`` is the number of threads the calling thread may use for split
+  work. It is 1 inside a pool worker, ``fft_threads_scope(n)`` overrides it per thread, and the default is
+  ``FFT_THREADS_DEFAULT`` (4). A caller that runs its own worker pool (patch or mode pools) runs each task under
+  ``fft_threads_scope(1)``, so pools never nest (3 patch threads × 4 FFT threads would be 12 > 8 cores).
+  ``thread_map`` runs work on one process-wide pool within that budget. ``fft2``/``ifft2`` split a large batch
+  (leading axes) over it; a batch element is the same ``fft2`` call, so the bits are identical. A single field is
+  never split: a rows-then-columns split differs from ``fft2`` by round-off for some shapes and for every
+  normalised or inverse transform at sizes other than powers of two (W6 study), so it fails the bit-identity gate.
 - ``kernel_cache``: process-wide, thread-safe LRU of transfer kernels bounded in bytes. Keys come from
   ``kernel_key`` = (kind, padded shape, dx, dy, λ0, dz, medium index, *extra): a kernel is reused only on an
   exact match, so a hit returns the same values a fresh build would. Stored arrays are read-only.
 - Quadrant kernels: a kernel that depends on f_x², f_y² only is built on FFT bins 0..n//2 per axis
   (``freq_quadrant``) and applied through mirrored views (``apply_quadrant``); bin k ≥ n//2 + 1 takes the value
   of bin n − k, which has the same f² exactly.
-- ``thread_map``: a shared pool of ``MAX_WORKERS`` threads for numpy work split into independent blocks. On this
-  machine ``scipy.fft``'s ``workers`` gives no speedup while Python threads do (numpy and duccfft release the GIL;
-  W6 workers study), so a caller that splits work exactly (a max over row blocks, a batch over a leading axis) gets
-  the same bits faster. A call from inside a pool thread runs serially (no nested waits on the pool).
 - ``to_wrapped`` / ``from_wrapped``: centred array ↔ FFT (wrapped) order with zero padding or cropping, equal to
   ``ifftshift(centred_resize(u))`` and ``centred_resize(fftshift(x))`` without the intermediate copies.
 
@@ -21,10 +26,12 @@ complex64, contract ``FIELD_DTYPE``).
 
 from __future__ import annotations
 
+import os
 import threading
 from collections import OrderedDict
 from collections.abc import Callable, Hashable, Iterable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from typing import NamedTuple, TypeVar
 
 import numpy as np
@@ -33,7 +40,14 @@ import scipy.fft as sfft
 from optray.contracts.wave_types import Medium
 
 MAX_WORKERS = 4
-"""R8: at most 4 FFT threads per call (2 scheduler lanes × 4 ≤ 8 cores)."""
+"""Cap of the scipy.fft ``workers`` value (no effect on this build; see the module docstring)."""
+
+FFT_THREADS_DEFAULT = 4
+"""R8: the thread budget of a thread outside any pool (2 scheduler lanes × 4 ≤ 8 cores)."""
+
+BATCH_SPLIT_MIN_ELEMENTS = 4 * 1024 * 1024
+"""``fft2``/``ifft2`` split a batch over threads from this many elements on (≈ 1.3× at 4 × 1024², loaded machine;
+below ≈ 512² × 8 the split costs more than it saves)."""
 
 KERNEL_CACHE_BYTES = 256 * 2**20
 """Budget of ``kernel_cache``: 8 kernels of a 2048² complex64 padded grid (n = 1024, pad 2)."""
@@ -50,37 +64,83 @@ def workers(requested: int | None = None) -> int:
 
 _pool: ThreadPoolExecutor | None = None
 _pool_lock = threading.Lock()
-_in_pool = threading.local()
+_local = threading.local()  # .in_pool: running a pool task; .override: fft_threads_scope value
+
+
+def fft_threads() -> int:
+    """Threads the calling thread may use for split work: 1 inside a pool worker, else the innermost
+    ``fft_threads_scope`` value, else ``FFT_THREADS_DEFAULT``."""
+    if getattr(_local, "in_pool", False):
+        return 1
+    override = getattr(_local, "override", None)
+    return FFT_THREADS_DEFAULT if override is None else override
+
+
+@contextmanager
+def fft_threads_scope(n: int):
+    """Set this thread's budget to ``n`` (≥ 1) for the block; nests. A caller's own pool runs its tasks under
+    ``fft_threads_scope(1)``."""
+    n = int(n)
+    if n < 1:
+        raise ValueError(f"fft threads must be >= 1, got {n}")
+    before = getattr(_local, "override", None)
+    _local.override = n
+    try:
+        yield
+    finally:
+        _local.override = before
+
+
+def _shared_pool() -> ThreadPoolExecutor:
+    global _pool
+    with _pool_lock:
+        if _pool is None:  # once per process; the budget, not the pool size, limits a call
+            _pool = ThreadPoolExecutor(max(FFT_THREADS_DEFAULT, os.cpu_count() or 1), thread_name_prefix="optray-fft")
+        return _pool
 
 
 def thread_map[X, R](fn: Callable[[X], R], items: Iterable[X]) -> list[R]:
-    """``[fn(x) for x in items]`` on the shared pool of ``MAX_WORKERS`` threads, in order; exceptions propagate.
-    Serial for fewer than two items or when called from a pool thread."""
-    global _pool
+    """``[fn(x) for x in items]`` in order on at most ``fft_threads()`` threads of the shared pool; exceptions
+    propagate. Serial (in the caller) for one thread or fewer than two items; a task sees ``fft_threads() == 1``."""
     todo = list(items)
-    if len(todo) < 2 or getattr(_in_pool, "active", False):
+    k = min(fft_threads(), len(todo))
+    if k < 2:
         return [fn(x) for x in todo]
-    with _pool_lock:
-        if _pool is None:
-            _pool = ThreadPoolExecutor(MAX_WORKERS, thread_name_prefix="optray-fft")
-        pool = _pool
+    edges = [len(todo) * i // k for i in range(k + 1)]
+    chunks = [todo[a:b] for a, b in zip(edges, edges[1:], strict=False)]
 
-    def run(x: X) -> R:
-        _in_pool.active = True
+    def run(chunk: list[X]) -> list[R]:
+        _local.in_pool = True
         try:
-            return fn(x)
+            return [fn(x) for x in chunk]
         finally:
-            _in_pool.active = False
+            _local.in_pool = False
 
-    return list(pool.map(run, todo))
+    return [r for part in _shared_pool().map(run, chunks) for r in part]
+
+
+def _batched(fn, x: np.ndarray, overwrite_x: bool) -> np.ndarray:
+    """``fn`` over the last two axes; a batch of at least ``BATCH_SPLIT_MIN_ELEMENTS`` is split over the leading
+    axis on ``thread_map`` (each part is the same ``fn`` call, so the result is bit-identical)."""
+    x = np.asarray(x)
+    k = fft_threads()
+    if x.ndim < 3 or x.size < BATCH_SPLIT_MIN_ELEMENTS or k < 2 or x.shape[0] < 2:
+        return fn(x, axes=(-2, -1), overwrite_x=overwrite_x, workers=workers())
+    parts = min(k, x.shape[0])
+    edges = [x.shape[0] * i // parts for i in range(parts + 1)]
+    pieces = thread_map(
+        lambda e: fn(x[e[0] : e[1]], axes=(-2, -1), overwrite_x=overwrite_x, workers=1),
+        list(zip(edges, edges[1:], strict=False)),
+    )
+    return np.concatenate(pieces, axis=0)
 
 
 def fft2(x: np.ndarray, *, overwrite_x: bool = False) -> np.ndarray:
-    return sfft.fft2(x, overwrite_x=overwrite_x, workers=workers())
+    return _batched(sfft.fft2, x, overwrite_x)
 
 
 def ifft2(x: np.ndarray, *, overwrite_x: bool = False) -> np.ndarray:
-    return sfft.ifft2(x, overwrite_x=overwrite_x, workers=workers())
+    return _batched(sfft.ifft2, x, overwrite_x)
 
 
 def kernel_key(
