@@ -16,6 +16,9 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from optray.contracts.engine_api import SectionResult, SessionProtocol
 
 _POLL_MS = 150  # re-fetch cadence while only a preview (or a stale generation) is on screen
+_SERVABLE = ("preview_ready", "building_full", "ready")
+"""Cache states in which ``section_at`` returns at once; otherwise the panel shows the state and polls (it
+never blocks the GUI thread on a build)."""
 
 _THEMES = {
     "dark": dict(bg="#14171c", fg="#c9d1d9", warn="#f2a65a", err="#ff5d73", glass=(74, 127, 181, 90), cmap="inferno"),
@@ -146,12 +149,23 @@ class SectionView(QtWidgets.QWidget):
             self._clear_images()
             self._set_message("No lens loaded")
             return
+        status = session.cache_status()
+        if status.generation != session.generation or status.state not in _SERVABLE:
+            building = status.state.startswith("building") or status.generation != session.generation
+            text = "Building section…" if building else f"Section unavailable: {status.state}: {status.message}"
+            self._set_message(text, error=not building)
+            self._poll_timer.start()  # recover when the cache of this generation is servable
+            return
         try:
             lo, hi = session.s_range()
             if math.isfinite(lo) and math.isfinite(hi) and lo < hi:
                 self._s_range = (float(lo), float(hi))
                 self._s = self._clamped(self._s)
             result = session.section_at(self._s)
+        except (TimeoutError, RuntimeError) as exc:  # the cache moved on meanwhile: show it, keep polling
+            self._set_message(f"Section unavailable: {exc}", error=True)
+            self._poll_timer.start()
+            return
         except Exception as exc:  # noqa: BLE001 - the panel must survive engine errors (e.g. dark field)
             self._poll_timer.stop()
             self._set_message(f"Section unavailable: {exc}", error=True)

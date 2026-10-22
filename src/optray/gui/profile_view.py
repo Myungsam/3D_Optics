@@ -15,6 +15,9 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from optray.contracts.engine_api import SectionResult, SessionProtocol
 
 _POLL_MS = 150  # re-fetch cadence while only a preview (or a stale generation) is on screen
+_SERVABLE = ("preview_ready", "building_full", "ready")
+"""Cache states in which ``section_at`` returns at once; otherwise the panel shows the state and polls (it
+never blocks the GUI thread on a build)."""
 _THEMES = {
     "dark": dict(bg="#14171c", fg="#c9d1d9", wave="#f2a65a", ideal="#7dd3fc", warn="#fde68a"),
     "light": dict(bg="#fbfbfa", fg="#24292f", wave="#c2570c", ideal="#0369a1", warn="#a16207"),
@@ -147,8 +150,20 @@ class ProfileView(QtWidgets.QWidget):
             self._poll_timer.stop()
             self.set_result(None)
             return
+        status = session.cache_status()
+        if status.generation != session.generation or status.state not in _SERVABLE:
+            building = status.state.startswith("building") or status.generation != session.generation
+            self._status.setText(
+                "Building section…" if building else f"Profile unavailable: {status.state}: {status.message}"
+            )
+            self._poll_timer.start()  # recover when the cache of this generation is servable
+            return
         try:
             result = session.section_at(self._s)
+        except (TimeoutError, RuntimeError) as exc:  # the cache moved on meanwhile: show it, keep polling
+            self._status.setText(f"Profile unavailable: {exc}")
+            self._poll_timer.start()
+            return
         except Exception as exc:  # noqa: BLE001 - the panel must survive engine errors (e.g. dark field)
             self._poll_timer.stop()
             self._status.setText(f"Profile unavailable: {exc}")
