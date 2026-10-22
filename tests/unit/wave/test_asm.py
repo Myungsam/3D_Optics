@@ -414,11 +414,13 @@ def test_apply_quadrant_equals_multiplying_by_the_full_kernel(shape):
     np.testing.assert_array_equal(spec, want)
 
 
-def test_linear_padding_uses_next_fast_len_and_keeps_the_chief_ray_centred():
-    n, dx, ds = 257, 0.04, 1000.0  # 2·257 = 514 → next_fast_len 525
+def test_linear_padding_is_exactly_pad_times_n_and_keeps_the_chief_ray_centred():
+    # The padded size sets the Matsushima band limit, so it stays pad·n (2·257 = 514), never next_fast_len (525):
+    # rounding up moved pop4's widened-window results by up to 7.8e-5 (W6 perf-fft, numerics unchanged rule).
+    n, dx, ds = 257, 0.04, 1000.0
     res = asm(_field(_gaussian(0.0, n=n, dx=dx), dx=dx), _pilot(), ds, Medium(1.0, None))
     wl = WL_UM * 1e-3
-    assert res.diagnostics["band_limit_fx_per_mm"] == pytest.approx(band_limit(525, dx, wl, ds), rel=1e-12)
+    assert res.diagnostics["band_limit_fx_per_mm"] == pytest.approx(band_limit(514, dx, wl, ds), rel=1e-12)
     ref = _gaussian(ds, n=n, dx=dx)
     assert np.abs(res.field.u - ref).max() / np.abs(ref).max() < 1e-4
     assert res.field.u.shape == (n, n)

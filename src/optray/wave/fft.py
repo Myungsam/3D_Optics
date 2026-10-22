@@ -2,8 +2,6 @@
 
 - ``workers()``: the ``scipy.fft.set_workers`` context of the calling thread (the scheduler sets it per lane,
   F-asm-8), capped at ``MAX_WORKERS`` so two lanes stay within 8 cores (R8). ``fft2``/``ifft2`` pass it on.
-- ``padded_shape``: zero padding for a linear convolution, rounded up to ``scipy.fft.next_fast_len``; ``pad = 1``
-  keeps the circular grid unchanged.
 - ``kernel_cache``: process-wide, thread-safe LRU of transfer kernels bounded in bytes. Keys come from
   ``kernel_key`` = (kind, padded shape, dx, dy, λ0, dz, medium index, *extra): a kernel is reused only on an
   exact match, so a hit returns the same values a fresh build would. Stored arrays are read-only.
@@ -51,15 +49,6 @@ def fft2(x: np.ndarray, *, overwrite_x: bool = False) -> np.ndarray:
 
 def ifft2(x: np.ndarray, *, overwrite_x: bool = False) -> np.ndarray:
     return sfft.ifft2(x, overwrite_x=overwrite_x, workers=workers())
-
-
-def padded_shape(shape: tuple[int, int], pad: int) -> tuple[int, int]:
-    """FFT grid for ``shape``: unchanged for ``pad = 1`` (circular), else ``next_fast_len(pad·n)`` per axis."""
-    if pad < 1:
-        raise ValueError(f"pad must be >= 1, got {pad}")
-    if pad == 1:
-        return (int(shape[0]), int(shape[1]))
-    return (sfft.next_fast_len(pad * int(shape[0])), sfft.next_fast_len(pad * int(shape[1])))
 
 
 def kernel_key(

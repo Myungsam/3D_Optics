@@ -12,9 +12,9 @@ removed.
 ASM covers only the POP ``in→in`` case; any other case gets a ``pop_case_mismatch`` warning
 (``_common.make_result``), as does a power change beyond ``ENERGY_LOSS_WARN_REL`` (``energy_loss``).
 
-FFTs, padding and kernel reuse go through ``wave.fft`` (W6 perf-fft): workers capped at ``fft.MAX_WORKERS``,
-the padded grid rounded up to ``next_fast_len`` and ``H`` cached in ``fft.kernel_cache`` keyed
-(padded shape, dx, dy, λ0, ds, medium index, limit).
+FFTs and kernel reuse go through ``wave.fft`` (W6 perf-fft): workers capped at ``fft.MAX_WORKERS`` and ``H``
+cached in ``fft.kernel_cache`` keyed (padded shape, dx, dy, λ0, ds, medium index, limit). The padded grid stays
+exactly ``pad·n``: its size sets the band limit, so rounding it up to ``next_fast_len`` would change results.
 """
 
 from __future__ import annotations
@@ -41,7 +41,6 @@ from optray.wave.fft import (
     ifft2,
     kernel_cache,
     kernel_key,
-    padded_shape,
     unfold_quadrant,
 )
 from optray.wave.propagators._common import check_inputs, make_result
@@ -127,7 +126,7 @@ def cached_transfer_quadrant(
 class AngularSpectrum:
     """``Propagator`` for one plane → plane segment.
 
-    The zero padding comes from ``grid.pad`` (2 = linear convolution on ``fft.padded_shape``, 1 = circular).
+    The zero padding comes from ``grid.pad`` (2 = linear convolution, 1 = circular).
     FFT workers follow the scheduler's ``scipy.fft.set_workers`` (F-asm-8), capped by ``fft.workers``.
     ``limit=False`` disables the Matsushima band limit (tests only).
     """
@@ -143,7 +142,7 @@ class AngularSpectrum:
         u = field.u
         pad = self.grid.pad
         ny, nx = u.shape
-        nyp, nxp = padded_shape((ny, nx), pad)
+        nyp, nxp = ny * pad, nx * pad
         wl_m_mm = field.wl0_mm / medium.n
         if self.limit:
             ux, uy = band_limit(nxp, field.dx, wl_m_mm, ds), band_limit(nyp, field.dy, wl_m_mm, ds)

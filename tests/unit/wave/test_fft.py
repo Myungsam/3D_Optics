@@ -1,4 +1,5 @@
-"""Shared FFT layer (wave/fft.py, W6 perf-fft): worker cap (R8), next_fast_len padding and the transfer-kernel cache."""
+"""Shared FFT layer (wave/fft.py, W6 perf-fft): worker cap (R8), the transfer-kernel cache and the quadrant and
+wrapped-order helpers."""
 
 import threading
 
@@ -8,7 +9,7 @@ import scipy.fft as sfft
 
 from optray.contracts.wave_types import Medium
 from optray.wave import fft as wfft
-from optray.wave.fft import MAX_WORKERS, KernelCache, kernel_key, padded_shape, workers
+from optray.wave.fft import MAX_WORKERS, KernelCache, kernel_key, workers
 
 AIR = Medium(1.0, None)
 BASE = dict(kind="asm", shape=(1024, 1024), dx=0.02, dy=0.02, wl0_mm=632.8e-6, dz=100.0, medium=AIR)
@@ -56,24 +57,6 @@ def test_fft_wrappers_pass_the_capped_worker_count(monkeypatch):
     assert seen == [("fft2", 4), ("ifft2", 4)]
     np.testing.assert_allclose(out, a, atol=1e-5)
     assert out.dtype == np.complex64
-
-
-@pytest.mark.parametrize("shape", [(512, 512), (300, 257), (1, 7)])
-def test_pad_one_keeps_the_circular_shape(shape):
-    assert padded_shape(shape, 1) == shape
-
-
-@pytest.mark.parametrize(
-    ("shape", "expected"), [((512, 512), (1024, 1024)), ((300, 257), (600, 525)), ((13, 7), (27, 14))]
-)
-def test_linear_padding_rounds_up_to_next_fast_len(shape, expected):
-    assert padded_shape(shape, 2) == expected
-    assert expected == tuple(sfft.next_fast_len(2 * n) for n in shape)
-
-
-def test_padded_shape_rejects_bad_pad():
-    with pytest.raises(ValueError, match="pad"):
-        padded_shape((8, 8), 0)
 
 
 def test_same_key_hits_and_returns_the_same_read_only_object():
