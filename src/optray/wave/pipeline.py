@@ -1258,18 +1258,20 @@ class _Build:
         if not 0 < row < res.pos.shape[0]:
             return False
         pts = res.pos[row]
-        ok = np.all(np.isfinite(pts), axis=1)
+        if not np.all(np.isfinite(pts)):
+            return True  # a band ray that misses the surface is not known to pass its aperture (R3c F7)
         m = self.frames[k]
-        loc = (pts[ok] - m[:3, 3]) @ m[:3, :2]
+        loc = (pts - m[:3, 3]) @ m[:3, :2]
         return not bool(np.all(aperture_pass(self.surfaces[k], loc[:, 0], loc[:, 1])))
 
     def _source_band(self, field: Field, pilot: PilotState, start: int) -> None:
         """rca-mask C1: an ``input_field`` (a mask) diffracts into its band, which the envelope rays along the reference
         normals do not see (a flat illumination's normals meet the 4f stop at its centre: 0.56 mm against r = 2 mm, so
         the stop was skipped). Band rays start at the support points (fractions 0, ½, 1 × ``ENVELOPE_DIRECTIONS``
-        azimuths) with their direction cosines offset by ±α_B in 8 compass directions, α_B = λ_m·B per axis (``B``
-        the half-band holding all but ``BAND_TAIL_REL``); traced once without apertures, they are read only by
-        :meth:`_clips`, never by the window sizing."""
+        azimuths, and the support's bounding-box corners) with their direction cosines offset by ±α_B in 8 compass
+        directions and to the 4 band-rectangle corners (±α_x, ±α_y), α_B = λ_m·B per axis (``B`` the half-band
+        holding all but ``BAND_TAIL_REL``); traced once without apertures, they are read only by :meth:`_clips`
+        (a ray that misses a surface counts as clipping there), never by the window sizing."""
         self.env_band = None
         if self.pipe.input_field is None:
             return
@@ -1284,10 +1286,13 @@ class _Build:
         frac = np.repeat(np.asarray(fracs), ENVELOPE_DIRECTIONS)
         x0 = frac * hx * np.tile(np.cos(ang), len(fracs))
         y0 = frac * hy * np.tile(np.sin(ang), len(fracs))
+        x0 = np.concatenate((x0, hx * np.array([1.0, -1.0, 1.0, -1.0])))  # the support's bounding-box corners
+        y0 = np.concatenate((y0, hy * np.array([1.0, 1.0, -1.0, -1.0])))
         a0, b0 = _ray_cosines(field, pilot, x0, y0)
         xs, ys, aa, bb = [], [], [], []
-        for sa, sb in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)):
-            diag = math.sqrt(2.0) if sa and sb else 1.0
+        offsets = ((1, 0, 1.0), (-1, 0, 1.0), (0, 1, 1.0), (0, -1, 1.0))
+        offsets += tuple((sa, sb, diag) for sa in (1, -1) for sb in (1, -1) for diag in (math.sqrt(2.0), 1.0))
+        for sa, sb, diag in offsets:  # the band disc's compass points and the band rectangle's corners (R3c F7)
             xs.append(x0)
             ys.append(y0)
             aa.append(a0 + sa * alpha[0] / diag)
