@@ -119,6 +119,8 @@ WarningCode = Literal[
     # numerics (map holes, window) or a blocked chief ray / beam in the a2 operator
     "energy_loss",
     "pop_case_mismatch",  # v1.2: a propagator was called on a POP case it does not cover, e.g. ASM off in_in
+    # v1.11 (CCR engine-session 3): mask imaging of a laser with M² ≠ 1 is computed with coherent illumination
+    "m2_not_modelled",
 ]
 WaveWarning = tuple[WarningCode, str]
 """(code, Korean display text) (F-asm-10)."""
