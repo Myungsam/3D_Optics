@@ -1051,6 +1051,17 @@ def test_tilt_past_the_frozen_grid_warns_nyquist(glass):
     assert not any(code == "nyquist" for code, _ in laser.replay_warnings())
 
 
+def test_tilted_plane_wave_replay_keeps_its_power_through_the_fresnel2_focus(glass):
+    """fresnel2-grid (W5 P3b): the plane-wave focus window is now the step-1 DFT period, not the on-axis Airy spot
+    (±14 µm): a 4e-4 tilt that moves the spot 40 µm keeps its power on the frozen grid, with no window warning."""
+    cache = _cache(_paraxial(100.0, 150.0), glass, PlaneWaveSource(WL_UM, 10.0))
+    own = _disc_input(cache.plane, 5.0)[0]
+    focus = cache.replay(_tilted(own, 4e-4), 100.0)
+    assert _power(focus) == pytest.approx(_power(cache.at(100.0)), rel=pl.ENERGY_LOSS_WARN_REL)
+    assert not any(code in ("nyquist", "energy_loss") for code, _ in cache.replay_warnings()), cache.replay_warnings()
+    assert _centroid(focus)[0] - _centroid(cache.at(100.0))[0] == pytest.approx(100.0 * 4e-4, rel=FOCUS_TOL_REL)
+
+
 def test_replay_rejects_what_it_cannot_reproduce(la1131, glass):
     """C2: an analytic TEM00 source leg has no pop4 call to replay (build with input_field instead); a field off
     the input plane is rejected; a point source has no field before its input plane."""
