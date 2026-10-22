@@ -11,7 +11,7 @@ import pytest
 
 from optray.contracts.optics_types import IDENTITY_FRAME
 from optray.contracts.wave_types import FIELD_DTYPE, Field, GridSpec, Medium, PilotState
-from optray.wave.propagators.pop4 import Pop4
+from optray.wave.propagators.pop4 import Pop4, _onto_window
 from tests.unit.wave._exact_asm import disc_on_sphere_focus, encircled_energy, grid_coords
 
 _AC = tomllib.loads((Path(__file__).resolve().parents[2] / "data" / "ac_constants.toml").read_text(encoding="utf-8"))
@@ -104,3 +104,65 @@ def test_capped_asm_window_that_loses_power_reports_energy_loss():
     assert kept < 1.0 - TOL_POWER  # premise: the cap costs power (about 6 %)
     assert any(code == "energy_loss" for code, _ in res.warnings), res.warnings
     assert res.diagnostics["energy_ratio"] == pytest.approx(kept, rel=1e-6)
+
+
+# --- R3c F6: the general hand-off scope (a lone inbound concentric leg, no ASM leg after it) -------------------------
+
+# Bound from the measurements on these planes (the route is one concentric leg 0 → ds; the hand-off cuts it at 67.4 and
+# runs ASM to ds): built 0.0040 / 0.0037; with the hand-off restricted to a concentric leg followed by ASM (the scope
+# before 326a48b) the leg runs to ds on its shrinking window, 0.0106 / 0.0155, and loses 1.1 % / 1.6 % of the power.
+EE_TOL_ABS_LONE_LEG = 0.0075
+
+
+@pytest.mark.parametrize("ds", [90.0, 91.0])
+def test_hand_off_of_a_lone_inbound_concentric_leg_matches_an_exact_fine_asm(ds):
+    """I5 R3c F6 (326a48b): 3.2 and 2.2 mm before the convergence centre the route of the caustic disc is one inbound
+    concentric leg, not followed by ASM. The hand-off still cuts it where its scaled window stops holding the
+    residual's spread. Encircled energy within EE_TOL_ABS_LONE_LEG of the exact fine ASM, and the power kept within
+    tol_rel_power (own power sums)."""
+    field, pilot = _caustic_disc(1024)
+    out = CAUSTIC_POP4(field, pilot, ds, AIR).field
+    inten = np.abs(out.u.astype(np.complex128)) ** 2
+    err = np.abs(encircled_energy(inten, out.dx, out.dy, EE_RADII_REL * _spot_radius(ds)) - _oracle_ee(ds))
+    assert err.max() <= EE_TOL_ABS_LONE_LEG, (float(err.max()), float(EE_RADII_REL[int(np.argmax(err))]))
+    assert _power(out) == pytest.approx(_power(field), rel=TOL_POWER)
+
+
+# --- R3c F3: the bound ASM window of a replay (``_onto_window``) ----------------------------------------------------
+
+
+def _gaussian(n, d, w):
+    x, y = grid_coords((n, n), d, d)
+    u = np.exp(-(x * x + y * y) / (w * w)).astype(FIELD_DTYPE)
+    return Field(u, d, d, 0.5, 1.0, 0.0, "plane", None, None, IDENTITY_FRAME)
+
+
+def _power_notes(warnings):
+    return [(code, text) for code, text in warnings if code == "nyquist" and "전력" in text]
+
+
+def test_bound_asm_window_crop_that_drops_power_warns_a_power_nyquist():
+    """R3b M1 / M4: a replay's ASM leg input is put on the build's window (same pitch, 64² of 10 µm); a Gaussian of
+    w = 0.4 mm on 128² loses ~ 10 % to the crop: one power nyquist."""
+    field, warnings = _gaussian(128, 0.01, 0.4), []
+    out = _onto_window(field, ((64, 64), 0.01, 0.01), warnings, "[asm 0→1 mm]")
+    assert (out.u.shape, out.dx, out.dy) == ((64, 64), 0.01, 0.01)
+    assert 1.0 - _power(out) / _power(field) > TOL_POWER  # premise: the crop costs power
+    assert len(_power_notes(warnings)) == 1, warnings
+
+
+def test_bound_asm_window_crop_of_zero_padding_is_silent():
+    """The same crop of a Gaussian inside the window (w = 0.08 mm on ±0.32 mm) keeps the power and adds no note."""
+    field, warnings = _gaussian(128, 0.01, 0.08), []
+    out = _onto_window(field, ((64, 64), 0.01, 0.01), warnings, "[asm 0→1 mm]")
+    assert _power(out) == pytest.approx(_power(field), rel=1e-6)
+    assert warnings == []
+
+
+def test_bound_asm_window_pitch_out_of_reach_keeps_the_field_pitch_and_warns():
+    """A build window pitch that is not an integer multiple of the field's (15 µm on 10 µm) cannot be reached by
+    band-limited decimation: the field keeps its own pitch on that axis and the replay notes nyquist."""
+    field, warnings = _gaussian(128, 0.01, 0.08), []
+    out = _onto_window(field, ((64, 64), 0.015, 0.015), warnings, "[asm 0→1 mm]")
+    assert (out.dx, out.dy) == (0.01, 0.01)
+    assert [code for code, _ in warnings] == ["nyquist", "nyquist"], warnings
