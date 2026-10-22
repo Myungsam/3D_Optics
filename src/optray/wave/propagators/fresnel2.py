@@ -170,8 +170,12 @@ def band_half_width_px(u: NDArray, axis: int, rel: float, workers: int | None = 
 
 
 def fresnel2_grids(
-    field: Field, pilot: PilotState, d1: float, d2: float,
-    waist_mm: tuple[float | None, float | None] = (None, None), workers: int | None = None,
+    field: Field,
+    pilot: PilotState,
+    d1: float,
+    d2: float,
+    waist_mm: tuple[float | None, float | None] = (None, None),
+    workers: int | None = None,
 ) -> tuple[tuple[float, float], tuple[float, float]]:
     """Default ``((dx_w, dy_w), (dx_2, dy_2))`` of :class:`TwoStepFresnel` for the steps
     ``d1 = s_m − s1`` and ``d2 = s2 − s_m`` (module docstring, "Default grids").
@@ -203,7 +207,9 @@ def fresnel2_grids(
                 band_px = _marginal_band_px(spec.sum(axis=1 - axis), WAIST_TAIL_REL) + 1  # + the last bin's edge
                 band[i] = band_px / (sizes[i] * pitch[i])  # cycles/mm
         waist = tuple(
-            given if given is not None else min(
+            given
+            if given is not None
+            else min(
                 max(pitch[i] * wm[i] / w1[i], 2.0 * wl_m * abs(d1) * band[i] / sizes[i]),
                 wl_m * abs(d1) / (sizes[i] * pitch[i]),
             )
@@ -216,7 +222,12 @@ def fresnel2_grids(
 
 
 def _nyquist_ratio(
-    shape_a: tuple[int, int], dxa: float, dya: float, c_eff: NDArray, k0: float, alpha: tuple[float, float],
+    shape_a: tuple[int, int],
+    dxa: float,
+    dya: float,
+    c_eff: NDArray,
+    k0: float,
+    alpha: tuple[float, float],
     shape_b: tuple[int, int],
 ) -> float:
     """Worst of: pre-chirp gradient at the window edge over ``NYQUIST_GRADIENT_LIMIT`` (with the pilot
@@ -256,8 +267,17 @@ class TwoStepFresnel:
                 raise ValueError(f"{name} must be finite and > 0, got {v!r}")
 
     def _step(
-        self, u: NDArray, dxa: float, dya: float, ca: NDArray, d: float,
-        dxb: float, dyb: float, cb: NDArray, n: float, wl0_mm: float,
+        self,
+        u: NDArray,
+        dxa: float,
+        dya: float,
+        ca: NDArray,
+        d: float,
+        dxb: float,
+        dyb: float,
+        cb: NDArray,
+        n: float,
+        wl0_mm: float,
     ) -> NDArray[np.complex128]:
         """One Fresnel step: residual ``u`` against ``ca`` on grid a → residual against ``cb`` on grid b."""
         k0 = 2.0 * math.pi / wl0_mm
@@ -334,12 +354,28 @@ class TwoStepFresnel:
             )
 
         waist = Field(
-            u=u_w.astype(FIELD_DTYPE), dx=dxw, dy=dyw, wl0_um=field.wl0_um, n=n, s_mm=s_m,
-            representation="plane", ref_Q=None, ref_R=None, frame=field.frame.translated_along_z(d1),
+            u=u_w.astype(FIELD_DTYPE),
+            dx=dxw,
+            dy=dyw,
+            wl0_um=field.wl0_um,
+            n=n,
+            s_mm=s_m,
+            representation="plane",
+            ref_Q=None,
+            ref_R=None,
+            frame=field.frame.translated_along_z(d1),
         )
         out = Field(
-            u=u2.astype(FIELD_DTYPE), dx=dx2, dy=dy2, wl0_um=field.wl0_um, n=n, s_mm=s2,
-            representation="sphere_quad", ref_Q=q2, ref_R=None, frame=field.frame.translated_along_z(ds),
+            u=u2.astype(FIELD_DTYPE),
+            dx=dx2,
+            dy=dy2,
+            wl0_um=field.wl0_um,
+            n=n,
+            s_mm=s2,
+            representation="sphere_quad",
+            ref_Q=q2,
+            ref_R=None,
+            frame=field.frame.translated_along_z(ds),
         )
         new_pilot = PilotState(q2, s2, n, pilot.wl0_um, pilot.frame.translated_along_z(ds))
         diagnostics = {

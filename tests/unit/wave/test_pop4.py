@@ -945,14 +945,14 @@ def test_caustic_debye_leg_keeps_the_power_and_binds_its_grid():
 
 
 def _caustic_cap_notes(res):
-    return [text for code, text in res.warnings if code in ("nyquist", "energy_loss") and "caustic 창 제한" in text]
+    return [text for code, text in res.warnings if code == "energy_loss" and "caustic 창 제한" in text]
 
 
 def test_caustic_gate_measures_the_full_leg_span():
     """R3d N12: the D5 gate measures e/NA over the leg's full physical span, not over the span up to the D3 cut, which
     the grid cap moves: at n_max = the input N (1024) the cut came earlier, e/NA fell under 1e-2 and D3 ran
     (radius 3.22 mm vs 0.38 mm 5 mm past the centre, with only nyquist notes). The capped call keeps D5 and lands
-    within 2 % of the n_max = 2048 radius, or says its caustic grid is capped (N3)."""
+    within 2 % of the n_max = 2048 radius, or its caustic leg warns the fold (N14: energy_loss "caustic 창 제한")."""
     field, pilot = _aberrated_exit()
     capped, full = (Pop4(grid=GridSpec(n_max=n), theta_max_rad=0.29, debye_rad=0.0) for n in (1024, 2048))
     _, _, route, cur = capped._route(field, pilot, 50.0)
@@ -975,16 +975,36 @@ def test_capped_caustic_focus_matches_the_uncapped_one():
 
 
 def test_capped_caustic_grid_warns_with_the_wanted_n():
-    """R3d N3: the caustic grid capped at n_max (κ = 2e-5 wants N ≈ 4300; here capped at 1024) aliases the caustic
-    (−20 % radius 5 mm past the centre at the default cap): the leg says so (nyquist, the wanted and the used N). An
-    uncapped leg (the LA1131-like exit, κ = 5e-6, wants ≈ 1190 at n_max 2048) has no such note."""
+    """R3d N3/N14: a caustic grid capped at n_max whose window folds more than ENERGY_LOSS_WARN_REL of the light
+    (κ = 2e-5 wants N ≈ 4300; here capped at 1024, fold 1.4 %) says so once, at the leg that folds: ONE power warning,
+    the leg's energy_loss "[debye_caustic …] caustic 창 제한" with the wanted and the used N. The following ASM leg's crop
+    and the segment total are that same loss and are not warned again (I5 V3d blocker 2: with the ASM filter off there
+    were three). A capped grid that folds less carries no cap note (V3d F2). An uncapped leg (the LA1131-like exit,
+    κ = 5e-6, wants ≈ 1190 at n_max 2048) has none."""
     field, pilot = _aberrated_exit(kappa=2e-5)
     pop = Pop4(grid=GridSpec(n_max=1024), theta_max_rad=0.29, debye_rad=0.0)
-    notes = _caustic_cap_notes(pop(field, pilot, 50.0, AIR))
-    assert len(notes) == 1 and "1024" in notes[0], notes
+    res = pop(field, pilot, 44.0, AIR)
+    power = [(code, text) for code, text in res.warnings if code == "energy_loss" or "전력" in text]
+    assert len(power) == 1, power
+    code, text = power[0]
+    assert code == "energy_loss" and text.startswith("[debye_caustic") and "caustic 창 제한" in text, power
+    assert "4310" in text and "1024" in text, text
     field, pilot = _aberrated_exit()
     pop = Pop4(grid=GridSpec(n_max=2048), theta_max_rad=0.29, debye_rad=0.0)
     assert not _caustic_cap_notes(pop(field, pilot, 50.0, AIR))
+
+
+def test_capped_caustic_grid_without_a_fold_keeps_its_far_field_clean():
+    """I5 V3d F1: κ = 1.5e-5 wants N ≈ 3550; capped at 2048 its oversample-1.5 window folds nothing, so the grid keeps
+    that oversample (only a folding 1.5 window drops it). With the drop, 0.9 % of the power aliased into a far halo
+    5 mm past the centre (encircled energy within 0.8 mm 0.991 against 1.000)."""
+    field, pilot = _aberrated_exit(kappa=1.5e-5)
+    f = Pop4(grid=GridSpec(n_max=2048), theta_max_rad=0.29, debye_rad=0.0)(field, pilot, 50.0, AIR).field
+    inten = np.abs(f.u.astype(np.complex128)) ** 2
+    x, y = np.meshgrid(
+        (np.arange(f.u.shape[1]) - f.u.shape[1] // 2) * f.dx, (np.arange(f.u.shape[0]) - f.u.shape[0] // 2) * f.dy
+    )
+    assert inten[np.hypot(x, y) <= 0.8].sum() / inten.sum() >= 0.999
 
 
 @pytest.mark.parametrize("defect", ["astigmatic", "plane"])
