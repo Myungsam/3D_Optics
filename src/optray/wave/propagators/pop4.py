@@ -390,10 +390,11 @@ def _caustic_coupling(field: Field, r: float, d: float) -> tuple[float, float]:
     return dq * (1.0 - gamma**3) * abs(d) / max(abs(r + d), 1e-30), na
 
 
-def _caustic_grid(field: Field, n_max: int) -> tuple[tuple[int, int], float, float]:
-    """The caustic Debye focal grid ``((N, N), dx_out, dx_out)`` (D5): pitch ``λ_m/(2·CAUSTIC_OVERSAMPLE·NA)``, window
-    ``± CAUSTIC_MARGIN·λ_m·B·|R|`` (``B`` the residual half-band at ``HANDOFF_TAIL_REL``, the residual's caustic), at
-    least the input's N, at most ``n_max``. The route Debye (AC-9) keeps its Airy grid."""
+def _caustic_grid(field: Field, n_max: int) -> tuple[tuple[int, int], float, float, int]:
+    """The caustic Debye focal grid ``((N, N), dx_out, dx_out, N_wanted)`` (D5): pitch
+    ``λ_m/(2·CAUSTIC_OVERSAMPLE·NA)``, window ``± CAUSTIC_MARGIN·λ_m·B·|R|`` (``B`` the residual half-band at
+    ``HANDOFF_TAIL_REL``, the residual's caustic), at least the input's N, at most ``n_max``; ``N_wanted`` is the N
+    before that cap (the leg warns when it is capped, R3d N3). The route Debye (AC-9) keeps its Airy grid."""
     radius = abs(float(field.ref_R[0]))
     wl_m = field.wl0_mm / field.n
     na = pupil_na(field)
@@ -404,16 +405,24 @@ def _caustic_grid(field: Field, n_max: int) -> tuple[tuple[int, int], float, flo
         for axis, d in ((1, field.dx), (0, field.dy))
     )
     dxo = wl_m / (2.0 * CAUSTIC_OVERSAMPLE * na)
-    n = max(2 * math.ceil(CAUSTIC_MARGIN * wl_m * band * radius / dxo), max(u.shape))
-    n = min(n + n % 2, max(n_max, max(u.shape)))
-    return (n, n), dxo, dxo
+    wanted = max(2 * math.ceil(CAUSTIC_MARGIN * wl_m * band * radius / dxo), max(u.shape))
+    wanted += wanted % 2
+    n = min(wanted, max(n_max, max(u.shape)))
+    return (n, n), dxo, dxo, wanted
 
 
 def _caustic_debye(field: Field, pilot: PilotState, ds: float, medium: Medium, grid) -> PropResult:
     """The caustic Debye leg on ``grid`` (D5): the input centred onto N and FFT-upsampled ``CAUSTIC_UPSAMPLE``×, its
     pupil P(α, β) (D9: the residual at x = R·α/γ times |R|/γ²) taken by cubic spline (``ndimage.map_coordinates``,
-    far cheaper than a cubic grid interpolator), then Debye to the reference centre on the bound focal pitch."""
-    (n, _), dxo, _ = grid
+    far cheaper than a cubic grid interpolator), then Debye to the reference centre on the bound focal pitch. The input
+    must be a stigmatic ``sphere_exact`` field (its own ``ref_R`` maps the pupil; R3d N13); a grid capped short of its
+    wanted N warns ``nyquist`` (R3d N3: the focal window then aliases the caustic)."""
+    if field.representation != "sphere_exact" or field.ref_R is None or _single_radius(field.ref_R) is None:
+        raise ValueError(
+            f"pop4: a caustic Debye leg needs a stigmatic sphere_exact field, got {field.representation!r} "
+            f"(ref_R {field.ref_R})"
+        )
+    (n, _), dxo, _, wanted = grid
     u = np.asarray(field.u)
     for axis in (0, 1):
         if u.shape[axis] != n:
@@ -443,7 +452,10 @@ def _caustic_debye(field: Field, pilot: PilotState, ds: float, medium: Medium, g
     res = DebyeFocus(pad=1)(pupil, pilot, ds, medium)
     p_in = _power(field)
     ratio = _power(res.field) / p_in if p_in > 0.0 else 1.0
-    return dataclasses.replace(res, diagnostics={**res.diagnostics, "energy_ratio": ratio})
+    warnings = res.warnings
+    if wanted > n:
+        warnings = (*warnings, ("nyquist", f"caustic 창 제한: 필요 N {wanted} > 사용 N {n} (상한), 초점 창이 접힘"))
+    return dataclasses.replace(res, diagnostics={**res.diagnostics, "energy_ratio": ratio}, warnings=warnings)
 
 
 def _hand_off(legs: list[tuple[str, float, float]], s_cut: float | None) -> list[tuple[str, float, float]]:
@@ -738,10 +750,11 @@ class Pop4:
     handoff: tuple[float | None, tuple[int, int] | None, bool] | None = None
     """W5 P3b D3: a bound concentric → ASM hand-off ``(s_cut, padded shape)`` (:meth:`handoff_plan` of a build
     call), used as it is instead of planning from the call's own field, so a replay keeps the build's cut and grid."""
-    plan: tuple[tuple[str, float, float, int, tuple[tuple[int, int], float, float] | None], ...] | None = None
+    plan: tuple[tuple[str, float, float, int, tuple | None], ...] | None = None
     """rca-mask C2 / R3b M1 / R3c F1: a bound leg plan ``(kind, s_from, s_to, pad, window)`` (the decisions a build
     call made, recorded with ``record``; ``window`` = an ASM leg's input ``(shape, dx, dy)`` after its window fit, a
-    fresnel2 leg's realised ``(dx_waist, dy_waist, dx_out, dy_out)``, a caustic Debye leg's focal grid), run as it is:
+    fresnel2 leg's realised ``(dx_waist, dy_waist, dx_out, dy_out)``, a caustic Debye leg's focal grid
+    ``(shape, dx_out, dy_out, N_wanted)``), run as it is:
     no leg, alias or pad decision and no grid recompute (prof-mask fix A), so a replay keeps the build's legs, pads
     and grids."""
     record: list | None = dataclasses.field(default=None, compare=False)
@@ -785,7 +798,10 @@ class Pop4:
         that reaches the caustic (ASM follows, or the D3 hand-off would cut it) runs as a caustic Debye leg to the
         reference centre, then ASM, when its angle error (:func:`_caustic_coupling`) exceeds ``CAUSTIC_GATE_REL``·NA.
         A residual slope the concentric scaled frame moves too little (LA1131 at w = 5 mm: δ_q 5.5 mrad, e/NA 4e-2)
-        otherwise shrinks the beam past the focus (−17 % radius at the BFL); a hard disc (δ_q 0) keeps D3."""
+        otherwise shrinks the beam past the focus (−17 % radius at the BFL); a hard disc (δ_q 0) keeps D3. ``e`` is
+        taken over the leg's full span: the D3 cut moves with the grid cap, and a cap may shorten the numerical leg but
+        never switch the caustic physics off (R3d N12: n_max 1024 cut early, e/NA fell under the gate, D3 gave an ×8
+        radius 5 mm past the centre)."""
         if not (
             self.grid.auto_promote and legs and legs[0][0] == "concentric" and field.representation == "sphere_exact"
         ):
@@ -798,7 +814,7 @@ class Pop4:
         into_caustic = len(legs) >= 2 and legs[1][0] == "asm"
         if s_cut is None and not into_caustic:
             return legs  # a plane before the caustic: the concentric leg alone reaches it
-        e, na = _caustic_coupling(field, r, (s_cut if s_cut is not None else b) - a)
+        e, na = _caustic_coupling(field, r, b - a)  # the full leg: the grid cap moves s_cut, not the physics (N12)
         if not e > CAUSTIC_GATE_REL * na:
             return legs
         centre = a - r
