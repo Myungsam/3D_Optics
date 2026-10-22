@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import math
 import tomllib
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from PySide6 import QtCore
 from PySide6.QtWidgets import QApplication, QDoubleSpinBox, QWidget
 
 from optray.contracts.engine_api import SourceDefaults
 from optray.contracts.source_imaging_types import LaserSource, LedSource, SourcePreset, Spectrum
 from optray.engine.mock import MockSession
-from optray.gui.source_panel import SourcePanel
+from optray.gui.source_panel import SourcePanel, validate_source
 
 pytestmark = pytest.mark.gui
 
@@ -174,15 +176,236 @@ def test_pushed_signal_emits_source(env, qtbot):
     assert QApplication.instance() is not None
 
 
-def test_anisotropic_laser_keeps_its_ratio_when_edited(env):
-    """Review R7 L1: editing an isotropic widget must not flatten a loaded w0=(1,2), M2=(1,3) source."""
+def test_xy_w0_and_m2_are_edited_independently(env):
+    """W6: a loaded astigmatic source (w0=(1,2), M2=(1,3)) keeps y when x is edited, and y edits leave x."""
     panel, session = env
     session.set_source(LaserSource(wl_um=0.55, w0_mm=(1.0, 2.0), waist_s_mm=0.0, m2=(1.0, 3.0)))
     panel.refresh()
+    assert not _w(panel, "laser_w0_linked").isChecked()
+    assert not _w(panel, "laser_m2_linked").isChecked()
     _w(panel, "laser_w0_mm").setValue(3.0)
-    assert session.source.w0_mm == pytest.approx((3.0, 6.0), abs=TOL)
+    assert session.source.w0_mm == pytest.approx((3.0, 2.0), abs=TOL)
     _w(panel, "laser_m2").setValue(2.0)
-    assert session.source.m2 == pytest.approx((2.0, 6.0), abs=TOL)
+    assert session.source.m2 == pytest.approx((2.0, 3.0), abs=TOL)
+    _w(panel, "laser_w0_y_mm").setValue(0.5)
+    _w(panel, "laser_m2_y").setValue(1.5)
+    assert session.source.w0_mm == pytest.approx((3.0, 0.5), abs=TOL)
+    assert session.source.m2 == pytest.approx((2.0, 1.5), abs=TOL)
+
+
+def test_y_follows_x_until_edited_then_relinks(env):
+    panel, session = env
+    link = _w(panel, "laser_w0_linked")
+    assert link.isChecked()
+    _w(panel, "laser_w0_mm").setValue(2.0)
+    assert session.source.w0_mm == (2.0, 2.0)
+    _w(panel, "laser_w0_y_mm").setValue(4.0)
+    assert not link.isChecked()
+    _w(panel, "laser_w0_mm").setValue(3.0)
+    assert session.source.w0_mm == (3.0, 4.0)
+    link.setChecked(True)
+    assert session.source.w0_mm == (3.0, 3.0)
+    _w(panel, "laser_diameter_mm").setValue(10.0)
+    assert session.source.w0_mm == (5.0, 5.0)
+
+
+def test_isotropic_source_loads_linked(env):
+    panel, session = env
+    session.set_source(LaserSource(wl_um=0.55, w0_mm=(1.5, 1.5), waist_s_mm=0.0, m2=(2.0, 2.0)))
+    panel.refresh()
+    assert _w(panel, "laser_w0_linked").isChecked() and _w(panel, "laser_m2_linked").isChecked()
+    assert _w(panel, "laser_w0_y_mm").value() == 1.5 and _w(panel, "laser_m2_y").value() == 2.0
+
+
+class _CountingSession(MockSession):
+    def __init__(self):
+        super().__init__()
+        self.pushed: list = []
+
+    def set_source(self, source):
+        self.pushed.append(source)
+        return super().set_source(source)
+
+
+def _led_panel(qtbot, session):
+    panel = SourcePanel()
+    qtbot.addWidget(panel)
+    panel.set_session(session)
+    kind = _w(panel, "source_kind")
+    kind.setCurrentIndex(kind.findData("led"))
+    return panel
+
+
+def test_invalid_input_never_reaches_set_source(qtbot):
+    session = _CountingSession()
+    panel = _led_panel(qtbot, session)
+    pat = _w(panel, "led_pattern")
+    pat.setCurrentIndex(pat.findData("gaussian"))
+    n = len(session.pushed)
+    _w(panel, "led_pattern_param").setValue(0.0)  # Gaussian divergence 0 is not a source
+    assert len(session.pushed) == n
+    assert _w(panel, "source_error").isVisibleTo(panel) and "Gaussian" in _w(panel, "source_error").text()
+    _w(panel, "led_pattern_param").setValue(2.0)  # > pi/2
+    assert len(session.pushed) == n
+    _w(panel, "led_pattern_param").setValue(0.4)
+    assert len(session.pushed) == n + 1 and not _w(panel, "source_error").isVisibleTo(panel)
+    assert all(validate_source(s) is None for s in session.pushed)
+
+
+def test_validate_source_rejects_bad_values():
+    ok = LaserSource(wl_um=0.5, w0_mm=(1.0, 1.0), waist_s_mm=0.0, m2=(1.0, 1.0))
+    assert validate_source(ok) is None
+    for bad in (
+        replace(ok, wl_um=0.0),
+        replace(ok, wl_um=math.nan),
+        replace(ok, w0_mm=(1.0, 0.0)),
+        replace(ok, w0_mm=(math.inf, 1.0)),
+        replace(ok, m2=(1.0, 0.9)),
+        replace(ok, waist_s_mm=math.nan),
+    ):
+        assert validate_source(bad)
+    led = LedSource(
+        emitter_mm=(1.0, 1.0), spectrum=Spectrum(0.53, 0.03), pattern="lambertian", pattern_param=1.0, distance_mm=100.0
+    )
+    assert validate_source(led) is None
+    for bad in (
+        replace(led, emitter_mm=(0.0, 1.0)),
+        replace(led, distance_mm=math.inf),
+        replace(led, distance_mm=-1.0),
+        replace(led, spectrum=Spectrum(0.53, -0.01)),
+        replace(led, pattern_param=-1.0),
+        replace(led, pattern="gaussian", pattern_param=0.0),
+        replace(led, illumination="kohler", f_condenser_mm=None),
+        replace(led, illumination="kohler", f_condenser_mm=0.0),
+    ):
+        assert validate_source(bad)
+
+
+def test_engine_rejection_is_shown_not_raised(qtbot):
+    class _Rejecting(MockSession):
+        def set_source(self, source):
+            raise ValueError("needs too many modes")
+
+    panel = SourcePanel()
+    qtbot.addWidget(panel)
+    panel.set_session(_Rejecting())
+    got = []
+    panel.source_pushed.connect(got.append)
+    _w(panel, "laser_m2").setValue(5.0)
+    assert not got
+    assert "too many modes" in _w(panel, "source_error").text()
+
+
+def test_pattern_parameter_is_remembered_per_pattern(qtbot):
+    session = _CountingSession()
+    panel = _led_panel(qtbot, session)
+    pat = _w(panel, "led_pattern")
+    _w(panel, "led_pattern_param").setValue(20.0)  # Lambertian m
+    pat.setCurrentIndex(pat.findData("gaussian"))
+    assert 0.0 < _w(panel, "led_pattern_param").value() < math.pi / 2
+    assert validate_source(session.source) is None
+    pat.setCurrentIndex(pat.findData("lambertian"))
+    assert _w(panel, "led_pattern_param").value() == 20.0
+    assert session.source.pattern_param == 20.0
+
+
+def test_d12_object_distance_write_is_shown_back(qtbot):
+    """D12 last write wins: set_object_distance replaces the LED distance and the widget follows on refresh."""
+    session = MockSession()
+    panel = _led_panel(qtbot, session)
+    _w(panel, "led_distance_mm").setValue(120.0)
+    assert session.paraxial().object_distance_mm == 120.0
+    assert "120" in _w(panel, "source_distance_note").text()
+    session.set_object_distance(80.0)
+    panel.refresh()
+    assert _w(panel, "led_distance_mm").value() == 80.0
+    assert "80" in _w(panel, "source_distance_note").text()
+    # a laser keeps its own position; the LED page still starts from the session distance
+    session.set_source(LaserSource(wl_um=0.55, w0_mm=(1.0, 1.0), waist_s_mm=-5.0, m2=(1.0, 1.0)))
+    session.set_object_distance(60.0)
+    panel.refresh()
+    assert _w(panel, "led_distance_mm").value() == 60.0
+    assert _w(panel, "laser_waist_mm").value() == -5.0
+    assert "laser keeps" in _w(panel, "source_distance_note").text()
+
+
+def test_led_widgets_round_trip_all_fields(qtbot):
+    led = LedSource(
+        emitter_mm=(0.5, 1.5), spectrum=Spectrum(0.62, 0.02), pattern="gaussian", pattern_param=0.35,
+        distance_mm=75.0, illumination="kohler", f_condenser_mm=40.0,
+    )  # fmt: skip
+    session = MockSession()
+    session.set_source(led)
+    panel = SourcePanel()
+    qtbot.addWidget(panel)
+    panel.set_session(session)
+    assert panel.current_source() == led
+
+
+def test_preset_tooltips_carry_provenance_and_invalid_preset_is_refused(qtbot):
+    good = SourcePreset(
+        "Good", LaserSource(wl_um=1.03, w0_mm=(3.0, 3.0), waist_s_mm=0.0, m2=(1.1, 1.1)), "datasheet A p.3"
+    )
+    bad = SourcePreset("Bad", LaserSource(wl_um=1.03, w0_mm=(0.0, 3.0), waist_s_mm=0.0, m2=(1.1, 1.1)), "typo")
+    session = _CountingSession()
+    panel = SourcePanel(presets=[good, bad])
+    qtbot.addWidget(panel)
+    panel.set_session(session)
+    combo = _w(panel, "source_preset")
+    tip = QtCore.Qt.ItemDataRole.ToolTipRole
+    assert combo.itemData(1, tip) == "datasheet A p.3" and combo.itemData(2, tip) == "typo"
+    combo.setCurrentIndex(1)
+    assert combo.toolTip() == "datasheet A p.3"
+    n = len(session.pushed)
+    combo.setCurrentIndex(2)
+    assert len(session.pushed) == n and "Bad" in _w(panel, "source_error").text()
+
+
+def test_builtin_presets_all_valid_and_have_provenance(qtbot):
+    from optray.sources.presets import list_presets
+
+    presets = list_presets()
+    assert presets
+    for p in presets:
+        assert p.provenance.strip(), p.name
+        assert validate_source(p.source) is None, p.name
+    panel = SourcePanel(presets=presets)
+    qtbot.addWidget(panel)
+    combo = _w(panel, "source_preset")
+    assert combo.count() == len(presets) + 1
+    for i, p in enumerate(presets, start=1):
+        assert combo.itemData(i, QtCore.Qt.ItemDataRole.ToolTipRole) == p.provenance
+
+
+@pytest.fixture
+def real_session():
+    from optray.engine.session import Session
+
+    s = Session()
+    yield s
+    s.close()
+
+
+def test_panel_with_real_session_round_trip(qtbot, real_session):
+    """Real Session (closed in teardown): astigmatic laser edit and LED distance, D12, both reflected back."""
+    lens = Path(__file__).resolve().parents[2] / "data" / "zmx" / "LA1131.zmx"
+    assert real_session.open_lens(lens).ok
+    panel = SourcePanel()
+    qtbot.addWidget(panel)
+    panel.set_session(real_session)
+    assert _w(panel, "laser_diameter_mm").value() == pytest.approx(real_session.zmx_defaults().beam_diameter_mm)
+    _w(panel, "laser_w0_y_mm").setValue(0.7)
+    _w(panel, "laser_m2_y").setValue(1.3)
+    src = real_session.source
+    assert src.w0_mm[1] == pytest.approx(0.7) and src.w0_mm[0] != src.w0_mm[1]
+    assert src.m2 == pytest.approx((1.0, 1.3))
+    kind = _w(panel, "source_kind")
+    kind.setCurrentIndex(kind.findData("led"))
+    _w(panel, "led_distance_mm").setValue(150.0)
+    assert real_session.paraxial().object_distance_mm == 150.0
+    real_session.set_object_distance(90.0)
+    panel.refresh()
+    assert _w(panel, "led_distance_mm").value() == 90.0
 
 
 def test_emitter_size_cannot_be_zero(env):
