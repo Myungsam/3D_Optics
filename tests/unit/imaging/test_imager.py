@@ -1208,3 +1208,46 @@ def test_replay_path_squares_the_band_limited_field_on_the_output_grid(monkeypat
     prev = accs[0]  # the preview: n/2 pixels at 2·d_out (band-limited to its own Nyquist)
     assert prev.is_preview and prev.image().shape == (n // 2, n // 2) and prev.dx_mm == pytest.approx(2 * d_out)
     assert np.all(np.isfinite(prev.image())) and prev.image().min() >= 0.0
+
+
+# --- I5 R3c F8: the band-operator cache is bounded in bytes ---------------------------------------------------
+
+
+def test_band_operator_cache_stays_under_its_byte_cap_across_many_pitches(monkeypatch):
+    one = 256 * 256 * 8  # bytes of one (256, 256) float64 operator
+    monkeypatch.setattr(imager, "BAND_CACHE_MAX_BYTES", 3 * one)
+    imager._band_cache_clear()
+    pitches = [0.01 * (1 + 0.013 * k) for k in range(20)]
+    for d_in in pitches:
+        op = imager._band_operator(256, 256, 0.01, d_in)
+        assert imager._band_cache_bytes() <= 3 * one
+    np.testing.assert_array_equal(op, imager._band_operator(256, 256, 0.01, pitches[-1]))  # newest kept, identical
+    # an operator bigger than the whole cap is returned but never cached
+    big = imager._band_operator(512, 512, 0.01, 0.011)
+    assert big.shape == (512, 512) and imager._band_cache_bytes() <= 3 * one
+    assert imager.BAND_CACHE_MAX_BYTES <= 3 * one
+
+
+def test_default_band_cache_cap_holds_a_few_2048_operators_at_most():
+    assert imager.BAND_CACHE_MAX_BYTES <= 128 * 2**20  # was lru_cache(16) of up to 33.5 MB each: 537 MB
+
+
+def test_band_resampled_intensity_is_unchanged_by_the_cache(monkeypatch):
+    rng = np.random.default_rng(7)
+    u = (rng.normal(size=(64, 64)) + 1j * rng.normal(size=(64, 64))).astype(np.complex64)
+    field = Field(u, 0.0101, 0.0099, WL, 1.0, 0.0, "plane", None, None, IDENTITY_FRAME)
+    imager._band_cache_clear()
+    first = imager._field_intensity(field, 60, 0.0103, 0.0104)
+    second = imager._field_intensity(field, 60, 0.0103, 0.0104)  # from the cache
+    monkeypatch.setattr(imager, "BAND_CACHE_MAX_BYTES", 0)  # no cache at all
+    imager._band_cache_clear()
+    third = imager._field_intensity(field, 60, 0.0103, 0.0104)
+    np.testing.assert_array_equal(first, second)
+    np.testing.assert_allclose(third, first, rtol=1e-12, atol=1e-12)
+    # independent: the complex matmul with explicit sinc operators
+    xo, yo = (np.arange(60) - 30) * 0.0103, (np.arange(60) - 30) * 0.0104
+    xi, yi = (np.arange(64) - 32) * 0.0101, (np.arange(64) - 32) * 0.0099
+    ox = (0.0101 / 0.0103) * np.sinc((xo[:, None] - xi[None, :]) / 0.0103)
+    oy = (0.0099 / 0.0104) * np.sinc((yo[:, None] - yi[None, :]) / 0.0104)
+    v = oy @ u.astype(np.complex128) @ ox.T
+    np.testing.assert_allclose(first, np.abs(v) ** 2, rtol=1e-9, atol=1e-12)
