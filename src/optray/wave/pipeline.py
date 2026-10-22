@@ -425,6 +425,23 @@ class _Segment:
     def path(self, s: float) -> float:
         return 0.0 if self.hi <= self.lo else (s - self.lo) * self.length / (self.hi - self.lo)
 
+    def waist_anchor(self, d: float) -> bool:
+        """Whether the plane at path offset ``d`` comes from the pilot-waist anchor: the nearer anchor, except that a
+        plane the start anchor reaches with ONE concentric leg comes from the start (W5 P3, arch-caustic D6: the
+        backward concentric from a caustic-Debye waist read +2 % at s = 30 for LA1131 at w = 5 mm)."""
+        if self.waist is None or not abs(d - self.waist_d) < abs(d - self.origin_d):
+            return False
+        prop, (f0, p0) = self.prop, self.start
+        if not hasattr(prop, "_legs") or not hasattr(prop, "_route"):
+            return True
+        ds = d - self.origin_d
+        _, _, route, cur = prop._route(f0, p0, ds)
+        legs = prop._legs(route, cur, p0)
+        if [kind for kind, _, _ in legs] != ["concentric"]:
+            return True
+        cut = prop.handoff[0] if getattr(prop, "handoff", None) else None
+        return cut is not None and min(legs[0][1], legs[0][2]) < cut < max(legs[0][1], legs[0][2])  # a D3 cut: 2 legs
+
     def ideal_at(self, d: float, s: float, frame: Frame) -> PilotState | None:
         """The paraxial pilot at path offset ``d`` (label ``s``, on ``frame``), None without a routing pilot."""
         if self.ideal is None:
@@ -658,7 +675,7 @@ class PipelineCache:
                 warnings = piece.prior
             else:
                 local: tuple[WaveWarning, ...] = piece.notes
-                if piece.waist is not None and abs(d - piece.waist_d) < abs(d - piece.origin_d):
+                if piece.waist_anchor(d):
                     res = piece.prop(*piece.waist, d - piece.waist_d, piece.medium)
                     local = (*local, *piece.waist_warnings)
                 else:
@@ -741,7 +758,7 @@ class PipelineCache:
         if abs(d - seg.origin_d) <= S_TOL_MM:
             return replace(f, s_mm=s)
         anchor, f_anchor = seg.start, f
-        if seg.waist is not None and abs(d - seg.waist_d) < abs(d - seg.origin_d):
+        if seg.waist_anchor(d):
             if seg.waist_call_d is None:  # the anchor is the waist extra of the whole-segment call
                 f_anchor = self._replay_segment(seg, field, notes)[1].extras["waist"]  # type: ignore[union-attr]
             else:

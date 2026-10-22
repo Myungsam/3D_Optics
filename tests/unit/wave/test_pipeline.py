@@ -1135,6 +1135,8 @@ def test_replay_of_a_routed_build_equals_at(la1131, glass):
     cache = _cache(la1131, glass, source, grid=grid, preview=True, input_field=given)
     step = next(s for s in cache.chain if isinstance(s, pl._OpStep))
     assert step.post is not None and step.refine is not None
+    seg = cache.chain[-1]  # D5: the image-side segment runs a caustic Debye leg (bound in the plan for replay)
+    assert [leg[0] for leg in seg.frozen(seg.start, seg.length).plan][:1] == ["debye_caustic"]
     for s in (2.67, 5.34, 30.0, 51.0):
         np.testing.assert_array_equal(cache.replay(given[0], s).u, cache.at(s).u)
 
