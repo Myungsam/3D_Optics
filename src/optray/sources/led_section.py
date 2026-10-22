@@ -31,6 +31,10 @@ wavelengths centre-out, patches centre-out. ``cancel`` is checked per batch and 
 build; a cancelled run raises ``concurrent.futures.CancelledError`` like ``WavePipeline.build_cache``.
 :func:`led_section` returns the final full image (it skips the preview, which does not change it).
 
+Warnings: the yielded :class:`LedAccumulator` carries ``warnings``, the de-duplicated ``WaveWarning``
+list of its tier: each build's ``warnings_at(s)`` plus every ``replay_warnings()`` (e.g. ``nyquist`` when
+a patch's tilt leaves the frozen on-axis grids or focus window, C2).
+
 The internal pipeline grid is ``grid.n`` (``preview_n``) samples with the pitch chosen by the pipeline
 from the point source's cone (``na`` below) and ``auto_promote`` on: the requested ``dx_mm``/``dy_mm``
 belong to the output section, not to the input plane. When ``grid.dx_mm`` is None the output keeps the
@@ -66,6 +70,7 @@ from optray.contracts.wave_types import (
     InputPlane,
     PilotState,
     ReplayableFieldCache,
+    WaveWarning,
 )
 from optray.contracts.zmx_types import LensSystem
 from optray.imaging.accumulate import IntensityAccumulator
@@ -205,10 +210,19 @@ def measure_j_eff(
     centre: tuple[float, float],
     size_mm: tuple[float, float],
     s_mm: float,
+    notes: list[WaveWarning] | None = None,
 ) -> tuple[Field, NDArray[np.float64]]:
     """The patch-centre field at ``s_mm`` and ``J_eff = ∂centroid/∂(x_p, y_p)`` from two more replays at
-    ``δ = DELTA_PER_PATCH``·patch size per axis. A zero-size axis or a dark field gives a zero column."""
-    f0 = cache.replay(point_field(plane, led, wl_um, centre)[0], s_mm)
+    ``δ = DELTA_PER_PATCH``·patch size per axis. A zero-size axis or a dark field gives a zero column.
+    Each replay's ``replay_warnings()`` is appended to ``notes`` when given."""
+
+    def replay(xy: tuple[float, float]) -> Field:
+        out = cache.replay(point_field(plane, led, wl_um, xy)[0], s_mm)
+        if notes is not None:
+            notes.extend(cache.replay_warnings())
+        return out
+
+    f0 = replay(centre)
     c0 = centroid(f0)
     j = np.zeros((2, 2))
     for axis in (0, 1):
@@ -216,7 +230,7 @@ def measure_j_eff(
         if c0 is None or delta <= 0.0:
             continue
         shifted = (centre[0] + delta, centre[1]) if axis == 0 else (centre[0], centre[1] + delta)
-        c1 = centroid(cache.replay(point_field(plane, led, wl_um, shifted)[0], s_mm))
+        c1 = centroid(replay(shifted))
         if c1 is not None:
             j[:, axis] = ((c1[0] - c0[0]) / delta, (c1[1] - c0[1]) / delta)
     return f0, j
@@ -231,6 +245,19 @@ def _convolve(image: F64, kernel: F64) -> F64:
 
 
 # --- the iterator ----------------------------------------------------------------------------------
+
+
+class LedAccumulator(IntensityAccumulator):
+    """``IntensityAccumulator`` with the tier's de-duplicated wave ``warnings`` (module docstring)."""
+
+    def __init__(self, n_total: int, dx_mm: float, dy_mm: float, *, is_preview: bool) -> None:
+        super().__init__(n_total, dx_mm, dy_mm, is_preview=is_preview)
+        self.warnings: list[WaveWarning] = []
+
+    def note(self, warnings: list[WaveWarning]) -> None:
+        for w in warnings:
+            if w not in self.warnings:
+                self.warnings.append(w)
 
 
 def _centre_out(patches: list[LedPatch]) -> list[LedPatch]:
@@ -274,7 +301,7 @@ def _led_iter(
     preview: bool,
     factory: Factory | None = None,
     resample: Resample | None = None,
-) -> Iterator[IntensityAccumulator]:
+) -> Iterator[LedAccumulator]:
     factory = factory if factory is not None else _resolve("wave_pipeline")
     resample = resample if resample is not None else _resolve("resample_to_grid")
     wls, wts = sample_spectrum(led.spectrum)
@@ -288,13 +315,15 @@ def _led_iter(
         tier = "preview" if is_preview else "full"
         plist = _centre_out(make_patches(led, counts))
         size = patch_size_mm(led, counts)
-        acc: IntensityAccumulator | None = None
+        acc: LedAccumulator | None = None
+        notes: list[WaveWarning] = []
         for wl, w_wl in spectrum:
             _check_cancel(cancel)
             cache, plane = _build(system, glass, led, wl, grid, is_preview, cancel, factory)
+            notes.extend(cache.warnings_at(s_mm))
             for patch in plist:
                 _check_cancel(cancel)
-                field, j = measure_j_eff(cache, plane, led, wl, patch.center_mm, size, s_mm)
+                field, j = measure_j_eff(cache, plane, led, wl, patch.center_mm, size, s_mm, notes)
                 if target.dx_mm is None:  # keep the first field's pitch (the preview tier's when it runs first)
                     scale = grid.preview_n / grid.n if is_preview else 1.0
                     target = replace(grid, dx_mm=field.dx * scale, dy_mm=field.dy * scale)
@@ -303,7 +332,9 @@ def _led_iter(
                 kernel = splat_kernel(size, j, image.shape[0], out.dx, out.dy)  # type: ignore[attr-defined]
                 if acc is None:
                     n_total = len(plist) * len(spectrum)
-                    acc = IntensityAccumulator(n_total, out.dx, out.dy, is_preview=is_preview)  # type: ignore[attr-defined]
+                    acc = LedAccumulator(n_total, out.dx, out.dy, is_preview=is_preview)  # type: ignore[attr-defined]
+                acc.note(notes)
+                notes.clear()
                 acc.add(_convolve(image, kernel), patch.weight * w_wl)
                 yield acc
 
@@ -317,7 +348,7 @@ def led_section_iter(
     patches: tuple[int, int] = LED_PATCHES_DEFAULT,
     *,
     cancel: CancelToken | None = None,
-) -> Iterator[IntensityAccumulator]:
+) -> Iterator[LedAccumulator]:
     """``LedSectionIterFn`` (v1.9 C5): the running accumulator after each (patch, λ) batch, preview first
     (module docstring)."""
     return _led_iter(system, glass, led, s_mm, grid, patches, cancel, preview=True)
