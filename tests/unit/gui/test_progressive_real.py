@@ -251,3 +251,22 @@ def test_preview_tier_stays_below_share_and_full_tier_above(sched):
     assert prev and full
     assert max(prev) <= PREVIEW_SHARE
     assert min(full) >= PREVIEW_SHARE
+
+
+def test_accumulator_warnings_reach_updates_and_terminal(sched):
+    w1, w2 = ("nyquist", "ratio 2"), ("proxy", "glass")
+
+    def make(tok):
+        acc = IntensityAccumulator(2, is_preview=True)
+        acc.warnings = [w1, w1]
+        acc.add(np.ones((2, 2)))
+        yield acc
+        acc.warnings = [w1, w2, w1]
+        acc.add(np.ones((2, 2)))
+        yield acc
+
+    ups = run(sched, make, kind="mask")
+    real = [u for u in ups if u.image is not None and not u.done]
+    assert real[0].warnings == (w1,)
+    assert real[1].warnings == (w1, w2)
+    assert assert_single_terminal(ups).warnings == (w1, w2)
