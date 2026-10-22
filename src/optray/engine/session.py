@@ -39,11 +39,12 @@ State rules:
   ``cache_status()`` of the current generation is ``preview_ready``, ``building_full`` or ``ready`` and
   keeps polling otherwise (``gui.section_view``, ``gui.profile_view``). The last ``SECTION_LRU``
   results are kept per generation and cache, keyed by the requested s, so the panels that follow the
-  same cursor share one computation; their arrays are read-only. ``s`` is clamped to ``s_range()`` and to
-  the cache's own range (warning ``s_clamped``) and passed to the cache unchanged, so a section at a
-  surface's s is the post-surface field (``FieldCache.at``). The warnings are ``s_clamped`` followed by
-  ``FieldCache.warnings_at(s)`` (v1.8), identical tuples once. Radii are ISO 11146 (``wave.metrics``);
-  a dark section gets NaN radii.
+  same cursor share one computation: each call returns its own shallow copy (``dataclasses.replace``),
+  so a panel that edits a result never changes another's, and the shared arrays are read-only. ``s`` is
+  clamped to ``s_range()`` and to the cache's own range (warning ``s_clamped``) and passed to the cache
+  unchanged, so a section at a surface's s is the post-surface field (``FieldCache.at``). The warnings
+  are ``s_clamped`` followed by ``FieldCache.warnings_at(s)`` (v1.8), identical tuples once. Radii are
+  ISO 11146 (``wave.metrics``); a dark section gets NaN radii.
 - ``start_led_section`` (LED source only, else ``ValueError``) and ``start_mask_imaging`` run
   ``gui.adapters.progressive_real.progressive_job`` over ``led_section_iter`` / ``image_mask`` on the
   scheduler's background lane, with the session's system copy (D12), source and grid. The iterators
@@ -51,7 +52,14 @@ State rules:
   ``LED_PATCHES_DEFAULT`` patches × spectrum samples on ``GridSpec.n``; mask: one point, then
   ``n_points`` Abbe points). They return the current generation without bumping it; a new LED job
   cancels only the previous LED job and a new mask job only the previous mask job (scheduler same-kind
-  supersession), and a setter cancels both (older generation).
+  supersession), and a setter cancels both (older generation). Starts are submitted under the submit
+  lock: a start whose generation was overtaken meanwhile submits nothing and gets one cancelled terminal
+  update, so it can never supersede the newer job. ``s`` follows the ``section_at`` rule: NaN is a
+  ``ValueError``, an s outside ``s_range()`` is clamped and every update carries ``s_clamped``. Mask
+  imaging of a laser with M² ≠ (1, 1) carries ``M2_NOT_MODELLED_WARNING`` (the imager's illumination is
+  coherent).
+- ``cancel(generation)`` cancels that generation's background work only (LED and mask jobs), never its
+  laser cache build; ``cancel(None)`` cancels everything, the build included.
 - A laser with M² ≠ (1, 1) builds its cache with ``gsm_pipeline`` (C6), every other source with
   ``wave_pipeline``. ``section_at`` builds its result with ``gui.adapters.section_real.build_section``.
 - A lens query without a lens raises ``ValueError("no lens ...")``.
@@ -79,6 +87,7 @@ from numpy.typing import NDArray
 from optray.contracts.engine_api import (
     ENTRYPOINTS,
     ENVELOPE_MIN_SAMPLES,
+    S_CLAMPED_WARNING,
     BeamEnvelope,
     CacheCallback,
     CacheState,
@@ -110,7 +119,7 @@ from optray.contracts.source_imaging_types import (
     ProgressiveAccumulator,
     Source,
 )
-from optray.contracts.wave_types import CancelToken, FieldCache, GridSpec, SurfaceModel
+from optray.contracts.wave_types import CancelToken, FieldCache, GridSpec, SurfaceModel, WaveWarning
 from optray.contracts.zmx_types import LensSystem, LoadResult
 from optray.engine.scheduler import ERROR_PREFIX, JobContext, Scheduler
 from optray.geometry.frames import vertex_s_mm
@@ -132,6 +141,12 @@ SECTION_LRU = 8
 """Section results kept per generation (two panels on one cursor, plus their polls)."""
 NO_LENS = "no lens: call open_lens or set_system first"
 LED_SECTION_NEEDS_LED = "an LED section needs an LED source (set_source(LedSource))"
+M2_NOT_MODELLED_WARNING: WaveWarning = (  # type: ignore[assignment]  # code pending (CCR engine-session 3)
+    "m2_not_modelled",
+    "M² 미적용: 마스크 결상은 결맞음 조명(M² = 1)으로 계산",
+)
+"""Mask imaging of a laser with M² ≠ (1, 1); WarningCode requested in ccr/engine-session.md (I5 R3a L5)."""
+_BACKGROUND_KINDS: tuple[ProgressKind, ...] = ("led", "mask")
 
 _TERMINAL: tuple[CacheState, ...] = ("failed", "cancelled")
 _BUILD_STEPS: tuple[tuple[bool, CacheState, str, CacheState, str], ...] = (
@@ -315,7 +330,7 @@ class Session:
         self._full: FieldCache | None = None
         self._sections: OrderedDict[tuple[Generation, int, float], SectionResult] = OrderedDict()
         self._closed = False
-        self._submit_lock = threading.Lock()
+        self._submit_lock = threading.RLock()
         self._last_submitted: Generation = 0
         self._scheduler = Scheduler()
         weakref.finalize(self, self._scheduler.shutdown, False)
@@ -521,7 +536,7 @@ class Session:
             hit = self._sections.get(key)
             if hit is not None:
                 self._sections.move_to_end(key)
-                return hit
+                return dataclasses.replace(hit)
             lo, hi = self._s_range_locked()
         result = build_section(cache, s_req, (lo, hi), gen, tier)
         result.ideal = np.array(result.ideal, dtype=np.float64)  # may alias the cache's own arrays
@@ -533,7 +548,7 @@ class Session:
                 self._sections[key] = result
                 while len(self._sections) > SECTION_LRU:
                     self._sections.popitem(last=False)
-        return result
+        return dataclasses.replace(result)
 
     def side_view(
         self,
@@ -572,18 +587,30 @@ class Session:
 
     # -- progressive jobs (W5) --------------------------------------------------------------------
 
-    def start_led_section(self, s_mm: float, on_progress: ProgressCallback) -> Generation:
+    def _progressive_inputs(self, s_mm: float) -> tuple[LensSystem, Source, GridSpec, Generation, float, bool]:
+        """(system copy, source, grid, generation, s clamped to s_range(), clamped?); NaN s is a ValueError."""
+        s_req = float(s_mm)
+        if math.isnan(s_req):
+            raise ValueError("s_mm is NaN")
         with self._cond:
-            system, led, grid, gen = self._system_locked(), self._source, self._grid, self._gen
+            system, source, grid, gen = self._system_locked(), self._source, self._grid, self._gen
+            lo, hi = self._s_range_locked()
+        assert source is not None
+        s = min(max(s_req, lo), hi)
+        return system, source, grid, gen, s, s != s_req
+
+    def start_led_section(self, s_mm: float, on_progress: ProgressCallback) -> Generation:
+        system, led, grid, gen, s, clamped = self._progressive_inputs(s_mm)
         if not isinstance(led, LedSource):
             raise ValueError(LED_SECTION_NEEDS_LED)
         glass, fn = self._glass_provider(), self._led_section_iter
 
         def make_iter(token: CancelToken) -> Iterable[ProgressiveAccumulator]:
             led_iter = fn if fn is not None else _resolve("led_section_iter")
-            return led_iter(system, glass, led, float(s_mm), grid, LED_PATCHES_DEFAULT, cancel=token)
+            return led_iter(system, glass, led, s, grid, LED_PATCHES_DEFAULT, cancel=token)
 
-        return self._start_progressive("led", gen, make_iter, on_progress)
+        warnings = (("s_clamped", S_CLAMPED_WARNING),) if clamped else ()
+        return self._start_progressive("led", gen, make_iter, on_progress, warnings)
 
     def start_mask_imaging(
         self,
@@ -593,16 +620,17 @@ class Session:
         *,
         n_points: int = ABBE_POINTS_DEFAULT,
     ) -> Generation:
-        with self._cond:
-            system, source, grid, gen = self._system_locked(), self._source, self._grid, self._gen
-        assert source is not None
+        system, source, grid, gen, s, clamped = self._progressive_inputs(out_s_mm)
         glass, fn = self._glass_provider(), self._image_mask
 
         def make_iter(token: CancelToken) -> Iterable[ProgressiveAccumulator]:
             image = fn if fn is not None else _resolve("image_mask")
-            return image(system, glass, source, mask, float(out_s_mm), grid, token, n_points=n_points)
+            return image(system, glass, source, mask, s, grid, token, n_points=n_points)
 
-        return self._start_progressive("mask", gen, make_iter, on_progress)
+        warnings: tuple[WaveWarning, ...] = (("s_clamped", S_CLAMPED_WARNING),) if clamped else ()
+        if isinstance(source, LaserSource) and tuple(source.m2) != (1.0, 1.0):
+            warnings += (M2_NOT_MODELLED_WARNING,)
+        return self._start_progressive("mask", gen, make_iter, on_progress, warnings)
 
     def _start_progressive(
         self,
@@ -610,19 +638,46 @@ class Session:
         gen: Generation,
         make_iter: Callable[[CancelToken], Iterable[ProgressiveAccumulator]],
         on_progress: ProgressCallback,
+        warnings: tuple[WaveWarning, ...] = (),
     ) -> Generation:
-        """Submit a background job of ``gen`` (same-kind supersession); a job whose generation was
-        overtaken while it was being submitted is cancelled at once (the setter's supersede may have run
-        before the submit)."""
-        self._scheduler.submit(kind, gen, progressive_job(make_iter), on_progress, lane="background")
-        if self.generation != gen:
-            self._scheduler.cancel(gen, kind)
+        """Submit a background job of ``gen`` under the submit lock (same-kind supersession, generations in
+        order). A start whose generation is already overtaken submits nothing and gets one cancelled
+        terminal update. A bump between that check and the submit (the setter's supersede may run first)
+        is caught by the check after it. ``warnings`` ride on every update of the job."""
+        job = progressive_job(make_iter)
+
+        def fn(ctx: JobContext) -> None:
+            if warnings:
+                ctx.report(0.0, warnings=warnings)
+            job(ctx)
+
+        with self._submit_lock:  # re-entrant: a sink may start a job from a terminal delivered in here
+            stale = self.generation != gen
+            if not stale:
+                self._scheduler.submit(kind, gen, fn, on_progress, lane="background")
+                if self.generation != gen:
+                    self._scheduler.cancel(gen, kind)
+        if stale:  # delivered outside the lock
+            upd = ProgressUpdate(
+                kind, gen, 0.0, 0, 0, None, 0.0, 0.0, False, True, cancelled=True,
+                message="cancelled: a newer generation exists", warnings=warnings,
+            )  # fmt: skip
+            try:
+                on_progress(upd)
+            except Exception:  # noqa: BLE001 - a failing sink must not break the caller
+                pass
         return gen
 
     # -- lifecycle --------------------------------------------------------------------------------
 
     def cancel(self, generation: Generation | None = None) -> None:
-        self._scheduler.cancel(generation)
+        """``generation``: its background work (LED and mask jobs) only, never its laser cache build;
+        ``None``: everything, the cache build included."""
+        if generation is None:
+            self._scheduler.cancel()
+            return
+        for kind in _BACKGROUND_KINDS:
+            self._scheduler.cancel(generation, kind)
 
     def close(self) -> None:
         with self._cond:
