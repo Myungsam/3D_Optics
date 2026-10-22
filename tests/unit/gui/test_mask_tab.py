@@ -452,3 +452,27 @@ def test_cancel_goes_through_single_helper(tab, session, monkeypatch):
     tab._job_gen = 7
     tab.cancel()
     assert seen == [7]
+
+
+def test_close_and_session_swap_never_cancel_everything(qtbot):
+    """Closing the tab or swapping the session cancels only the job's generation (never cancel(None))."""
+    cancels: list = []
+    s1, s2 = MockSession(step_s=0.2), MockSession(step_s=0.0)
+    s1.cancel = lambda generation=None: cancels.append(generation)
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    w.set_session(s1)
+    w.load_file("a.png")
+    w.start()
+    gen = w._job_gen
+    assert isinstance(gen, int)
+    w.set_session(s2)  # cancels the running job on s1
+    w.set_session(s1)
+    w.start()
+    gen2 = w._job_gen
+    w.close()
+    assert cancels and None not in cancels
+    assert cancels[0] == gen and cancels[-1] == gen2
+    MockSession.cancel(s1)
+    s1.close()
+    s2.close()
