@@ -241,7 +241,7 @@ from optray.trace.aiming import aim_chief_ray
 from optray.trace.tracer import trace
 from optray.wave.pilot import is_in, near_caustic_warning, segment_route, waist_plane_s_mm
 from optray.wave.pilot import propagate as propagate_pilot
-from optray.wave.pilot_m2 import M2_ROUTE_MIN, RouteFit, fit_route, nyquist_ratio
+from optray.wave.pilot_m2 import M2_ROUTE_MIN, RouteFit, fit_route, nyquist_ratio, sphere_cosines
 from optray.wave.propagators.fresnel2 import band_half_width_px
 from optray.wave.propagators.pop4 import BAND_TAIL_REL, SUPPORT_REL_AMPLITUDE, debye_estimate_rad, theta_max_rad
 
@@ -397,13 +397,12 @@ def _axes(frame: Frame) -> tuple[F64, F64, F64, F64]:
 
 
 def _ray_cosines(field: Field, pilot: PilotState, x: F64, y: F64) -> tuple[F64, F64]:
-    """Direction cosines along the frame x/y of the wavefront normals at plane points (x, y): the exact
-    sphere of a ``sphere_exact`` field (per axis), else ``Re(Q⁻¹)·r/n`` of ``ref_Q`` or the pilot."""
-    if field.representation == "sphere_exact":
-        out = []
-        for c, r in zip((x, y), field.ref_R, strict=True):
-            out.append(np.zeros_like(c) if math.isinf(r) else math.copysign(1.0, r) * c / np.sqrt(c * c + r * r))
-        return out[0], out[1]
+    """Direction cosines along the frame x/y of the wavefront normals at plane points (x, y): the exact (anamorphic)
+    sphere of a ``sphere_exact`` field, else ``Re(Q⁻¹)·r/n`` of ``ref_Q`` or the pilot."""
+    if field.representation == "sphere_exact":  # the exact anamorphic normals (R3b LOW 11)
+        curv = tuple(0.0 if math.isinf(r) else 1.0 / r for r in field.ref_R)
+        a, b = sphere_cosines(np.asarray(x, np.float64), np.asarray(y, np.float64), curv)  # type: ignore[arg-type]
+        return a, b
     q = field.ref_Q if field.representation == "sphere_quad" else pilot.Q
     c = np.linalg.inv(np.asarray(q)).real / field.n
     return c[0, 0] * x + c[0, 1] * y, c[1, 0] * x + c[1, 1] * y

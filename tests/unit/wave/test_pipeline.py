@@ -1417,3 +1417,16 @@ def test_replay_warnings_belong_to_the_calling_thread(glass):
         th.join()
     assert any("기울기" in text for _, text in seen["tilted"])
     assert not any("기울기" in text for _, text in seen["plain"])
+
+
+def test_ray_cosines_of_a_sphere_are_its_exact_normals_off_the_axes():
+    """I5 R3b LOW 11: the sphere_exact normals at a diagonal point are x/√(x² + y² + R²) (the exact normal,
+    pilot_m2.sphere_cosines), not the per-axis x/√(x² + R²) (1.4 mrad off at NA 0.2 on the diagonal); they feed the
+    routing fan and the envelope rays."""
+    x, y = np.array([7.0]), np.array([7.0])
+    u = np.ones((4, 4), np.complex64)
+    pilot = pilot_from_waist((1.0, 1.0), (-50.0, -50.0), 0.0, 1.0, WL_UM, IDENTITY_FRAME)
+    exact = Field(u, 1.0, 1.0, WL_UM, 1.0, 0.0, "sphere_exact", None, (-45.0, -45.0), IDENTITY_FRAME)
+    a, b = pl._ray_cosines(exact, pilot, x, y)
+    r = math.sqrt(7.0**2 + 7.0**2 + 45.0**2)
+    np.testing.assert_allclose([a[0], b[0]], [-7.0 / r, -7.0 / r], rtol=1e-12)
