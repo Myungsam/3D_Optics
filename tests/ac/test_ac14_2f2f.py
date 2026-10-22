@@ -150,7 +150,6 @@ def la1131_case():
 
 
 @pytest.mark.ac("AC-14")
-@pytest.mark.wip
 def test_paraxial_conjugate_puts_image_at_configured_plane_with_unit_inverted_magnification():
     system = _paraxial_2f2f()
     s_img, m = _entry("conjugate")(system, _WL_UM, _entry("default_glass_provider")(), C["mask_s_mm"])
@@ -159,7 +158,6 @@ def test_paraxial_conjugate_puts_image_at_configured_plane_with_unit_inverted_ma
 
 
 @pytest.mark.ac("AC-14")
-@pytest.mark.wip
 def test_paraxial_image_x_magnification_is_minus_one_within_tolerance(paraxial_case):
     mask, img = paraxial_case
     mx = _centroid(img, mask.dx_mm)[0] / _centroid(mask.t, mask.dx_mm)[0]
@@ -167,7 +165,6 @@ def test_paraxial_image_x_magnification_is_minus_one_within_tolerance(paraxial_c
 
 
 @pytest.mark.ac("AC-14")
-@pytest.mark.wip
 def test_paraxial_image_y_magnification_is_minus_one_within_tolerance(paraxial_case):
     mask, img = paraxial_case
     my = _centroid(img, mask.dx_mm)[1] / _centroid(mask.t, mask.dx_mm)[1]
@@ -175,7 +172,6 @@ def test_paraxial_image_y_magnification_is_minus_one_within_tolerance(paraxial_c
 
 
 @pytest.mark.ac("AC-14")
-@pytest.mark.wip
 def test_paraxial_image_size_matches_mask_size_within_tolerance(paraxial_case):
     mask, img = paraxial_case
     wx_i, wy_i = _rms_width(img, mask.dx_mm)
@@ -185,7 +181,6 @@ def test_paraxial_image_size_matches_mask_size_within_tolerance(paraxial_case):
 
 
 @pytest.mark.ac("AC-14")
-@pytest.mark.wip
 def test_paraxial_image_matches_mask_rotated_by_180_degrees_better_than_any_other_orientation(paraxial_case):
     mask, img = paraxial_case
     t = mask.t
@@ -196,7 +191,6 @@ def test_paraxial_image_matches_mask_rotated_by_180_degrees_better_than_any_othe
 
 
 @pytest.mark.ac("AC-14")
-@pytest.mark.wip
 def test_la1131_conjugate_reports_unit_inverted_magnification_at_found_plane():
     _, s_obj, s_img, m = _la1131_conjugate()
     assert m == pytest.approx(C["magnification"], abs=1e-9)
@@ -204,7 +198,6 @@ def test_la1131_conjugate_reports_unit_inverted_magnification_at_found_plane():
 
 
 @pytest.mark.ac("AC-14")
-@pytest.mark.wip
 def test_la1131_image_x_magnification_matches_conjugate_prediction(la1131_case):
     mask, img, m_pred = la1131_case
     mx = _centroid(img, mask.dx_mm)[0] / _centroid(mask.t, mask.dx_mm)[0]
@@ -212,7 +205,6 @@ def test_la1131_image_x_magnification_matches_conjugate_prediction(la1131_case):
 
 
 @pytest.mark.ac("AC-14")
-@pytest.mark.wip
 def test_la1131_image_y_magnification_matches_conjugate_prediction(la1131_case):
     mask, img, m_pred = la1131_case
     my = _centroid(img, mask.dx_mm)[1] / _centroid(mask.t, mask.dx_mm)[1]
@@ -220,7 +212,6 @@ def test_la1131_image_y_magnification_matches_conjugate_prediction(la1131_case):
 
 
 @pytest.mark.ac("AC-14")
-@pytest.mark.wip
 def test_la1131_image_matches_mask_rotated_by_180_degrees_better_than_any_other_orientation(la1131_case):
     mask, img, _ = la1131_case
     t = mask.t
@@ -231,7 +222,6 @@ def test_la1131_image_matches_mask_rotated_by_180_degrees_better_than_any_other_
 
 
 @pytest.mark.ac("AC-14")
-@pytest.mark.wip
 def test_la1131_image_size_matches_mask_size_independently_of_conjugate_prediction(la1131_case):
     # size ratio |m| = 1 measured on the image, independent of the conjugate() value used to place it
     mask, img, _ = la1131_case

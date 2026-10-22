@@ -310,7 +310,7 @@ def test_traced_distortion_percent_at_10mm_matches_plan_value():
 
 
 @pytest.mark.ac("AC-16")
-@pytest.mark.wip
+@pytest.mark.slow
 @pytest.mark.parametrize(("hx", "hy"), _GRID_POINTS, ids=[f"hx{hx:+g}_hy{hy:+g}" for hx, hy in _GRID_POINTS])
 def test_wave_centroid_matches_geometric_spot_centroid(hx, hy):
     """Pupil-filling point emitter (per-point frame): |wave centroid - geometric spot centroid| <= tol_centroid_px px."""

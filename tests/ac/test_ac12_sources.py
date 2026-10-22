@@ -24,7 +24,7 @@ from optray.contracts.source_imaging_types import (
     Spectrum,
 )
 
-pytestmark = [pytest.mark.ac("AC-12"), pytest.mark.wip]
+pytestmark = [pytest.mark.ac("AC-12")]
 
 _CONSTANTS = tomllib.loads((Path(__file__).resolve().parents[1] / "data" / "ac_constants.toml").read_text("utf-8"))
 C = _CONSTANTS["ac12"]
@@ -96,6 +96,7 @@ def _close(a: float, b: float, tol: float) -> bool:
 
 
 @pytest.mark.gui
+@pytest.mark.wip
 def test_laser_gui_inputs_reach_the_session_laser_source_within_roundtrip_tolerance():
     panel, session = _new_panel()
     _set(panel, "source_kind", "laser")
@@ -114,6 +115,7 @@ def test_laser_gui_inputs_reach_the_session_laser_source_within_roundtrip_tolera
 
 
 @pytest.mark.gui
+@pytest.mark.wip
 def test_led_gui_inputs_reach_the_session_led_source_within_roundtrip_tolerance():
     panel, session = _new_panel()
     _set(panel, "source_kind", "led")
@@ -141,6 +143,7 @@ def test_led_gui_inputs_reach_the_session_led_source_within_roundtrip_tolerance(
 
 
 @pytest.mark.gui
+@pytest.mark.wip
 def test_panel_shows_session_laser_values_back_in_widgets_without_drift():
     from optray.engine.mock import MockSession
 
