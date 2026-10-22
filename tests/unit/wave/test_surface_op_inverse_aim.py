@@ -11,6 +11,7 @@ from __future__ import annotations
 import importlib
 import math
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 
@@ -855,3 +856,209 @@ def test_sibling_ignores_a_chief_block_behind_its_last_surface():
         system, lens.glass, chief, 1, lens.wl_um, end_surface_index=2, out_s_mm=OUT_STEP_MM, n_rays=16
     )
     assert "energy_loss" not in _codes(op(field, pilot))
+
+
+def test_factory_hands_a_chief_block_inside_its_span_to_the_operator():
+    """I4 V2 gap N1, the factory site (``build_operator`` → ``chief_blocked_at``), isolated from the sibling
+    site: a single-surface operator whose chief misses a decentred aperture on its own surface warns once that
+    the aperture blocks the chief, naming that surface, while part of the beam still passes (so neither the
+    map-loss nor the fully-blocked warning stands in for it). The same surface without the aperture (a valid
+    chief, ``chief_blocked_at`` None) warns nothing."""
+    ap = zt.Aperture("circ", 0.0, 1.0, 1.0, 2.0, 0.0, False)
+    glass = FakeGlass((1.0, N_GLASS, 1.0, 1.0))
+    d, w = 0.05, 1.5
+    x, y = _grid(128, d)
+    field = _field(np.exp(-(x * x + y * y) / (w * w)), d, 1.0, IDENTITY_FRAME)
+    pilot = pilot_from_waist((w, w), (0.0, 0.0), 0.0, 1.0, WL_UM, IDENTITY_FRAME)
+    for apertures in ((ap,), ()):
+        system = zt.build_system(
+            [std(0, INF), std(1, 5.0, curv=0.02, glass_name="G", apertures=apertures), std(2, 10.0), std(3)]
+        )
+        chief = _chief(system, glass, 1, IDENTITY_FRAME)
+        assert bool(chief.valid[0]) is not bool(apertures)  # premise: only the aperture blocks the chief
+        res = build_operator(system, glass, chief, 1, WL_UM, n_rays=32)(field, pilot)
+        blocked = [text for code, text in res.warnings if code == "energy_loss" and "chief ray" in text]
+        if apertures:
+            assert res.diagnostics["energy_ratio"] > inverse_aim.BLOCKED_POWER_REL  # part of the beam passes
+            assert len(blocked) == 1 and blocked[0].startswith("면 1 ") and _codes(res).count("energy_loss") == 1
+        else:
+            assert blocked == [] and "energy_loss" not in _codes(res)
+
+
+# --- map reuse (W6 lane perf-surfaceop, row 4a) ------------------------------------------------------
+
+REPLAY_N = 128  # above the 64-ray preview tier: the node maps are raised to the pixels by the spline
+REPLAY_W_MM, REPLAY_HALF_MM = 1.0, 3.0
+REPLAY_TOL_REL = 1e-6  # row 4a: the build's own input replayed through the cached map
+REPLAY_PHASE_TOL_WAVES = 1.0 / 50.0  # row 4a: another envelope on the build's plane vs a fresh trace
+REPLAY_POWER_TOL_REL = 1e-2
+FRAME_TILT_RAD = 0.01  # an input plane tilted about y: not the build's plane
+
+
+@pytest.fixture
+def traces(monkeypatch):
+    """Rays traced per ``InverseAimOperator._trace`` call (empty: the call applied a cached map)."""
+    calls: list[int] = []
+    original = inverse_aim.InverseAimOperator._trace
+
+    def spy(self, pos, dirs):
+        calls.append(pos.shape[0])
+        return original(self, pos, dirs)
+
+    monkeypatch.setattr(inverse_aim.InverseAimOperator, "_trace", spy)
+    return calls
+
+
+def _replay_lens():
+    lens = _Lens("LA1131", 1, WL_UM)
+    field, pilot = lens.gaussian(REPLAY_W_MM, REPLAY_N, REPLAY_HALF_MM)
+    return lens, field, pilot
+
+
+def _with_u(field, u):
+    return replace(field, u=np.asarray(u, dtype=np.complex64))
+
+
+def _tilt(step_x, step_y=0.0):
+    """The envelope tilted by ``step_x``/``step_y`` rad per pixel (a linear phase on the same plane)."""
+
+    def make(field):
+        x, y = _grid(field.u.shape[0], field.dx)
+        return _with_u(field, field.u * np.exp(1j * (step_x * x / field.dx + step_y * y / field.dy)))
+
+    return make
+
+
+def _offset_narrow(field):
+    x, y = _grid(field.u.shape[0], field.dx)
+    return _with_u(field, np.exp(-((x - 0.7) ** 2 + (y + 0.4) ** 2) / 0.36))
+
+
+def _assert_same_result(got, want, tol=REPLAY_TOL_REL):
+    """Same field (``tol`` of the peak), plane, reference, pilot, diagnostics and warnings."""
+    u, v = got.field.u.astype(np.complex128), want.field.u.astype(np.complex128)
+    assert np.max(np.abs(u - v)) <= tol * np.max(np.abs(v))
+    for attr in ("dx", "dy", "wl0_um", "n", "s_mm", "representation", "ref_R"):
+        assert getattr(got.field, attr) == getattr(want.field, attr), attr
+    assert got.field.frame.matrix == want.field.frame.matrix
+    np.testing.assert_array_equal(got.pilot.Q, want.pilot.Q)
+    assert (got.pilot.s_mm, got.pilot.frame.matrix) == (want.pilot.s_mm, want.pilot.frame.matrix)
+    assert got.diagnostics.keys() == want.diagnostics.keys()
+    for key, value in want.diagnostics.items():
+        assert got.diagnostics[key] == pytest.approx(value, rel=REPLAY_TOL_REL, abs=1e-12), key
+    assert _codes(got) == _codes(want)
+
+
+def test_repeated_call_applies_the_cached_map_without_tracing(traces):
+    """Row 4a: the second call with the build's own input (same plane, grid and pilot) traces no ray and
+    returns the build's output (≤ 1e-6 relative; the same map, so bit for bit)."""
+    lens, field, pilot = _replay_lens()
+    op = lens.operator(end_surface_index=2)
+    build = op(field, pilot)
+    assert traces  # premise: the build traced
+    traces.clear()
+    again = op(field, pilot)
+    assert traces == []
+    _assert_same_result(again, build)
+    np.testing.assert_array_equal(again.field.u, build.field.u)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [_tilt(0.3), _tilt(0.8, -0.8), _offset_narrow, _tilt(2.0)],
+    ids=["tilt_x", "tilt_diagonal", "offset_narrow", "tilt_beyond_nyquist"],
+)
+def test_another_envelope_on_the_build_plane_matches_a_fresh_trace(traces, make):
+    """Row 4a: an input on the build's plane, grid and pilot with another envelope (tilted, shifted,
+    narrower) is served from the cached map, without tracing, and matches a fresh operator's trace of the
+    same input within λ/50 RMS phase and 1 % power (in fact to round-off: the a2 rays follow the input
+    reference, not the envelope). The u-dependent diagnostics are the input's own, so a tilt the map
+    cannot carry warns nyquist on the cached path exactly as on a fresh trace (never silently)."""
+    lens, field, pilot = _replay_lens()
+    op = lens.operator(end_surface_index=2)
+    op(field, pilot)
+    other = make(field)
+    traces.clear()
+    cached = op(other, pilot)
+    assert traces == []
+    fresh = lens.operator(end_surface_index=2)(other, pilot)
+    a, b = cached.field.u.astype(np.complex128), fresh.field.u.astype(np.complex128)
+    weight = np.abs(b) ** 2
+    assert _rms_waves(np.angle(a * np.conj(b)), weight) <= REPLAY_PHASE_TOL_WAVES
+    assert abs(float(np.sum(np.abs(a) ** 2)) / float(weight.sum()) - 1.0) <= REPLAY_POWER_TOL_REL
+    _assert_same_result(cached, fresh)
+    if fresh.diagnostics["nyquist_ratio"] > 1.0:
+        assert "nyquist" in _codes(cached)
+
+
+def _tilted_frame(frame):
+    m = np.asarray(frame.matrix)
+    c, s = math.cos(FRAME_TILT_RAD), math.sin(FRAME_TILT_RAD)
+    rot = np.array([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]])
+    return _frame_axes(rot @ m[:3, 0], rot @ m[:3, 1], rot @ m[:3, 2], m[:3, 3])
+
+
+def _other_plane(kind, lens, field, pilot):
+    """An input that does not lie on the build's plane, grid, reference or pilot."""
+    if kind == "pitch":
+        return lens.gaussian(REPLAY_W_MM, REPLAY_N, 1.1 * REPLAY_HALF_MM)
+    if kind == "grid":
+        n = REPLAY_N + 16
+        return lens.gaussian(REPLAY_W_MM, n, REPLAY_HALF_MM * n / REPLAY_N)
+    if kind == "tilted_plane":
+        return lens.gaussian(REPLAY_W_MM, REPLAY_N, REPLAY_HALF_MM, frame=_tilted_frame(lens.frame))
+    if kind == "reference":
+        return replace(field, representation="sphere_quad", ref_Q=pilot.Q), pilot
+    assert kind == "pilot"
+    return field, pilot_from_waist((2.0, 2.0), (-30.0, -30.0), 0.0, lens.n1, lens.wl_um, lens.frame)
+
+
+@pytest.mark.parametrize("kind", ["pitch", "grid", "tilted_plane", "reference", "pilot"])
+def test_an_input_off_the_build_plane_or_pilot_is_traced_afresh(traces, kind):
+    """Row 4a fallback: another pitch, grid size, input plane (tilted out of the build's plane), reference or
+    pilot changes the rays or the output reference, so the call traces afresh (never applies the build's map)
+    and equals a fresh operator. The build's map stays cached next to the new one."""
+    lens, field, pilot = _replay_lens()
+    op = lens.operator(end_surface_index=2)
+    build = op(field, pilot)
+    f2, p2 = _other_plane(kind, lens, field, pilot)
+    traces.clear()
+    res = op(f2, p2)
+    assert traces  # traced afresh
+    _assert_same_result(res, lens.operator(end_surface_index=2)(f2, p2))
+    traces.clear()
+    _assert_same_result(op(field, pilot), build)
+    assert traces == []
+
+
+def test_map_cache_is_bounded_and_reports_its_memory():
+    """At most ``MAP_CACHE_SIZE`` maps per operator (least recently used dropped); ``map_nbytes`` counts them,
+    with the stored multiplier in complex64 (row 4a memory rule)."""
+    lens, field, pilot = _replay_lens()
+    op = lens.operator(end_surface_index=2)
+    assert op.map_nbytes == 0
+    op(field, pilot)
+    one = op.map_nbytes
+    n_pix = REPLAY_N * REPLAY_N
+    assert 8 * n_pix <= one <= 64 * n_pix  # complex64 multiplier ≤ one map ≤ 64 bytes per pixel
+    op(field, pilot)
+    assert op.map_nbytes == one
+    for kind in ("pitch", "pilot", "reference"):
+        op(*_other_plane(kind, lens, field, pilot))
+    assert op.map_nbytes <= inverse_aim.MAP_CACHE_SIZE * one
+
+
+def test_concurrent_calls_share_the_maps_and_match_serial_results():
+    """Sessions replay from worker threads: concurrent calls (the build's plane with several envelopes and a
+    second plane traced concurrently) each return what a fresh operator returns for that input."""
+    lens, field, pilot = _replay_lens()
+    other = _other_plane("pitch", lens, field, pilot)
+    jobs = [(make(field), pilot) for make in (lambda f: f, _tilt(0.3), _offset_narrow, _tilt(0.5, 0.5))]
+    jobs = [*jobs, other] * 3
+    want = [lens.operator(end_surface_index=2)(f, p) for f, p in jobs]
+    op = lens.operator(end_surface_index=2)
+    op(field, pilot)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        got = list(pool.map(lambda job: op(*job), jobs))
+    for g, w in zip(got, want, strict=True):
+        _assert_same_result(g, w)
