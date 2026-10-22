@@ -887,3 +887,57 @@ def test_hard_disc_fresnel_leg_keeps_the_exact_in_window_power():
     exact = float((np.abs(out) ** 2)[inside].sum() / (np.abs(ub) ** 2).sum())
     assert res.diagnostics["energy_ratio"] == pytest.approx(exact, abs=1e-3)
     assert exact > 0.999  # the output window holds the beam
+
+
+# --- W5 P3 past focus, arch-caustic D5: a caustic Debye leg for an aberrated inbound beam ----------------------
+
+
+def _aberrated_exit(n=1024, d=0.02, w=4.0, radius=-45.0, kappa=5e-6, r_c=6.0):
+    """A lens-exit-like beam (LA1131 at w = 5 mm, routed): a Gaussian w on its exact sphere R with a spherical-
+    aberration residual φ = −k·κ·r⁴ (slope 4κr³: 4.3 mrad at r_c = 6 mm, the edge of |u| ≥ 0.1·max), continued with
+    that slope beyond r_c so the residual stays sampled (≤ 0.9 rad/px); embedded pilot zR 2 mm."""
+    wl = 0.6328
+    x = (np.arange(n) - n // 2) * d
+    r = np.hypot(x[None, :], x[:, None])
+    k = 2.0 * math.pi / (wl * 1e-3)
+    phase = -k * kappa * np.where(r <= r_c, r**4, r_c**4 + 4.0 * r_c**3 * (r - r_c))
+    u = (np.exp(-r * r / (w * w)) * np.exp(1j * phase)).astype(FIELD_DTYPE)
+    field = Field(u, d, d, wl, 1.0, 0.0, "sphere_exact", None, (radius, radius), IDENTITY_FRAME)
+    pilot = PilotState(np.diag([radius + 2j, radius + 2j]), 0.0, 1.0, wl, IDENTITY_FRAME)
+    return field, pilot
+
+
+def test_aberrated_inbound_concentric_leg_becomes_a_caustic_debye_leg():
+    """D5 gate: the concentric leg into the caustic moves a residual slope δ by δ·z_eff in its scaled frame where a ray
+    moves J·δ·z_eff (J = 1/γ³ radially): the angle error e = δ_q·(1 − γ³)·|Δs|/|R_end| > 1e-2·NA (here, the LA1131
+    w = 5 exit) sends the leg to Debye at the reference centre, then ASM. A hard disc on its exact sphere (residual
+    slope 0) keeps the concentric → ASM hand-off (D3)."""
+    pop = Pop4(grid=GridSpec(n_max=2048), theta_max_rad=0.29, debye_rad=0.0)
+    field, pilot = _aberrated_exit()
+    _, _, route, cur = pop._route(field, pilot, 50.0)
+    legs = pop._legs(route, cur, pilot)
+    assert legs[0][0] == "debye_caustic" and legs[0][2] == pytest.approx(45.0) and legs[1][0] == "asm", legs
+    disc, disc_pilot = _caustic_disc(1024)
+    _, _, route, cur = _CAUSTIC_POP4._route(disc, disc_pilot, 92.2)
+    assert _CAUSTIC_POP4._legs(route, cur, disc_pilot)[0][0] == "concentric"
+    off = dataclasses.replace(pop, grid=GridSpec(n_max=2048, auto_promote=False))
+    _, _, route, cur = off._route(field, pilot, 50.0)
+    assert off._legs(route, cur, pilot)[0][0] == "concentric"  # a window adaptation: off with auto_promote
+
+
+def test_caustic_debye_leg_keeps_the_power_and_binds_its_grid():
+    """D5 grid: the caustic Debye leg focuses onto a grid sized to the residual's caustic (λ_m·B·|R|, B the residual
+    half-band at HANDOFF_TAIL_REL, pitch λ_m/(3·NA)); power kept; the recorded plan carries that grid, so a replay of
+    a tilted input on the bound plan lands on the same output grid."""
+    pop = Pop4(grid=GridSpec(n_max=2048), theta_max_rad=0.29, debye_rad=0.0)
+    field, pilot = _aberrated_exit()
+    record: list = []
+    res = dataclasses.replace(pop, record=record)(field, pilot, 50.0, AIR)
+    assert res.diagnostics["energy_ratio"] == pytest.approx(1.0, abs=TOL_POWER)
+    leg = next(entry for entry in record if entry[0] == "debye_caustic")
+    assert leg[4] is not None  # the caustic grid (shape, dx_out, dx_out)
+    x = (np.arange(field.u.shape[1]) - field.u.shape[1] // 2)[None, :] * field.dx
+    tilted = dataclasses.replace(field, u=(field.u * np.exp(-1j * field.k0_per_mm * 1e-3 * x)).astype(FIELD_DTYPE))
+    bound = dataclasses.replace(pop, plan=tuple(record))
+    a, b = bound(field, pilot, 50.0, AIR), bound(tilted, pilot, 50.0, AIR)
+    assert (b.field.u.shape, b.field.dx) == (a.field.u.shape, a.field.dx) == (res.field.u.shape, res.field.dx)

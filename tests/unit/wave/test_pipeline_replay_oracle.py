@@ -335,3 +335,19 @@ def test_replay_of_a_higher_order_mode_keeps_its_power_or_warns(glass, m, s):
     mode = _hg_input(plane, tem00[0], m)
     ratio, warned = _lossy(cache, mode, cache.replay(mode, s))
     assert ratio >= 1.0 - TOL_POWER or warned, (ratio, cache.replay_warnings())
+
+
+# --- M2 / P3 past the focus (a defect beyond the review) ------------------------------------------------------------
+
+
+def test_routed_la1131_radius_matches_a_traced_ray_fan_past_the_focus(la1131, glass, routed_la1131):
+    """P3 accuracy past the focus (red: a defect beyond I5 R3b). At the BFL, 5 mm and 20 mm past it the routed beam's
+    second-moment radius must equal the ray fan's within [ac08].tol_rel. Today it is 17 %, 4.7 % and 3.3 % small while
+    the power stays (0.9999): these planes come from the waist anchor (s = 48.94, plane, 1.46 µm) through ASM to 51.04,
+    then a concentric leg about the routing pilot's sphere whose residual steps 2.84 rad/px (its own nyquist warning),
+    which folds the aberrated rim light. The same build is within 0.6 % up to s = 48; with the routing off the paraxial
+    2048² build is within 1.1 % at the BFL but ×17 too wide past it (and loses 1.3 %)."""
+    bfl = LA1131_EXIT_S + LA1131_BFL_MM
+    planes = (bfl, bfl + 5.0, bfl + 20.0)
+    errors = _radius_errors(routed_la1131, _ray_fan_radii(la1131, glass, P3_W_MM, 2, planes), planes)
+    assert max(abs(e) for pair in errors.values() for e in pair) <= TOL_RADIUS, errors
