@@ -158,10 +158,14 @@ def _point_source(system, hx_mm: float, hy_mm: float) -> PointSource:
 
 
 def _wave_image_field(system, glass, hx_mm: float, hy_mm: float):
-    grid = GridSpec(n=C["n"], dx_mm=_DX_MM, dy_mm=_DX_MM, auto_promote=False, pad=2)  # [ac16].n, dx_um
+    # The pipeline picks its own pitch and adapts its grid (auto_promote): a fixed dx would fix the INPUT-plane
+    # pitch and crop the 1.2x-NA source cone (I5 rca-ac16 T2/T3). [ac16].dx_um is the IMAGE sampling, applied by
+    # resampling the image-plane field (contract v1.9 C3).
+    grid = GridSpec(n=C["n"], pad=2)  # [ac16].n
     pipeline = _ep("wave_pipeline")(system, glass, _point_source(system, hx_mm, hy_mm), grid, "ray")
     cache = pipeline.build_cache()
-    return cache.at(cache.s_range()[1])  # image plane = last surface
+    raw = cache.at(cache.s_range()[1])  # image plane = last surface
+    return _ep("resample_to_grid")(raw, GridSpec(n=C["n"], dx_mm=_DX_MM, dy_mm=_DX_MM))  # [ac16].dx_um
 
 
 def _wave_centroid_local(field) -> tuple[float, float]:

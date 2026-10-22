@@ -655,8 +655,7 @@ def _waist_from_reduced(big_q: complex, n: float, s_mm: float) -> tuple[float, f
     return s_mm - q.real, math.sqrt(WL_UM * 1e-3 * zr / (math.pi * n)), zr
 
 
-@pytest.mark.parametrize("model", ["thin", "ray"])
-def test_diverging_beam_into_a_paraxial_lens_focuses_at_the_q_oracle(glass, model):
+def test_diverging_beam_into_a_paraxial_lens_focuses_at_the_q_oracle(glass):
     """V1-1: a laser 40 mm past its waist (inside zR = 49.6 mm, so a curved ``plane`` field) is re-referenced to
     ``sphere_quad`` before the f = 30 mm PARAXIAL lens; the focus must be the q oracle's (33.5 mm, w0 0.083 mm).
     A flipped re-referencing phase doubles the 1/R ≈ 1/101 mm⁻¹ incoming curvature and moves the focus."""
@@ -664,7 +663,7 @@ def test_diverging_beam_into_a_paraxial_lens_focuses_at_the_q_oracle(glass, mode
     zr0 = math.pi * w0 * w0 / (WL_UM * 1e-3)
     big_q, n = _q_focus(complex(40.0, zr0), [(1.0 / f_mm, 0.0, 1.0)], 1.0)
     s_w, w0_out, zr = _waist_from_reduced(big_q, n, 0.0)
-    cache = _cache(_paraxial(f_mm, s_w + 3.0 * zr), glass, _laser(w0, -40.0), model)
+    cache = _cache(_paraxial(f_mm, s_w + 3.0 * zr), glass, _laser(w0, -40.0))  # PARAXIAL runs the same in every model
     assert second_moment_radius(cache.at(s_w))[0] == pytest.approx(w0_out, rel=FOCUS_TOL_REL)
     for d in (-zr, zr):
         assert second_moment_radius(cache.at(s_w + d))[0] == pytest.approx(math.sqrt(2.0) * w0_out, rel=FOCUS_TOL_REL)
@@ -724,38 +723,34 @@ def _grids_equal(a, b, label):
         np.testing.assert_allclose([fa.dx, fa.dy, *window_a], [fb.dx, fb.dy, *window_b], rtol=1e-12)
 
 
-@pytest.mark.parametrize(
-    ("auto_promote", "r_element", "r_iris"),
-    [(False, 5.0, 4.0), (True, 8.0, 6.0)],
-    ids=["reroutes_off_hard_clip", "reroutes_on_light_clip"],
-)
-def test_grid_of_a_multi_element_system_does_not_depend_on_apertures(glass, auto_promote, r_element, r_iris):
+@pytest.mark.parametrize(("r_element", "r_iris"), [(5.0, 4.0), (8.0, 6.0)], ids=["hard_clip", "light_clip"])
+def test_grid_of_a_multi_element_system_does_not_depend_on_apertures(glass, r_element, r_iris):
     """V1-2 / R1 M2 (AC-10): a two-element system with apertures on both elements and a clipping iris shares
-    every grid (N, pitch, window) with the same system without apertures, in both tiers. The sizing rules
-    (source, a2 envelope, Fresnel focus) never read apertures. The Nyquist and energy reroutes react to the
-    computed field, so they are on here for a light clip (r = 8 and 6 mm on w = 3 mm) and off for the hard clip
-    (r = 5 and 4 mm) that the next test covers with reroutes on."""
+    every grid (N, pitch, window) with the same system without apertures, in both tiers, with the field-driven
+    reroutes off. The sizing rules (source, a2 envelope, routing fit, Fresnel focus) never read apertures."""
     clipped, bare = _two_element_system(r_element, r_iris)
-    grid = dataclasses.replace(GRID, auto_promote=auto_promote)
+    grid = dataclasses.replace(GRID, auto_promote=False)
     for preview in (True, False):
         a = _cache(clipped, glass, _laser(3.0), grid=grid, preview=preview)
         b = _cache(bare, glass, _laser(3.0), grid=grid, preview=preview)
-        _grids_equal(a, b, (auto_promote, preview))
+        _grids_equal(a, b, preview)
         assert _power(a.at(78.0)) < _power(b.at(78.0))  # the apertures do clip
 
 
-def test_hard_clip_grid_changes_only_through_a_reported_reroute(glass):
-    """With reroutes on, a hard clip (r = 5 and 4 mm on w = 3 mm) puts real edge-diffraction ripple into element
-    2's input; a2's Nyquist ratio sees it and the clipped run refines its grid (264 vs 132, full tier). That is a
-    field-driven reroute, not aperture-driven sizing: the grids agree up to element 2 and the difference comes
-    with a grid_promoted warning for element 2."""
-    clipped, bare = _two_element_system(5.0, 4.0)
+@pytest.mark.parametrize(("r_element", "r_iris"), [(5.0, 4.0), (8.0, 6.0)], ids=["hard_clip", "light_clip"])
+def test_clipped_grid_changes_only_through_a_reported_reroute(glass, r_element, r_iris):
+    """With reroutes on, the iris's edge-diffraction ripple (kept by the one-sided concentric leg iris → element 2,
+    W5 P3) reaches element 2's input; a2's Nyquist ratio sees it and the clipped run refines its grid (264 vs 132,
+    full tier). That is a field-driven reroute, not aperture-driven sizing (lead decision, W4 e9f602d): the grids
+    agree up to element 2 and the difference comes with a grid_promoted warning for element 2."""
+    clipped, bare = _two_element_system(r_element, r_iris)
     a = _cache(clipped, glass, _laser(3.0), grid=GRID)
     b = _cache(bare, glass, _laser(3.0), grid=GRID)
     for s in _GRID_PLANES[:7]:  # source to the element 2 input (s = 24)
         assert (a.at(s).u.shape, a.at(s).dx) == (b.at(s).u.shape, pytest.approx(b.at(s).dx, rel=1e-12)), s
-    if a.at(78.0).u.shape != b.at(78.0).u.shape:
-        assert any(code == "grid_promoted" and "면 4..5" in text for code, text in a.warnings_at(78.0))
+    assert a.at(78.0).u.shape != b.at(78.0).u.shape  # the clipped run refines element 2 ...
+    assert any(code == "grid_promoted" and "면 4..5" in text for code, text in a.warnings_at(78.0))  # ... reported
+    assert not any(code == "grid_promoted" and "면 4..5" in text for code, text in b.warnings_at(78.0))
 
 
 def test_decentred_element_labels_its_off_vertex_hits_by_the_local_z(la1131, glass):
@@ -778,6 +773,8 @@ def test_decentred_element_labels_its_off_vertex_hits_by_the_local_z(la1131, gla
     np.testing.assert_allclose(
         np.asarray(cache.at(build.labels[3]).frame.matrix)[:3, 3], build.chief.pos[3, 0], atol=FRAME_TOL
     )
+    assert build.labels[3] == pytest.approx(vs[3], abs=1e-9)  # plano face: local z of the hit is 0 (D19)
+    assert cache.at(build.labels[3]).s_mm == build.labels[3]
 
 
 # --- I4 R1 re-review ---------------------------------------------------------------------------------------
@@ -1044,14 +1041,9 @@ def test_tilted_beam_replay_shifts_the_paraxial_focus_by_f_theta(glass):
 
 
 def test_tilt_past_the_frozen_grid_warns_nyquist(glass):
-    """C2: (a) a plane-wave focus window follows the on-axis Airy spot (fresnel2 waist grid ±14 µm), so a tilt that
-    moves the spot 40 µm leaves it: power is lost out of the frozen window and replay warns nyquist; (b) an input
-    tilt stepping the phase by 0.6π per pixel is past the π/2 rule on the input grid itself. An untilted replay is
-    clean again."""
-    cache = _cache(_paraxial(100.0, 150.0), glass, PlaneWaveSource(WL_UM, 10.0))
-    own = _disc_input(cache.plane, 5.0)[0]
-    cache.replay(_tilted(own, 4e-4), 100.0)
-    assert any(code == "nyquist" and "전력 손실" in text for code, text in cache.replay_warnings())
+    """C2: an input tilt stepping the phase by 0.6π per pixel is past the π/2 rule on the input grid itself: replay
+    warns nyquist; an untilted replay is clean again. (The fresnel2 focus-window walk-off that this test also pinned
+    was the fresnel2 waist-grid defect, fixed by lane fresnel2-grid.)"""
     laser, tem00 = _paraxial_laser(glass)
     laser.replay(_tilted(tem00, 0.3 * WL_UM * 1e-3 / tem00.dx), -5.0)
     assert any(code == "nyquist" and "기울기" in text for code, text in laser.replay_warnings())
@@ -1079,3 +1071,115 @@ def test_led_sources_are_rejected_with_an_input_field(la1131, glass):
     led = LedSource((1.0, 1.0), Spectrum(0.53, 0.03), "lambertian", 1.0, 50.0)
     with pytest.raises(ValueError, match="LED"):
         pl.WavePipeline(la1131, glass, led, GRID, input_field=_disc_input(plane, 4.0))
+
+
+# --- W5 P3: routing pilot from the element's ray moments ------------------------------------------------------
+
+LA1131_BFL_MM = 46.3  # Thorlabs back focal length from the plano face (AGENTS.md, spec PDF)
+_ABERRATED = [(2.5e-3, -46.3), (5.0, 0.0)]
+
+
+@pytest.mark.parametrize(("w0_mm", "waist_s"), _ABERRATED, ids=["fiber_2p5um_at_bfl", "laser_w5"])
+def test_aberrated_la1131_keeps_power_from_the_lens_to_20_mm_past_the_bfl(la1131, glass, w0_mm, waist_s):
+    """W5 P3 acceptance (full tier): a 2.5 µm fiber at s = −46.3 (kept 37 % after the lens: a2 aliased at the 2048
+    cap, then fresnel2 through the paraxial pilot's 34 µm virtual waist at s = −625) and a w = 5 mm laser (lost 1.3 %
+    past the focus) keep the power within ENERGY_LOSS_WARN_REL on every plane from the lens exit to 20 mm past the
+    BFL, with no energy_loss warning and the a2 output on its fitted sphere within Nyquist."""
+    cache = _cache(la1131, glass, _laser(w0_mm, waist_s), grid=GridSpec())
+    assert cache._pieces[-1].ideal is not None  # the routing pilot walks the image-side segment
+    exit_s = la1131.surfaces[1].thickness
+    bfl = exit_s + LA1131_BFL_MM
+    for s in (exit_s, 5.5, 10.0, 20.0, 30.0, 40.0, 44.0, bfl - 2.0, bfl, bfl + 2.0, bfl + 5.0, bfl + 10.0, bfl + 20.0):
+        assert _power(cache.at(s)) == pytest.approx(cache._power, rel=pl.ENERGY_LOSS_WARN_REL), s
+        assert not any(code == "energy_loss" for code, _ in cache.warnings_at(s)), (s, cache.warnings_at(s))
+    assert not any(code == "nyquist" and "면 1..2" in text for code, text in cache.warnings)
+
+
+def test_routing_keeps_ideal_at_paraxial(la1131, glass, monkeypatch):
+    """ideal_at and pilot_at under the routing pilot are the paraxial ones (AC-11): the same Q as a build with the
+    routing off, while the field walks with the embedded pilot."""
+    routed = _cache(la1131, glass, _laser(5.0), grid=GridSpec(), preview=True)
+    monkeypatch.setattr(pl, "M2_ROUTE_MIN", math.inf)
+    paraxial = _cache(la1131, glass, _laser(5.0), grid=GridSpec(), preview=True)
+    assert paraxial._pieces[-1].ideal is None and routed._pieces[-1].ideal is not None
+    for s in (10.0, 30.0, 51.0, 60.0):
+        np.testing.assert_allclose(np.asarray(routed.pilot_at(s).Q), np.asarray(paraxial.pilot_at(s).Q), rtol=1e-12)
+        assert routed.pilot_at(s).s_mm == s
+    route = routed._pieces[-1].start[1]
+    assert route.s_waist_mm[0] < paraxial.pilot_at(30.0).s_waist_mm[0]  # the fitted focus lies before the paraxial one
+
+
+def test_well_corrected_elements_keep_the_paraxial_pilot(la1131, glass):
+    """An element whose embedded M² stays below M2_ROUTE_MIN (LA1131 at w = 1 mm, AC-11's beam) is routed by the
+    paraxial pilot exactly as before."""
+    cache = _cache(la1131, glass, _laser(1.0))
+    assert all(p.ideal is None for p in cache._pieces if isinstance(p, pl._Segment))
+
+
+def test_replay_of_a_routed_build_equals_at(la1131, glass):
+    """C2 with the routing pilot: the frozen chain carries the one refinement and the fitted reference."""
+    source, grid = _laser(5.0), GridSpec(n=256, preview_n=128, n_max=1024)
+    plane = pl.WavePipeline(la1131, glass, source, grid).input_plane(preview=True)
+    given = _tem00_input(plane, 5.0, 0.0)
+    cache = _cache(la1131, glass, source, grid=grid, preview=True, input_field=given)
+    step = next(s for s in cache.chain if isinstance(s, pl._OpStep))
+    assert step.post is not None and step.refine is not None
+    for s in (2.67, 5.34, 30.0, 51.0):
+        np.testing.assert_array_equal(cache.replay(given[0], s).u, cache.at(s).u)
+
+
+def _defocus_oracle(wl_um, a, r_conv, d, dx, n):
+    """Exact ASM of a uniform disc of radius ``a`` converging to ``r_conv`` (exp(+i·k·r²/(2·r_conv)), D18) over
+    ``d``: the intensity on an n×n grid of pitch dx (pad 2)."""
+    k = 2.0 * math.pi / (wl_um * 1e-3)
+    x = (np.arange(n) - n // 2) * dx
+    xx, yy = np.meshgrid(x, x)
+    r2 = xx * xx + yy * yy
+    u = np.zeros((2 * n, 2 * n), complex)
+    u[n // 2 : n // 2 + n, n // 2 : n // 2 + n] = (r2 <= a * a) * np.exp(1j * k * r2 / (2.0 * r_conv))
+    f = np.fft.fftfreq(2 * n, dx)
+    fx, fy = np.meshgrid(f, f)
+    kz = np.sqrt(np.maximum(k * k - (2.0 * math.pi) ** 2 * (fx * fx + fy * fy), 0.0))
+    out = np.fft.ifft2(np.fft.fft2(np.fft.ifftshift(u)) * np.exp(-1j * (kz - k) * d))
+    return np.abs(np.fft.fftshift(out)[n // 2 : n // 2 + n, n // 2 : n // 2 + n]) ** 2, x
+
+
+def _radial(intensity, dx, dy, bins):
+    ny, nx = intensity.shape
+    xx, yy = np.meshgrid((np.arange(nx) - nx // 2) * dx, (np.arange(ny) - ny // 2) * dy)
+    idx = np.digitize(np.hypot(xx, yy).ravel(), bins)
+    prof = np.bincount(idx, weights=intensity.ravel(), minlength=bins.size + 1)[1 : bins.size]
+    cnt = np.bincount(idx, minlength=bins.size + 1)[1 : bins.size]
+    prof = prof / np.maximum(cnt, 1)
+    return prof / (prof * bins[1:] * np.diff(bins)).sum()  # radial density normalised to unit power
+
+
+@pytest.mark.parametrize("s", [50.0, 100.0])
+def test_stopped_converging_cone_keeps_the_geometric_disc(glass, s):
+    """lead / led-section red case: a point 60 mm before a PARAXIAL f = 50 lens with a 2 mm stop converges to
+    s = 300; sections before that focus are the stopped disc (r = 2·(300 − s)/300) with its edge ringing. They
+    were a centre-peaked blob (fresnel2 through the focus plane, whose pilot-following window cuts the Airy
+    rings; 11 % power lost). Profile within 3 % L2 of an exact ASM, power within 1 %, no energy_loss."""
+    wl = 0.53
+    system = _paraxial(50.0, 350.0, aperture=2.0)
+    cache = _cache(system, glass, PointSource(wl, (0.0, 0.0), 60.0, 0.05), grid=GridSpec(n=512))
+    field = cache.at(s)
+    p_lens = _power(cache.at(0.0))
+    assert _power(field) == pytest.approx(p_lens, rel=pl.ENERGY_LOSS_WARN_REL)
+    assert not any(code == "energy_loss" for code, _ in cache.warnings_at(s))
+    oracle, _ = _defocus_oracle(wl, 2.0, 300.0, s, 0.005, 1024)
+    bins = np.linspace(0.0, 2.0 * (300.0 - s) / 300.0 * 1.3, 80)
+    got = _radial(np.abs(field.u.astype(complex)) ** 2, field.dx, field.dy, bins)
+    ref = _radial(oracle, 0.005, 0.005, bins)
+    assert np.linalg.norm(got - ref) / np.linalg.norm(ref) < 0.03
+
+
+def test_segment_binds_the_build_hand_off_plan(la1131, glass):
+    """W5 P3b D3: every pop4 segment carries the hand-off plan of its build call (Pop4.handoff), so at() queries
+    and replays from its anchors take the build's cut and padding, not one planned from their own field."""
+    cache = _cache(la1131, glass, _laser(5.0), grid=GridSpec(n=256, n_max=1024))
+    segs = [p for p in cache._pieces if isinstance(p, pl._Segment) and not p.analytic and p.length > 0.0]
+    assert segs and all(p.prop.handoff is not None for p in segs)
+    seg = segs[-1]
+    unbound = dataclasses.replace(seg.prop, handoff=None)
+    assert seg.prop.handoff == unbound.handoff_plan(*seg.start, seg.length)
