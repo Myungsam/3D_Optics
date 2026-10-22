@@ -28,6 +28,8 @@ from optray.contracts.engine_api import (
 )
 from optray.contracts.optics_types import IDENTITY_FRAME
 from optray.contracts.source_imaging_types import (
+    ABBE_POINTS_DEFAULT,
+    LED_PATCHES_DEFAULT,
     LaserSource,
     LedSource,
     Mask,
@@ -677,17 +679,6 @@ def test_anamorphic_laser_envelope_has_separate_axes(sess):
 # --- W5 placeholders, cancel, close --------------------------------------------------------------
 
 
-def test_led_section_and_mask_imaging_are_value_errors_until_w5(lens_sess):
-    def cb(_upd):  # never called
-        raise AssertionError
-
-    with pytest.raises(ValueError, match="W5"):
-        lens_sess.start_led_section(10.0, cb)
-    mask = Mask(t=np.ones((8, 8)), dx_mm=0.01, dy_mm=0.01)
-    with pytest.raises(ValueError, match="W5"):
-        lens_sess.start_mask_imaging(mask, 10.0, cb)
-
-
 # --- I4 R3 fixes ------------------------------------------------------------------------------------
 
 
@@ -870,3 +861,189 @@ def test_panels_recover_after_a_section_timeout(qtbot, fake, monkeypatch):
         assert not sv._result.is_preview and not pv.result().is_preview
     finally:
         s.close()
+
+
+# --- W5: progressive LED / mask jobs, GSM routing, section_real ----------------------------------------------
+
+
+class _FakeAcc:
+    """``ProgressiveAccumulator`` stand-in: image = n_done everywhere."""
+
+    def __init__(self, n_done: int, n_total: int, preview: bool, n: int) -> None:
+        self.n_done, self.n_total, self.is_preview = n_done, n_total, preview
+        self.dx_mm = self.dy_mm = 0.01
+        self.warnings = [("nyquist", "fake")] if not preview else []
+        self._img = np.full((n, n), float(n_done))
+
+    @property
+    def progress(self) -> float:
+        return self.n_done / self.n_total
+
+    def add(self, intensity, weight: float = 1.0) -> None:
+        raise AssertionError("the session never adds to an accumulator")
+
+    def image(self) -> np.ndarray:
+        return self._img
+
+
+class _FakeProgressive:
+    """``led_section_iter`` and ``image_mask`` fakes: one 4² preview, then three 8² full batches."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+        self.tokens: list = []
+        self.gate = threading.Event()
+        self.gate.set()
+        self.error: Exception | None = None
+
+    def led(self, system, glass, led, s_mm, grid, patches=LED_PATCHES_DEFAULT, *, cancel=None):
+        self.calls.append(("led", system, led, s_mm, grid, patches))
+        self.tokens.append(cancel)
+        return self._iter(cancel)
+
+    def mask(self, system, glass, source, mask, out_s_mm, grid, cancel, *, n_points=None):
+        self.calls.append(("mask", system, source, mask, out_s_mm, grid, n_points))
+        self.tokens.append(cancel)
+        return self._iter(cancel)
+
+    def _iter(self, cancel):
+        yield _FakeAcc(1, 1, True, 4)
+        for k in range(1, 4):
+            while not self.gate.wait(0.005):
+                if cancel is not None and cancel.is_cancelled():
+                    raise CancelledError("fake cancelled")
+            if self.error is not None:
+                raise self.error
+            yield _FakeAcc(k, 3, False, 8)
+
+
+class _Sink:
+    def __init__(self) -> None:
+        self.updates: list[ProgressUpdate] = []
+        self.done = threading.Event()
+        self._lock = threading.Lock()
+
+    def __call__(self, upd: ProgressUpdate) -> None:
+        with self._lock:
+            self.updates.append(upd)
+        if upd.done:
+            self.done.set()
+
+    def last(self) -> ProgressUpdate:
+        with self._lock:
+            return self.updates[-1]
+
+
+@pytest.fixture
+def prog() -> _FakeProgressive:
+    return _FakeProgressive()
+
+
+@pytest.fixture
+def w5_sess(fake, prog):
+    gsm = _FakeFactory()
+    s = Session(pipeline_factory=fake, gsm_factory=gsm, led_section_iter=prog.led, image_mask=prog.mask)
+    s.gsm_fake = gsm  # test handle
+    s.set_system(_thin_lens())
+    yield s
+    s.close()
+
+
+def test_led_section_job_streams_preview_then_full_without_bumping(w5_sess, prog):
+    w5_sess.set_source(_led(distance=80.0))
+    gen = w5_sess.generation
+    sink = _Sink()
+    assert w5_sess.start_led_section(10.0, sink) == gen
+    assert w5_sess.generation == gen  # start_* never bumps (F-mock-7)
+    assert sink.done.wait(WAIT_S)
+    ups = sink.updates
+    images = [u for u in ups if u.image is not None]
+    assert images[0].is_preview and images[0].image.shape == (4, 4)  # preview first
+    last = sink.last()
+    assert last.done and not last.cancelled and not last.failed and not last.is_preview
+    assert last.progress == 1.0 and last.image.shape == (8, 8) and last.image[0, 0] == 3.0
+    assert {u.kind for u in ups} == {"led"} and {u.generation for u in ups} == {gen}
+    (_, system, led, s, grid, patches) = prog.calls[0]
+    assert system.surfaces[0].thickness == 80.0 and led == w5_sess.source  # D12 copy of the system
+    assert (s, grid, patches) == (10.0, w5_sess._grid, LED_PATCHES_DEFAULT)
+
+
+def test_led_section_needs_an_led_source(w5_sess):
+    w5_sess.set_source(_laser())
+    with pytest.raises(ValueError, match="LED"):
+        w5_sess.start_led_section(10.0, _Sink())
+
+
+def test_mask_imaging_job_passes_n_points(w5_sess, prog):
+    w5_sess.set_source(_laser())
+    mask = Mask(t=np.ones((8, 8)), dx_mm=0.01, dy_mm=0.01)
+    sink = _Sink()
+    gen = w5_sess.start_mask_imaging(mask, 150.0, sink)
+    assert gen == w5_sess.generation and sink.done.wait(WAIT_S)
+    assert sink.last().kind == "mask" and not sink.last().cancelled
+    assert prog.calls[-1][2:] == (w5_sess.source, mask, 150.0, w5_sess._grid, ABBE_POINTS_DEFAULT)
+    sink = _Sink()
+    w5_sess.start_mask_imaging(mask, 150.0, sink, n_points=37)
+    assert sink.done.wait(WAIT_S) and prog.calls[-1][-1] == 37
+
+
+def test_a_new_led_job_supersedes_only_the_previous_led_job(w5_sess, prog):
+    w5_sess.set_source(_led())
+    prog.gate.clear()
+    led_a, mask_m, led_b = _Sink(), _Sink(), _Sink()
+    w5_sess.start_led_section(10.0, led_a)
+    w5_sess.start_mask_imaging(Mask(t=np.ones((8, 8)), dx_mm=0.01, dy_mm=0.01), 150.0, mask_m)
+    w5_sess.start_led_section(20.0, led_b)
+    assert led_a.done.wait(WAIT_S) and led_a.last().cancelled
+    assert not mask_m.done.is_set() and not led_b.done.is_set()
+    prog.gate.set()
+    assert led_b.done.wait(WAIT_S) and mask_m.done.wait(WAIT_S)
+    assert not led_b.last().cancelled and not mask_m.last().cancelled
+
+
+def test_setters_and_cancel_stop_progressive_jobs(w5_sess, prog):
+    w5_sess.set_source(_led())
+    prog.gate.clear()
+    first = _Sink()
+    w5_sess.start_led_section(10.0, first)
+    w5_sess.set_grid(GridSpec(n=128, preview_n=64))  # a new generation cancels older background jobs
+    assert first.done.wait(WAIT_S) and first.last().cancelled
+    second = _Sink()
+    gen = w5_sess.start_led_section(10.0, second)
+    w5_sess.cancel(gen)
+    assert second.done.wait(WAIT_S) and second.last().cancelled
+    assert all(tok.is_cancelled() for tok in prog.tokens)
+
+
+def test_progressive_job_error_is_a_failed_terminal(w5_sess, prog):
+    w5_sess.set_source(_led())
+    prog.error = ZeroDivisionError("bad patch")
+    sink = _Sink()
+    w5_sess.start_led_section(10.0, sink)
+    assert sink.done.wait(WAIT_S)
+    last = sink.last()
+    assert last.failed and "ZeroDivisionError: bad patch" in last.message
+
+
+def test_m2_laser_builds_through_the_gsm_pipeline(w5_sess, fake):
+    n_plain = len(fake.pipelines)
+    gen = w5_sess.set_source(LaserSource(wl_um=WL, w0_mm=(1.0, 1.0), waist_s_mm=-50.0, m2=(1.3, 1.0)))
+    _wait_state(w5_sess, ("ready",), gen)
+    assert len(fake.pipelines) == n_plain and w5_sess.gsm_fake.pipelines[-1].source.m2 == (1.3, 1.0)
+    gen = w5_sess.set_source(_laser())  # M² = (1, 1): the plain wave pipeline
+    _wait_state(w5_sess, ("ready",), gen)
+    assert len(fake.pipelines) == n_plain + 1 and len(w5_sess.gsm_fake.pipelines) == 1
+
+
+def test_section_at_is_built_by_section_real(lens_sess, monkeypatch):
+    calls = []
+    real = session_mod.build_section
+
+    def spy(cache, s_req, s_range, generation, tier="auto"):
+        calls.append((cache, s_req, s_range, generation, tier))
+        return real(cache, s_req, s_range, generation, tier)
+
+    monkeypatch.setattr(session_mod, "build_section", spy)
+    res = lens_sess.section_at(12.0, tier="full")
+    assert calls == [(lens_sess._full, 12.0, lens_sess.s_range(), lens_sess.generation, "full")]
+    assert res.s_mm == 12.0 and not res.wave.flags.writeable and not res.ideal.flags.writeable

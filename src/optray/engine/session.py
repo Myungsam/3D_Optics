@@ -5,11 +5,12 @@ side view and the lens data through the GUI adapters (``side_view_real``, ``lens
 serves laser sections from a ``FieldCache`` built by the wave pipeline on the scheduler's
 interactive lane.
 
-Injection seam: ``Session(pipeline_factory=..., glass=...)``. ``pipeline_factory`` is a
-``WavePipelineFactory``; ``None`` resolves ``ENTRYPOINTS["wave_pipeline"]`` lazily inside each
-cache build, so this module imports (and a missing pipeline only fails the build, state
-``"failed"``) before the pipeline lane lands. ``glass`` defaults to the process-wide
-``default_glass_provider()``, loaded on first use.
+Injection seam: ``Session(pipeline_factory=..., gsm_factory=..., led_section_iter=..., image_mask=...,
+glass=...)``, all keywords. ``pipeline_factory`` and ``gsm_factory`` are ``WavePipelineFactory``s (the
+latter for a laser with M² ≠ (1, 1), C6); ``led_section_iter`` is a ``LedSectionIterFn`` (C5) and
+``image_mask`` an ``ImageMaskFn`` (C4). ``None`` resolves ``ENTRYPOINTS["wave_pipeline" / "gsm_pipeline" /
+"led_section_iter" / "image_mask"]`` lazily inside each job, so a missing module only fails that job.
+``glass`` defaults to the process-wide ``default_glass_provider()``, loaded on first use.
 
 State rules:
 
@@ -43,8 +44,16 @@ State rules:
   surface's s is the post-surface field (``FieldCache.at``). The warnings are ``s_clamped`` followed by
   ``FieldCache.warnings_at(s)`` (v1.8), identical tuples once. Radii are ISO 11146 (``wave.metrics``);
   a dark section gets NaN radii.
-- ``start_led_section`` and ``start_mask_imaging`` raise ``ValueError`` until W5 provides
-  ``sources.led_section`` and ``imaging.imager``.
+- ``start_led_section`` (LED source only, else ``ValueError``) and ``start_mask_imaging`` run
+  ``gui.adapters.progressive_real.progressive_job`` over ``led_section_iter`` / ``image_mask`` on the
+  scheduler's background lane, with the session's system copy (D12), source and grid. The iterators
+  yield the preview first (LED: preview grid, one patch, the centre wavelength; then the full
+  ``LED_PATCHES_DEFAULT`` patches × spectrum samples on ``GridSpec.n``; mask: one point, then
+  ``n_points`` Abbe points). They return the current generation without bumping it; a new LED job
+  cancels only the previous LED job and a new mask job only the previous mask job (scheduler same-kind
+  supersession), and a setter cancels both (older generation).
+- A laser with M² ≠ (1, 1) builds its cache with ``gsm_pipeline`` (C6), every other source with
+  ``wave_pipeline``. ``section_at`` builds its result with ``gui.adapters.section_real.build_section``.
 - A lens query without a lens raises ``ValueError("no lens ...")``.
 
 Threading: state lives behind one condition variable; callbacks run on scheduler threads. Jobs
@@ -60,7 +69,7 @@ import threading
 import time
 import weakref
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from functools import lru_cache, partial
 from pathlib import Path
 
@@ -70,7 +79,6 @@ from numpy.typing import NDArray
 from optray.contracts.engine_api import (
     ENTRYPOINTS,
     ENVELOPE_MIN_SAMPLES,
-    S_CLAMPED_WARNING,
     BeamEnvelope,
     CacheCallback,
     CacheState,
@@ -80,6 +88,7 @@ from optray.contracts.engine_api import (
     LensDataView,
     ParaxialSummary,
     ProgressCallback,
+    ProgressKind,
     ProgressUpdate,
     SectionResult,
     SectionTier,
@@ -91,21 +100,26 @@ from optray.contracts.engine_api import (
 from optray.contracts.glass_types import GlassProvider
 from optray.contracts.source_imaging_types import (
     ABBE_POINTS_DEFAULT,
+    LED_PATCHES_DEFAULT,
+    ImageMaskFn,
     LaserSource,
+    LedSectionIterFn,
     LedSource,
     Mask,
     PointSource,
+    ProgressiveAccumulator,
     Source,
 )
-from optray.contracts.wave_types import FieldCache, GridSpec, SurfaceModel, WaveWarning
+from optray.contracts.wave_types import CancelToken, FieldCache, GridSpec, SurfaceModel
 from optray.contracts.zmx_types import LensSystem, LoadResult
 from optray.engine.scheduler import ERROR_PREFIX, JobContext, Scheduler
 from optray.geometry.frames import vertex_s_mm
 from optray.gui.adapters.lens_data_real import build_lens_data
+from optray.gui.adapters.progressive_real import progressive_job
+from optray.gui.adapters.section_real import build_section
 from optray.gui.adapters.side_view_real import build_side_view, start_s
 from optray.paraxial.gaussian import q_from_waist
 from optray.paraxial.reduced import element_matrices
-from optray.wave.metrics import iso11146_moments
 from optray.zmx.load import load_zmx
 
 F64 = NDArray[np.float64]
@@ -117,8 +131,7 @@ SECTION_WAIT_S = 10.0
 SECTION_LRU = 8
 """Section results kept per generation (two panels on one cursor, plus their polls)."""
 NO_LENS = "no lens: call open_lens or set_system first"
-LED_SECTION_UNAVAILABLE = "LED sections are not available yet (W5: sources.led_section)"
-MASK_IMAGING_UNAVAILABLE = "mask imaging is not available yet (W5: imaging.imager)"
+LED_SECTION_NEEDS_LED = "an LED section needs an LED source (set_source(LedSource))"
 
 _TERMINAL: tuple[CacheState, ...] = ("failed", "cancelled")
 _BUILD_STEPS: tuple[tuple[bool, CacheState, str, CacheState, str], ...] = (
@@ -196,14 +209,6 @@ def laser_envelope(system: LensSystem, glass: GlassProvider, laser: LaserSource,
     return out[0], out[1]
 
 
-def _radius(intensity: F64, dx: float, dy: float) -> tuple[float, float]:
-    try:
-        m = iso11146_moments(intensity, dx, dy)
-    except ValueError:  # no signal above the noise floor
-        return (math.nan, math.nan)
-    return (m.wx, m.wy)
-
-
 def _emit(cb: Callable[[CacheStatus], None] | None, status: CacheStatus) -> None:
     if cb is None:
         return
@@ -216,6 +221,7 @@ def _emit(cb: Callable[[CacheStatus], None] | None, status: CacheStatus) -> None
 @dataclasses.dataclass(frozen=True)
 class _BuildInputs:
     factory: WavePipelineFactory | None
+    entrypoint: str  # resolved when ``factory`` is None: "wave_pipeline" or "gsm_pipeline"
     system: LensSystem
     glass: GlassProvider
     source: Source
@@ -254,7 +260,7 @@ def _build_job(
     ref: weakref.ref[Session], gen: Generation, inputs: _BuildInputs, on_status: CacheCallback | None, t0: float,
     ctx: JobContext,
 ) -> None:  # fmt: skip
-    factory = inputs.factory if inputs.factory is not None else _resolve("wave_pipeline")
+    factory = inputs.factory if inputs.factory is not None else _resolve(inputs.entrypoint)
     pipeline = factory(inputs.system, inputs.glass, inputs.source, inputs.grid, surface_model=inputs.model)
     for preview, building, building_msg, built, built_msg in _BUILD_STEPS:
         if not _publish(ref, CacheStatus(gen, building, building_msg, time.perf_counter() - t0), on_status):
@@ -283,10 +289,19 @@ class Session:
     """``SessionProtocol`` implementation; see the module docstring."""
 
     def __init__(
-        self, *, pipeline_factory: WavePipelineFactory | None = None, glass: GlassProvider | None = None
+        self,
+        *,
+        pipeline_factory: WavePipelineFactory | None = None,
+        gsm_factory: WavePipelineFactory | None = None,
+        led_section_iter: LedSectionIterFn | None = None,
+        image_mask: ImageMaskFn | None = None,
+        glass: GlassProvider | None = None,
     ) -> None:
         self._cond = threading.Condition(threading.RLock())
         self._pipeline_factory = pipeline_factory
+        self._gsm_factory = gsm_factory
+        self._led_section_iter = led_section_iter
+        self._image_mask = image_mask
         self._glass = glass
         self._gen: Generation = 0
         self._system: LensSystem | None = None
@@ -434,8 +449,10 @@ class Session:
             else:
                 status = CacheStatus(gen, "building_preview", "preview")
                 assert self._system is not None and self._source is not None
+                gsm = isinstance(self._source, LaserSource) and tuple(self._source.m2) != (1.0, 1.0)
                 inputs = _BuildInputs(
-                    self._pipeline_factory,
+                    self._gsm_factory if gsm else self._pipeline_factory,
+                    "gsm_pipeline" if gsm else "wave_pipeline",
                     _with_object_distance(self._system, self._object_distance),
                     self._glass_provider(),
                     self._source,
@@ -506,22 +523,11 @@ class Session:
                 self._sections.move_to_end(key)
                 return hit
             lo, hi = self._s_range_locked()
-        c_lo, c_hi = cache.s_range()
-        s = min(max(s_req, lo, c_lo), hi, c_hi)
-        clamped: tuple[WaveWarning, ...] = (("s_clamped", S_CLAMPED_WARNING),) if s != s_req else ()
-        warnings = tuple(dict.fromkeys((*clamped, *cache.warnings_at(s))))
-        field = cache.at(s)
-        amp = np.abs(field.u).astype(np.float64)
-        wave = amp * amp
-        ideal = np.array(cache.ideal_at(s), dtype=np.float64)
-        medium = np.array(cache.medium_mask(s), dtype=np.bool_)
-        for arr in (wave, ideal, medium):
+        result = build_section(cache, s_req, (lo, hi), gen, tier)
+        result.ideal = np.array(result.ideal, dtype=np.float64)  # may alias the cache's own arrays
+        result.medium_mask = np.array(result.medium_mask, dtype=np.bool_)
+        for arr in (result.wave, result.ideal, result.medium_mask):
             arr.flags.writeable = False  # shared between panels
-        result = SectionResult(
-            s_mm=s, generation=gen, wave=wave, ideal=ideal, medium_mask=medium, dx_mm=field.dx, dy_mm=field.dy,
-            frame=field.frame, radius_wave_mm=_radius(wave, field.dx, field.dy),
-            radius_ideal_mm=_radius(ideal, field.dx, field.dy), is_preview=cache.is_preview, warnings=warnings,
-        )  # fmt: skip
         with self._cond:
             if self._gen == gen:
                 self._sections[key] = result
@@ -567,7 +573,17 @@ class Session:
     # -- progressive jobs (W5) --------------------------------------------------------------------
 
     def start_led_section(self, s_mm: float, on_progress: ProgressCallback) -> Generation:
-        raise ValueError(LED_SECTION_UNAVAILABLE)
+        with self._cond:
+            system, led, grid, gen = self._system_locked(), self._source, self._grid, self._gen
+        if not isinstance(led, LedSource):
+            raise ValueError(LED_SECTION_NEEDS_LED)
+        glass, fn = self._glass_provider(), self._led_section_iter
+
+        def make_iter(token: CancelToken) -> Iterable[ProgressiveAccumulator]:
+            led_iter = fn if fn is not None else _resolve("led_section_iter")
+            return led_iter(system, glass, led, float(s_mm), grid, LED_PATCHES_DEFAULT, cancel=token)
+
+        return self._start_progressive("led", gen, make_iter, on_progress)
 
     def start_mask_imaging(
         self,
@@ -577,7 +593,31 @@ class Session:
         *,
         n_points: int = ABBE_POINTS_DEFAULT,
     ) -> Generation:
-        raise ValueError(MASK_IMAGING_UNAVAILABLE)
+        with self._cond:
+            system, source, grid, gen = self._system_locked(), self._source, self._grid, self._gen
+        assert source is not None
+        glass, fn = self._glass_provider(), self._image_mask
+
+        def make_iter(token: CancelToken) -> Iterable[ProgressiveAccumulator]:
+            image = fn if fn is not None else _resolve("image_mask")
+            return image(system, glass, source, mask, float(out_s_mm), grid, token, n_points=n_points)
+
+        return self._start_progressive("mask", gen, make_iter, on_progress)
+
+    def _start_progressive(
+        self,
+        kind: ProgressKind,
+        gen: Generation,
+        make_iter: Callable[[CancelToken], Iterable[ProgressiveAccumulator]],
+        on_progress: ProgressCallback,
+    ) -> Generation:
+        """Submit a background job of ``gen`` (same-kind supersession); a job whose generation was
+        overtaken while it was being submitted is cancelled at once (the setter's supersede may have run
+        before the submit)."""
+        self._scheduler.submit(kind, gen, progressive_job(make_iter), on_progress, lane="background")
+        if self.generation != gen:
+            self._scheduler.cancel(gen, kind)
+        return gen
 
     # -- lifecycle --------------------------------------------------------------------------------
 
