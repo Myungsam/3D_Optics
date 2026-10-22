@@ -1,4 +1,5 @@
 """MaskTab tests (pytest-qt, offscreen) against MockSession with an injected fake loader."""
+
 from __future__ import annotations
 
 import time
@@ -280,3 +281,198 @@ def test_cancel_without_job_id_never_cancels_everything(tab, session):
     tab.cancel()
     assert cancels == []
     assert not tab.running
+
+
+# -- built-in masks, image-plane default, preview then refinement ----------------------------
+from optray.gui.tabs.mask_tab import (  # noqa: E402
+    BUILTIN_SIN_AMP,
+    BUILTIN_SIN_INT,
+    BUILTIN_USAF,
+    build_builtin_mask,
+)
+
+
+def test_out_s_defaults_to_paraxial_image_plane(tab, session):
+    assert tab.out_s_mm() == pytest.approx(session.paraxial().image_s_mm)
+
+
+def test_typed_out_s_is_kept_until_image_plane_button(tab, session):
+    tab.set_out_s_mm(12.0)
+    tab.set_session(session)
+    assert tab.out_s_mm() == 12.0
+    tab._image_plane_btn.click()
+    assert tab.out_s_mm() == pytest.approx(session.paraxial().image_s_mm)
+
+
+def test_auto_out_s_follows_session_changes_at_start(qtbot, session):
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    w.set_session(session)
+    w.load_file("a.png")
+    session.paraxial = lambda: type("P", (), {"image_s_mm": 77.0})()
+    with qtbot.waitSignal(w.job_finished, timeout=10_000):
+        w.start()
+    assert w.out_s_mm() == 77.0
+
+
+def test_start_uses_default_image_plane(qtbot, session):
+    calls = []
+    orig = session.start_mask_imaging
+    session.start_mask_imaging = lambda m, s, cb, **kw: (calls.append(s), orig(m, s, cb, **kw))[1]
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    w.set_session(session)
+    w.load_file("a.png")
+    with qtbot.waitSignal(w.job_finished, timeout=10_000):
+        w.start()
+    assert calls == [pytest.approx(session.paraxial().image_s_mm)]
+
+
+def test_paraxial_failure_keeps_value(qtbot, session):
+    def boom():
+        raise RuntimeError("no lens")
+
+    session.paraxial = boom
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    w.set_session(session)
+    assert w.out_s_mm() == 0.0
+
+
+def test_n_points_default(tab):
+    assert tab._n_points.value() == ABBE_POINTS_DEFAULT
+
+
+@pytest.mark.parametrize("kind", [BUILTIN_SIN_AMP, BUILTIN_SIN_INT])
+def test_builtin_grating_spans_width(kind):
+    m = build_builtin_mask(kind, 4.0, 10)
+    assert m.periodic
+    assert m.t.shape[1] * m.dx_mm == pytest.approx(4.0)
+    assert 0.0 <= m.t.min() and m.t.max() <= 1.0
+
+
+def test_builtin_usaf_is_square_window_of_given_width():
+    m = build_builtin_mask(BUILTIN_USAF, 5.0)
+    assert m.t.shape == (512, 512)
+    assert m.t.shape[1] * m.dx_mm == pytest.approx(5.0)
+    assert m.t.min() == 0.0 and m.t.max() == 1.0 and not m.periodic
+
+
+def test_builtin_usaf_too_narrow_raises():
+    with pytest.raises(ValueError):
+        build_builtin_mask(BUILTIN_USAF, 1e-3)
+
+
+def test_builtin_buttons_make_startable_mask(tab):
+    tab._builtin.setCurrentText(BUILTIN_USAF)
+    assert not tab._periods.isEnabled()
+    tab._builtin_btn.click()
+    assert tab.mask is not None and tab._start_btn.isEnabled()
+    assert tab._mask_plot.image_shape() == (512, 512)
+    tab._builtin.setCurrentText(BUILTIN_SIN_AMP)
+    assert tab._periods.isEnabled()
+    tab.set_n_periods(6)
+    tab.set_mask_width_mm(3.0)
+    tab._builtin_btn.click()
+    assert tab.mask.dx_mm * tab.mask.t.shape[1] == pytest.approx(3.0)
+
+
+def test_builtin_failure_is_shown(tab):
+    tab.set_mask_width_mm(0.001)
+    assert not tab.build_builtin(BUILTIN_USAF)
+    assert "내장 마스크 실패" in tab.status_text()
+
+
+def test_preview_then_refinement_updates_in_order(tab, qtbot, session):
+    tab.load_file("a.png")
+    tab._running = True
+    tab._t_start = time.perf_counter()
+    g = session.generation
+    tab._post(tab._token, ProgressUpdate("mask", g, 0.1, 1, 10, np.ones((4, 4)), 1.0, 1.0, True, False))
+    qtbot.waitUntil(lambda: "미리보기" in tab.status_text(), timeout=2_000)
+    tab._post(tab._token, ProgressUpdate("mask", g, 0.6, 6, 10, np.full((8, 8), 2.0), 0.5, 0.5, False, False))
+    qtbot.waitUntil(lambda: "정밀" in tab.status_text(), timeout=2_000)
+    assert tab.result_image().shape == (8, 8)
+
+
+# -- I5 R3a H2: failed jobs, warnings, kind-scoped cancel helper ------------------------------
+def _failed(generation: int, message: str = "ValueError: object plane is at infinity") -> ProgressUpdate:
+    return ProgressUpdate("mask", generation, 0.0, 0, 0, None, 0.0, 0.0, False, True, False, message, True)
+
+
+def test_failed_job_is_reported_not_completed(tab, qtbot, session):
+    tab.load_file("a.png")
+    tab._running = True
+    tab._t_start = time.perf_counter()
+    reasons: list[str] = []
+    tab.job_failed.connect(reasons.append)
+    with qtbot.waitSignal(tab.job_finished, timeout=2_000) as sig:
+        tab._post(tab._token, _failed(session.generation))
+    assert sig.args == [False]
+    assert reasons == ["ValueError: object plane is at infinity"]
+    assert "완료" not in tab.status_text()
+    assert "실패" in tab.status_text() and "object plane is at infinity" in tab.status_text()
+    assert not tab.running and tab._start_btn.isEnabled()
+
+
+def test_heartbeat_merge_keeps_warnings(tab, qtbot, session):
+    tab.load_file("a.png")
+    tab._running = True
+    tab._t_start = time.perf_counter()
+    g = session.generation
+    w = ("nyquist", "격자 Nyquist 초과")
+    tab._post(tab._token, ProgressUpdate("mask", g, 0.2, 1, 5, np.ones((4, 4)), 1.0, 1.0, True, False))
+    tab._post(tab._token, ProgressUpdate("mask", g, 0.3, 2, 5, None, 0.0, 0.0, True, False, warnings=(w,)))
+    qtbot.waitUntil(lambda: tab._progress.value() == 300, timeout=2_000)
+    assert tab.result_image() is not None
+    assert tab.warnings() == [w]
+    assert "Nyquist" in tab._warn_label.text()
+
+
+def test_warnings_are_deduplicated_and_reset_on_start(tab, qtbot, session):
+    tab.load_file("a.png")
+    tab._running = True
+    tab._t_start = time.perf_counter()
+    g = session.generation
+    w1, w2 = ("nyquist", "A"), ("energy_loss", "B")
+    for ws, p in (((w1,), 0.2), ((w1, w2), 0.4)):
+        tab._post(tab._token, ProgressUpdate("mask", g, p, 1, 5, None, 0.0, 0.0, False, False, warnings=ws))
+        qtbot.waitUntil(lambda p=p: tab._progress.value() == round(p * 1000), timeout=2_000)
+    assert tab.warnings() == [w1, w2]
+    assert tab._warn_label.text().count("A") == 1
+    with qtbot.waitSignal(tab.job_finished, timeout=10_000):
+        tab.start()
+    assert tab.warnings() == []
+
+
+def test_cancel_goes_through_single_helper(tab, session, monkeypatch):
+    seen = []
+    monkeypatch.setattr(tab, "_cancel_session_job", lambda gen: seen.append(gen))
+    tab._running = True
+    tab._job_gen = 7
+    tab.cancel()
+    assert seen == [7]
+
+
+def test_close_and_session_swap_never_cancel_everything(qtbot):
+    """Closing the tab or swapping the session cancels only the job's generation (never cancel(None))."""
+    cancels: list = []
+    s1, s2 = MockSession(step_s=0.2), MockSession(step_s=0.0)
+    s1.cancel = lambda generation=None: cancels.append(generation)
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    w.set_session(s1)
+    w.load_file("a.png")
+    w.start()
+    gen = w._job_gen
+    assert isinstance(gen, int)
+    w.set_session(s2)  # cancels the running job on s1
+    w.set_session(s1)
+    w.start()
+    gen2 = w._job_gen
+    w.close()
+    assert cancels and None not in cancels
+    assert cancels[0] == gen and cancels[-1] == gen2
+    MockSession.cancel(s1)
+    s1.close()
+    s2.close()
