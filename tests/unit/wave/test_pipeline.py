@@ -1041,14 +1041,9 @@ def test_tilted_beam_replay_shifts_the_paraxial_focus_by_f_theta(glass):
 
 
 def test_tilt_past_the_frozen_grid_warns_nyquist(glass):
-    """C2: (a) a plane-wave focus window follows the on-axis Airy spot (fresnel2 waist grid ±14 µm), so a tilt that
-    moves the spot 40 µm leaves it: power is lost out of the frozen window and replay warns nyquist; (b) an input
-    tilt stepping the phase by 0.6π per pixel is past the π/2 rule on the input grid itself. An untilted replay is
-    clean again."""
-    cache = _cache(_paraxial(100.0, 150.0), glass, PlaneWaveSource(WL_UM, 10.0))
-    own = _disc_input(cache.plane, 5.0)[0]
-    cache.replay(_tilted(own, 4e-4), 100.0)
-    assert any(code == "nyquist" and "전력 손실" in text for code, text in cache.replay_warnings())
+    """C2: an input tilt stepping the phase by 0.6π per pixel is past the π/2 rule on the input grid itself: replay
+    warns nyquist; an untilted replay is clean again. (The fresnel2 focus-window walk-off that this test also pinned
+    was the fresnel2 waist-grid defect, fixed by lane fresnel2-grid.)"""
     laser, tem00 = _paraxial_laser(glass)
     laser.replay(_tilted(tem00, 0.3 * WL_UM * 1e-3 / tem00.dx), -5.0)
     assert any(code == "nyquist" and "기울기" in text for code, text in laser.replay_warnings())
@@ -1177,3 +1172,14 @@ def test_stopped_converging_cone_keeps_the_geometric_disc(glass, s):
     got = _radial(np.abs(field.u.astype(complex)) ** 2, field.dx, field.dy, bins)
     ref = _radial(oracle, 0.005, 0.005, bins)
     assert np.linalg.norm(got - ref) / np.linalg.norm(ref) < 0.03
+
+
+def test_segment_binds_the_build_hand_off_plan(la1131, glass):
+    """W5 P3b D3: every pop4 segment carries the hand-off plan of its build call (Pop4.handoff), so at() queries
+    and replays from its anchors take the build's cut and padding, not one planned from their own field."""
+    cache = _cache(la1131, glass, _laser(5.0), grid=GridSpec(n=256, n_max=1024))
+    segs = [p for p in cache._pieces if isinstance(p, pl._Segment) and not p.analytic and p.length > 0.0]
+    assert segs and all(p.prop.handoff is not None for p in segs)
+    seg = segs[-1]
+    unbound = dataclasses.replace(seg.prop, handoff=None)
+    assert seg.prop.handoff == unbound.handoff_plan(*seg.start, seg.length)

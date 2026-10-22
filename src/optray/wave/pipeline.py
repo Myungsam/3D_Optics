@@ -151,14 +151,11 @@ Window and grid
   (a beam-following Fresnel grid too small for an aberrated focus, e.g. LA1131 a1 in glass through a
   virtual waist, 2.2 % at 512²) is recomputed with the start window doubled (zero padding) within the cap.
 - Tier cap: ``grid.n_max`` (full); ``grid.n`` (preview), so a preview stays quick.
-- One side of a focus (W5 P3, ``_OneSide``): every free-segment call (build, ``at`` queries, waist anchor,
-  replay) that pop4 would route ``out_out`` through the Fresnel waist plane while no waist lies inside the
-  call's span runs as one concentric leg on the exact pilot sphere. The detour put the beam on fresnel2's
-  pilot-following waist grid, which cuts a hard-edged beam's Airy rings: a 2 mm stop 300 mm before its focus
-  gave a centre-peaked blob at s = 100 and lost 16 %; a point at 40 mm (NA 0.05) into LA1131 lost 8 % on the
-  diverging side. When moving a ``plane``/``sphere_quad`` field onto the exact sphere would alias (a parabolic
-  PARAXIAL wavefront at NA 0.22) the call stays with pop4. A real waist inside an ``out_out`` span is not
-  covered (fresnel2's waist grid, fresnel2-rca miss 2).
+- Concentric → ASM hand-off (W5 P3b D3, ``Pop4.handoff``): pop4 cuts an inbound concentric leg where its scaled
+  window stops holding the residual's spread (padding the input when needed). The build segment's plan is bound
+  into the segment's prop, so ``at`` queries, waist anchors and replays use the build's cut and grid.
+- One side of a focus: pop4 runs a call that it would route ``out_out`` through a waist outside the call's span as
+  one concentric leg (``Pop4._legs``, W5 P3), for the build, ``at`` queries, waist anchors and replays alike.
 
 Field cache
 -----------
@@ -225,7 +222,7 @@ from optray.geometry.frames import surface_frames, vertex_s_mm
 from optray.paraxial.parabasal import parabasal_matrices, tangent_bases
 from optray.trace.aiming import aim_chief_ray
 from optray.trace.tracer import trace
-from optray.wave.pilot import is_in, near_caustic_warning, segment_route, waist_in_span, waist_plane_s_mm
+from optray.wave.pilot import is_in, near_caustic_warning, segment_route, waist_plane_s_mm
 from optray.wave.pilot import propagate as propagate_pilot
 from optray.wave.pilot_m2 import M2_ROUTE_MIN, RouteFit, fit_route, nyquist_ratio
 from optray.wave.propagators.pop4 import SUPPORT_REL_AMPLITUDE, debye_estimate_rad, theta_max_rad
@@ -394,69 +391,6 @@ def _ray_cosines(field: Field, pilot: PilotState, x: F64, y: F64) -> tuple[F64, 
     return c[0, 0] * x + c[0, 1] * y, c[1, 0] * x + c[1, 1] * y
 
 
-# --- one-sided out segments -------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class _OneSide:
-    """The bound pop4 of a free segment, except that a call pop4 would route ``out_out`` through the Fresnel waist
-    plane while no waist lies inside it (one side of the focus) runs as one concentric leg (module docstring,
-    "Window and grid"). Attribute reads go to the bound pop4 (``theta_max_rad``, ``debye_rad``, ``grid``)."""
-
-    inner: Callable[..., PropResult]
-    concentric: Callable[..., PropResult]
-
-    def __getattr__(self, name: str) -> object:
-        return getattr(self.inner, name)
-
-    def bound(self, **kw: float | None) -> _OneSide:
-        return replace(self, inner=replace(self.inner, **kw))  # type: ignore[type-var]
-
-    def __call__(self, field: Field, pilot: PilotState, ds: float, medium: Medium) -> PropResult:
-        exact = self._on_sphere(field, pilot) if self._one_sided(field, pilot, ds) else None
-        if exact is None:
-            return self.inner(field, pilot, ds, medium)
-        res = self.concentric(exact, pilot, ds, medium)
-        ratio = float(res.diagnostics.get("energy_ratio", 1.0))
-        warnings = res.warnings
-        if abs(ratio - 1.0) > ENERGY_LOSS_WARN_REL:
-            text = f"[concentric {pilot.s_mm:.6g}→{pilot.s_mm + ds:.6g} mm] 에너지 보존 위반: P_out/P_in = {ratio:.4f}"
-            warnings = (*warnings, ("energy_loss", text))
-        return replace(res, warnings=warnings, pop_case="out_out")
-
-    @staticmethod
-    def _on_sphere(field: Field, pilot: PilotState) -> Field | None:
-        """The field on the exact pilot sphere for the concentric leg, or None when moving it there from a
-        ``plane``/``sphere_quad`` reference steps the residual by more than ``NYQUIST_GRADIENT_LIMIT`` per pixel
-        over the support (a parabolic PARAXIAL wavefront at a high NA is not a sphere)."""
-        if field.representation == "sphere_exact":
-            return field
-        radii = (field.s_mm - pilot.s_waist_mm[0], field.s_mm - pilot.s_waist_mm[1])
-        x, y = _coords(field.u.shape, field.dx, field.dy)
-        dphi = _ref_phase(field, x, y) - sphere_exact_phase(x, y, radii, field.k0_per_mm, field.n)
-        amp = np.abs(field.u)
-        sup = amp > SUPPORT_REL_AMPLITUDE * float(amp.max(initial=0.0))
-        for axis in (0, 1):
-            pair = np.delete(sup, 0, axis=axis) & np.delete(sup, -1, axis=axis)
-            if pair.any() and float(np.abs(np.diff(dphi, axis=axis))[pair].max()) > NYQUIST_GRADIENT_LIMIT:
-                return None
-        return _rereference(field, ("sphere_exact", radii))
-
-    def _one_sided(self, field: Field, pilot: PilotState, ds: float) -> bool:
-        if ds == 0.0 or pilot.axes_angle_rad != 0.0 or field.representation == "pupil_dc":
-            return False
-        theta = getattr(self.inner, "theta_max_rad", None)
-        theta = theta_max_rad(field, pilot, ds) if theta is None else theta
-        debye = getattr(self.inner, "debye_rad", None)
-        debye = debye_estimate_rad(field, pilot, ds) if debye is None else debye
-        route = segment_route(pilot, ds, theta, debye_rad=debye)
-        return (
-            route.out_route == "fresnel"
-            and route.case == "out_out"
-            and not waist_in_span(pilot, pilot.s_mm, pilot.s_mm + ds)
-        )
-
-
 # --- cache pieces -----------------------------------------------------------------------------------
 
 
@@ -503,7 +437,7 @@ class _Segment:
         if getattr(self.prop, "debye_rad", 0.0) is not None:
             return self.prop
         est = debye_estimate_rad(anchor[0], anchor[1], ds)
-        return self.prop.bound(debye_rad=0.0 if est is None else est)  # type: ignore[attr-defined]
+        return replace(self.prop, debye_rad=0.0 if est is None else est)  # type: ignore[type-var]
 
 
 @dataclass(eq=False)
@@ -1327,7 +1261,7 @@ class _Build:
     ) -> _Segment:
         field, pilot = start
         medium = Medium(float(self.media[k_after]), self._medium_name(k_after))
-        prop = self._pop4(bind) if analytic is None else analytic
+        prop = replace(self.pop4, **bind) if analytic is None else analytic  # type: ignore[type-var]
         prior = tuple(self.warnings)
         if length <= 0.0:
             return _Segment(lo, hi, 0.0, medium, prop, start, _relabel(field, pilot, hi), prior=prior)
@@ -1350,16 +1284,16 @@ class _Build:
         diag = res.diagnostics
         if bind.get("theta_max_rad") is None and "theta_max_rad" in diag:
             bind = {**bind, "theta_max_rad": float(diag["theta_max_rad"])}
-        prop = self._pop4(bind)
+        plan = getattr(prop, "handoff_plan", None)
+        plan = None if plan is None else plan(field, pilot, length)  # the build call's concentric → ASM hand-off
+        prop = replace(self.pop4, **bind)  # type: ignore[type-var]
+        if plan is not None:
+            prop = replace(prop, handoff=plan)  # frozen for at() and replay (arch-caustic P2 risk)
         end = _relabel(res.field, res.pilot, hi)
         seg = _Segment(lo, hi, length, medium, prop, (field, pilot), end, prior=prior, notes=tuple(notes))
         seg.end_warnings = res.warnings
         self._waist(seg, res)
         return seg
-
-    def _pop4(self, bind: dict[str, float | None]) -> _OneSide:
-        concentric = replace(_resolve("propagator.concentric"), pad=self.pipe.grid.pad)  # type: ignore[type-var]
-        return _OneSide(replace(self.pop4, **bind), concentric)  # type: ignore[type-var]
 
     def _lost(self, res: PropResult) -> bool:
         """A free segment changed the power by more than ``ENERGY_LOSS_WARN_REL`` (window too small)."""
