@@ -490,3 +490,47 @@ def test_mode_replays_on_the_pool_sum_in_mode_order():
         total += mode.weight * np.abs(cache.base.replay(cache._mode_field(mode), s).u.astype(np.complex128)) ** 2
     assert len(cache.modes) > gsm_pipeline.MODE_THREADS
     np.testing.assert_array_equal(cache.at(s).u, np.sqrt(total).astype(FIELD_DTYPE))
+
+
+class _MemoCache(_FakeCache):
+    """``replay(..., memo=)`` as PipelineCache has it: records which memo dict and input object each call used."""
+
+    calls: list = []
+
+    def replay(self, field_in: Field, out_s_mm: float, *, memo: dict | None = None) -> Field:
+        _MemoCache.calls.append((id(field_in), id(memo)))
+        return super().replay(field_in, out_s_mm)
+
+
+def test_each_mode_keeps_one_input_field_and_one_memo_across_queries():
+    # W6: a mode replays the same Field object with the same memo on every plane (the memo is keyed by identity)
+    _MemoCache.calls = []
+    _, cache = _build(_laser(m2=(1.2, 1.2)), _Recorder(3.0, cache_cls=_MemoCache))
+    for s in (5.0, 9.0, 13.0):
+        cache.at(s)
+    per_query = len(cache.modes) - 1
+    assert len(_MemoCache.calls) == 3 * per_query
+    first = sorted(_MemoCache.calls[:per_query])
+    assert sorted(_MemoCache.calls[per_query : 2 * per_query]) == first == sorted(_MemoCache.calls[2 * per_query :])
+    assert len({m for _, m in first}) == per_query and None not in {m for _, m in first}
+
+
+def test_large_mode_sets_keep_no_memo():
+    _MemoCache.calls = []
+    laser = _laser(m2=(12.0, 12.0), w0=0.3, waist=0.0)
+    pipe = GsmPipeline(object(), object(), laser, GridSpec(), pipeline_factory=_Recorder(30.0, cache_cls=_MemoCache))  # type: ignore[arg-type]
+    cache = pipe.build_cache(preview=False)
+    assert len(cache.modes) > gsm_pipeline.MEMO_MAX_MODES and not cache._memo_ok
+
+
+def test_real_memo_sum_is_bit_identical_to_plain_replays(la1131, glass):
+    # the memo path (perf-cache replay memo) against the plain replay of every mode, object and image side and in glass
+    laser = LaserSource(WL_UM, (1.0, 1.0), -20.0, (1.2, 1.2))
+    cache = GsmPipeline(la1131, glass, laser, REAL_GRID).build_cache()
+    assert cache._memo_ok
+    for s in (-10.0, 2.0, 30.0, 40.0):
+        total = cache.modes[0].weight * np.abs(cache.base.at(s).u.astype(np.complex128)) ** 2
+        for mode in cache.modes[1:]:
+            f = cache.base.replay(cache._mode_field(mode), s)
+            total += mode.weight * np.abs(f.u.astype(np.complex128)) ** 2
+        np.testing.assert_array_equal(cache.at(s).u, np.sqrt(total).astype(FIELD_DTYPE))

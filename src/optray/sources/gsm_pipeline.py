@@ -26,7 +26,10 @@ incoherent sum of Hermite-Gaussian modes of width ``w_b = w0/√M²`` (``sources
 Gouy phases of the modes are dropped: modes are summed incoherently, so only ``|u_m|²`` matters. The sum is lazy
 per query (a small LRU keeps the last planes, a lock serialises queries): ``at(s)`` takes mode 0's ``base.at(s)``
 and K²−1 replays, run on a pool of ``MODE_THREADS`` threads shared by every cache (``replay_warnings`` are per
-calling thread, contract v1.11) and summed in mode order, so the sum does not depend on the thread timing.
+calling thread, contract v1.11) and summed in mode order, so the sum does not depend on the thread timing. Up to
+``MEMO_MAX_MODES`` modes (the realtime set) keep their input field and a ``PipelineCache.replay`` memo (W6
+perf-cache), so a query on a new plane repeats only each mode's own last transform, bit-identical to a plain
+replay.
 
 Cancel: ``build_cache`` raises ``concurrent.futures.CancelledError`` when its ``cancel`` token is set. ``at`` and
 ``warnings_at`` take a per-query ``cancel`` keyword (I5 re-review N2: the session never sets the build token once
@@ -38,6 +41,7 @@ from __future__ import annotations
 
 import dataclasses
 import importlib
+import inspect
 import math
 import threading
 from collections import OrderedDict
@@ -52,7 +56,7 @@ from scipy.special import eval_hermite
 
 from optray.contracts.engine_api import ENTRYPOINTS
 from optray.contracts.glass_types import GlassProvider
-from optray.contracts.source_imaging_types import GSM_POWER_CUT, LaserSource, Mode, Source
+from optray.contracts.source_imaging_types import GSM_POWER_CUT, MAX_REALTIME_MODES, LaserSource, Mode, Source
 from optray.contracts.wave_types import (
     ENERGY_LOSS_WARN_REL,
     FIELD_DTYPE,
@@ -75,8 +79,9 @@ LRU_QUERIES = 8  # mode sums of the last planes
 IDEAL_SPLINE_ORDER = 3
 PREVIEW_MODES_PER_AXIS = 4  # 4 x 4 = MAX_REALTIME_MODES
 FULL_MODES_PER_AXIS = 32  # 32 x 32 = MAX_GSM_MODES
-MODE_THREADS = 3  # mode replays of one query in parallel (R8: <= 4 cores per lane; FFT workers give nothing here)
+MODE_THREADS = 4  # mode replays of one query in parallel (lead: <= 4 threads; the querying thread only waits)
 POLL_S = 0.02  # a query checks its tokens this often while it waits for a mode
+MEMO_MAX_MODES = MAX_REALTIME_MODES  # modes that keep a replay memo (its planes cost memory per mode)
 
 _POOL = ThreadPoolExecutor(MODE_THREADS, thread_name_prefix="gsm-mode")  # shared by every GsmCache
 
@@ -274,6 +279,13 @@ class GsmCache:
         self.is_preview = base.is_preview
         self._cancel = cancel
         self._lock = threading.RLock()
+        self._memos: dict[int, tuple[Field, dict]] = {}  # mode index -> (its input field, the base's replay memo)
+        replay = getattr(base, "replay", None)
+        self._memo_ok = (
+            len(modes) <= MEMO_MAX_MODES
+            and replay is not None
+            and "memo" in inspect.signature(replay).parameters  # PipelineCache.replay(..., *, memo=) (W6 perf-cache)
+        )
         self._lru: OrderedDict[float, tuple[Field, list[WaveWarning]]] = OrderedDict()
         # 1-D Hermite profiles of the input plane: the sampled power of H_m(√2 x/w) g(x) against its analytic value
         b = np.linalg.inv(np.asarray(pilot.Q)).imag
@@ -328,10 +340,19 @@ class GsmCache:
         resample = cast(Callable[..., object], _resolve("resample_to_grid"))
         return np.asarray(resample(inten, target, src_dx_mm=f.dx, src_dy_mm=f.dy), dtype=np.float64)
 
-    def _replay_mode(self, mode: Mode, s_mm: float, stop: _Either) -> tuple[Field, list[WaveWarning]]:
-        """One mode at ``s_mm`` by replay (a pool task; ``replay_warnings`` are the calling thread's, v1.11)."""
+    def _replay_mode(self, k: int, mode: Mode, s_mm: float, stop: _Either) -> tuple[Field, list[WaveWarning]]:
+        """Mode ``k`` at ``s_mm`` by replay (a pool task; ``replay_warnings`` are the calling thread's, v1.11). Up
+        to ``MEMO_MAX_MODES`` modes keep their input field and the base's replay memo, so a new plane costs the
+        target piece's own transform only (bit-identical to a plain replay); one task per mode at a time, as the
+        memo wants (queries are serialised)."""
         _check(stop)
-        f = self.base.replay(self._mode_field(mode), s_mm)  # type: ignore[attr-defined]
+        if not self._memo_ok:
+            f = self.base.replay(self._mode_field(mode), s_mm)  # type: ignore[attr-defined]
+        else:
+            entry = self._memos.get(k)
+            if entry is None:
+                entry = self._memos[k] = (self._mode_field(mode), {})
+            f = self.base.replay(entry[0], s_mm, memo=entry[1])  # type: ignore[attr-defined]
         return f, self.base.replay_warnings()  # type: ignore[attr-defined]
 
     def _sum(self, s_mm: float, cancel: CancelToken | None = None) -> tuple[Field, list[WaveWarning]]:
@@ -343,7 +364,7 @@ class GsmCache:
             stop = _Either(self._cancel, cancel)
             _check(stop)
             f0 = self.base.at(s_mm)  # first: every replay reads it as its landing grid (LRU)
-            tasks = [_POOL.submit(self._replay_mode, mode, s_mm, stop) for mode in self.modes[1:]]
+            tasks = [_POOL.submit(self._replay_mode, k, m, s_mm, stop) for k, m in enumerate(self.modes[1:], 1)]
             try:
                 total = self.modes[0].weight * np.abs(f0.u.astype(np.complex128)) ** 2
                 replay_warnings: list[WaveWarning] = []
