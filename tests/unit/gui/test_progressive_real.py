@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import types
 
 import numpy as np
 import pytest
@@ -41,6 +42,13 @@ def tiers(preview_n: int, full_n: int, shape=(4, 4)):
         for k in range(n):
             acc.add(np.full(shape, float(k + 1)))
             yield acc
+
+
+def assert_single_terminal(ups: list[ProgressUpdate]) -> ProgressUpdate:
+    """Exactly one done update, last; earlier ones (heartbeats or progress) are not done."""
+    assert ups and ups[-1].done
+    assert sum(u.done for u in ups) == 1
+    return ups[-1]
 
 
 def run(sched, make_iter, kind="led"):
@@ -114,7 +122,8 @@ def test_iterator_error_gives_failed_terminal(sched):
 
 def test_empty_iterator_is_done(sched):
     ups = run(sched, lambda tok: iter(()))
-    assert len(ups) == 1 and ups[0].done and not ups[0].failed and ups[0].progress == 1.0
+    last = assert_single_terminal(ups)
+    assert not last.failed and not last.cancelled and last.progress == 1.0
 
 
 def test_token_is_passed_to_the_factory(sched):
@@ -155,3 +164,109 @@ def test_protocol_only_accumulator(sched):
     ups = run(sched, make)
     imgs = [u for u in ups if u.image is not None and not u.done]
     assert [u.n_done for u in imgs] == [1, 2] and ups[-1].done
+
+
+def test_slow_first_batch_heartbeats_precede_single_terminal(sched):
+    """Force the slow path: the first next() blocks until the scheduler has sent a heartbeat."""
+    cond = threading.Condition()
+    beats: list[ProgressUpdate] = []
+
+    class BeatSink(Sink):
+        def __call__(self, upd: ProgressUpdate) -> None:
+            super().__call__(upd)
+            with cond:
+                beats.append(upd)
+                cond.notify_all()
+
+    def slow(tok):
+        with cond:
+            assert cond.wait_for(lambda: any(not u.done for u in beats), timeout=_WAIT)
+        return iter(())
+
+    sink = BeatSink()
+    sched.submit("led", 1, progressive_job(slow), sink)
+    assert sink.done.wait(_WAIT)
+    ups = sink.updates
+    assert len(ups) >= 2
+    last = assert_single_terminal(ups)
+    assert not last.failed and not last.cancelled and last.progress == 1.0
+    assert all(u.image is None for u in ups[:-1])
+
+
+class _Scripted:
+    """Accumulator whose reported progress, preview flag and n_done are scripted."""
+
+    n_total = 10
+
+    def __init__(self, progress: float, is_preview: bool, n_done: int) -> None:
+        self._p, self.is_preview, self.n_done = progress, is_preview, n_done
+
+    @property
+    def progress(self) -> float:
+        return self._p
+
+    def add(self, intensity, weight=1.0) -> None: ...
+
+    def image(self):
+        return np.ones((2, 2))
+
+
+def _scripted_run(sched, script):
+    def make(tok):
+        for p, prev in script:
+            yield _Scripted(p, prev, 1)
+
+    ups = run(sched, make)
+    return [u for u in ups if u.image is not None and not u.done]
+
+
+def test_progress_never_decreases_when_the_accumulator_regresses():
+    """Calls the job fn with a recording ctx: the scheduler clamps too, so only this sees the job's own values."""
+
+    class Ctx:
+        token = types.SimpleNamespace(is_cancelled=lambda: False)
+        kind, generation = "led", 1
+
+        def __init__(self) -> None:
+            self.progress: list[float] = []
+
+        def checkpoint(self) -> bool:
+            return False
+
+        def report(self, progress, **kw) -> None:
+            self.progress.append(progress)
+
+    ctx = Ctx()
+    script = [0.2, 0.6, 0.4, 0.5, 0.9]
+    progressive_job(lambda tok: (_Scripted(p, False, 1) for p in script))(ctx)
+    assert len(ctx.progress) == len(script)
+    assert ctx.progress == sorted(ctx.progress)
+    assert ctx.progress[2] == ctx.progress[1]  # the regression is clamped, not passed on
+
+
+def test_preview_tier_stays_below_share_and_full_tier_above(sched):
+    real = _scripted_run(sched, [(0.5, True), (1.0, True), (0.0, False), (0.3, False), (1.0, False)])
+    prev = [u.progress for u in real if u.is_preview]
+    full = [u.progress for u in real if not u.is_preview]
+    assert prev and full
+    assert max(prev) <= PREVIEW_SHARE
+    assert min(full) >= PREVIEW_SHARE
+
+
+def test_accumulator_warnings_reach_updates_and_terminal(sched):
+    w1, w2 = ("nyquist", "ratio 2"), ("proxy", "glass")
+
+    def make(tok):
+        acc = IntensityAccumulator(2, is_preview=True)
+        acc.warnings = [w1, w1]
+        acc.add(np.ones((2, 2)))
+        yield acc
+        acc.warnings = [w1, w2, w1]
+        acc.add(np.ones((2, 2)))
+        yield acc
+
+    ups = run(sched, make, kind="mask")
+    real = [u for u in ups if u.image is not None and not u.done]
+    assert real[0].warnings == (w1,)
+    assert real[1].warnings == (w1, w2)
+    assert assert_single_terminal(ups).warnings == (w1, w2)

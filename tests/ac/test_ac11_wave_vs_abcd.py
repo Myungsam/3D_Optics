@@ -570,3 +570,42 @@ def test_section_view_redraws_both_wave_and_ideal_images_when_the_cursor_moves(q
     panel.set_current_s(s2)
     qtbot.waitUntil(lambda: len(panel_items()) >= 2, timeout=_GUI_TIMEOUT_MS)
     assert panel.current_s == pytest.approx(s2, abs=_TOL_S)
+
+
+@pytest.mark.ac("AC-11")
+@pytest.mark.gui
+def test_section_view_on_the_real_session_shows_the_full_pair_at_the_focus(qtbot):
+    """The panel is attached while the cache builds (it must not block, it polls) and ends up showing the
+    session's full-tier wave/ideal pair at the BFL plane, whose radii agree within the AC-11 tolerance."""
+    import pyqtgraph as pg
+
+    session = _resolve("session")()
+    try:
+        session.set_system(_system("on_axis"))
+        session.set_source(_laser())
+        session.set_grid(GridSpec())
+        session.set_surface_model(_MODELS[0])
+        session.rebuild_cache()
+        panel = _section_view(qtbot, session)
+        s = _plane_s("BFL")
+        panel.set_current_s(s)
+        (layout,) = panel.findChildren(pg.GraphicsLayoutWidget)
+
+        def shows_full_pair() -> bool:
+            if session.cache_status().state != "ready":
+                return False
+            res = session.section_at(s)  # the session LRU serves the panel's own fetch
+            images = [i.image for i in layout.scene().items() if isinstance(i, pg.ImageItem) and i.image is not None]
+            return (
+                not res.is_preview
+                and any(np.array_equal(im, res.wave) for im in images)
+                and any(np.array_equal(im, res.ideal) for im in images)
+            )
+
+        qtbot.waitUntil(shows_full_pair, timeout=int(_CACHE_TIMEOUT_S * 1000))
+        res = session.section_at(s)
+        assert res.s_mm == pytest.approx(s, abs=_TOL_S)
+        assert panel.current_s == pytest.approx(s, abs=_TOL_S)
+        np.testing.assert_allclose(res.radius_wave_mm, res.radius_ideal_mm, rtol=_tol_wave("BFL"))
+    finally:
+        session.close()

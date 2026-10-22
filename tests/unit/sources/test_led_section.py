@@ -1,13 +1,10 @@
 """Unit tests for sources/led_section.py (isoplanatic LED convolution, contract v1.9 C1/C2/C3/C5).
 
-``resample_to_grid`` (C3) and the pipeline's ``input_field``/``input_plane`` (C1) are real; ``replay``
-(C2, lane pilot-m2 P2) is not merged yet. Two stand-ins carry the C2 signature until it is:
-
-- ``_FakePipeline``: an analytic PARAXIAL lens (optional stop at the lens) followed by an angular-spectrum
-  (Fresnel-exact) leg on the input grid, for the bulk of the tests (fast, any anamorphic lens).
-- ``_replay_by_rebuild``: the real ``WavePipeline`` whose ``replay(field, s)`` rebuilds the pipeline with
-  ``input_field=(field, on-axis pilot)`` and returns ``at(s)``; slower, so only the coherent-limit set-up
-  runs on it here. AC-13 is the end-to-end check once P2 lands.
+``resample_to_grid`` (C3) is always the real one. The pipeline is either the real ``WavePipeline``
+(C1 ``input_field``/``input_plane``, C2 ``replay``; the coherent-limit set-up) or ``_FakePipeline``, an
+analytic PARAXIAL lens (optional stop at the lens, optional anamorphic ``fy``) followed by an
+angular-spectrum (Fresnel-exact) leg on the input grid, for the bulk of the tests (fast and exact, so the
+convolution itself is tested independently of the pipeline numerics). AC-13 is the end-to-end check.
 """
 
 from __future__ import annotations
@@ -38,8 +35,10 @@ from optray.contracts.zmx_types import PARAXIAL_FOCAL_PARM, build_system, make_s
 from optray.glass.catalog import default_glass_provider
 from optray.sources import led_section as mod
 from optray.sources.led_section import (
+    CONE_TAPER,
     LED_MAX_NA,
     centroid,
+    cone_kept_fraction,
     cone_na,
     led_section_iter,
     measure_j_eff,
@@ -87,13 +86,13 @@ class _FakeCache:
         )
 
     def replay_warnings(self):
-        return []
+        return [("nyquist", f"replay {self.replays}")] if self.pipe.noisy else []
 
     def at(self, s_mm):
         return self.replay(self.pipe.input_field[0], s_mm)
 
     def warnings_at(self, s_mm):
-        return []
+        return [("energy_loss", "build")] if self.pipe.noisy else []
 
     def medium_mask(self, s_mm):
         return np.ones(self.plane.shape, dtype=bool)
@@ -111,14 +110,16 @@ class _FakePipeline:
 
     built: list[_FakePipeline] = []
 
-    def __init__(self, system, glass, source, grid, surface_model="ray", *, input_field=None, pitch, fy=None):
+    def __init__(
+        self, system, glass, source, grid, surface_model="ray", *, input_field=None, pitch, fy=None, noisy=False
+    ):
         assert isinstance(source, PointSource) and source.xy_mm == (0.0, 0.0)
         lens = system.surfaces[1]
         assert lens.kind == "PARAXIAL"
         self.fx = dict(lens.parm)[PARAXIAL_FOCAL_PARM]
         self.fy = self.fx if fy is None else fy
         self.rim = lens.apertures[0].a if lens.apertures else None
-        self.source, self.grid, self.input_field, self.pitch = source, grid, input_field, pitch
+        self.source, self.grid, self.input_field, self.pitch, self.noisy = source, grid, input_field, pitch, noisy
         _FakePipeline.built.append(self)
 
     def input_plane(self, preview=False):
@@ -134,70 +135,14 @@ class _FakePipeline:
         return _FakeCache(self, plane, preview)
 
 
-class _RebuildCache:
-    """C2 stand-in over a real cache: ``replay`` = a fresh build with ``input_field=(field, pilot)``."""
-
-    def __init__(self, cache, rebuild, preview: bool) -> None:
-        self.cache, self.rebuild, self.is_preview = cache, rebuild, preview
-        self.replays = 0
-
-    def replay(self, field_in: Field, out_s_mm: float) -> Field:
-        self.replays += 1
-        return self.rebuild(field_in).build_cache(None, self.is_preview).at(out_s_mm)
-
-    def replay_warnings(self):
-        return []
-
-    def at(self, s_mm):
-        return self.cache.at(s_mm)
-
-    def warnings_at(self, s_mm):
-        return self.cache.warnings_at(s_mm)
-
-    def medium_mask(self, s_mm):
-        return self.cache.medium_mask(s_mm)
-
-    def ideal_at(self, s_mm):
-        return self.cache.ideal_at(s_mm)
-
-    def s_range(self):
-        return self.cache.s_range()
-
-
-class _RebuildPipeline:
-    def __init__(self, pipe, rebuild) -> None:
-        self.pipe, self.rebuild = pipe, rebuild
-
-    def input_plane(self, preview=False):
-        return self.pipe.input_plane(preview)
-
-    def build_cache(self, cancel=None, preview=False):
-        return _RebuildCache(self.pipe.build_cache(cancel, preview), self.rebuild, preview)
-
-
-def _replay_by_rebuild(factory):
-    """Wrap a real C1 ``WavePipelineFactory`` so its caches replay by rebuilding (until P2)."""
-
-    def make(system, glass, source, grid, surface_model="ray", *, input_field=None):
-        pipe = factory(system, glass, source, grid, surface_model, input_field=input_field)
-        if input_field is None:
-            return pipe
-        pilot = input_field[1]
-
-        def rebuild(field):
-            return factory(system, glass, source, grid, surface_model, input_field=(field, pilot))
-
-        return _RebuildPipeline(pipe, rebuild)
-
-    return make
-
-
-def _run(system, led, s_mm, grid, patches=(3, 3), *, pitch=None, fy=None, preview=False, cancel=None, real=False):
+def _run(
+    system, led, s_mm, grid, patches=(3, 3), *, pitch=None, fy=None, preview=False, cancel=None, real=False, noisy=False
+):
     if real:
-        factory = _replay_by_rebuild(WavePipeline)
+        factory = WavePipeline
         glass = default_glass_provider()
     else:
-        factory = functools.partial(_FakePipeline, pitch=pitch, fy=fy)
+        factory = functools.partial(_FakePipeline, pitch=pitch, fy=fy, noisy=noisy)
         glass = None
     return mod._led_iter(
         system, glass, led, s_mm, grid, patches, cancel, preview=preview, factory=factory, resample=resample_to_grid
@@ -378,6 +323,61 @@ def test_cone_na_from_stop_pattern_and_cap():
     assert cone_na(_coh_system(), dataclasses.replace(led, distance_mm=200.0)) == LED_MAX_NA  # Lambertian, no rim
 
 
+def test_point_field_is_confined_to_the_cone_with_a_soft_edge():
+    # I5 R1 M3a: the pattern inside the cone radius a = r0·tan(asin(na)), a raised-cosine roll-off over
+    # CONE_TAPER·a outside it, and nothing beyond (not the whole square window).
+    na = 0.15
+    a = _DEF_L * math.tan(math.asin(na))
+    plane = _plane(d=0.1, n=256)  # ±12.8 mm > a·(1 + CONE_TAPER)
+    cone, _ = point_field(plane, _def_led(), 0.53, (0.0, 0.0), na=na)
+    free, _ = point_field(plane, _def_led(), 0.53, (0.0, 0.0))
+    x = _coords(256, 0.1)
+    r = np.hypot(x[None, :], x[:, None])
+    inside, beyond = r <= a, r >= a * (1 + CONE_TAPER)
+    np.testing.assert_allclose(np.abs(cone.u[inside]), np.abs(free.u[inside]), rtol=1e-6)
+    assert not np.any(cone.u[beyond]) and np.all(free.u[beyond] != 0)
+    row = np.abs(cone.u[128, 128:]) / np.abs(free.u[128, 128:])
+    edge = (x[128:] > a) & (x[128:] < a * (1 + CONE_TAPER))
+    assert np.all((row[edge] > 0) & (row[edge] < 1)) and np.all(np.diff(row[edge]) < 0)
+
+
+def _rim_system(rim, d):
+    return build_system(
+        [make_surface(0, thickness=d), paraxial_surface(1, 50.0, 100.0, aperture_radius_mm=rim), make_surface(2)],
+        wavelengths_um=(0.53,),
+    )
+
+
+def test_capped_cone_keeps_the_pattern_power_fraction_and_warns():
+    # I5 R1 M3b: a Lambertian 5 mm before a 12.7 mm rim is accepted to NA ≈ 0.93; the LED_MAX_NA cone keeps
+    # (1 − cos^(m+1) θ_cap)/(1 − cos^(m+1) θ_rim) of that light (the sin² ratio for m = 1), warned as energy_loss.
+    led = LedSource((1.0, 1.0), Spectrum(0.53, 0.0), "lambertian", 1.0, 5.0)
+    system = _rim_system(12.7, 5.0)
+    th_rim = math.atan((12.7 + math.sqrt(0.5)) / 5.0)
+    th_cap = math.asin(LED_MAX_NA)
+    expected = (1 - math.cos(th_cap) ** 2) / (1 - math.cos(th_rim) ** 2)
+    assert cone_kept_fraction(system, led) == pytest.approx(expected, rel=1e-4)
+    assert cone_kept_fraction(_def_system(), _def_led()) == 1.0  # the stop binds below the cap
+    accs = list(_run(system, led, 50.0, _def_grid(n=64, preview_n=32), (1, 1), preview=True, pitch=0.5))
+    for acc in (accs[0], accs[-1]):
+        assert any(code == "energy_loss" and f"{expected:.1%}" in text for code, text in acc.warnings), acc.warnings
+    quiet = list(_run(_def_system(), _def_led(), 40.0, _def_grid(n=64, preview_n=32), (1, 1), pitch=0.1))
+    assert quiet[-1].warnings == []
+
+
+def test_capped_gaussian_cone_kept_fraction_is_the_pattern_integral():
+    from scipy.integrate import quad
+
+    theta0 = 0.5  # 3θ0 > asin(LED_MAX_NA): the cap binds, no rim
+    led = LedSource((0.0, 0.0), Spectrum(0.53, 0.0), "gaussian", theta0, 100.0)
+    th_u = math.atan(math.tan(3 * theta0))
+
+    def power(t):
+        return quad(lambda th: math.exp(-2 * th * th / theta0**2) * math.sin(th), 0.0, t)[0]
+
+    assert cone_kept_fraction(_coh_system(), led) == pytest.approx(power(math.asin(LED_MAX_NA)) / power(th_u), rel=1e-4)
+
+
 # --- J_eff (2×2 centroid Jacobian) ---------------------------------------------------------------------
 
 
@@ -425,6 +425,124 @@ def test_centroid_of_dark_field_is_none_and_gives_zero_j():
 
     _, j = measure_j_eff(_Dark(), _plane(n=4), _def_led(), 0.53, (0.0, 0.0), (0.3, 0.3), 1.0)
     assert not np.any(j)
+
+
+class _MapCache:
+    """Replay stand-in whose output is a Gaussian spot at ``M·c``, c the ``|u|²`` centroid of the input
+    (the point position for a Gaussian-pattern point), so ``J_eff`` must come out as M (any M)."""
+
+    is_preview = False
+
+    def __init__(self, m, plane, w=0.05):
+        self.m, self.plane, self.w = np.asarray(m, dtype=float), plane, w
+
+    def replay(self, field_in, out_s_mm):
+        cx, cy = self.m @ np.asarray(centroid(field_in))
+        n, d = self.plane.shape[0], self.plane.dx_mm
+        u = np.sqrt(_gauss(n, d, self.w, cx, cy)).astype(FIELD_DTYPE)
+        return Field(u, d, d, field_in.wl0_um, 1.0, out_s_mm, "plane", None, None, IDENTITY_FRAME)
+
+    def replay_warnings(self):
+        return []
+
+    def warnings_at(self, s_mm):
+        return []
+
+    def at(self, s_mm):
+        raise AssertionError
+
+    def medium_mask(self, s_mm):
+        raise AssertionError
+
+    def ideal_at(self, s_mm):
+        raise AssertionError
+
+    def s_range(self):
+        return (0.0, math.inf)
+
+
+class _MapPipeline:
+    def __init__(self, system, glass, source, grid, surface_model="ray", *, input_field=None, m):
+        self.m = m
+
+    def input_plane(self, preview=False):
+        return _plane(d=0.01, n=256)
+
+    def build_cache(self, cancel=None, preview=False):
+        return _MapCache(self.m, self.input_plane())
+
+
+_SHEAR = [[1.0, 0.8], [0.0, 1.0]]  # non-symmetric: J and its transpose differ
+
+
+def test_j_eff_columns_are_the_derivatives_along_x_p_and_y_p():
+    # I5 R1 L6: a non-symmetric map is recovered, not its transpose
+    m = [[-1.0, 0.4], [0.1, -1.5]]
+    plane = _plane(d=0.01, n=256)
+    j = measure_j_eff(_MapCache(m, plane), plane, _coh_led(0.04), _COH_WL, (0.01, -0.02), (0.04, 0.04), 1.0)[1]
+    np.testing.assert_allclose(j, m, atol=2e-3)
+
+
+def test_section_kernel_follows_a_non_symmetric_j_eff():
+    # I5 R1 L6 at section level: a 0.4 x 0.1 mm emitter sheared by J = [[1, 0.8], [0, 1]] (x_out = x + 0.8 y)
+    from scipy.signal import fftconvolve
+
+    led = dataclasses.replace(_coh_led(0.0), emitter_mm=(0.4, 0.1))
+    grid = GridSpec(n=256, dx_mm=0.01, dy_mm=0.01, auto_promote=False)
+    factory = functools.partial(_MapPipeline, m=_SHEAR)
+    it = mod._led_iter(
+        _coh_system(), None, led, 1.0, grid, (1, 1), None, preview=False, factory=factory, resample=resample_to_grid
+    )
+    (acc,) = deque(it, maxlen=1)
+    image = acc.image()
+    edges = np.append(_coords(256, 0.01) - 0.005, 1.28 - 0.005)
+    xs, ys = np.meshgrid(((np.arange(800) + 0.5) / 800 - 0.5) * 0.4, ((np.arange(200) + 0.5) / 200 - 0.5) * 0.1)
+    spot = _gauss(256, 0.01, 0.05)
+
+    def model(j):
+        xm, ym = j[0][0] * xs + j[0][1] * ys, j[1][0] * xs + j[1][1] * ys
+        hist = np.histogram2d(ym.ravel(), xm.ravel(), bins=(edges, edges))[0]
+        return fftconvolve(hist, spot, mode="full")[128 : 128 + 256, 128 : 128 + 256]
+
+    assert _rel_l2(image, model(_SHEAR)) < 0.02
+    assert _rel_l2(image, model(np.transpose(_SHEAR))) > 0.10
+
+
+def test_section_conserves_the_point_power_for_non_unit_det_j():
+    # I5 V1: no det J division anywhere: the section power equals the patch point's own power, |det J| != 1
+    cases = (
+        (_def_system(), _def_led((0.5, 0.5)), _DEF_Z, 0.025, 256, None),  # J ≈ −1.667·I, det ≈ 2.78
+        (_coh_system(), _coh_led(0.05), _COH_D, _COH_PITCH, _COH_N, 80.0),  # J ≈ diag(−1, −1.5), det ≈ 1.5
+    )
+    for system, led, s, pitch, n, fy in cases:
+        grid = GridSpec(n=n, dx_mm=pitch, dy_mm=pitch, auto_promote=False)
+        image = _section(system, led, s, grid, (1, 1), pitch=pitch, fy=fy)
+        j = _j(system, led, s, pitch, n, fy=fy, size=led.emitter_mm)
+        source = PointSource(led.spectrum.center_um, (0.0, 0.0), led.distance_mm, 0.1)
+        pipe = _FakePipeline(system, None, source, GridSpec(n=n), pitch=pitch, fy=fy)
+        plane = pipe.input_plane()
+        pipe.input_field = point_field(plane, led, led.spectrum.center_um, (0.0, 0.0), na=cone_na(system, led))
+        point = pipe.build_cache().replay(pipe.input_field[0], s)
+        p_point = float((np.abs(point.u.astype(np.complex128)) ** 2).sum()) * pitch * pitch
+        assert abs(np.linalg.det(j)) > 1.4
+        assert image.sum() * pitch * pitch == pytest.approx(p_point, rel=1e-3)  # det J would scale it 1.5-2.8x
+
+
+def test_kernel_spilling_off_the_grid_is_warned():
+    # I5 R1 L1: J = −1.667·I maps a 4 mm emitter to ≈ 6.7 mm, wider than the 64 × 0.05 mm output grid
+    grid = GridSpec(n=64, dx_mm=0.05, dy_mm=0.05, auto_promote=False)
+    factory = functools.partial(_MapPipeline, m=[[-5 / 3, 0.0], [0.0, -5 / 3]])
+
+    def warnings(size):
+        led = dataclasses.replace(_coh_led(0.0), emitter_mm=(size, size))
+        it = mod._led_iter(
+            _coh_system(), None, led, 1.0, grid, (1, 1), None, preview=False, factory=factory, resample=resample_to_grid
+        )
+        return list(it)[-1].warnings
+
+    spill = warnings(4.0)
+    assert any(code == "energy_loss" and "커널" in text for code, text in spill), spill
+    assert not any("커널" in text for _, text in warnings(0.2))
 
 
 # --- sections against geometric / analytic references -----------------------------------------------
@@ -567,6 +685,24 @@ def test_iterator_builds_one_pipeline_cache_per_wavelength_centre_first():
     list(_run(_def_system(), led, 40.0, _def_grid(n=64, preview_n=32), preview=False, pitch=0.1))
     with_field = [p.source.wl_um for p in _FakePipeline.built if p.input_field is not None]
     assert len(with_field) == 3 and with_field[0] == pytest.approx(0.53)
+
+
+def test_build_and_replay_warnings_are_surfaced_once_per_tier():
+    accs = list(
+        _run(
+            _def_system(), _def_led(), 40.0, _def_grid(n=64, preview_n=32), (1, 1), preview=True, pitch=0.1, noisy=True
+        )
+    )
+    preview, full = accs[0], accs[-1]
+    assert preview.warnings == [
+        ("energy_loss", "build"),
+        ("nyquist", "replay 1"),
+        ("nyquist", "replay 2"),
+        ("nyquist", "replay 3"),
+    ]
+    assert full.warnings[0] == ("energy_loss", "build") and len(full.warnings) == len(set(full.warnings)) == 4
+    quiet = list(_run(_def_system(), _def_led(), 40.0, _def_grid(n=64, preview_n=32), (1, 1), pitch=0.1))
+    assert quiet[-1].warnings == []
 
 
 class _Token:

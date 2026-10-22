@@ -637,3 +637,41 @@ def test_error_terminal_update_sets_contract_failed_flag():
     last = got[-1]
     assert last.failed and last.done and not last.cancelled and last.image is None
     assert all(not u.failed for u in got[:-1])
+
+
+_W1 = ("nyquist", "grid too coarse")
+_W2 = ("proxy_glass", "proxy")
+
+
+def test_report_warnings_ride_on_every_later_update_including_the_terminal(sched):
+    """Contract v1.10 ProgressUpdate.warnings (CCR progressive-real): de-duplicated, arrival order, kept
+    on heartbeats and on the done, cancelled and failed terminals."""
+    for ending in ("done", "cancelled", "failed"):
+        sink = Sink()
+        started, release = threading.Event(), threading.Event()
+
+        def fn(ctx: JobContext, ending=ending, started=started, release=release) -> None:
+            ctx.report(0.1)
+            ctx.report(0.2, warnings=(_W1,))
+            ctx.report(0.3, warnings=(_W2, _W1))
+            started.set()
+            while not release.wait(0.005):
+                if ctx.token.is_cancelled():
+                    return
+            if ending == "failed":
+                raise RuntimeError("boom")
+
+        sched.submit("led", 3, fn, sink)
+        assert started.wait(_WAIT)
+        assert sink.wait_count(2, lambda u: u.image is None and not u.done and u.progress == 0.3)  # heartbeats
+        if ending == "cancelled":
+            sched.cancel(3)
+        else:
+            release.set()
+        assert sink.done.wait(_WAIT)
+        ups = sink.updates()
+        assert ups[0].warnings == ()
+        assert ups[1].warnings == (_W1,)
+        assert all(u.warnings == (_W1, _W2) for u in ups[2:]), [u.warnings for u in ups]
+        last = ups[-1]
+        assert last.done and (last.cancelled, last.failed) == (ending == "cancelled", ending == "failed")

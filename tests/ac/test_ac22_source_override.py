@@ -4,6 +4,7 @@ Plan §5 AC-22 (l.808), decision D12, constants in ``tests/data/ac_constants.tom
 Independent oracle: a y-nu paraxial trace of LA1131 written inside this file (N-BK7 Sellmeier
 coefficients are read from ``tests/data/glass_fixture.json``, not from the code under test).
 """
+
 from __future__ import annotations
 
 import importlib
@@ -41,7 +42,7 @@ R1_MM = 1.0 / _CURV1
 V2_S_MM = THICKNESS_MM  # second vertex sits one centre thickness behind the SURF 1 vertex
 # Wavelengths that name the 0.6328 reference line in AC-22 (F17); the table gives only the H' value.
 WL_HENE_UM = 0.6328
-pytestmark = [pytest.mark.ac("AC-22"), pytest.mark.wip]
+pytestmark = [pytest.mark.ac("AC-22")]
 
 
 def _resolve(name: str):
@@ -49,8 +50,19 @@ def _resolve(name: str):
     return getattr(importlib.import_module(mod), attr)
 
 
+_OPEN_SESSIONS: list = []  # each runs real cache builds in the background; closed after every test
+
+
+@pytest.fixture(autouse=True)
+def _close_sessions():
+    yield
+    while _OPEN_SESSIONS:
+        _OPEN_SESSIONS.pop().close()
+
+
 def _open_session():
     session = _resolve("session")()
+    _OPEN_SESSIONS.append(session)
     res = session.open_lens(LA1131)
     assert res.ok, res.message
     return session
@@ -290,6 +302,7 @@ def test_set_object_distance_replaces_led_distance_last_write_wins():
 
 
 @pytest.mark.gui
+@pytest.mark.wip
 def test_source_panel_shows_zmx_defaults_after_attach():
     # GUI part of AC-22 (W6): panel widgets are filled from SourceDefaults.
     # Spin boxes are located by the objectNames fixed in source_panel.py.

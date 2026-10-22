@@ -51,7 +51,7 @@ Zemax `.zmx` 렌즈 파일을 읽어 가상 광원(레이저, LED)에 대해 **�
 - `--perf`는 다른 lane이 돌지 않을 때만(W6 drain) 실행한다. 중단된 perf 실행이 lock을 잡아 모든 lane을 멈춘 적이 있다. 시간 측정 assert는 `perf` 마커.
 - 계약(`src/optray/contracts/`)은 lead만 고친다. 바꾸면 `scripts/contracts_snapshot.py --write`로 snapshot을 갱신한다. lane은 `ccr/<lane>.md`로 요청한다.
 - 버그 수정은 재현 테스트(red) 먼저. skip/xfail 금지.
-- 사용자 결정(2026-10-22): 대체 유리 6종(BAFN11→Hoya BAF11, SK5→N-SK5, FD10→E-FD10, ECO550_E/ECO550M→ECO550, VIG06→Vitron IG6, 모두 proxy), PTFE 거부 → 아카이브 ok 6,334 / 거부 166. BD-2는 원본(3–14 µm) 유지, 알려진 범위 오류 78건은 `tests/data/ac01_known_range_errors.csv`. AC-11은 w = 1 mm 유지, 파동 반경의 BFL±zR 평면만 ±3%(`[ac11].tol_rel_wave_focus_pm_zR`; LA1131 실제 구면수차로 초점 22 µm 이동), 나머지는 ±2%.
+- 사용자 결정(2026-10-22): 대체 유리 6종(BAFN11→Hoya BAF11, SK5→N-SK5, FD10→E-FD10, ECO550_E/ECO550M→ECO550, VIG06→Vitron IG6, 모두 proxy), PTFE 거부 → 아카이브 ok 6,334 / 거부 166. BD-2는 원본(3–14 µm) 유지, 알려진 범위 오류 78건은 `tests/data/ac01_known_range_errors.csv`. AC-11은 w = 1 mm 유지, 파동 반경의 BFL±zR 평면만 ±3%(`[ac11].tol_rel_wave_focus_pm_zR`; LA1131 실제 구면수차로 초점 22 µm 이동), 나머지는 ±2%. LED 발광면은 모든 모듈에서 **직사각형**(emitter_mm = x/y 전체 크기; 마스크 결상의 Abbe 광원도 직사각형, AC-15 Hopkins/점 개수는 이에 맞춰 수정).
 - Zemax 규약: SCBD 면 뒤 좌표는 `keep`; PARAXIAL f>0은 진행 방향과 무관하게 수렴; COORDBRK는 앞 매질을 유지; 거울 뒤 횡단 기저 x′=reflect(x), y′=z′×x′.
 
 ### ZMX 파일 사실 (2026-10-21, 6,500개 전수 조사)

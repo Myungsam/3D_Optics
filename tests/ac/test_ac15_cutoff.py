@@ -12,9 +12,10 @@ so with D19 (s = 0 at SURF 1) the mask is at s = -f1 and the image at s = f1 + 2
 - Incoherent (LED Koehler, f_cond 100 mm, emitter 2.4 mm -> NA_ill 0.012, sigma = 1.2): weak gratings
   t = 1 + 0.05 cos, k = 10..90, N_x = 256. T(nu) = contrast / 0.1 against a Hopkins weak-object TCC
   oracle integrated inside this file (max |dT| <= 0.02); the diffraction-limited MTF fit gives
-  f_c = 2 NA / lambda = 40 lp/mm +-5 %. The Abbe sum must use the full 1/L source lattice
-  (about 11,300 points); a 2D 256^2 run on a crossed grating (3/L lattice, 1,257 points) must agree
-  with the 1D y-invariant reduction.
+  f_c = 2 NA / lambda = 40 lp/mm +-5 %. The Abbe sum must use the full 1/L source lattice; the emitter is a
+  RECTANGLE (USER DECISION 2026-10-22, as sources.led.make_patches), so the source is the square of half side
+  sigma NA / lambda = 24 lp/mm: 121^2 = 14,641 points with the rim. A 2D 256^2 run on a crossed grating
+  (3/L lattice, 41^2 = 1,681 points) must agree with the 1D y-invariant reduction.
 - The whole AC-15 computation takes <= 30 s.
 
 Constants: ``tests/data/ac_constants.toml`` tables ``[ac15]``, ``[ac15.coherent]``,
@@ -42,7 +43,7 @@ COH = C["coherent"]  # [ac15.coherent]
 INC = C["incoherent"]  # [ac15.incoherent]
 COST = C["cost"]  # [ac15.cost]
 
-pytestmark = [pytest.mark.ac("AC-15"), pytest.mark.wip, pytest.mark.slow]
+pytestmark = [pytest.mark.ac("AC-15"), pytest.mark.slow]
 
 _L_MM = C["window_mm"]
 _OUT_S_MM = C["f1_mm"] + 2.0 * C["f2_mm"]  # image plane: back focal plane of lens 2 (D19)
@@ -147,27 +148,29 @@ def _weak_mask(window_mm: float, n: int, k: int, crossed: bool = False) -> Mask:
     return Mask(t=t / t.max(), dx_mm=dx, dy_mm=dx, periodic=True, name=f"ac15-weak-k{k}")
 
 
-def _lattice_count(radius_over_spacing: float, strict: bool) -> int:
-    """Number of square-lattice points (unit spacing) inside a disc of the given radius."""
-    m = int(np.ceil(radius_over_spacing))
-    i, j = np.meshgrid(np.arange(-m, m + 1), np.arange(-m, m + 1))
-    r2 = i * i + j * j
-    lim = radius_over_spacing**2
-    return int(np.count_nonzero(r2 < lim if strict else r2 <= lim))
+def _lattice_count(half_side_over_spacing: float, strict: bool) -> int:
+    """Number of square-lattice points (unit spacing) inside a square of the given half side (rectangular emitter)."""
+    m = int(np.ceil(half_side_over_spacing))
+    i = np.arange(-m, m + 1)
+    lim = half_side_over_spacing
+    per_axis = np.count_nonzero(np.abs(i) < lim if strict else np.abs(i) <= lim)
+    return int(per_axis * per_axis)
 
 
 def _hopkins_weak_object_T(nu_lpmm: np.ndarray, pupil_radius: float, source_radius: float) -> np.ndarray:
     """Independent oracle: Hopkins weak-object transfer T(nu) = TCC(nu, 0) / TCC(0, 0).
 
     TCC(nu, 0) = integral of S(s) P(s) P(s + nu x) d^2s with a uniform circular pupil P (radius
-    NA / lambda) and a uniform disc source S (radius sigma NA / lambda), all in lp/mm. Each s_y row
-    is the intersection of three s_x intervals, so only s_y is integrated numerically.
+    NA / lambda) and a uniform SQUARE source S (half side sigma NA / lambda; rectangular emitter, USER
+    DECISION 2026-10-22), all in lp/mm. Each s_y row is the intersection of three s_x intervals, so only
+    s_y is integrated numerically. For sigma >= 1 the square covers the whole pupil, so the shape does not
+    matter there and T is the incoherent OTF (checked below).
     """
     rows = 20000
     sy = (np.arange(rows) + 0.5) / rows * 2 * pupil_radius - pupil_radius
     dsy = 2 * pupil_radius / rows
     a = np.sqrt(np.maximum(pupil_radius**2 - sy**2, 0.0))
-    b = np.sqrt(np.maximum(source_radius**2 - sy**2, 0.0))
+    b = np.where(np.abs(sy) <= source_radius, source_radius, 0.0)  # square source: full width on every row
     den = np.sum(np.clip(np.minimum(a, b) - np.maximum(-a, -b), 0.0, None)) * dsy
     out = []
     for nu in np.atleast_1d(nu_lpmm):
@@ -193,6 +196,7 @@ def _check_constants() -> None:
     assert INC["sigma"] == pytest.approx(INC["na_ill"] / na, rel=1e-12)
     assert COST["source_spacing_lpmm"] == pytest.approx(1 / _L_MM, rel=1e-12)
     assert COST["source_disc_radius_lpmm"] == pytest.approx(INC["sigma"] * na / (INC["lambda_um"] * 1e-3), rel=1e-12)
+    assert COST["source_half_side_lpmm"] == pytest.approx(INC["sigma"] * na / (INC["lambda_um"] * 1e-3), rel=1e-12)
     assert min(COH["k_set"]) >= COH["min_periods"]
     nu = np.asarray(INC["k_set"]) / _L_MM
     assert INC["freq_range_lpmm"][0] <= nu.min() and nu.max() <= INC["freq_range_lpmm"][1]
@@ -287,8 +291,11 @@ def stationarity_case(glass) -> dict[str, float]:
     import time
 
     window = _L_MM / _STAT_DIVISOR
-    # the L / 3 window puts the Abbe lattice at 3/L spacing: 1,257 points ([ac15.cost])
-    assert _lattice_count(COST["source_disc_radius_lpmm"] * window, strict=False) == COST["stationarity_source_points"]
+    # the L / 3 window puts the Abbe lattice at 3/L spacing: 1,681 points in the square source ([ac15.cost])
+    assert (
+        _lattice_count(COST["source_half_side_lpmm"] * window, strict=False)
+        == COST["stationarity_source_points_square"]
+    )
     k_full = next(k for k in INC["k_set"] if k % _STAT_DIVISOR == 0)
     k = k_full // _STAT_DIVISOR  # same frequency k_full / L, k periods in the window
     n = COST["stationarity_n"]
@@ -367,20 +374,22 @@ def test_incoherent_mtf_fit_gives_cutoff_two_na_over_lambda(incoherent_case):
 
 
 def _source_lattice_bounds() -> tuple[int, int]:
-    """(points strictly inside, points inside or on) the sigma NA / lambda disc on the 1/L lattice: 11,277 and 11,289
-    for the [ac15.cost] radius 60 lattice steps, around the plan's "about 11,300" (n_source_points)."""
-    radius_over_spacing = COST["source_disc_radius_lpmm"] / COST["source_spacing_lpmm"]
-    return _lattice_count(radius_over_spacing, strict=True), _lattice_count(radius_over_spacing, strict=False)
+    """(points strictly inside, points inside or on) the square of half side sigma NA / lambda on the 1/L lattice:
+    119^2 = 14,161 and 121^2 = 14,641 (n_source_points) for the [ac15.cost] half side of 60 lattice steps."""
+    half_over_spacing = COST["source_half_side_lpmm"] / COST["source_spacing_lpmm"]
+    bounds = _lattice_count(half_over_spacing, strict=True), _lattice_count(half_over_spacing, strict=False)
+    assert bounds[1] == COST["n_source_points"]
+    return bounds
 
 
 def test_incoherent_abbe_sum_uses_the_full_one_over_L_source_lattice(incoherent_case):
-    # [ac15.cost] source_spacing 1/L, disc radius sigma NA / lambda: about n_source_points (11,300)
+    # [ac15.cost] source_spacing 1/L, square half side sigma NA / lambda: at least the 14,161 strictly inside
     min_points, _ = _source_lattice_bounds()
     assert min(incoherent_case["n_points"].values()) >= min_points
 
 
-def test_incoherent_abbe_sum_uses_no_points_beyond_the_source_disc(incoherent_case):
-    # Upper bound: no finer lattice and no points outside sigma NA / lambda (at most the 11,289 rim-inclusive count)
+def test_incoherent_abbe_sum_uses_no_points_beyond_the_source_square(incoherent_case):
+    # Upper bound: no finer lattice and no points outside the sigma NA / lambda square (at most the 14,641 with the rim)
     _, max_points = _source_lattice_bounds()
     assert max(incoherent_case["n_points"].values()) <= max_points
 
@@ -396,6 +405,7 @@ def test_2d_crossed_grating_transfer_is_the_same_in_x_and_y(stationarity_case):
 # --- runtime ------------------------------------------------------------------------
 
 
+@pytest.mark.perf
 def test_whole_ac15_computation_finishes_within_budget(
     coherent_contrast, full_path_contrast, incoherent_case, hopkins_oracle, stationarity_case
 ):

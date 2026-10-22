@@ -12,6 +12,7 @@ import importlib
 import math
 import threading
 import time
+from concurrent.futures import CancelledError
 from dataclasses import replace
 from pathlib import Path
 
@@ -22,10 +23,13 @@ from optray.contracts.engine_api import (
     ENVELOPE_MIN_SAMPLES,
     S_CLAMPED_WARNING,
     CacheStatus,
+    ProgressUpdate,
     SessionProtocol,
 )
 from optray.contracts.optics_types import IDENTITY_FRAME
 from optray.contracts.source_imaging_types import (
+    ABBE_POINTS_DEFAULT,
+    LED_PATCHES_DEFAULT,
     LaserSource,
     LedSource,
     Mask,
@@ -111,7 +115,7 @@ class _FakePipeline:
         while not gate.wait(0.005):
             if cancel is not None and cancel.is_cancelled():
                 f.cancelled_builds += 1
-                raise RuntimeError("cancelled")  # a cancelled job's error is never reported
+                raise CancelledError("wave pipeline build cancelled")  # as the real pipeline (contract v1.8)
         if f.error is not None:
             raise f.error
         rng = f.s_range or (-1e3, vertex_s_mm(self.system)[-1])
@@ -306,6 +310,8 @@ def test_open_lens_seeds_defaults_and_a_laser_filling_the_entrance_pupil(sess):
     src = sess.source
     assert isinstance(src, LaserSource)
     assert src.wl_um == d.wl_um and src.w0_mm == (d.beam_diameter_mm / 2.0,) * 2 and src.m2 == (1.0, 1.0)
+    assert src.waist_s_mm == 0.0  # the waist sits on the SURF 1 vertex
+    assert sess.s_range()[0] == -10.0  # laser start s = min(waist, -10) (F-gui-7)
     assert sess.paraxial().wl_um == d.wl_um and math.isinf(sess.paraxial().object_distance_mm)
 
 
@@ -673,12 +679,506 @@ def test_anamorphic_laser_envelope_has_separate_axes(sess):
 # --- W5 placeholders, cancel, close --------------------------------------------------------------
 
 
-def test_led_section_and_mask_imaging_are_value_errors_until_w5(lens_sess):
-    def cb(_upd):  # never called
-        raise AssertionError
+# --- I4 R3 fixes ------------------------------------------------------------------------------------
 
-    with pytest.raises(ValueError, match="W5"):
-        lens_sess.start_led_section(10.0, cb)
+
+def test_set_object_distance_rejects_nan(sess):
+    sess.set_system(_thin_lens())
+    gen = sess.generation
+    with pytest.raises(ValueError, match="NaN"):
+        sess.set_object_distance(math.nan)
+    assert sess.generation == gen and sess.paraxial().object_distance_mm == 100.0
+    sess.set_object_distance(math.inf)  # an object at infinity stays allowed
+    assert math.isinf(sess.paraxial().object_distance_mm)
+
+
+def test_cancelled_build_raising_cancelled_error_ends_cancelled(sess, fake):
+    sess.set_system(_thin_lens())
+    _wait_state(sess, ("ready",), sess.generation)
+    fake.preview_gate.clear()
+    fake.started.clear()
+    gen = sess.set_source(_laser())
+    assert fake.started.wait(WAIT_S)
+    sess.cancel(None)
+    assert _wait_state(sess, ("cancelled", "failed"), gen).state == "cancelled"
+    deadline = time.monotonic() + WAIT_S
+    while fake.cancelled_builds == 0:  # the pipeline's CancelledError arrives after the terminal update
+        assert time.monotonic() < deadline
+        time.sleep(0.005)
+    time.sleep(0.05)
+    assert sess.cache_status().state == "cancelled"
+
+
+def test_terminal_update_with_both_flags_is_cancelled(sess):
+    """The worker's CancelledError can reach the scheduler's terminal first: cancelled and failed both set."""
+    sess.set_system(_thin_lens())
+    _wait_state(sess, ("ready",), sess.generation)
+    gen = sess.generation
+    upd = ProgressUpdate(
+        "cache", gen, 0.3, 0, 0, None, 0.0, 0.0, True, True,
+        cancelled=True, failed=True, message="error: CancelledError: wave pipeline build cancelled",
+    )  # fmt: skip
+    session_mod._on_cache_update(session_mod.weakref.ref(sess), gen, None, time.perf_counter(), upd)
+    assert sess.cache_status().state == "cancelled"
+
+
+def test_cancel_between_token_check_and_publish_does_not_leave_a_building_status(sess, fake, monkeypatch):
+    """Fixed interleaving (I4 R3 MEDIUM-1): cancel(None) lands after the job's token check and before it
+    publishes preview_ready; the job then publishes preview_ready and building_full. The status must stay
+    cancelled instead of sticking at building_full with no job running."""
+    sess.set_system(_thin_lens())
+    _wait_state(sess, ("ready",), sess.generation)
+    real_publish = session_mod._publish
+    fired: list[int] = []
+
+    def publish(ref, status, on_status, cache=None, preview=False):
+        if status.state == "preview_ready" and not fired:
+            fired.append(status.generation)
+            sess.cancel(None)  # the terminal "cancelled" is delivered on this thread before we publish
+        return real_publish(ref, status, on_status, cache, preview)
+
+    monkeypatch.setattr(session_mod, "_publish", publish)
+    fake.full_gate.clear()  # if the job went on, its full build would see the cancelled token and raise
+    gen = sess.set_source(_laser())
+    deadline = time.monotonic() + WAIT_S
+    while not fired:
+        assert time.monotonic() < deadline
+        time.sleep(0.005)
+    sess.close()  # waits for the job to return: nothing publishes after this
+    assert fired == [gen]
+    st = sess.cache_status()
+    assert st.generation == gen and st.state == "cancelled", st
+
+
+def test_section_results_are_shared_per_generation_cache_and_s(lens_sess, fake):
+    fake.calls.clear()
+    a = lens_sess.section_at(20.0)
+    b = lens_sess.section_at(20.0)
+    assert b.wave is a.wave  # the second panel gets the first panel's computation
+    assert [c for c in fake.calls if c[0] == "at"] == [("at", 20.0)]
+    assert not a.wave.flags.writeable and not a.ideal.flags.writeable and not a.medium_mask.flags.writeable
+    assert lens_sess.section_at(21.0) is not a
+    assert lens_sess.section_at(20.0, tier="preview") is not a  # another cache, another result
+    gen = lens_sess.rebuild_cache()
+    _wait_state(lens_sess, ("ready",), gen)
+    c = lens_sess.section_at(20.0)
+    assert c is not a and c.generation == gen
+
+
+def test_session_s_range_equals_the_real_pipeline_cache_range():
+    """The session and pipeline lead rules are separate constants (I4 R3 LOW-4): pin them together."""
+    s = Session()
+    try:
+        s.set_grid(GridSpec(n=64, preview_n=64, auto_promote=False))
+        s.set_system(_thin_lens())
+        for src in (_laser(waist=-3.0), _laser(waist=-50.0), PlaneWaveSource(WL, 5.0),
+                    PointSource(wl_um=WL, xy_mm=(0.0, 0.0), distance_mm=60.0, na=0.02)):  # fmt: skip
+            gen = s.set_source(src)
+            st = _wait_state(s, ("preview_ready", "building_full", "ready", "failed"), gen)
+            assert st.state != "failed", st.message
+            assert s._preview.s_range() == pytest.approx(s.s_range(), abs=1e-12), src
+    finally:
+        s.close()
+
+
+# --- GUI panels never block on the build (I4 R3 HIGH-1) --------------------------------------------
+
+GUI_CALL_MAX_S = 0.05
+
+
+def test_panels_never_block_while_building_and_recover_when_ready(qtbot, fake):
+    from optray.gui.profile_view import ProfileView
+    from optray.gui.section_view import SectionView
+
+    s = Session(pipeline_factory=fake)
+    try:
+        s.set_system(_thin_lens())
+        _wait_state(s, ("ready",), s.generation)
+        fake.preview_gate.clear()
+        fake.full_gate.clear()
+        gen = s.set_source(_laser(w0=2.0))
+        sv, pv = SectionView(parent=None), ProfileView(parent=None)
+        qtbot.addWidget(sv)
+        qtbot.addWidget(pv)
+        times: list[float] = []
+
+        def timed(fn, *args) -> None:
+            t0 = time.perf_counter()
+            fn(*args)
+            times.append(time.perf_counter() - t0)
+
+        timed(sv.set_session, s)
+        timed(pv.set_session, s)
+        timed(sv.set_current_s, 20.0)
+        timed(pv.set_current_s, 20.0)
+        for _ in range(3):  # what the poll timers do while the preview is building
+            timed(sv.refresh)
+            timed(pv.refresh)
+        assert max(times) < GUI_CALL_MAX_S, times
+        assert sv._poll_timer.isActive() and pv._poll_timer.isActive()  # they keep polling to recover
+        fake.preview_gate.set()
+        _wait_state(s, ("building_full",), gen)
+        for _ in range(3):  # the preview is served (computed once, then shared)
+            timed(sv.refresh)
+            timed(pv.refresh)
+        assert max(times) < GUI_CALL_MAX_S, times
+        fake.full_gate.set()
+
+        def shows_full() -> bool:
+            r1, r2 = sv._result, pv.result()
+            return all(r is not None and r.generation == gen and not r.is_preview for r in (r1, r2))
+
+        qtbot.waitUntil(shows_full, timeout=5000)
+    finally:
+        s.close()
+
+
+def test_panels_recover_after_a_section_timeout(qtbot, fake, monkeypatch):
+    """A TimeoutError/RuntimeError from section_at shows a message but keeps the poll timer running."""
+    from optray.gui.profile_view import ProfileView
+    from optray.gui.section_view import SectionView
+
+    s = Session(pipeline_factory=fake)
+    try:
+        s.set_system(_thin_lens())
+        gen = s.set_source(_laser())
+        _wait_state(s, ("ready",), gen)
+        real = s.section_at
+        failures = [TimeoutError("slow"), RuntimeError("raced"), TimeoutError("slow"), RuntimeError("raced")]
+
+        def flaky(s_mm, **kw):
+            if failures:
+                raise failures.pop(0)
+            return real(s_mm, **kw)
+
+        monkeypatch.setattr(s, "section_at", flaky)
+        sv, pv = SectionView(parent=None), ProfileView(parent=None)
+        qtbot.addWidget(sv)
+        qtbot.addWidget(pv)
+        sv.set_session(s)
+        pv.set_session(s)
+        qtbot.waitUntil(lambda: sv._result is not None and pv.result() is not None, timeout=5000)
+        assert not sv._result.is_preview and not pv.result().is_preview
+    finally:
+        s.close()
+
+
+# --- W5: progressive LED / mask jobs, GSM routing, section_real ----------------------------------------------
+
+
+class _FakeAcc:
+    """``ProgressiveAccumulator`` stand-in: image = n_done everywhere."""
+
+    def __init__(self, n_done: int, n_total: int, preview: bool, n: int) -> None:
+        self.n_done, self.n_total, self.is_preview = n_done, n_total, preview
+        self.dx_mm = self.dy_mm = 0.01
+        self.warnings = [("nyquist", "fake")] if not preview else []
+        self._img = np.full((n, n), float(n_done))
+
+    @property
+    def progress(self) -> float:
+        return self.n_done / self.n_total
+
+    def add(self, intensity, weight: float = 1.0) -> None:
+        raise AssertionError("the session never adds to an accumulator")
+
+    def image(self) -> np.ndarray:
+        return self._img
+
+
+class _FakeProgressive:
+    """``led_section_iter`` and ``image_mask`` fakes: one 4² preview, then three 8² full batches."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+        self.tokens: list = []
+        self.gate = threading.Event()
+        self.gate.set()
+        self.error: Exception | None = None
+
+    def led(self, system, glass, led, s_mm, grid, patches=LED_PATCHES_DEFAULT, *, cancel=None):
+        self.calls.append(("led", system, led, s_mm, grid, patches))
+        self.tokens.append(cancel)
+        return self._iter(cancel)
+
+    def mask(self, system, glass, source, mask, out_s_mm, grid, cancel, *, n_points=None):
+        self.calls.append(("mask", system, source, mask, out_s_mm, grid, n_points))
+        self.tokens.append(cancel)
+        return self._iter(cancel)
+
+    def _iter(self, cancel):
+        yield _FakeAcc(1, 1, True, 4)
+        for k in range(1, 4):
+            while not self.gate.wait(0.005):
+                if cancel is not None and cancel.is_cancelled():
+                    raise CancelledError("fake cancelled")
+            if self.error is not None:
+                raise self.error
+            yield _FakeAcc(k, 3, False, 8)
+
+
+class _Sink:
+    def __init__(self) -> None:
+        self.updates: list[ProgressUpdate] = []
+        self.done = threading.Event()
+        self._lock = threading.Lock()
+
+    def __call__(self, upd: ProgressUpdate) -> None:
+        with self._lock:
+            self.updates.append(upd)
+        if upd.done:
+            self.done.set()
+
+    def last(self) -> ProgressUpdate:
+        with self._lock:
+            return self.updates[-1]
+
+
+@pytest.fixture
+def prog() -> _FakeProgressive:
+    return _FakeProgressive()
+
+
+@pytest.fixture
+def w5_sess(fake, prog):
+    gsm = _FakeFactory()
+    s = Session(pipeline_factory=fake, gsm_factory=gsm, led_section_iter=prog.led, image_mask=prog.mask)
+    s.gsm_fake = gsm  # test handle
+    s.set_system(_thin_lens())
+    yield s
+    s.close()
+
+
+def test_led_section_job_streams_preview_then_full_without_bumping(w5_sess, prog):
+    w5_sess.set_source(_led(distance=80.0))
+    gen = w5_sess.generation
+    sink = _Sink()
+    assert w5_sess.start_led_section(10.0, sink) == gen
+    assert w5_sess.generation == gen  # start_* never bumps (F-mock-7)
+    assert sink.done.wait(WAIT_S)
+    ups = sink.updates
+    images = [u for u in ups if u.image is not None]
+    assert images[0].is_preview and images[0].image.shape == (4, 4)  # preview first
+    last = sink.last()
+    assert last.done and not last.cancelled and not last.failed and not last.is_preview
+    assert last.progress == 1.0 and last.image.shape == (8, 8) and last.image[0, 0] == 3.0
+    assert {u.kind for u in ups} == {"led"} and {u.generation for u in ups} == {gen}
+    (_, system, led, s, grid, patches) = prog.calls[0]
+    assert system.surfaces[0].thickness == 80.0 and led == w5_sess.source  # D12 copy of the system
+    assert (s, grid, patches) == (10.0, w5_sess._grid, LED_PATCHES_DEFAULT)
+
+
+def test_led_section_needs_an_led_source(w5_sess):
+    w5_sess.set_source(_laser())
+    with pytest.raises(ValueError, match="LED"):
+        w5_sess.start_led_section(10.0, _Sink())
+
+
+def test_mask_imaging_job_passes_n_points(w5_sess, prog):
+    w5_sess.set_source(_laser())
     mask = Mask(t=np.ones((8, 8)), dx_mm=0.01, dy_mm=0.01)
-    with pytest.raises(ValueError, match="W5"):
-        lens_sess.start_mask_imaging(mask, 10.0, cb)
+    sink = _Sink()
+    gen = w5_sess.start_mask_imaging(mask, 150.0, sink)
+    assert gen == w5_sess.generation and sink.done.wait(WAIT_S)
+    assert sink.last().kind == "mask" and not sink.last().cancelled
+    assert prog.calls[-1][2:] == (w5_sess.source, mask, 150.0, w5_sess._grid, ABBE_POINTS_DEFAULT)
+    sink = _Sink()
+    w5_sess.start_mask_imaging(mask, 150.0, sink, n_points=37)
+    assert sink.done.wait(WAIT_S) and prog.calls[-1][-1] == 37
+
+
+def test_a_new_led_job_supersedes_only_the_previous_led_job(w5_sess, prog):
+    w5_sess.set_source(_led())
+    prog.gate.clear()
+    led_a, mask_m, led_b = _Sink(), _Sink(), _Sink()
+    w5_sess.start_led_section(10.0, led_a)
+    w5_sess.start_mask_imaging(Mask(t=np.ones((8, 8)), dx_mm=0.01, dy_mm=0.01), 150.0, mask_m)
+    w5_sess.start_led_section(20.0, led_b)
+    assert led_a.done.wait(WAIT_S) and led_a.last().cancelled
+    assert not mask_m.done.is_set() and not led_b.done.is_set()
+    prog.gate.set()
+    assert led_b.done.wait(WAIT_S) and mask_m.done.wait(WAIT_S)
+    assert not led_b.last().cancelled and not mask_m.last().cancelled
+
+
+def test_setters_and_cancel_stop_progressive_jobs(w5_sess, prog):
+    w5_sess.set_source(_led())
+    prog.gate.clear()
+    first = _Sink()
+    w5_sess.start_led_section(10.0, first)
+    w5_sess.set_grid(GridSpec(n=128, preview_n=64))  # a new generation cancels older background jobs
+    assert first.done.wait(WAIT_S) and first.last().cancelled
+    second = _Sink()
+    gen = w5_sess.start_led_section(10.0, second)
+    w5_sess.cancel(gen)
+    assert second.done.wait(WAIT_S) and second.last().cancelled
+    assert all(tok.is_cancelled() for tok in prog.tokens)
+
+
+def test_progressive_job_error_is_a_failed_terminal(w5_sess, prog):
+    w5_sess.set_source(_led())
+    prog.error = ZeroDivisionError("bad patch")
+    sink = _Sink()
+    w5_sess.start_led_section(10.0, sink)
+    assert sink.done.wait(WAIT_S)
+    last = sink.last()
+    assert last.failed and "ZeroDivisionError: bad patch" in last.message
+
+
+def test_m2_laser_builds_through_the_gsm_pipeline(w5_sess, fake):
+    n_plain = len(fake.pipelines)
+    gen = w5_sess.set_source(LaserSource(wl_um=WL, w0_mm=(1.0, 1.0), waist_s_mm=-50.0, m2=(1.3, 1.0)))
+    _wait_state(w5_sess, ("ready",), gen)
+    assert len(fake.pipelines) == n_plain and w5_sess.gsm_fake.pipelines[-1].source.m2 == (1.3, 1.0)
+    gen = w5_sess.set_source(_laser())  # M² = (1, 1): the plain wave pipeline
+    _wait_state(w5_sess, ("ready",), gen)
+    assert len(fake.pipelines) == n_plain + 1 and len(w5_sess.gsm_fake.pipelines) == 1
+
+
+def test_section_at_is_built_by_section_real(lens_sess, monkeypatch):
+    calls = []
+    real = session_mod.build_section
+
+    def spy(cache, s_req, s_range, generation, tier="auto"):
+        calls.append((cache, s_req, s_range, generation, tier))
+        return real(cache, s_req, s_range, generation, tier)
+
+    monkeypatch.setattr(session_mod, "build_section", spy)
+    res = lens_sess.section_at(12.0, tier="full")
+    assert calls == [(lens_sess._full, 12.0, lens_sess.s_range(), lens_sess.generation, "full")]
+    assert res.s_mm == 12.0 and not res.wave.flags.writeable and not res.ideal.flags.writeable
+
+
+# --- I5 R3a fixes ----------------------------------------------------------------------------------
+
+
+def test_cancel_of_a_generation_spares_its_laser_cache_build(w5_sess, fake, prog):
+    """H1: cancel(gen) is the background work of gen (mask/LED); the same generation's cache build lives."""
+    fake.full_gate.clear()
+    gen = w5_sess.set_source(_laser())
+    _wait_state(w5_sess, ("building_full",), gen)
+    prog.gate.clear()
+    sink = _Sink()
+    w5_sess.start_mask_imaging(Mask(t=np.ones((8, 8)), dx_mm=0.01, dy_mm=0.01), 150.0, sink)
+    w5_sess.cancel(gen)
+    assert sink.done.wait(WAIT_S) and sink.last().cancelled
+    fake.full_gate.set()
+    assert _wait_state(w5_sess, ("ready", "cancelled"), gen).state == "ready"
+    assert not w5_sess.section_at(20.0).is_preview
+
+
+def test_stale_progressive_submit_never_cancels_the_newer_job(w5_sess, prog):
+    """M2: a start that snapshotted an older generation and submits late is a no-op (cancelled terminal)."""
+    w5_sess.set_source(_led())
+    old = w5_sess.generation
+    w5_sess.set_source(_led(distance=90.0))
+    prog.gate.clear()
+    new_sink, old_sink = _Sink(), _Sink()
+    new = w5_sess.start_led_section(10.0, new_sink)
+    assert new > old
+    w5_sess._start_progressive("led", old, lambda tok: prog.led(None, None, None, 0.0, None, cancel=tok), old_sink)
+    assert old_sink.done.wait(WAIT_S)
+    assert old_sink.last().cancelled and old_sink.last().generation == old
+    assert not new_sink.done.is_set()  # the newer job was not superseded by the stale submit
+    prog.gate.set()
+    assert new_sink.done.wait(WAIT_S) and not new_sink.last().cancelled
+
+
+def test_progressive_updates_carry_the_accumulator_warnings(w5_sess):
+    w5_sess.set_source(_led())
+    sink = _Sink()
+    w5_sess.start_led_section(10.0, sink)
+    assert sink.done.wait(WAIT_S)
+    assert ("nyquist", "fake") in sink.last().warnings  # forwarded by progressive_real, kept by the scheduler
+
+
+def test_progressive_and_gsm_entrypoints_resolve_lazily_inside_the_job(fake, monkeypatch):
+    real_resolve = session_mod._resolve
+
+    def resolve(key: str):
+        if key in ("led_section_iter", "image_mask", "gsm_pipeline"):
+            return importlib.import_module(f"optray.no_such_{key}").fn
+        return real_resolve(key)
+
+    monkeypatch.setattr(session_mod, "_resolve", resolve)
+    s = Session(pipeline_factory=fake)
+    try:
+        s.set_system(_thin_lens())
+        s.set_source(_led())
+        led = _Sink()
+        s.start_led_section(10.0, led)  # no raise at the call: resolved in the job
+        mask = _Sink()
+        s.start_mask_imaging(Mask(t=np.ones((8, 8)), dx_mm=0.01, dy_mm=0.01), 150.0, mask)
+        for sink in (led, mask):
+            assert sink.done.wait(WAIT_S) and sink.last().failed
+            assert "ModuleNotFoundError" in sink.last().message
+        gen = s.set_source(LaserSource(wl_um=WL, w0_mm=(1.0, 1.0), waist_s_mm=-50.0, m2=(1.5, 1.5)))
+        st = _wait_state(s, ("failed",), gen)
+        assert "ModuleNotFoundError" in st.message
+    finally:
+        s.close()
+
+
+def test_progressive_starts_reject_nan_and_clamp_s(w5_sess, prog):
+    w5_sess.set_source(_led())
+    mask = Mask(t=np.ones((8, 8)), dx_mm=0.01, dy_mm=0.01)
+    with pytest.raises(ValueError, match="NaN"):
+        w5_sess.start_led_section(math.nan, _Sink())
+    with pytest.raises(ValueError, match="NaN"):
+        w5_sess.start_mask_imaging(mask, math.nan, _Sink())
+    lo, hi = w5_sess.s_range()
+    for start, s_req in ((w5_sess.start_led_section, hi + 50.0), (w5_sess.start_mask_imaging, lo - 50.0)):
+        sink = _Sink()
+        if start == w5_sess.start_led_section:
+            start(s_req, sink)
+        else:
+            start(mask, s_req, sink)
+        assert sink.done.wait(WAIT_S)
+        assert prog.calls[-1][3 if prog.calls[-1][0] == "led" else 4] == (hi if s_req > hi else lo)
+        assert ("s_clamped", S_CLAMPED_WARNING) in sink.last().warnings
+        assert all(("s_clamped", S_CLAMPED_WARNING) in u.warnings for u in sink.updates)  # from the first on
+
+
+def test_lru_hits_are_copies_sharing_the_read_only_arrays(lens_sess, fake):
+    """L4: a panel may not change another panel's result; the arrays are shared read-only."""
+    a = lens_sess.section_at(20.0)
+    a.s_mm, a.warnings = -1.0, (("near_caustic", "mutated"),)
+    b = lens_sess.section_at(20.0)
+    assert b is not a and b.s_mm == 20.0 and b.warnings == ()
+    assert b.wave is a.wave and not b.wave.flags.writeable
+    assert [c for c in fake.calls if c[0] == "at"] == [("at", 20.0)]  # still one computation
+
+
+def test_mask_imaging_of_an_m2_laser_warns_that_m2_is_not_modelled(w5_sess):
+    """L5: the imager's illumination is coherent; an M² ≠ 1 laser must not be silently coherent."""
+    w5_sess.set_source(LaserSource(wl_um=WL, w0_mm=(1.0, 1.0), waist_s_mm=-50.0, m2=(1.4, 1.0)))
+    sink = _Sink()
+    w5_sess.start_mask_imaging(Mask(t=np.ones((8, 8)), dx_mm=0.01, dy_mm=0.01), 150.0, sink)
+    assert sink.done.wait(WAIT_S)
+    assert session_mod.M2_NOT_MODELLED_WARNING in sink.last().warnings
+    sink = _Sink()
+    w5_sess.set_source(_laser())
+    w5_sess.start_mask_imaging(Mask(t=np.ones((8, 8)), dx_mm=0.01, dy_mm=0.01), 150.0, sink)
+    assert sink.done.wait(WAIT_S)
+    assert session_mod.M2_NOT_MODELLED_WARNING not in sink.last().warnings
+
+
+def test_a_sink_may_start_a_job_from_a_terminal_delivered_inside_a_start(w5_sess, prog):
+    """The superseded job's cancelled terminal is delivered on the starting thread, inside the submit lock;
+    a sink that starts another job from it must not deadlock (the lock is re-entrant)."""
+    w5_sess.set_source(_led())
+    prog.gate.clear()
+    restarted = _Sink()
+    mask = Mask(t=np.ones((8, 8)), dx_mm=0.01, dy_mm=0.01)
+
+    def first(upd: ProgressUpdate) -> None:
+        if upd.done and upd.cancelled and not restarted.updates:
+            w5_sess.start_mask_imaging(mask, 150.0, restarted)
+
+    w5_sess.start_led_section(10.0, first)
+    t = threading.Thread(target=w5_sess.start_led_section, args=(20.0, _Sink()), daemon=True)
+    t.start()
+    t.join(WAIT_S)
+    assert not t.is_alive(), "start_led_section deadlocked in a re-entrant start"
+    prog.gate.set()
+    assert restarted.done.wait(WAIT_S) and not restarted.last().cancelled
