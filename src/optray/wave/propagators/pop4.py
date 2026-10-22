@@ -22,6 +22,13 @@ Legs
   waist plane (``waist_plane_s_mm``), unless one of its steps would alias (the step's output window
   on fresnel2's beam-following grid is longer than its DFT period ``λ_m·|d|/d_in``); the pair then
   runs as two single legs.
+- One side of the focus (W5 P3): an ``out_out`` pair whose waist plane lies outside the call's span
+  (``(w − a)·(b − w) ≤ 0``, no axis waist inside) runs as one ``concentric`` leg on the exact pilot sphere
+  (:func:`_one_side_sphere`) instead of fresnel2 through the virtual waist, whose pilot-following waist grid cuts a
+  hard-edged beam's Airy rings (a 2 mm stop 300 mm before its focus: P 0.84 and a centre-peaked blob at s = 100,
+  rel. L2 0.52 vs ASM; concentric P 0.998, L2 0.013–0.021). The route stays ``fresnel`` (the RC-1 check). When a
+  ``plane``/``sphere_quad`` field would alias on the exact sphere (a parabolic PARAXIAL wavefront at a high NA) or
+  the pilot is rotated, the pair stays fresnel2.
 - Short Fresnel legs run as ASM (review I2 R3 H1, :func:`fresnel_cuts_beam`). Fresnel1 keeps the centre
   ``1/pad`` of the alias period ``λ_m·|d|/d_i``, so its output half-window is ``λ_m·|d|/(2·pad·d_i)``;
   the beam there needs ``h_i·g_i`` (``h_i`` the input half-width holding all but ``WINDOW_TAIL_REL``
@@ -101,6 +108,7 @@ from optray.wave.pilot import (
     debye_criterion_rad,
     fresnel_eps_rad,
     segment_route,
+    waist_in_span,
     waist_plane_s_mm,
 )
 from optray.wave.propagators._common import PLANE_MATCH_TOL_MM, check_inputs, make_result
@@ -251,6 +259,29 @@ def _onto_pilot_sphere(field: Field, pilot: PilotState, kind: str) -> Field:
             f"pilot sphere would step the residual phase by {step:.3g} rad per pixel (> {NYQUIST_GRADIENT_LIMIT:.3g})"
         )
     return _rereference(field, "sphere_exact", ref_r=target)
+
+
+def _one_side_sphere(field: Field, pilot: PilotState) -> Field | None:
+    """The field on the exact pilot sphere (``R_i = s − s_waist_i``) for a one-sided concentric leg, or None when
+    moving a ``plane``/``sphere_quad`` field there would step the residual by more than ``NYQUIST_GRADIENT_LIMIT``
+    per pixel over its support (a parabolic PARAXIAL wavefront at a high NA is not a sphere) or the pilot is rotated
+    (no ``ref_R`` form). A ``sphere_exact`` field keeps its own sphere."""
+    if field.representation == "sphere_exact":
+        return field
+    if pilot.axes_angle_rad != 0.0 or field.representation not in ("plane", "sphere_quad"):
+        return None
+    radii = (field.s_mm - pilot.s_waist_mm[0], field.s_mm - pilot.s_waist_mm[1])
+    if not all(math.isfinite(r) and r != 0.0 for r in radii):
+        return None
+    x, y = _coords(field.u.shape, field.dx, field.dy)
+    k0, n = field.k0_per_mm, field.n
+    dphi = _ref_phase(field.representation, field.ref_Q, None, x, y, k0, n) - sphere_exact_phase(x, y, radii, k0, n)
+    sup = _support_mask(field.u)
+    for axis in (0, 1):
+        pair = np.logical_and(np.delete(sup, 0, axis=axis), np.delete(sup, -1, axis=axis))
+        if pair.any() and float(np.abs(np.diff(dphi, axis=axis))[pair].max()) > NYQUIST_GRADIENT_LIMIT:
+            return None
+    return _rereference(field, "sphere_exact", ref_r=radii)
 
 
 def _to_debye(field: Field, pilot: PilotState) -> Field:
@@ -480,6 +511,9 @@ class Pop4:
         legs = [(st.kind, st.s_from_mm, st.s_to_mm) for st in route.steps]
         if route.out_route == "fresnel" and [k for k, _, _ in legs] == ["fresnel", "fresnel"]:
             (_, a, w), (_, _, b) = legs
+            one_side = (w - a) * (b - w) <= 0.0 and not waist_in_span(pilot, a, b)
+            if one_side and _one_side_sphere(field, pilot) is not None:
+                return [("concentric", a, b)]  # one side of the focus: no detour through the virtual waist
             return legs if _two_step_aliases(field, pilot, w - a, b - w) else [("fresnel2", a, b)]
         if legs[0][0] == "debye":
             _, a, b = legs[0]
@@ -528,6 +562,8 @@ class Pop4:
                         warnings.append(promoted)
             elif kind in ("fresnel", "fresnel2"):
                 f_in = _to_fresnel(cur, cur_pilot)
+            elif kind == "concentric" and route.out_route == "fresnel":  # the one-sided leg (_legs)
+                f_in = _one_side_sphere(cur, cur_pilot)
             elif kind == "concentric":
                 f_in = cur if cur.representation in ("plane", "sphere_exact") else _to_plane(cur)
             else:
