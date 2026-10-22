@@ -403,6 +403,26 @@ def test_d18_wrong_sign_lens_trips_nyquist_watch():
     assert [code for code, _ in res.warnings] == ["nyquist"]
 
 
+def _walk_off_input(step, b=0.3, n=512, dx=0.01, w=0.2, r1=-200.0):
+    """A Gaussian (w 0.2 mm) on its exact sphere R1 plus a coincident copy of amplitude ``b`` tilted by ``step`` rad/px.
+    Together their phase steps ≈ 0.6 rad/px on lit pixels; over the leg the copy walks off and, still lit
+    (|u| ≥ 0.1·max), shows its own ``step`` on the OUTPUT."""
+    x, y = _grid((n, n), dx, dx)
+    u = np.exp(-(x * x + y * y) / (w * w)) * (1.0 + b * np.exp(1j * step * x / dx))
+    q = (r1 + 1j * math.pi * w * w / WL_MM) * np.eye(2)
+    return _field(u, dx, rep="sphere_exact", ref_R=(r1, r1)), PilotState(q, 0.0, 1.0, WL_UM, IDENTITY_FRAME)
+
+
+@pytest.mark.parametrize(("step", "warns"), [(2.0, False), (2.6, True)])
+def test_nyquist_watch_reads_the_lit_output_against_three_quarter_pi(step, warns):
+    """I5 R3d N15 / V3e: the watch takes the larger lit step (|u| ≥ 0.1·max) of the input residual (≈ 0.6 rad/px here)
+    and the output (the walked-off copy's ``step``), against 3π/4. 2.0 rad/px lies between π/2 and 3π/4: silent (kills
+    a π/2 limit); 2.6 rad/px only on the output: warns (kills an input-only check)."""
+    field, pilot = _walk_off_input(step)
+    res = concentric(field, pilot, 50.0, Medium(1.0, None))
+    assert any(code == "nyquist" for code, _ in res.warnings) == warns, res.warnings
+
+
 # --------------------------------------------------------------------------- contract behaviour
 
 
