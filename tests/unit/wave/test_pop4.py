@@ -982,8 +982,13 @@ def test_capped_caustic_grid_warns_with_the_wanted_n():
     were three). A capped grid that folds less carries no cap note (V3d F2). An uncapped leg (the LA1131-like exit,
     κ = 5e-6, wants ≈ 1190 at n_max 2048) has none."""
     field, pilot = _aberrated_exit(kappa=2e-5)
-    pop = Pop4(grid=GridSpec(n_max=1024), theta_max_rad=0.29, debye_rad=0.0)
+    record: list = []
+    pop = Pop4(grid=GridSpec(n_max=1024), theta_max_rad=0.29, debye_rad=0.0, record=record)
     res = pop(field, pilot, 44.0, AIR)
+    # V3d F1 / V3e: the oversample-1.5 window folds 4.2 % here, so the grid drops to oversample 1 (fold 1.4 %): its
+    # pitch is 1.5× the uncapped λ_m/(3·NA). Keeping 1.5 up to a larger fold gave P 0.9715, radius −17 % at ds 44.
+    window = next(entry[4] for entry in record if entry[0] == "debye_caustic")
+    assert window[1] == pytest.approx(1.5 * _caustic_grid(field, 1 << 20)[1], rel=1e-9), window
     power = [(code, text) for code, text in res.warnings if code == "energy_loss" or "전력" in text]
     assert len(power) == 1, power
     code, text = power[0]
