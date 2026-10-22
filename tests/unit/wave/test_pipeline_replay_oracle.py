@@ -17,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from numpy.polynomial.hermite import hermval
 
 from optray.contracts.optics_types import IDENTITY_FRAME, RayBundle
 from optray.contracts.source_imaging_types import LaserSource, PlaneWaveSource
@@ -299,3 +300,38 @@ def test_replay_freezes_the_debye_criterion_of_the_build_anchor(la1131, glass):
     own = debye_estimate_rad(narrow, seg.start[1], d)
     assert own is not None and own < DEBYE_THRESHOLD_RAD  # premise: the replay input alone would route otherwise
     assert seg.frozen(seg.start, d).debye_rad == build
+
+
+# --- M4: cumulative replay loss -------------------------------------------------------------------------------------
+
+HG_W_MM, HG_WAIST_S = 0.3, -200.0  # C1 TEM00 build: waist 200 mm before an f = 100 PARAXIAL lens (window ±3 w)
+
+
+def _hg_input(plane, tem00, m):
+    """HG_m0 of the TEM00 ``tem00`` (same q on the input plane): the TEM00 times H_m(√2·x/w(s))."""
+    x, _ = grid_coords(plane.shape, plane.dx_mm, plane.dy_mm)
+    z_r = math.pi * HG_W_MM * HG_W_MM / (WL_UM * 1e-3)
+    w_s = HG_W_MM * math.hypot(1.0, (plane.s_mm - HG_WAIST_S) / z_r)
+    coef = np.zeros(m + 1)
+    coef[m] = 1.0
+    return dataclasses.replace(tem00, u=(tem00.u * hermval(math.sqrt(2.0) * x / w_s, coef)).astype(np.complex64))
+
+
+@pytest.mark.parametrize(
+    ("m", "s"), [(5, 100.0), (6, 0.0), (6, 150.0)], ids=["hg50_focus", "hg60_after_lens", "hg60_last_plane"]
+)
+def test_replay_of_a_higher_order_mode_keeps_its_power_or_warns(glass, m, s):
+    """I5 R3b M4 (red until lane pilot-m2's fix): GSM's use of C2. A C1 build of a TEM00 (w = 0.3 mm, waist 200 mm
+    before an f = 100 mm PARAXIAL lens) replayed with HG_m0 of the same q (the sampled mode keeps ≥ 99.6 % of its
+    power on the input window). Nothing in the system clips, so just after the lens, at the focus and at the last
+    plane the replay keeps 1 − tol_rel_power of the input power or warns a power loss. Today the frozen windows and the
+    operator-input crop (``_OpStep.prepare``) each drop less than ENERGY_LOSS_WARN_REL, silently: HG50 keeps 0.990 at
+    s = 100 (its own C1 build 0.998), HG60 0.973 after the lens and 0.963 at s = 150. Lane pilot-m2 at 5090806 keeps
+    0.992 for HG50 but HG60 still loses 2.7 % with only sampling and pitch nyquists."""
+    system, source = _paraxial(100.0, 150.0), LaserSource(WL_UM, (HG_W_MM, HG_W_MM), HG_WAIST_S, (1.0, 1.0))
+    plane = pl.WavePipeline(system, glass, source, GRID, "ray").input_plane()
+    tem00 = _tem00_input(plane, HG_W_MM, HG_WAIST_S)
+    cache = _cache(system, glass, source, input_field=tem00)
+    mode = _hg_input(plane, tem00[0], m)
+    ratio, warned = _lossy(cache, mode, cache.replay(mode, s))
+    assert ratio >= 1.0 - TOL_POWER or warned, (ratio, cache.replay_warnings())
