@@ -163,10 +163,20 @@ def test_bound_asm_window_crop_of_zero_padding_is_silent():
 
 def test_bound_asm_window_pitch_out_of_reach_keeps_the_field_pitch_and_warns():
     """A build window pitch that is not an integer multiple of the field's (15 µm on 10 µm) cannot be reached by
-    band-limited decimation: the field keeps its own pitch on that axis and the replay notes nyquist."""
+    band-limited decimation: the field keeps its own pitch on that axis. That pitch is finer than the build's, so the
+    note is a grid adaptation, grid_promoted (R3d N1; lead-authorised edit in the pilot-m2 N1 commit)."""
     field, warnings = _gaussian(128, 0.01, 0.08), []
     out = _onto_window(field, ((64, 64), 0.015, 0.015), warnings, "[asm 0→1 mm]")
     assert (out.dx, out.dy) == (0.01, 0.01)
+    assert [code for code, _ in warnings] == ["grid_promoted", "grid_promoted"], warnings
+
+
+def test_bound_asm_window_pitch_coarser_than_the_build_still_warns_nyquist():
+    """R3d N1, the other side of the rule: a field coarser than the build window (20 µm onto 15 µm) keeps its own
+    pitch, which under-samples against the build's choice, so the note stays nyquist."""
+    field, warnings = _gaussian(128, 0.02, 0.16), []
+    out = _onto_window(field, ((64, 64), 0.015, 0.015), warnings, "[asm 0→1 mm]")
+    assert (out.dx, out.dy) == (0.02, 0.02)
     assert [code for code, _ in warnings] == ["nyquist", "nyquist"], warnings
 
 

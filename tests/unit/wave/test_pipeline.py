@@ -1302,6 +1302,38 @@ def test_a_window_crop_is_one_loss_per_segment():
     assert [n for n in notes if n[0] == "grid_promoted"] == [("grid_promoted", "격자 조정")] * 2
 
 
+def test_fresnel2_own_grid_replay_needs_no_own_build(monkeypatch):
+    """R3d N1: a replay input whose band is wider than the build's fresnel2 waist window runs on its own fresnel2 grid
+    (R3c F1). That is a grid adaptation, finer than the build's, not a sampling failure: the fallback and the pitch
+    notes it causes downstream (a later bound ASM window, the target plane) are grid_promoted, so the imager (any
+    replay nyquist of a kind the build lacks means "broke the frozen grids") keeps the replay. AC-14's paraxial 2f-2f
+    sent 9 of 24 Abbe points to own builds; now none, and the image stays within 0.5 % rel L2 of the all-own-build
+    image."""
+    from optray.imaging import imager
+    from tests.ac.test_ac14_2f2f import C as AC14
+    from tests.ac.test_ac14_2f2f import _f_mask, _led_over_mask, _paraxial_2f2f
+
+    system, mask = _paraxial_2f2f(), _f_mask(AC14["mask_size_mm"])
+    grid = GridSpec(n=256, auto_promote=False, dx_mm=mask.dx_mm, dy_mm=mask.dy_mm)
+
+    def run():
+        last = None
+        for acc in imager.image_mask(
+            system, default_glass_provider(), _led_over_mask(-AC14["mask_s_mm"]), mask, AC14["image_s_mm"], grid, None
+        ):
+            last = acc
+        return last
+
+    acc = run()
+    assert acc.n_own_builds == 0
+    image = np.asarray(acc.image(), np.float64)
+    monkeypatch.setattr(pl.PipelineCache, "replay_warnings", lambda self: [("nyquist", "R3d N1 test: own build")])
+    ref = run()
+    assert ref.n_own_builds > 0
+    ref_image = np.asarray(ref.image(), np.float64)
+    assert np.linalg.norm(image - ref_image) / np.linalg.norm(ref_image) < 0.005
+
+
 # --- rca-mask C1/C2: hard asymmetric mask through a PARAXIAL 4f (i5-r2 H2) -----------------------------------
 
 

@@ -625,7 +625,8 @@ def _onto_window(
     """``field`` on a bound ASM window ``(shape, dx, dy)`` (I5 R3b M1): per axis the build's integer pitch factor
     (band-limited, :func:`_decimate`) and its sample count (centred zero-padding or cropping). A crop that drops more
     than ``ENERGY_LOSS_WARN_REL`` of the power warns a power ``nyquist`` (:class:`PowerLoss`); a pitch the field
-    cannot reach by an integer factor keeps the field's own and warns ``nyquist``."""
+    cannot reach by an integer factor keeps the field's own: ``grid_promoted`` when it is finer than the build's (a
+    replay on its own fresnel2 grid, R3d N1), ``nyquist`` when it is coarser."""
     shape, dx_w, dy_w = window
     u = np.asarray(field.u)
     pitch = [field.dx, field.dy]
@@ -635,8 +636,9 @@ def _onto_window(
         if r >= 1 and math.isclose(r * pitch[i], target, rel_tol=1e-9):
             u = _decimate(u, r, shape[axis], axis) if r > 1 else _centred_resize(u, shape[axis], axis)
             pitch[i] = target
-        else:
-            warnings.append(("nyquist", f"{tag} replay: 격자 간격 {pitch[i]:.3g} mm가 빌드 창 {target:.3g} mm와 다름"))
+        else:  # finer than the build's: a grid adaptation (R3d N1); coarser: under-sampled against it
+            code = "grid_promoted" if pitch[i] < target else "nyquist"
+            warnings.append((code, f"{tag} replay: 격자 간격 {pitch[i]:.3g} mm가 빌드 창 {target:.3g} mm와 다름"))
     out = dataclasses.replace(field, u=np.asarray(u, FIELD_DTYPE), dx=pitch[0], dy=pitch[1])
     if p_in > 0.0 and 1.0 - _power(out) / p_in > ENERGY_LOSS_WARN_REL:
         kept = _power(out) / p_in
@@ -941,10 +943,14 @@ class Pop4:
                 dxw, dyw, dx2, dy2 = window
                 d1 = waist_plane_s_mm(cur_pilot) - a
                 own = fresnel2_grids(f_in, cur_pilot, d1, d - d1)[0] if abs(d1) > STEP_SKIP_MM else (dxw, dyw)
-                if own[0] > dxw * (1.0 + 1e-9) or own[1] > dyw * (1.0 + 1e-9):  # input band wider than the build's
-                    wider = f"간격 {own[0]:.3g} > {dxw:.3g} mm"
-                    text = f"replay: 입력 대역이 고정 fresnel2 waist 창보다 넓음 ({wider}) → 자체 격자"
-                    warnings.append(("nyquist", f"[fresnel2 {a:.6g}→{b:.6g} mm] {text}"))
+                wider = [
+                    f"{ax} 간격 {o:.3g} > {w:.3g} mm"
+                    for ax, o, w in (("x", own[0], dxw), ("y", own[1], dyw))
+                    if o > w * (1.0 + 1e-9)
+                ]
+                if wider:  # input band wider than the build's: its own (finer-output) grids, a grid adaptation (R3d N1)
+                    text = f"replay: 입력 대역이 고정 fresnel2 waist 창보다 넓음 ({', '.join(wider)}) → 자체 격자"
+                    warnings.append(("grid_promoted", f"[fresnel2 {a:.6g}→{b:.6g} mm] {text}"))
                     res = TwoStepFresnel()(f_in, cur_pilot, d, medium)
                 else:
                     res = TwoStepFresnel(dx_waist_mm=dxw, dy_waist_mm=dyw, dx_out_mm=dx2, dy_out_mm=dy2)(

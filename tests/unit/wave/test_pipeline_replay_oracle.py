@@ -449,7 +449,7 @@ def test_wider_band_replay_lands_on_the_build_grid_or_warns_and_is_right_when_si
         out, ref = cache.replay(field_in, s), cache.at(s)
         warnings = cache.replay_warnings()
         same = (out.u.shape, out.dx, out.dy) == (ref.u.shape, ref.dx, ref.dy)
-        assert same or any(code == "nyquist" for code, _ in warnings), (s, out.dx, ref.dx, warnings)
+        assert same or any(code in ("nyquist", "grid_promoted") for code, _ in warnings), (s, out.dx, ref.dx, warnings)
         ratio, warned = _lossy(cache, field_in, out)
         assert ratio >= 1.0 - TOL_POWER or warned, (s, ratio, warnings)
         if warned:

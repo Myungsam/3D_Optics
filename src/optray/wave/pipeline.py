@@ -807,11 +807,14 @@ class PipelineCache:
 def _onto(field: Field, ref: Field, notes: list[WaveWarning], where: str) -> Field:
     """``field`` on the build's grid ``ref`` of the same plane: as it is when it matches, centred zero-padding or
     cropping at the same pitch (``nyquist`` when the crop drops more than ``ENERGY_LOSS_WARN_REL``), else kept on
-    its own grid with a ``nyquist`` note."""
+    its own grid: ``grid_promoted`` when that grid is finer (contract C3: consumers resample; R3d N1), ``nyquist``
+    when it is coarser."""
     if field.u.shape == ref.u.shape and field.dx == ref.dx and field.dy == ref.dy:
         return field
     if not (math.isclose(field.dx, ref.dx, rel_tol=1e-12) and math.isclose(field.dy, ref.dy, rel_tol=1e-12)):
-        notes.append(("nyquist", f"replay {where}: 격자 간격 {field.dx:.3g} mm가 빌드 {ref.dx:.3g} mm와 다름"))
+        finer = field.dx <= ref.dx and field.dy <= ref.dy  # a replay's own finer grid (R3d N1): consumers resample
+        code = "grid_promoted" if finer else "nyquist"
+        notes.append((code, f"replay {where}: 격자 간격 {field.dx:.3g} mm가 빌드 {ref.dx:.3g} mm와 다름"))
         return field
     p = _power(field)
     out = replace(_pad_to(field, ref.u.shape), dx=ref.dx, dy=ref.dy)
