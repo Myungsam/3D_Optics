@@ -143,6 +143,19 @@ def ifft2(x: np.ndarray, *, overwrite_x: bool = False) -> np.ndarray:
     return _batched(sfft.ifft2, x, overwrite_x)
 
 
+def fast_pad_cells(n: int, pad: int) -> int:
+    """Smallest even cell count ``m ≥ n`` whose padded FFT length ``pad·m`` is fast (``scipy.fft.next_fast_len``;
+    factors 2, 3, 5, 7, 11). For a pipeline window that is free to grow by a few cells (Fresnel focus padding):
+    1564 at pad 2 is a 3128 = 2³·17·23 FFT, 1568 a 3136 = 2⁶·7² one (≈ 95 → 70 ms, prof-led)."""
+    if pad < 1:
+        raise ValueError(f"pad must be >= 1, got {pad}")
+    m = max(int(n), 1)
+    m += m % 2
+    while sfft.next_fast_len(pad * m) != pad * m:
+        m += 2
+    return m
+
+
 def kernel_key(
     kind: str,
     shape: tuple[int, int],

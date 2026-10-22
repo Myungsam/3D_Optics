@@ -296,3 +296,23 @@ def test_batched_fft_split_over_the_leading_axis_is_bit_identical(monkeypatch, f
     np.testing.assert_array_equal(got, want)
     assert got.dtype == want.dtype and len(calls) > 1  # really split
     assert getattr(wfft, fn)(x[0]).shape == (48, 40)  # a single field keeps one fft2 call
+
+
+def _is_fast(m):
+    return sfft.next_fast_len(m) == m
+
+
+@pytest.mark.parametrize("pad", [1, 2])
+@pytest.mark.parametrize("n", [1, 2, 3, 255, 512, 513, 1563, 1564, 1566, 2047, 4093])
+def test_fast_pad_cells_is_the_smallest_even_fast_count(n, pad):
+    m = wfft.fast_pad_cells(n, pad)
+    assert m >= n and m % 2 == 0 and _is_fast(pad * m)
+    assert all(not (k % 2 == 0 and _is_fast(pad * k)) for k in range(n, m))  # nothing smaller qualifies
+
+
+def test_fast_pad_cells_examples():
+    assert wfft.fast_pad_cells(1564, 2) == 1568  # 3128 = 2³·17·23 → 3136 = 2⁶·7²
+    assert wfft.fast_pad_cells(1566, 2) == 1568
+    assert wfft.fast_pad_cells(512, 2) == 512
+    with pytest.raises(ValueError, match="pad"):
+        wfft.fast_pad_cells(10, 0)
