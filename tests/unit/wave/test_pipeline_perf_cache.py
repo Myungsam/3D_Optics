@@ -7,7 +7,6 @@ section are pinned here (wave/pipeline.py, "In-glass sections")."""
 import dataclasses
 import math
 import threading
-import time
 import tomllib
 from pathlib import Path
 
@@ -529,24 +528,52 @@ def test_in_glass_hop_has_converged_on_la1131_so_its_deviation_is_diffraction(la
     assert dev[1] == pytest.approx(dev[0], rel=0.05)
 
 
-def test_a_full_build_makes_its_entry_planes_in_the_background(glass, monkeypatch):
-    """A full-tier build starts one thread per glass gap that makes its entry plane, so the first in-glass section is
-    one hop; a preview build leaves them to the first query; a cancelled build token skips the work."""
+def test_warm_interiors_makes_every_entry_plane_ahead_of_the_first_section(glass, monkeypatch):
+    """``warm_interiors`` (called by the session in the background after ``ready``) makes each glass gap's entry plane
+    once, so the first section in a gap is one hop; the build itself makes none (rebuild clock), a second call makes
+    nothing, and a set token skips the work."""
     system = _load("45-089")
     source = LaserSource(0.5876, (0.5, 0.5), -10.0, (1.0, 1.0))
-    full = pl.WavePipeline(system, glass, source, GRID).build_cache()
-    piece = _interior(full)
-    deadline = time.monotonic() + 60.0
-    while len(piece.entries) < len(piece.gaps) and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert sorted(piece.entries) == [0, 1]
-    calls = []
-    monkeypatch.setattr(piece, "build", lambda out_s: calls.append(out_s))
-    full.at(1.0)
-    full.at(2.5)
-    assert calls == []
-    preview = _interior(pl.WavePipeline(system, glass, source, GRID).build_cache(preview=True))
-    time.sleep(0.2)
-    assert preview.entries == {}
-    pl._warm(preview, 0, _Token(True))
-    assert preview.entries == {}
+    for preview in (False, True):
+        cache = pl.WavePipeline(system, glass, source, GRID).build_cache(preview=preview)
+        piece = _interior(cache)
+        assert piece.entries == {}
+        cache.warm_interiors(_Token(True))
+        assert piece.entries == {}
+        cache.warm_interiors()
+        assert sorted(piece.entries) == [0, 1]
+        made = dict(piece.entries)
+        calls = []
+        monkeypatch.setattr(piece, "build", lambda out_s, calls=calls: calls.append(out_s))
+        cache.warm_interiors()
+        cache.at(1.0)
+        cache.at(2.5)
+        assert calls == [] and all(piece.entries[i] is made[i] for i in made)
+        monkeypatch.undo()
+
+
+def test_build_ledger_takes_an_apertured_operators_numeric_share(la1131, glass):
+    """I5 R3d N9 / v1.12: LA1131 (r = 12.7 mm apertures) at w = 8 mm, C1 build. a2 clips 0.66 % at the apertures
+    (physical, D20: out of the ledger) and its map alone keeps ``map_energy_ratio``; the image-side segment's ledger is
+    the source segment's ratio times that numeric share."""
+    source = LaserSource(WL_UM, (8.0, 8.0), 0.0, (1.0, 1.0))
+    plane = pl.WavePipeline(la1131, glass, source, GRID, "ray").input_plane()
+    given = _tem00_input(plane, 8.0, 0.0)
+    build = pl._Build(pl.WavePipeline(la1131, glass, source, GRID, "ray", input_field=given), None, False)
+    ratios = []
+    real = build._apply
+
+    def spy(*args, **kw):
+        out = real(*args, **kw)
+        ratios.append(out[0].diagnostics["map_energy_ratio"])
+        return out
+
+    build._apply = spy
+    cache = build.run()
+    segs = [p for p in cache._pieces if isinstance(p, pl._Segment)]
+    first, last = segs[0], segs[-1]
+    source_ratio = pl._power(first.end[0]) / pl._power(first.start[0])
+    clipped = pl._power(last.start[0]) / pl._power(first.end[0])
+    assert clipped < ratios[0] - 1e-3  # premise: a physical clip well beyond the numeric share
+    assert 1.0 - 1e-3 < ratios[0] < 1.0 - 1e-8  # premise: a small numeric share the ledger can see (2.3e-7 here)
+    assert last.kept_before / source_ratio == pytest.approx(ratios[0], abs=1e-12)  # the operator's share, not 1
