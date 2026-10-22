@@ -22,12 +22,16 @@ from optray.contracts.wave_types import (
     Propagator,
     pilot_from_waist,
 )
+from optray.wave import fft as wfft
 from optray.wave.pilot import pop_case
 from optray.wave.propagators.asm import (
     AngularSpectrum,
+    apply_quadrant,
     asm,
     band_limit,
+    cached_transfer_quadrant,
     transfer_function,
+    transfer_quadrant,
 )
 
 AC_CONSTANTS = Path(__file__).resolve().parents[2] / "data" / "ac_constants.toml"
@@ -54,8 +58,16 @@ def _gaussian(z_mm, n_med=1.0, w0=W0_MM, wl_um=WL_UM, n=N_GRID, dx=DX_MM):
 
 def _field(u, n_med=1.0, s_mm=0.0, dx=DX_MM, frame=IDENTITY_FRAME):
     return Field(
-        u=u.astype(np.complex64), dx=dx, dy=dx, wl0_um=WL_UM, n=n_med, s_mm=s_mm,
-        representation="plane", ref_Q=None, ref_R=None, frame=frame,
+        u=u.astype(np.complex64),
+        dx=dx,
+        dy=dx,
+        wl0_um=WL_UM,
+        n=n_med,
+        s_mm=s_mm,
+        representation="plane",
+        ref_Q=None,
+        ref_R=None,
+        frame=frame,
     )
 
 
@@ -345,3 +357,114 @@ def test_pop_case_carries_the_pilot_to_the_end_plane():
     res = asm(_field(_gaussian(0.0, w0=0.05, n=64, dx=0.01), dx=0.01), pilot, ds, Medium(1.0, None))
     assert res.pop_case == want
     assert get_args(PopCase)[int(res.diagnostics["pop_case"])] == want
+
+
+# --- W6 perf-fft: shared FFT layer (wave/fft.py) ---------------------------------------------------------------
+
+
+def test_kernel_is_cached_per_grid_distance_and_medium():
+    wfft.kernel_cache.clear()
+    f, p = _field(_gaussian(0.0)), _pilot()
+    asm(f, p, 100.0, Medium(1.0, None))
+    assert wfft.kernel_cache.info()[:2] == (0, 1)
+    asm(f, p, 100.0, Medium(1.0, None))
+    assert wfft.kernel_cache.info()[:2] == (1, 1)
+    asm(f, p, 101.0, Medium(1.0, None))
+    _asm(pad=1)(f, p, 100.0, Medium(1.0, None))  # other padded shape
+    _asm(limit=False)(f, p, 100.0, Medium(1.0, None))  # band limit is part of the kernel
+    assert wfft.kernel_cache.info()[:3] == (1, 4, 4)
+    fg, pg = _field(_gaussian(0.0, 1.5), 1.5), _pilot(1.5)
+    asm(fg, pg, 100.0, Medium(1.5, "N-BK7"))
+    asm(fg, pg, 100.0, Medium(1.5, None))  # glass name is not part of the key
+    assert wfft.kernel_cache.info()[:2] == (2, 5)
+
+
+def test_cached_kernel_gives_the_cold_result_bit_for_bit():
+    f, p, m = _field(_gaussian(0.0)), _pilot(), Medium(1.0, None)
+    wfft.kernel_cache.clear()
+    cold = asm(f, p, 250.0, m)
+    warm = asm(f, p, 250.0, m)
+    assert wfft.kernel_cache.info().hits == 1
+    np.testing.assert_array_equal(warm.field.u, cold.field.u)
+    assert warm.diagnostics == cold.diagnostics
+
+
+def test_cached_kernel_is_a_read_only_quadrant_of_the_transfer_function():
+    wfft.kernel_cache.clear()
+    res = asm(_field(_gaussian(0.0)), _pilot(), 100.0, Medium(1.0, None))
+    assert res.field.u.flags.writeable is False  # Field arrays are read-only (contract); the kernel too
+    shape, wl = (2 * N_GRID, 2 * N_GRID), WL_UM * 1e-3
+    q, ux, uy = cached_transfer_quadrant(shape, DX_MM, DX_MM, WL_UM * 1e-3, 100.0, Medium(1.0, None))
+    assert wfft.kernel_cache.info()[:2] == (1, 1)  # the propagator's own entry
+    assert not q.flags.writeable and q.dtype == np.complex64 and q.shape == (N_GRID + 1, N_GRID + 1)
+    assert wfft.kernel_cache.info().nbytes == q.nbytes  # a quarter of the full grid
+    h, hux, huy = transfer_function(shape, DX_MM, DX_MM, wl, 100.0)
+    np.testing.assert_array_equal(h[: N_GRID + 1, : N_GRID + 1], q)
+    assert (ux, uy) == (hux, huy)
+
+
+@pytest.mark.parametrize("shape", [(1024, 1024), (525, 600), (14, 27), (1, 2), (2, 1)])
+def test_apply_quadrant_equals_multiplying_by_the_full_kernel(shape):
+    rng = np.random.default_rng(1)
+    spec = (rng.standard_normal(shape) + 1j * rng.standard_normal(shape)).astype(np.complex64)
+    q, _, _ = transfer_quadrant(shape, 0.02, 0.013, WL_UM * 1e-3, 250.0)
+    h, _, _ = transfer_function(shape, 0.02, 0.013, WL_UM * 1e-3, 250.0)
+    want = spec * h
+    apply_quadrant(spec, q)
+    np.testing.assert_array_equal(spec, want)
+
+
+def test_linear_padding_uses_next_fast_len_and_keeps_the_chief_ray_centred():
+    n, dx, ds = 257, 0.04, 1000.0  # 2·257 = 514 → next_fast_len 525
+    res = asm(_field(_gaussian(0.0, n=n, dx=dx), dx=dx), _pilot(), ds, Medium(1.0, None))
+    wl = WL_UM * 1e-3
+    assert res.diagnostics["band_limit_fx_per_mm"] == pytest.approx(band_limit(525, dx, wl, ds), rel=1e-12)
+    ref = _gaussian(ds, n=n, dx=dx)
+    assert np.abs(res.field.u - ref).max() / np.abs(ref).max() < 1e-4
+    assert res.field.u.shape == (n, n)
+
+
+def test_ffts_use_the_capped_worker_count(monkeypatch):
+    seen = []
+    for name in ("fft2", "ifft2"):
+        real = getattr(scipy.fft, name)
+
+        def call(x, *args, _real=real, _name=name, **kwargs):
+            seen.append((_name, kwargs.get("workers")))
+            return _real(x, *args, **kwargs)
+
+        monkeypatch.setattr(scipy.fft, name, call)
+    with scipy.fft.set_workers(6):
+        asm(_field(_gaussian(0.0)), _pilot(), 100.0, Medium(1.0, None))
+        _asm(pad=1)(_field(_gaussian(0.0)), _pilot(), 100.0, Medium(1.0, None))
+    assert seen and all(w == wfft.MAX_WORKERS for _, w in seen), seen
+
+
+def _full_grid_transfer(shape, dx, dy, wl_m_mm, ds, limit):
+    """Reference H evaluated on every FFT bin (the pre-W6 formula), for the quadrant-mirror test."""
+    a = 1.0 / wl_m_mm
+    fx, fy = scipy.fft.fftfreq(shape[1], dx), scipy.fft.fftfreq(shape[0], dy)
+    f2 = fy[:, None] ** 2 + fx[None, :] ** 2
+    phase = (2.0 * math.pi * f2 / (a + np.sqrt(np.abs(a * a - f2))) * ds).astype(np.float32)
+    h = (np.cos(phase) + 1j * np.sin(phase)).astype(np.complex64)
+    h[f2 >= a * a] = 0
+    if limit:
+        h[np.abs(fy) > band_limit(shape[0], dy, wl_m_mm, ds), :] = 0
+        h[:, np.abs(fx) > band_limit(shape[1], dx, wl_m_mm, ds)] = 0
+    return h
+
+
+@pytest.mark.parametrize("shape", [(1024, 1024), (525, 600), (14, 27), (1, 2), (2, 1)])
+@pytest.mark.parametrize("limit", [True, False])
+def test_quadrant_kernel_equals_the_full_grid_formula_bit_for_bit(shape, limit):
+    dx, dy, wl = 0.02, 0.013, WL_UM * 1e-3
+    for ds in (1000.0, -37.5):
+        h, _, _ = transfer_function(shape, dx, dy, wl, ds, limit=limit)
+        np.testing.assert_array_equal(h, _full_grid_transfer(shape, dx, dy, wl, ds, limit))
+
+
+def test_quadrant_kernel_keeps_evanescent_bins_at_zero():
+    shape, d, wl = (64, 48), 2e-4, WL_UM * 1e-3  # Nyquist 2500/mm > 1/λ: the corners are evanescent
+    h, _, _ = transfer_function(shape, d, d, wl, 2e-3, limit=False)
+    np.testing.assert_array_equal(h, _full_grid_transfer(shape, d, d, wl, 2e-3, False))
+    assert np.count_nonzero(h == 0) > 0
