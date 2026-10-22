@@ -27,15 +27,18 @@ Illumination and source points (D18: a point of spatial frequency ν multiplies 
   has the same weight (uniform emitter). The emission pattern becomes the mask envelope
   ``√(pattern·cos³φ)``, with ``n·sin φ = r/f``.
 - ``LedSource`` ``direct`` (LEAD DECISION, W5): the emitter lies on the mask plane (D12), so the LED is a
-  backlight. Each emitter sample ``x_e`` lights the whole mask as a unit-amplitude plane wave tilted toward
-  the SURF 1 vertex, ``sin θ = −x_e/D`` (``D = distance_mm``), with weight ``emission_weight·cos^(m+3)`` at
-  that slope (:func:`_direct_backlight_lattice`). This is partially coherent illumination with
-  ``σ = (emitter half size)/(D·NA_obj)``, i.e. Köhler with ``f_cond = D``: an emitter point at +x tilts
-  the wave toward −x in both. (The lead brief writes Köhler as ``sin θ = x_e/f`` and so calls the direct
-  sign opposite.) The lead's sphere case "mask after the emitter" (``s_m > s_e``) cannot occur, because
-  the mask plane IS ``−distance_mm`` for an LED.
-- The emitter is the hard-edged ellipse inscribed in ``emitter_mm`` (a disc for a square emitter). This is
-  the σ = NA_ill/NA of AC-15 and the uniform disc source of its Hopkins oracle (w2-notes l.39).
+  backlight. Each emitter sample ``x_e`` lights the whole mask as a unit-amplitude plane wave along its
+  chief direction to the SURF 1 vertex, ``α = −x_e/√(x_e² + y_e² + D²)`` (``D = distance_mm``,
+  ``ν = n·α/λ``), with weight ``emission_weight·cos^(m+3)`` at that slope
+  (:func:`_direct_backlight_lattice`). This is partially coherent illumination with
+  ``σ = (emitter half size)/(D·NA_obj)``, Köhler with ``f_cond = D`` to first order in ``x_e/D``: an
+  emitter point at +x tilts the wave toward −x in both. (The lead brief writes Köhler as
+  ``sin θ = x_e/f`` and so calls the direct sign opposite.) The sphere case "mask after the emitter"
+  (``s_m > s_e``) cannot occur, because the mask plane IS ``−distance_mm`` for an LED.
+- The emitter is the hard-edged RECTANGLE ``emitter_mm`` (full x/y sizes), as in
+  ``sources.led.make_patches`` (USER DECISION 2026-10-22, replacing the inscribed ellipse). So the Köhler
+  source is the square of half side σNA/λ in ν (AC-15: σ = NA_ill/NA with NA_ill = (emitter/2)/f, and a
+  uniform square source in its Hopkins oracle).
 - Spectrum: ``sources.led.sample_spectrum`` gives the λ samples. Each λ has its own lattice, its own
   reference build, and the weight of its spectrum sample.
 
@@ -43,9 +46,9 @@ Source lattice (C4)
 -------------------
 The points are the lattice ``ν = (i/L_x, j/L_y)`` (L = the mask window ``n·d``) whose emitter position
 lies inside the emitter (rim included, 1e-12). For a window-periodic mask this sampling makes the
-incoherent sum exact. AC-15 gives 11,289 points (L = 2.5 mm, radius 24 lp/mm). The on-axis point comes
+incoherent sum exact. AC-15 gives 121² = 14,641 points (L = 2.5 mm, half side 24 lp/mm). The on-axis point comes
 first, then the rest in van der Corput order of their raster index, so every prefix is spread over the
-disc.
+source.
 
 ``n_points=None`` uses the whole lattice. ``n_points = K`` takes a stratified subset of K points over all
 λ: K is split over λ by largest remainder of ``K·w_λ``. Within one λ the subset is a farthest-point
@@ -292,13 +295,13 @@ class AbbePoints:
     weight: F64
 
 
-def _inside_ellipse(x: F64, y: F64, full: tuple[float, float]) -> NDArray[np.bool_]:
-    """Inside the ellipse inscribed in the full sizes ``full`` (rim included); a zero size keeps v = 0."""
-    total = np.zeros(np.broadcast_shapes(x.shape, y.shape))
+def _inside_emitter(x: F64, y: F64, full: tuple[float, float]) -> NDArray[np.bool_]:
+    """Inside the rectangular emitter of full sizes ``full`` centred on the axis (rim included, USER
+    DECISION 2026-10-22); a zero size keeps only v = 0."""
+    inside = np.ones(np.broadcast_shapes(x.shape, y.shape), bool)
     for v, size in ((x, full[0]), (y, full[1])):
-        a = 0.5 * size
-        total = total + ((v / a) ** 2 if a > 0.0 else np.where(v == 0.0, 0.0, np.inf))
-    return total <= 1.0 + _RIM_TOL
+        inside &= np.abs(v) <= 0.5 * size * (1.0 + _RIM_TOL)
+    return inside
 
 
 def _radical_inverse(i: NDArray[np.int64]) -> F64:
@@ -317,24 +320,28 @@ def _direct_backlight_lattice(
     led: LedSource, wl_um: float, n_obj: float, window: tuple[float, float]
 ) -> tuple[F64, F64]:
     """LEAD DECISION (W5, direct LED as a backlight): emitter point ``x_e`` on the mask plane lights the whole
-    mask as a unit-amplitude plane wave toward the SURF 1 vertex, ``n·sin θ = −n·x_e/D`` (``D = distance_mm``,
-    so ``ν = −n·x_e/(D·λ)``), weighted by ``emission_weight·cos^(m+3)`` at that slope (pattern × projected
-    solid angle). Partially coherent illumination with σ = (emitter half size)/(D·NA_obj): Köhler with
-    ``f_cond = D``. Points are the 1/L lattice inside the emitter ellipse; unordered."""
+    mask as a unit-amplitude plane wave along its chief direction to the SURF 1 vertex,
+    ``α = −x_e/√(x_e² + y_e² + D²)`` (``D = distance_mm``, ``ν = n·α/λ``), weighted by
+    ``emission_weight·cos^(m+3)`` at that slope (pattern × projected solid angle). Partially coherent
+    illumination with σ = (emitter half size)/(D·NA_obj), i.e. Köhler with ``f_cond = D`` to first order.
+    Points are the 1/L lattice inside the emitter rectangle; unordered."""
     lam = wl_um * 1e-3
     d = float(led.distance_mm)
-    nux, nuy = _lattice_disc(
-        window, n_obj * 0.5 * led.emitter_mm[0] / (d * lam), n_obj * 0.5 * led.emitter_mm[1] / (d * lam)
+    ex, ey = led.emitter_mm
+    nux, nuy = _lattice_box(
+        window, n_obj * 0.5 * ex / math.hypot(0.5 * ex, d) / lam, n_obj * 0.5 * ey / math.hypot(0.5 * ey, d) / lam
     )
-    sx, sy = -lam * nux / n_obj, -lam * nuy / n_obj  # sin θ = x_e / D (emitter side)
-    keep = _inside_ellipse(d * sx, d * sy, led.emitter_mm) & (sx * sx + sy * sy < 1.0)
-    cos = np.sqrt(1.0 - sx[keep] ** 2 - sy[keep] ** 2)
-    w = emission_weight(led, sx[keep] / cos, sy[keep] / cos) * cos**3
+    a, b = lam * nux / n_obj, lam * nuy / n_obj  # direction cosines of the wave
+    g2 = 1.0 - a * a - b * b
+    g = np.sqrt(np.where(g2 > 0.0, g2, 1.0))  # cos θ
+    xe, ye = -d * a / g, -d * b / g  # the emitter point whose chief ray has that direction
+    keep = (g2 > 0.0) & _inside_emitter(xe, ye, led.emitter_mm)
+    w = emission_weight(led, xe[keep] / d, ye[keep] / d) * g[keep] ** 3
     return np.stack([nux[keep], nuy[keep]], axis=1), np.asarray(w, dtype=np.float64)
 
 
-def _lattice_disc(window: tuple[float, float], rx: float, ry: float) -> tuple[F64, F64]:
-    """Every 1/L lattice frequency (x, y) of the bounding box of radii (rx, ry) in lp/mm, one step of margin."""
+def _lattice_box(window: tuple[float, float], rx: float, ry: float) -> tuple[F64, F64]:
+    """Every 1/L lattice frequency (x, y) of the box of half sides (rx, ry) in lp/mm, one step of margin."""
     lx, ly = window
     mx, my = math.ceil(rx * lx) + 1, math.ceil(ry * ly) + 1
     jj, ii = np.meshgrid(np.arange(-my, my + 1), np.arange(-mx, mx + 1), indexing="ij")
@@ -350,14 +357,15 @@ def _lattice(
         return np.zeros((1, 2)), np.ones(1)
     if isinstance(source, PointSource):  # one backlight point (the direct-LED rule)
         x, y = source.xy_mm
-        return np.array([[-x, -y]]) * float(index(wl_um)) / (source.distance_mm * lam), np.ones(1)
+        rho = math.sqrt(x * x + y * y + source.distance_mm**2)
+        return np.array([[-x, -y]]) * float(index(wl_um)) / (rho * lam), np.ones(1)
     if source.illumination != "kohler":
         return _direct_backlight_lattice(source, wl_um, float(index(wl_um)), window)
     if source.f_condenser_mm is None or not source.f_condenser_mm > 0.0:
         raise ValueError("image_mask: a Köhler LED needs f_condenser_mm > 0")
     f = float(source.f_condenser_mm)  # ν = −x_e/(f·λ) holds in any object medium
-    nux, nuy = _lattice_disc(window, 0.5 * source.emitter_mm[0] / (f * lam), 0.5 * source.emitter_mm[1] / (f * lam))
-    keep = _inside_ellipse(-f * lam * nux, -f * lam * nuy, source.emitter_mm)
+    nux, nuy = _lattice_box(window, 0.5 * source.emitter_mm[0] / (f * lam), 0.5 * source.emitter_mm[1] / (f * lam))
+    keep = _inside_emitter(-f * lam * nux, -f * lam * nuy, source.emitter_mm)
     return np.stack([nux[keep], nuy[keep]], axis=1), np.ones(int(keep.sum()))
 
 
@@ -525,13 +533,17 @@ def _kind(warning: WaveWarning) -> tuple[str, str]:
 
 
 class MaskImageAccumulator(IntensityAccumulator):
-    """``IntensityAccumulator`` that also carries the wave warnings of the points summed so far (build
-    warnings at ``out_s_mm``, per-point replay warnings, fallback notes): the first of each kind
-    (:func:`_kind`), in arrival order. ``n_own_builds`` counts the points that needed a build of their own."""
+    """``IntensityAccumulator`` with two documented extra attributes (not in the ``ProgressiveAccumulator``
+    Protocol; the session reads them with ``getattr``):
+
+    - ``warnings: list[WaveWarning]``: the wave warnings of the points summed so far (build warnings at
+      ``out_s_mm``, per-point replay warnings, fallback notes), the first of each kind (:func:`_kind`), in
+      arrival order;
+    - ``n_own_builds``: the number of points that needed a build of their own."""
 
     def __init__(self, *args: object, **kwargs: object) -> None:
         super().__init__(*args, **kwargs)  # type: ignore[arg-type]
-        self.warnings: tuple[WaveWarning, ...] = ()
+        self.warnings: list[WaveWarning] = []
         self.n_own_builds = 0
 
     def note(self, warnings: Iterable[WaveWarning]) -> None:
@@ -541,7 +553,7 @@ class MaskImageAccumulator(IntensityAccumulator):
             if _kind(w) not in seen:
                 seen.add(_kind(w))
                 new.append(w)
-        self.warnings = (*self.warnings, *new)
+        self.warnings.extend(new)
 
 
 class _Output:

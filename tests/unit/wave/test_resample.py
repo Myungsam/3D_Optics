@@ -34,6 +34,10 @@ def _power(u: np.ndarray, dx: float, dy: float) -> float:
     return float(np.sum(np.abs(u) ** 2, dtype=np.float64) * dx * dy)
 
 
+def _ipower(i: np.ndarray, dx: float, dy: float) -> float:
+    return float(np.sum(i, dtype=np.float64) * dx * dy)
+
+
 @pytest.mark.parametrize(
     ("n_in", "d_in", "n_out", "d_out"),
     [(1048, 6.87e-3, 1024, 4e-3), (256, 8e-3, 512, 3e-3), (256, 4e-3, 256, 9e-3)],
@@ -103,7 +107,7 @@ def test_intensity_in_intensity_out():
     out = resample_to_grid(inten, GridSpec(n=1024, dx_mm=d_out, dy_mm=d_out), src_dx_mm=d_in, src_dy_mm=d_in)
     assert isinstance(out, np.ndarray) and out.shape == (1024, 1024)
     assert out.dtype == np.float64
-    assert _power(out, d_out, d_out) == pytest.approx(_power(inten, d_in, d_in), rel=POWER_RTOL)
+    assert _ipower(out, d_out, d_out) == pytest.approx(_ipower(inten, d_in, d_in), rel=POWER_RTOL)
     with pytest.raises(ValueError):
         resample_to_grid(inten, GridSpec(n=64, dx_mm=d_in, dy_mm=d_in))
 
@@ -140,9 +144,19 @@ def test_intensity_unequal_pitch():
     y = (np.arange(256) - 128) * dy_s
     X, Y = np.meshgrid(x, y)
     inten = np.exp(-2 * (X**2 / 0.3**2 + Y**2 / 0.15**2))
-    out = resample_to_grid(
-        inten, GridSpec(n=300, dx_mm=4e-3, dy_mm=5e-3), src_dx_mm=dx_s, src_dy_mm=dy_s
-    )
+    out = resample_to_grid(inten, GridSpec(n=300, dx_mm=4e-3, dy_mm=5e-3), src_dx_mm=dx_s, src_dy_mm=dy_s)
     assert out.shape == (300, 300)
-    assert _power(out, 4e-3, 5e-3) == pytest.approx(_power(inten, dx_s, dy_s), rel=POWER_RTOL)
+    assert _ipower(out, 4e-3, 5e-3) == pytest.approx(_ipower(inten, dx_s, dy_s), rel=POWER_RTOL)
     assert np.unravel_index(np.argmax(out), out.shape) == (150, 150)
+
+
+def test_intensity_hard_disc_no_overshoot():
+    d_in = 5e-3
+    x = (np.arange(256) - 128) * d_in
+    X, Y = np.meshgrid(x, x)
+    disc = (X**2 + Y**2 <= 0.3**2).astype(np.float64)
+    for n_out, d_out in [(512, 2.3e-3), (400, 3.1e-3), (128, 9e-3)]:
+        out = resample_to_grid(disc, GridSpec(n=n_out, dx_mm=d_out, dy_mm=d_out), src_dx_mm=d_in, src_dy_mm=d_in)
+        assert out.max() <= disc.max() + 1e-12
+        assert out.min() >= 0.0
+        assert _ipower(out, d_out, d_out) == pytest.approx(_ipower(disc, d_in, d_in), rel=POWER_RTOL)

@@ -133,7 +133,11 @@ class Mask:
 
 @runtime_checkable
 class ProgressiveAccumulator(Protocol):
-    """Running sum yielded by ``image_mask`` after each batch of Abbe source points."""
+    """Running sum yielded by ``image_mask`` after each batch of Abbe source points.
+
+    v1.10 (CCR imager): accumulators may carry ``warnings: list[WaveWarning]`` (de-duplicated, arrival
+    order); consumers read it with ``getattr(acc, "warnings", [])``. It is deliberately not a Protocol
+    member, so plain accumulators still satisfy ``isinstance``."""
 
     n_done: int
     n_total: int

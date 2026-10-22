@@ -63,6 +63,7 @@ from optray.contracts.engine_api import (
     ProgressKind,
     ProgressUpdate,
 )
+from optray.contracts.wave_types import WaveWarning
 
 Lane = Literal["interactive", "background"]
 
@@ -126,6 +127,7 @@ class Job:
         self._n_done = 0
         self._n_total = 0
         self._image: NDArray[np.float64] | None = None
+        self._warnings: tuple[WaveWarning, ...] = ()  # accumulated, de-duplicated, arrival order
         self._dx = 0.0
         self._dy = 0.0
         self._is_preview = False
@@ -163,6 +165,7 @@ class Job:
                 cancelled=cancelled,
                 message=message,
                 failed=failed,
+                warnings=self._warnings,
             )
         )
         self._last_emit = time.monotonic()
@@ -196,10 +199,12 @@ class Job:
         dy_mm: float,
         is_preview: bool,
         message: str,
+        warnings: tuple[WaveWarning, ...] = (),
     ) -> None:
         with self._lock:
             if self._terminal:
                 return
+            self._warnings = tuple(dict.fromkeys((*self._warnings, *warnings)))
             self._progress = min(1.0, max(self._progress, float(progress)))
             self._n_done, self._n_total = n_done, n_total
             if image is not None:
@@ -264,9 +269,12 @@ class JobContext:
         dy_mm: float = 0.0,
         is_preview: bool = False,
         message: str = "",
+        warnings: tuple[WaveWarning, ...] = (),
     ) -> None:
-        """Send a progress update (progress is clamped monotone). Dropped after cancel."""
-        self._job._report(progress, n_done, n_total, image, dx_mm, dy_mm, is_preview, message)
+        """Send a progress update (progress is clamped monotone). Dropped after cancel. ``warnings`` join
+        the job's de-duplicated list (arrival order), which rides on every later update, the heartbeats
+        and the terminal update included (contract v1.10 ``ProgressUpdate.warnings``)."""
+        self._job._report(progress, n_done, n_total, image, dx_mm, dy_mm, is_preview, message, warnings)
 
     def checkpoint(self) -> bool:
         """Sample boundary: background jobs wait here while interactive work is queued or running
