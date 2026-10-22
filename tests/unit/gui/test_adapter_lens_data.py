@@ -275,3 +275,67 @@ def test_programming_errors_in_paraxial_still_raise(monkeypatch):
     monkeypatch.setattr(mod, "cardinal_points", boom)
     with pytest.raises(TypeError):
         build_lens_data(_la1131(), _Glass(), _WL)
+
+
+# -- real fixture lenses (tests/data/zmx) with the shipped glass DB ------------------------------
+
+
+@pytest.fixture(scope="module")
+def real_glass():
+    from optray.glass.catalog import default_glass_provider
+
+    return default_glass_provider()
+
+
+def _load(name):
+    from optray.zmx.load import load_zmx
+
+    res = load_zmx(_DATA / "zmx" / f"{name}.zmx")
+    assert res.ok, res.message
+    return res.system
+
+
+def test_real_la1131_row_badges_and_summary_at_primary_wavelength(real_glass):
+    system = _load("LA1131")
+    view = build_lens_data(system, real_glass, system.wavelengths_um[system.primary_wl_index])
+    glassy = [r for r in view.rows if r.glass]
+    assert [r.match_type for r in glassy] == ["exact"]
+    assert glassy[0].n_primary == pytest.approx(1.5168, abs=2e-4)
+    assert view.paraxial.cardinal_y.efl_mm == pytest.approx(
+        _AC06["LA1131"]["expected_efl_mm"], rel=_AC06["tol_rel_self_consistency"]
+    )
+    assert view.paraxial.cardinal_y.bfl_mm == pytest.approx(
+        _AC06["LA1131"]["expected_bfl_mm"], rel=_AC06["tol_rel_self_consistency"]
+    )
+    assert view.warnings == ()
+
+
+def test_real_la1131_outside_glass_range_marks_the_row_not_the_whole_view(real_glass):
+    system = _load("LA1131")
+    view = build_lens_data(system, real_glass, 10.0)  # N-BK7 is valid to 2.5 µm only
+    row = next(r for r in view.rows if r.glass)
+    assert row.match_type == "exact" and row.n_primary is None
+    assert any("유효 범위" in w for w in view.warnings)
+    assert math.isnan(view.paraxial.cardinal_y.efl_mm)
+
+
+def test_real_proxy_glass_warns_with_substitute_name(real_glass):
+    system = _load("LA1131")
+    surfaces = tuple(
+        make_surface(s.index, curv=s.curv, thickness=s.thickness, glass_name="BAFN11" if s.glass_name else None,
+                     semi_diameter=s.semi_diameter, is_stop=s.is_stop)
+        for s in system.surfaces
+    )  # fmt: skip
+    view = build_lens_data(build_system(list(surfaces)), real_glass, 0.5876)
+    row = next(r for r in view.rows if r.glass)
+    assert row.match_type == "proxy" and row.n_primary is not None
+    assert any("SURF" in w and "BAFN11" in w and "BAF11" in w for w in view.warnings)
+
+
+@pytest.mark.parametrize("name", ["AL100200G", "45-089", "mirror_fold", "cyl45"])
+def test_real_fixture_lenses_build_without_error(real_glass, name):
+    system = _load(name)
+    wl = system.wavelengths_um[system.primary_wl_index]
+    view = build_lens_data(system, real_glass, wl)
+    assert len(view.rows) == len(system.surfaces)
+    assert view.paraxial.wl_um == wl
