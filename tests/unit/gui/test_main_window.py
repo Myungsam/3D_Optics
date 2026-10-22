@@ -217,3 +217,133 @@ def test_set_session_isolates_failing_panel(qtbot):
     w.set_session(s)
     assert w.panels["lens_data_tab"].sessions == [s]
     s.close()
+
+
+def test_status_panel_follows_session(window):
+    assert window.status_panel.parent() is not None
+    assert "Cache:" in window.status_panel.cache_label.text()
+
+
+def test_generation_change_refreshes_lens_data(qtbot):
+    class Tab(FakePanel):
+        refreshed = 0
+
+        def refresh(self) -> None:
+            Tab.refreshed += 1
+
+    f = _factories()
+    f["lens_data_tab"] = partial(Tab)
+    session = MockSession(step_s=0)
+    w = MainWindow(session, f)
+    qtbot.addWidget(w)
+    base = Tab.refreshed
+    w._poll()
+    assert Tab.refreshed == base  # same generation: no refresh
+    session.set_object_distance(123.0)
+    w._poll()
+    assert Tab.refreshed == base + 1
+    w._poll()
+    assert Tab.refreshed == base + 1
+    session.close()
+
+
+def test_window_creates_led_feed_and_attaches_it_to_both_views(qtbot):
+    from optray.gui.app import build_factories
+    from optray.gui.led_feed import LedFeed
+
+    class Spy(LedFeed):
+        sessions: list = []
+
+        def set_session(self, session) -> None:
+            Spy.sessions.append(session)
+            super().set_session(session)
+
+    import optray.gui.led_feed as mod
+
+    orig = mod.LedFeed
+    mod.LedFeed = Spy
+    try:
+        session = MockSession(step_s=0)
+        w = MainWindow(session, build_factories({"lens_browser": {"lens_index": _FakeIndex()}}))
+        qtbot.addWidget(w)
+    finally:
+        mod.LedFeed = orig
+    assert isinstance(w.led_feed, LedFeed)
+    assert w.panels["section_view"]._feed is w.led_feed
+    assert w.panels["profile_view"]._feed is w.led_feed
+    assert Spy.sessions == [session]
+    w.set_session(session)  # a refresh hands the session to the feed again
+    assert Spy.sessions == [session, session]
+    session.close()
+
+
+def test_led_feed_is_created_once_and_attached(qtbot, monkeypatch):
+    import sys
+    import types
+
+    from optray.contracts.engine_api import ProgressUpdate
+    from optray.gui import main_window as mw
+
+    class Feed(QtCore.QObject):
+        progress_updated = QtCore.Signal(object)
+
+        def __init__(self, parent=None) -> None:
+            super().__init__(parent)
+            self.session = None
+
+        def set_session(self, session) -> None:
+            self.session = session
+
+    class Viewer(FakeSPanel):
+        feeds: list = []
+
+        def attach_led_feed(self, feed) -> None:
+            self.feeds.append(feed)
+
+    mod = types.ModuleType("optray.gui.led_feed")
+    mod.LedFeed = Feed
+    monkeypatch.setitem(sys.modules, "optray.gui.led_feed", mod)
+    f = _factories()
+    f["section_view"] = partial(Viewer)
+    f["profile_view"] = partial(Viewer)
+    session = MockSession(step_s=0)
+    w = mw.MainWindow(session, f)
+    qtbot.addWidget(w)
+    assert isinstance(w.led_feed, Feed) and w.led_feed.session is session
+    assert Viewer.feeds == [w.led_feed, w.led_feed]
+    w.led_feed.progress_updated.emit(ProgressUpdate("led", session.generation, 0.5, 1, 2, None, 1.0, 1.0, True, False))
+    qtbot.waitUntil(lambda: "LED section" in w.status_panel.job_label.text(), timeout=2000)
+    session.close()
+
+
+def test_lens_opened_reaches_show_load_result_when_tab_has_it(qtbot):
+    class Browser(FakePanel):
+        lens_opened = QtCore.Signal(object)
+
+    class Tab(FakePanel):
+        def __init__(self, parent=None) -> None:
+            super().__init__(parent)
+            self.results: list = []
+
+        def show_load_result(self, result) -> None:
+            self.results.append(result)
+
+    f = _factories()
+    f["lens_browser"] = partial(Browser)
+    f["lens_data_tab"] = partial(Tab)
+    w = MainWindow(MockSession(step_s=0), f)
+    qtbot.addWidget(w)
+    rejected = object()  # not ok: the window must not refresh, but the tab still gets the result
+    w.panels["lens_browser"].lens_opened.emit(rejected)
+    assert w.panels["lens_data_tab"].results == [rejected]
+
+
+def test_lens_opened_without_show_load_result_is_tolerated(qtbot):
+    class Browser(FakePanel):
+        lens_opened = QtCore.Signal(object)
+
+    f = _factories()
+    f["lens_browser"] = partial(Browser)
+    w = MainWindow(MockSession(step_s=0), f)
+    qtbot.addWidget(w)
+    w.panels["lens_browser"].lens_opened.emit(object())

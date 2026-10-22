@@ -11,7 +11,13 @@ import numpy as np
 import pyqtgraph as pg
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from optray.contracts.engine_api import SessionProtocol, SideViewData
+from optray.contracts.engine_api import FanKind, SessionProtocol, SideViewData
+
+DEFAULT_N_RAYS = 11
+DEFAULT_FIELDS: tuple[tuple[float, float], ...] = ((0.0, 0.0),)
+MAX_N_RAYS = 201
+_FIELDS_TIP = "Fields as 'x, y; x, y': object-plane mm for a finite object, degrees at infinity"
+_FANS: tuple[tuple[str, FanKind], ...] = (("Meridional", "meridional"), ("Spiral", "full"))
 
 # Per-field ray colours: distinguishable on both backgrounds.
 _THEMES = {
@@ -41,6 +47,72 @@ def _polygon_item(poly: np.ndarray, brush: QtGui.QColor, pen: QtGui.QPen) -> QtW
     return item
 
 
+def parse_fields(text: str) -> tuple[tuple[float, float], ...]:
+    """``"0,0; 0,5"`` -> ``((0.0, 0.0), (0.0, 5.0))``. Pairs are ``;`` separated, x and y by ``,`` or space.
+    Raises ``ValueError`` on empty text, a malformed pair or a non-finite number."""
+    out: list[tuple[float, float]] = []
+    for part in text.replace("\n", ";").split(";"):
+        if not part.strip():
+            continue
+        nums = part.replace(",", " ").split()
+        if len(nums) != 2:
+            raise ValueError(f"field needs 'x, y', got {part.strip()!r}")
+        x, y = float(nums[0]), float(nums[1])
+        if not (np.isfinite(x) and np.isfinite(y)):
+            raise ValueError(f"field must be finite, got {part.strip()!r}")
+        out.append((x, y))
+    if not out:
+        raise ValueError("at least one field is required")
+    return tuple(out)
+
+
+class _Controls(QtWidgets.QFrame):
+    """Ray-fan controls overlaid on the plot: fan kind, ray count, field list."""
+
+    def __init__(self, parent: QtWidgets.QWidget) -> None:
+        super().__init__(parent)
+        self.setObjectName("sideViewControls")
+        self.setAutoFillBackground(True)
+        self.fan = QtWidgets.QComboBox()
+        for label, kind in _FANS:
+            self.fan.addItem(label, kind)
+        self.fan.setAccessibleName("Ray fan")
+        self.n_rays = QtWidgets.QSpinBox()
+        self.n_rays.setRange(1, MAX_N_RAYS)
+        self.n_rays.setValue(DEFAULT_N_RAYS)
+        self.n_rays.setAccessibleName("Number of rays")
+        self.fields = QtWidgets.QLineEdit("0, 0")
+        self.fields.setAccessibleName("Field list")
+        self.fields.setToolTip(_FIELDS_TIP)
+        self.fields.setMinimumWidth(130)
+        lay = QtWidgets.QHBoxLayout(self)
+        lay.setContentsMargins(6, 3, 6, 3)
+        for label, widget in (("Fan", self.fan), ("Rays", self.n_rays), ("Fields", self.fields)):
+            lay.addWidget(QtWidgets.QLabel(label))
+            lay.addWidget(widget)
+        self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Fixed, QtWidgets.QSizePolicy.Policy.Fixed)
+        self._sync_odd_rule()
+        self.fan.currentIndexChanged.connect(lambda _i: self._sync_odd_rule())
+        self.n_rays.valueChanged.connect(self._enforce_odd)
+
+    @property
+    def fan_kind(self) -> FanKind:
+        return self.fan.currentData()
+
+    @property
+    def odd_only(self) -> bool:
+        return self.fan_kind == "meridional"
+
+    def _sync_odd_rule(self) -> None:
+        # the meridional fan always contains the chief ray, so its count is odd (v1.7); the spiral fan takes any count
+        self.n_rays.setSingleStep(2 if self.odd_only else 1)
+        self._enforce_odd(self.n_rays.value())
+
+    def _enforce_odd(self, value: int) -> None:
+        if self.odd_only and value % 2 == 0:
+            self.n_rays.setValue(value + 1 if value < MAX_N_RAYS else value - 1)
+
+
 class SideView(pg.PlotWidget):
     current_s_changed = QtCore.Signal(float)  # user moved the cursor; s in mm (unfolded path coordinate, D19)
 
@@ -55,6 +127,7 @@ class SideView(pg.PlotWidget):
         self._ray_items: list[pg.PlotCurveItem] = []
         self._n_outlines = self._n_polygons = 0
         self._fail_item = pg.ScatterPlotItem(symbol="x", size=9)
+        self._fields = DEFAULT_FIELDS
         self._cursor = pg.InfiniteLine(angle=90, movable=True)
         self._cursor.sigPositionChanged.connect(self._on_line_moved)
         self.setLabel("bottom", "s (mm)")
@@ -63,7 +136,49 @@ class SideView(pg.PlotWidget):
         self.setMenuEnabled(False)
         self.addItem(self._fail_item)
         self.addItem(self._cursor)
+        self.controls = _Controls(self)
+        self.controls.fan.currentIndexChanged.connect(lambda _i: self.refresh())
+        self.controls.n_rays.valueChanged.connect(lambda _v: self.refresh())
+        self.controls.fields.editingFinished.connect(self._on_fields_edited)
         self._apply_theme()
+        self._place_controls()
+
+    # -- ray-fan settings -----------------------------------------------------
+    @property
+    def fan(self) -> FanKind:
+        return self.controls.fan_kind
+
+    @property
+    def n_rays(self) -> int:
+        return self.controls.n_rays.value()
+
+    @property
+    def fields(self) -> tuple[tuple[float, float], ...]:
+        return self._fields
+
+    def _on_fields_edited(self) -> None:
+        edit = self.controls.fields
+        try:
+            fields = parse_fields(edit.text())
+        except ValueError as exc:
+            edit.setStyleSheet(f"QLineEdit {{ border: 1px solid {self._theme['fail']}; }}")
+            edit.setToolTip(f"Invalid field list: {exc}")
+            return
+        edit.setStyleSheet("")
+        edit.setToolTip(_FIELDS_TIP)
+        if fields != self._fields:
+            self._fields = fields
+            self.refresh()
+
+    def _place_controls(self) -> None:
+        self.controls.adjustSize()
+        self.controls.move(8, 8)
+        self.controls.raise_()
+
+    def resizeEvent(self, e: QtGui.QResizeEvent) -> None:  # noqa: N802
+        super().resizeEvent(e)
+        if hasattr(self, "controls"):  # fired from inside PlotWidget.__init__ as well
+            self._place_controls()
 
     # -- theme ------------------------------------------------------------
     def _apply_theme(self) -> None:
@@ -185,13 +300,22 @@ class SideView(pg.PlotWidget):
             self.set_data(None)
             return
         try:
-            data = session.side_view()
+            data = session.side_view(self.n_rays, **self._fan_kwargs())
         except Exception as exc:  # noqa: BLE001 - the panel must survive engine errors
             self.setTitle(f"Side view unavailable: {exc}", color=self._theme["fg"])
             return
         self.setTitle(None)
         if data.generation >= session.generation:
             self.set_data(data)
+
+    def _fan_kwargs(self) -> dict[str, object]:
+        # only non-default settings are passed, so a session that predates the fan options still works
+        kwargs: dict[str, object] = {}
+        if self._fields != DEFAULT_FIELDS:
+            kwargs["fields"] = self._fields
+        if self.fan != "meridional":
+            kwargs["fan"] = self.fan
+        return kwargs
 
     @property
     def current_s(self) -> float:
