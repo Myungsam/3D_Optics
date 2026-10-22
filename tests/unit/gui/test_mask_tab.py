@@ -393,3 +393,62 @@ def test_preview_then_refinement_updates_in_order(tab, qtbot, session):
     tab._post(tab._token, ProgressUpdate("mask", g, 0.6, 6, 10, np.full((8, 8), 2.0), 0.5, 0.5, False, False))
     qtbot.waitUntil(lambda: "정밀" in tab.status_text(), timeout=2_000)
     assert tab.result_image().shape == (8, 8)
+
+
+# -- I5 R3a H2: failed jobs, warnings, kind-scoped cancel helper ------------------------------
+def _failed(generation: int, message: str = "ValueError: object plane is at infinity") -> ProgressUpdate:
+    return ProgressUpdate("mask", generation, 0.0, 0, 0, None, 0.0, 0.0, False, True, False, message, True)
+
+
+def test_failed_job_is_reported_not_completed(tab, qtbot, session):
+    tab.load_file("a.png")
+    tab._running = True
+    tab._t_start = time.perf_counter()
+    reasons: list[str] = []
+    tab.job_failed.connect(reasons.append)
+    with qtbot.waitSignal(tab.job_finished, timeout=2_000) as sig:
+        tab._post(tab._token, _failed(session.generation))
+    assert sig.args == [False]
+    assert reasons == ["ValueError: object plane is at infinity"]
+    assert "완료" not in tab.status_text()
+    assert "실패" in tab.status_text() and "object plane is at infinity" in tab.status_text()
+    assert not tab.running and tab._start_btn.isEnabled()
+
+
+def test_heartbeat_merge_keeps_warnings(tab, qtbot, session):
+    tab.load_file("a.png")
+    tab._running = True
+    tab._t_start = time.perf_counter()
+    g = session.generation
+    w = ("nyquist", "격자 Nyquist 초과")
+    tab._post(tab._token, ProgressUpdate("mask", g, 0.2, 1, 5, np.ones((4, 4)), 1.0, 1.0, True, False))
+    tab._post(tab._token, ProgressUpdate("mask", g, 0.3, 2, 5, None, 0.0, 0.0, True, False, warnings=(w,)))
+    qtbot.waitUntil(lambda: tab._progress.value() == 300, timeout=2_000)
+    assert tab.result_image() is not None
+    assert tab.warnings() == [w]
+    assert "Nyquist" in tab._warn_label.text()
+
+
+def test_warnings_are_deduplicated_and_reset_on_start(tab, qtbot, session):
+    tab.load_file("a.png")
+    tab._running = True
+    tab._t_start = time.perf_counter()
+    g = session.generation
+    w1, w2 = ("nyquist", "A"), ("energy_loss", "B")
+    for ws, p in (((w1,), 0.2), ((w1, w2), 0.4)):
+        tab._post(tab._token, ProgressUpdate("mask", g, p, 1, 5, None, 0.0, 0.0, False, False, warnings=ws))
+        qtbot.waitUntil(lambda p=p: tab._progress.value() == round(p * 1000), timeout=2_000)
+    assert tab.warnings() == [w1, w2]
+    assert tab._warn_label.text().count("A") == 1
+    with qtbot.waitSignal(tab.job_finished, timeout=10_000):
+        tab.start()
+    assert tab.warnings() == []
+
+
+def test_cancel_goes_through_single_helper(tab, session, monkeypatch):
+    seen = []
+    monkeypatch.setattr(tab, "_cancel_session_job", lambda gen: seen.append(gen))
+    tab._running = True
+    tab._job_gen = 7
+    tab.cancel()
+    assert seen == [7]

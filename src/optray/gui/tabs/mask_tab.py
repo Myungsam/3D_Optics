@@ -10,6 +10,7 @@ overwrite the display.
 
 from __future__ import annotations
 
+import dataclasses
 import threading
 import time
 from collections.abc import Callable
@@ -21,6 +22,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from optray.contracts.engine_api import ProgressUpdate, SessionProtocol
 from optray.contracts.source_imaging_types import ABBE_POINTS_DEFAULT, Mask
+from optray.contracts.wave_types import WaveWarning
 from optray.imaging.gratings import grating_mask
 from optray.imaging.usaf import usaf_layout, usaf_mask
 
@@ -136,6 +138,7 @@ class MaskTab(QtWidgets.QWidget):
 
     _update_ready = QtCore.Signal()  # worker thread -> GUI thread (queued)
     job_finished = QtCore.Signal(bool)  # True when the job ended cancelled
+    job_failed = QtCore.Signal(str)  # reason of a job that raised (emitted before job_finished(False))
 
     def __init__(self, parent: QtWidgets.QWidget | None = None, *, load_mask: LoadMask | None = None) -> None:
         super().__init__(parent)
@@ -179,6 +182,11 @@ class MaskTab(QtWidgets.QWidget):
         self._progress.setTextVisible(True)
         self._status = QtWidgets.QLabel("세션 없음")
         self._status.setWordWrap(True)
+        self._warn_label = QtWidgets.QLabel()
+        self._warn_label.setWordWrap(True)
+        self._warn_label.setStyleSheet("color: #b26a00;")
+        self._warn_label.setVisible(False)
+        self._warnings: list[WaveWarning] = []
         self._mask_plot = _ImagePlot("마스크 |t|²")
         self._image_plot = _ImagePlot("결상 세기")
 
@@ -210,6 +218,7 @@ class MaskTab(QtWidgets.QWidget):
         lay.addLayout(buttons)
         lay.addWidget(self._progress)
         lay.addWidget(self._status)
+        lay.addWidget(self._warn_label)
         lay.addLayout(plots, 1)
 
         self._open_btn.clicked.connect(self._on_open_clicked)
@@ -352,7 +361,15 @@ class MaskTab(QtWidgets.QWidget):
             self._on_cancel_timeout()
             return
         self._watchdog.start(_CANCEL_WATCHDOG_MS)
-        session.cancel(self._job_gen)
+        self._cancel_session_job(self._job_gen)
+
+    def _cancel_session_job(self, generation: int) -> None:
+        """The only place that talks to ``session.cancel`` (swap for a mask-kind cancel here)."""
+        if self._session is not None:
+            self._session.cancel(generation)
+
+    def warnings(self) -> list[WaveWarning]:
+        return list(self._warnings)
 
     def result_image(self) -> np.ndarray | None:
         return self._last_image
@@ -394,6 +411,7 @@ class MaskTab(QtWidgets.QWidget):
         self._job_gen = None
         self._running = False
         self._last_image = None
+        self._set_warnings(())
 
     def _post(self, token: int, upd: ProgressUpdate) -> None:
         """Worker thread: park the newest update; only the first one after a drain emits."""
@@ -410,19 +428,8 @@ class MaskTab(QtWidgets.QWidget):
                 and prev[1].image is not None
                 and not upd.done
             ):
-                upd = ProgressUpdate(
-                    upd.kind,
-                    upd.generation,
-                    upd.progress,
-                    upd.n_done,
-                    upd.n_total,
-                    prev[1].image,
-                    prev[1].dx_mm,
-                    prev[1].dy_mm,
-                    prev[1].is_preview,
-                    upd.done,
-                    upd.cancelled,
-                    upd.message,
+                upd = dataclasses.replace(
+                    upd, image=prev[1].image, dx_mm=prev[1].dx_mm, dy_mm=prev[1].dy_mm, is_preview=prev[1].is_preview
                 )
             self._pending = (token, upd)
         if was_empty:
@@ -449,18 +456,31 @@ class MaskTab(QtWidgets.QWidget):
             self._image_plot.set_image(upd.image, upd.dx_mm, upd.dy_mm)
         elapsed = time.perf_counter() - self._t_start
         tag = "미리보기" if upd.is_preview else "정밀"
-        if upd.cancelled:
+        if upd.warnings:
+            self._set_warnings(upd.warnings)
+        if upd.failed:
+            reason = upd.message or "원인 불명"
+            self._finish(False, f"결상 실패: {reason}", error=True, reason=reason)
+        elif upd.cancelled:
             self._finish(True, f"취소됨 ({upd.n_done}/{upd.n_total}, {elapsed:.1f} s)")
         elif upd.done:
             self._finish(False, f"완료: {upd.n_done}/{upd.n_total} 점, {elapsed:.1f} s{note}")
         else:
             self._set_status(f"{tag} {upd.progress * 100:.0f}% - {upd.n_done}/{upd.n_total} 점, {elapsed:.1f} s{note}")
 
-    def _finish(self, cancelled: bool, text: str) -> None:
+    def _set_warnings(self, warnings: tuple[WaveWarning, ...] | list[WaveWarning]) -> None:
+        seen: dict[WaveWarning, None] = dict.fromkeys(warnings)  # de-duplicated, arrival order
+        self._warnings = list(seen)
+        self._warn_label.setText("\n".join(f"경고 [{c}] {t}" for c, t in self._warnings))
+        self._warn_label.setVisible(bool(self._warnings))
+
+    def _finish(self, cancelled: bool, text: str, *, error: bool = False, reason: str = "") -> None:
         self._watchdog.stop()
         self._running = False
-        self._set_status(text)
+        self._set_status(text, error=error)
         self._refresh_enabled()
+        if reason:
+            self.job_failed.emit(reason)
         self.job_finished.emit(cancelled)
 
     def _set_status(self, text: str, *, error: bool = False) -> None:
@@ -484,6 +504,6 @@ class MaskTab(QtWidgets.QWidget):
 
     def closeEvent(self, e: QtGui.QCloseEvent) -> None:  # noqa: N802
         if self._running and self._session is not None and self._job_gen is not None:
-            self._session.cancel(self._job_gen)
+            self._cancel_session_job(self._job_gen)
         self._invalidate_job()
         super().closeEvent(e)
