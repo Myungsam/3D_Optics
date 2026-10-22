@@ -247,8 +247,34 @@ def test_generation_change_refreshes_lens_data(qtbot):
     session.close()
 
 
-def test_led_feed_absent_is_noop(window):
-    assert window.led_feed is None  # until gui-sections adds optray.gui.led_feed
+def test_window_creates_led_feed_and_attaches_it_to_both_views(qtbot):
+    from optray.gui.app import build_factories
+    from optray.gui.led_feed import LedFeed
+
+    class Spy(LedFeed):
+        sessions: list = []
+
+        def set_session(self, session) -> None:
+            Spy.sessions.append(session)
+            super().set_session(session)
+
+    import optray.gui.led_feed as mod
+
+    orig = mod.LedFeed
+    mod.LedFeed = Spy
+    try:
+        session = MockSession(step_s=0)
+        w = MainWindow(session, build_factories({"lens_browser": {"lens_index": _FakeIndex()}}))
+        qtbot.addWidget(w)
+    finally:
+        mod.LedFeed = orig
+    assert isinstance(w.led_feed, LedFeed)
+    assert w.panels["section_view"]._feed is w.led_feed
+    assert w.panels["profile_view"]._feed is w.led_feed
+    assert Spy.sessions == [session]
+    w.set_session(session)  # a refresh hands the session to the feed again
+    assert Spy.sessions == [session, session]
+    session.close()
 
 
 def test_led_feed_is_created_once_and_attached(qtbot, monkeypatch):
