@@ -5,8 +5,21 @@ sphere → waist → sphere: the segment ``s1 → s2`` is split at the pilot wai
 zR⁻²-weighted mean of the principal waists), which may lie outside the segment (virtual waist,
 e.g. when the beam does not pass a focus). Each step is one Fresnel
 transform evaluated as a scaled DFT (Bluestein chirp-z), so the waist and output grids are
-free: by default ``dx`` follows the pilot beam radius (same pixels per beam radius as the
-input); ``dx_out_mm`` / ``dx_waist_mm`` override it.
+free: by default they follow :func:`fresnel2_grids` (the pilot beam radius, widened to hold the
+field's own band); ``dx_out_mm`` / ``dx_waist_mm`` override them.
+
+Default grids (:func:`fresnel2_grids`, per axis, ``λ_m = λ0/n``, ``N`` samples, input pitch ``dx``):
+
+- waist ``dx_w = min(max(dx·w_m/w_1, 2·λ_m·|d1|·B/N), λ_m·|d1|/(N·dx))``. Step 1 maps the spatial
+  frequency ``f`` of its pre-chirped input to the waist position ``λ_m·d1·f``; ``B`` is the half-band
+  holding all but ``BAND_TAIL_REL`` of that input's power, so the waist window ``N·dx_w`` holds the
+  field's spectrum (a hard-edged beam's Airy rings, not only the pilot waist). The cap is the step-1
+  DFT period (every angle the input grid holds).
+- output ``dx_2 = min(dx·w_2/w_1, λ_m·|d2|/(N·dx_w))``: the step-2 window never exceeds its DFT period.
+- A skipped step keeps its grid (``d1 = 0``: the input grid; ``d2 = 0``: the waist grid).
+
+For a Gaussian on a window of at least ±2.9 w (the 1e-8 tail) both reduce to the pilot-scaled
+grids ``dx·w_m/w_1``, ``dx·w_2/w_1`` (same pixels per beam radius as the input).
 
 Conventions (``contracts.wave_types``, D18 revision 2):
 
@@ -47,6 +60,7 @@ from optray.wave.pilot import fresnel_eps_rad, waist_plane_s_mm
 from optray.wave.propagators._common import check_inputs, make_result
 
 STEP_SKIP_MM = 1e-6  # a step shorter than this is the identity (plane already at the waist)
+BAND_TAIL_REL = 1e-8  # step-1 spectral power the waist window may drop per axis (= pop4.BAND_TAIL_REL)
 
 
 def scaled_dft(f: NDArray, alpha: float, m: int, axis: int, workers: int | None = None) -> NDArray[np.complex128]:
@@ -102,6 +116,63 @@ def _rms_radius(u: NDArray, dx: float, dy: float) -> float:
     return 2.0 * math.sqrt(max(sx, sy))
 
 
+def _tail_half_width_px(marginal: NDArray[np.float64], rel: float) -> int:
+    """Smallest k such that the marginal power outside pixels ``c − k .. c + k`` is ≤ rel·total."""
+    n = marginal.size
+    c = n // 2
+    cs = np.concatenate(([0.0], np.cumsum(marginal)))
+    total = cs[-1]
+    k = np.arange(max(c, n - 1 - c) + 1)
+    outside = cs[np.clip(c - k, 0, n)] + (total - cs[np.clip(c + k + 1, 0, n)])
+    return int(np.argmax(outside <= rel * total))
+
+
+def fresnel2_grids(
+    field: Field, pilot: PilotState, d1: float, d2: float,
+    waist_mm: tuple[float | None, float | None] = (None, None), workers: int | None = None,
+) -> tuple[tuple[float, float], tuple[float, float]]:
+    """Default ``((dx_w, dy_w), (dx_2, dy_2))`` of :class:`TwoStepFresnel` for the steps
+    ``d1 = s_m − s1`` and ``d2 = s2 − s_m`` (module docstring, "Default grids").
+
+    ``field`` is the segment input (``plane`` or ``sphere_quad``) and ``pilot`` its pilot at ``s1``.
+    A non-``None`` ``waist_mm`` axis is taken as given (an override) and still caps that output axis.
+    """
+    n, wl0_mm = pilot.n, pilot.wl0_mm
+    wl_m = wl0_mm / n
+    q1 = _q_at(pilot, field.s_mm)
+    w1 = _beam_radius(q1, wl0_mm)
+    wm = _beam_radius(q1 + (d1 / n) * np.eye(2), wl0_mm)
+    w2 = _beam_radius(q1 + ((d1 + d2) / n) * np.eye(2), wl0_mm)
+    pitch = (field.dx, field.dy)
+    ny, nx = field.u.shape
+    sizes = (nx, ny)
+
+    if d1 == 0.0:
+        waist = pitch
+    else:
+        band: list[float] = [0.0, 0.0]
+        if None in waist_mm:
+            k0 = 2.0 * math.pi / wl0_mm
+            x, y = _coords(field.u.shape, field.dx, field.dy)
+            c1 = np.linalg.inv(field.ref_Q).real if field.representation == "sphere_quad" else np.zeros((2, 2))
+            g = np.asarray(field.u, np.complex128) * np.exp(-0.5j * k0 * (_quad(c1, x, y) + (n / d1) * (x * x + y * y)))
+            spec = np.abs(sfft.fftshift(sfft.fft2(g, workers=workers))) ** 2  # step-1 input spectrum
+            for i, axis in enumerate((0, 1)):  # marginal along x sums over rows, along y over columns
+                band_px = _tail_half_width_px(spec.sum(axis=axis), BAND_TAIL_REL) + 1
+                band[i] = band_px / (sizes[i] * pitch[i])  # cycles/mm
+        waist = tuple(
+            given if given is not None else min(
+                max(pitch[i] * wm[i] / w1[i], 2.0 * wl_m * abs(d1) * band[i] / sizes[i]),
+                wl_m * abs(d1) / (sizes[i] * pitch[i]),
+            )
+            for i, given in enumerate(waist_mm)
+        )
+    if d2 == 0.0:
+        return (waist[0], waist[1]), (waist[0], waist[1])
+    out = tuple(min(pitch[i] * w2[i] / w1[i], wl_m * abs(d2) / (sizes[i] * waist[i])) for i in range(2))
+    return (waist[0], waist[1]), (out[0], out[1])
+
+
 def _nyquist_ratio(
     shape_a: tuple[int, int], dxa: float, dya: float, c_eff: NDArray, k0: float, alpha: tuple[float, float],
     shape_b: tuple[int, int],
@@ -124,7 +195,8 @@ class TwoStepFresnel:
     """``Propagator`` for one ``out→out`` segment: sphere → pilot waist → sphere.
 
     ``dx_out_mm``/``dy_out_mm`` (output grid) and ``dx_waist_mm``/``dy_waist_mm`` (waist grid)
-    default to the input pitch scaled by the pilot beam radius ratio. The grid shape is kept.
+    default to :func:`fresnel2_grids` (the pilot-scaled pitch, widened to the field's band and capped
+    at each step's DFT period). The grid shape is kept.
     A step shorter than ``STEP_SKIP_MM`` (an end plane at the waist) is skipped and keeps its grid.
     ``workers=None`` defers to the caller's ``scipy.fft.set_workers`` context (F-asm-8).
     """
@@ -172,21 +244,21 @@ class TwoStepFresnel:
             s_m = s2
         d1, d2 = s_m - s1, s2 - s_m
         q1, qm, q2 = _q_at(pilot, s1), _q_at(pilot, s_m), _q_at(pilot, s2)
-        w1, wm, w2 = (_beam_radius(q, wl0_mm) for q in (q1, qm, q2))
 
         u = np.asarray(field.u)
         zero = np.zeros((2, 2))
         c1 = np.linalg.inv(field.ref_Q).real if field.representation == "sphere_quad" else zero
         c2 = np.linalg.inv(q2).real
         nyq, eps_f, theta = 0.0, 0.0, 0.0
+        (dxw, dyw), (dx2, dy2) = fresnel2_grids(
+            field, pilot, d1, d2, (self.dx_waist_mm, self.dy_waist_mm), workers=self.workers
+        )
+        dx2, dy2 = self.dx_out_mm or dx2, self.dy_out_mm or dy2
 
         if d1 == 0.0:
             x, y = _coords(u.shape, field.dx, field.dy)
             u_w = u.astype(np.complex128) * np.exp(-0.5j * k0 * _quad(c1, x, y))
-            dxw, dyw = field.dx, field.dy
         else:
-            dxw = self.dx_waist_mm or field.dx * wm[0] / w1[0]
-            dyw = self.dy_waist_mm or field.dy * wm[1] / w1[1]
             u_w = self._step(u, field.dx, field.dy, c1, d1, dxw, dyw, zero, n, wl0_mm)
             alpha = (field.dx * dxw * n / (wl0_mm * d1), field.dy * dyw * n / (wl0_mm * d1))
             c_eff = np.linalg.inv(q1).real + (n / d1) * np.eye(2)
@@ -199,8 +271,6 @@ class TwoStepFresnel:
             u2 = u_w * np.exp(0.5j * k0 * _quad(c2, x, y))
             dx2, dy2 = dxw, dyw
         else:
-            dx2 = self.dx_out_mm or field.dx * w2[0] / w1[0]
-            dy2 = self.dy_out_mm or field.dy * w2[1] / w1[1]
             u2 = self._step(u_w, dxw, dyw, zero, d2, dx2, dy2, c2, n, wl0_mm)
             alpha = (dxw * dx2 * n / (wl0_mm * d2), dyw * dy2 * n / (wl0_mm * d2))
             c_eff = np.linalg.inv(qm).real + (n / d2) * np.eye(2)

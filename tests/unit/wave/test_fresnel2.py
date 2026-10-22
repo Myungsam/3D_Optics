@@ -10,7 +10,7 @@ import pytest
 from optray.contracts.optics_types import IDENTITY_FRAME, Frame
 from optray.contracts.wave_types import Field, Medium, PilotState, Propagator, pilot_from_waist
 from optray.wave.pilot import segment_route, waist_plane_s_mm
-from optray.wave.propagators.fresnel2 import TwoStepFresnel, fresnel2, scaled_dft
+from optray.wave.propagators.fresnel2 import BAND_TAIL_REL, TwoStepFresnel, fresnel2, fresnel2_grids, scaled_dft
 
 AC_CONSTANTS = Path(__file__).resolve().parents[2] / "data" / "ac_constants.toml"
 AC10 = tomllib.loads(AC_CONSTANTS.read_text(encoding="utf-8"))["ac10"]
@@ -258,6 +258,130 @@ def test_ac10_free_space_energy_with_dx_change(ds, start):
     else:
         assert res.warnings == ()
         assert _rel_err(_full(res.field), _gauss(n, 1.5 * dx, s1 + ds, s1 + ds, w0)) < 1e-3
+
+
+# --- band-limited default grids (fresnel2-grid) -------------------------------------------------
+
+DISC_N, DISC_DX = 512, 0.025  # ±6.4 mm window around a ρ = 2 mm disc
+DISC_RHO, DISC_SW = 2.0, 300.0  # hard-edged disc converging to a real focus at 300 mm
+DISC_TOL_P = 0.01  # power kept vs the input disc
+DISC_TOL_L2 = 0.03  # ‖I − I_ref‖/‖I_ref‖ on the output grid
+
+
+def _disc():
+    """Disc × converging phase (D18: exp(+i·k0·r²/(2f)) focuses at +f) and a Gaussian pilot whose
+    radius at the lens is ρ, so its waist (λ·f/(π·ρ) ≈ 30 µm) is narrower than the Airy core (first zero 58 µm)."""
+    k0 = 2 * math.pi / WL_MM
+    x, y = _grid(DISC_N, DISC_DX)
+    full = (np.hypot(x, y) <= DISC_RHO) * np.exp(1j * k0 * (x * x + y * y) / (2 * DISC_SW))
+    return full, _pilot(0.0, DISC_SW, WL_MM * DISC_SW / (math.pi * DISC_RHO))
+
+
+def _bl_asm_intensity(full, dx, ds, up=2):
+    """Exact scalar oracle: full-field BL-ASM of the envelope over ``ds`` with 2× zero padding, on the
+    ``up``× Fourier-upsampled input (pitch ``dx/up``, so the comparison interpolates little)."""
+    if up > 1:
+        m = full.shape[0]
+        spec = np.zeros((up * m, up * m), np.complex128)
+        spec[(up - 1) * m // 2 : (up + 1) * m // 2, (up - 1) * m // 2 : (up + 1) * m // 2] = np.fft.fftshift(
+            np.fft.fft2(np.fft.ifftshift(full))
+        )
+        full, dx = np.fft.fftshift(np.fft.ifft2(np.fft.ifftshift(spec))) * up * up, dx / up
+    n = full.shape[0]
+    f = np.fft.fftfreq(2 * n, dx)
+    f2 = f[None, :] ** 2 + f[:, None] ** 2
+    inv = 1.0 / WL_MM
+    h = np.where(f2 < inv * inv, np.exp(2j * math.pi * ds * f2 / (inv + np.sqrt(np.abs(inv * inv - f2)))), 0.0)
+    pad = np.zeros((2 * n, 2 * n), np.complex128)
+    pad[n // 2 : n // 2 + n, n // 2 : n // 2 + n] = full
+    out = np.fft.ifft2(np.fft.fft2(np.fft.ifftshift(pad)) * h)
+    return np.abs(np.fft.fftshift(out)) ** 2  # centre pixel n (= 2n//2)
+
+
+def _intensity_l2(f, ref, dref):
+    """Relative L2 of ``f``'s intensity against ``ref`` (pitch ``dref``) interpolated onto ``f``'s grid."""
+    from scipy.interpolate import RegularGridInterpolator
+
+    m = ref.shape[0]
+    r = (np.arange(m) - m // 2) * dref
+    itp = RegularGridInterpolator((r, r), ref, bounds_error=False, fill_value=0.0)
+    x, y = _grid(f.u.shape[0], f.dx, f.dy)
+    xx, yy = np.broadcast_arrays(x, y)
+    want = itp(np.stack([yy.ravel(), xx.ravel()], -1)).reshape(xx.shape)
+    got = np.abs(f.u.astype(np.complex128)) ** 2
+    return float(np.linalg.norm(got - want) / np.linalg.norm(want))
+
+
+@pytest.mark.parametrize("ds", [450.0, 600.0])
+def test_hard_edged_disc_through_real_waist_matches_bl_asm(ds):
+    """A clipped beam crossing a real waist: the pilot-scaled waist window (±97 µm) cut the Airy rings
+    (P 0.91, L2 0.28–0.30); the band-limited waist grid holds the step-1 spectrum (fresnel2-rca root
+    cause). The far window edge still trips the step-2 Nyquist check, which stays reported."""
+    full, pilot = _disc()
+    f_in = _field(full, DISC_DX, 0.0, pilot)
+    res = fresnel2(f_in, pilot, ds, Medium(1.0, None))
+    assert res.extras["waist"].s_mm == pytest.approx(DISC_SW, abs=1e-6)
+    p_in = _power(f_in)
+    assert _power(res.extras["waist"]) == pytest.approx(p_in, rel=DISC_TOL_P)
+    assert _power(res.field) == pytest.approx(p_in, rel=DISC_TOL_P)
+    assert _intensity_l2(res.field, _bl_asm_intensity(full, DISC_DX, ds), DISC_DX / 2) <= DISC_TOL_L2
+    assert "nyquist" in [code for code, _ in res.warnings]
+
+
+def _legacy_grids(pilot, s1, ds, dx, dy):
+    """The pre-band pilot-scaled grids: waist ``d·w_m/w_1``, output ``d·w_2/w_1`` per axis."""
+    s_m = waist_plane_s_mm(pilot)
+    w1, wm, w2 = (
+        [math.sqrt(WL_MM / (math.pi * -v)) for v in np.diag(np.linalg.inv(pilot.Q + (s - s1) / pilot.n * np.eye(2)).imag)]
+        for s in (s1, s_m, s1 + ds)
+    )
+    return (dx * wm[0] / w1[0], dy * wm[1] / w1[1]), (dx * w2[0] / w1[0], dy * w2[1] / w1[1])
+
+
+@pytest.mark.parametrize(
+    ("s1", "ds", "s_waist", "w0", "n_med"),
+    [
+        (0.0, 250.0, S_W, W0_F, 1.0),  # through the focus
+        (0.0, 250.0, S_W, W0_F, 1.5),
+        (0.0, 60.0, S_W, W0_F, 1.0),  # virtual waist beyond the segment end
+        (250.0, -250.0, S_W, W0_F, 1.0),  # backwards
+        (0.0, 250.0, ASTIG_SW, ASTIG_W0, 1.0),  # astigmatic
+    ],
+)
+def test_gaussian_keeps_pilot_scaled_grids(s1, ds, s_waist, w0, n_med):
+    """A Gaussian on a window ≥ ±2.9 w keeps the pilot-scaled grids exactly (no regression)."""
+    pilot = _pilot(s1, s_waist, w0, n_med)
+    sw = s_waist if isinstance(s_waist, tuple) else (s_waist, s_waist)
+    w = w0 if isinstance(w0, tuple) else (w0, w0)
+    full = _gauss(N_F, DX_F, s1 - sw[0], s1 - sw[1], *w, n_med=n_med)
+    f_in = _field(full, DX_F, s1, pilot, n_med)
+    (dxw, dyw), (dx2, dy2) = _legacy_grids(pilot, s1, ds, DX_F, DX_F)
+    s_m = waist_plane_s_mm(pilot)
+    assert fresnel2_grids(f_in, pilot, s_m - s1, s1 + ds - s_m) == (
+        pytest.approx((dxw, dyw), rel=1e-12), pytest.approx((dx2, dy2), rel=1e-12),
+    )
+    res = fresnel2(f_in, pilot, ds, Medium(n_med, None))
+    assert (res.extras["waist"].dx, res.extras["waist"].dy) == pytest.approx((dxw, dyw), rel=1e-12)
+    assert (res.field.dx, res.field.dy) == pytest.approx((dx2, dy2), rel=1e-12)
+
+
+def test_grids_skip_steps_and_honour_waist_override():
+    """``d1 = 0`` keeps the input grid at the waist; ``d2 = 0`` keeps the waist grid at the output;
+    a given waist pitch caps the output pitch at the step-2 DFT period ``λ_m·|d2|/(N·dx_w)``."""
+    full, pilot = _disc()
+    f_in = _field(full, DISC_DX, 0.0, pilot)
+    assert fresnel2_grids(f_in, pilot, 0.0, 100.0)[0] == (DISC_DX, DISC_DX)
+    waist, out = fresnel2_grids(f_in, pilot, DISC_SW, 0.0)
+    assert out == waist
+    dxw = 0.05
+    _, (dx2, dy2) = fresnel2_grids(f_in, pilot, DISC_SW, 300.0, waist_mm=(dxw, dxw))
+    assert dx2 == pytest.approx(WL_MM * 300.0 / (DISC_N * dxw)) and dy2 == dx2
+
+
+def test_band_tail_matches_pop4():
+    from optray.wave.propagators import pop4
+
+    assert BAND_TAIL_REL == pop4.BAND_TAIL_REL
 
 
 # --- D18 sign convention ------------------------------------------------------------------------
