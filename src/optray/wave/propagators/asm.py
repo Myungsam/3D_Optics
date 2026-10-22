@@ -11,6 +11,10 @@ removed.
 
 ASM covers only the POP ``in→in`` case; any other case gets a ``pop_case_mismatch`` warning
 (``_common.make_result``), as does a power change beyond ``ENERGY_LOSS_WARN_REL`` (``energy_loss``).
+
+FFTs and kernel reuse go through ``wave.fft`` (W6 perf-fft): workers capped at ``fft.MAX_WORKERS`` and ``H``
+cached in ``fft.kernel_cache`` keyed (padded shape, dx, dy, λ0, ds, medium index, limit). The padded grid stays
+exactly ``pad·n``: its size sets the band limit, so rounding it up to ``next_fast_len`` would change results.
 """
 
 from __future__ import annotations
@@ -21,7 +25,6 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
-import scipy.fft as sfft
 
 from optray.contracts.wave_types import (
     FIELD_DTYPE,
@@ -30,6 +33,15 @@ from optray.contracts.wave_types import (
     Medium,
     PilotState,
     PropResult,
+)
+from optray.wave.fft import (
+    apply_quadrant,
+    fft2,
+    freq_quadrant,
+    ifft2,
+    kernel_cache,
+    kernel_key,
+    unfold_quadrant,
 )
 from optray.wave.propagators._common import check_inputs, make_result
 
@@ -42,17 +54,43 @@ def band_limit(n_pad: int, d_mm: float, wl_m_mm: float, ds_mm: float) -> float:
 
 @functools.lru_cache(maxsize=8)
 def _kernel(shape: tuple[int, int], dx: float, dy: float, wl_m_mm: float):
-    """ds-independent parts of H: frequencies, phase per mm (rad/mm) and the evanescent mask."""
+    """ds-independent parts of H on the quadrant of FFT bins 0..n//2 per axis: |f|, phase per mm (rad/mm) and
+    the evanescent mask (``fft`` quadrant kernels: H depends on f² only)."""
     ny, nx = shape
     a = 1.0 / wl_m_mm
-    fx = sfft.fftfreq(nx, dx)
-    fy = sfft.fftfreq(ny, dy)
+    fx, fy = freq_quadrant(nx, dx), freq_quadrant(ny, dy)
     f2 = fy[:, None] ** 2 + fx[None, :] ** 2
     phase_per_mm = 2.0 * math.pi * f2 / (a + np.sqrt(np.abs(a * a - f2)))
     evan = f2 >= a * a
     for arr in (fx, fy, phase_per_mm, evan):
         arr.flags.writeable = False
     return fx, fy, phase_per_mm, evan
+
+
+def transfer_quadrant(
+    shape: tuple[int, int],
+    dx: float,
+    dy: float,
+    wl_m_mm: float,
+    ds: float,
+    *,
+    limit: bool = True,
+) -> tuple[np.ndarray, float, float]:
+    """``H`` on FFT bins 0..n//2 per axis of an FFT-ordered ``shape`` grid, and the (fx, fy) band limits."""
+    fx, fy, phase_per_mm, evan = _kernel(shape, dx, dy, wl_m_mm)
+    phase = (phase_per_mm * ds).astype(np.float32)
+    h = np.empty(phase.shape, FIELD_DTYPE)
+    np.cos(phase, out=h.real)
+    np.sin(phase, out=h.imag)
+    h[evan] = 0
+    if limit:
+        ux = band_limit(shape[1], dx, wl_m_mm, ds)
+        uy = band_limit(shape[0], dy, wl_m_mm, ds)
+        h[fy > uy, :] = 0
+        h[:, fx > ux] = 0
+    else:
+        ux = uy = math.inf
+    return h, ux, uy
 
 
 def transfer_function(
@@ -65,29 +103,32 @@ def transfer_function(
     limit: bool = True,
 ) -> tuple[np.ndarray, float, float]:
     """Envelope transfer function on an FFT-ordered ``shape`` grid, and the (fx, fy) band limits."""
-    fx, fy, phase_per_mm, evan = _kernel(shape, dx, dy, wl_m_mm)
-    phase = (phase_per_mm * ds).astype(np.float32)
-    h = np.empty(shape, FIELD_DTYPE)
-    np.cos(phase, out=h.real)
-    np.sin(phase, out=h.imag)
-    h[evan] = 0
-    if limit:
-        ux = band_limit(shape[1], dx, wl_m_mm, ds)
-        uy = band_limit(shape[0], dy, wl_m_mm, ds)
-        h[np.abs(fy) > uy, :] = 0
-        h[:, np.abs(fx) > ux] = 0
-    else:
-        ux = uy = math.inf
-    return h, ux, uy
+    h, ux, uy = transfer_quadrant(shape, dx, dy, wl_m_mm, ds, limit=limit)
+    return unfold_quadrant(h, shape), ux, uy
+
+
+def cached_transfer_quadrant(
+    shape: tuple[int, int],
+    dx: float,
+    dy: float,
+    wl0_mm: float,
+    ds: float,
+    medium: Medium,
+    *,
+    limit: bool = True,
+) -> tuple[np.ndarray, float, float]:
+    """``transfer_quadrant`` for vacuum λ0 in ``medium`` through ``fft.kernel_cache`` (read-only quadrant)."""
+    key = kernel_key("asm", shape, dx, dy, wl0_mm, ds, medium, bool(limit))
+    return kernel_cache.get(key, lambda: transfer_quadrant(shape, dx, dy, wl0_mm / medium.n, ds, limit=limit))
 
 
 @dataclass(frozen=True)
 class AngularSpectrum:
     """``Propagator`` for one plane → plane segment.
 
-    The zero padding comes from ``grid.pad`` (2 = linear convolution, 1 = circular). FFTs use
-    ``workers=None``; the scheduler sets ``scipy.fft.set_workers`` (F-asm-8). ``limit=False``
-    disables the Matsushima band limit (tests only).
+    The zero padding comes from ``grid.pad`` (2 = linear convolution, 1 = circular).
+    FFT workers follow the scheduler's ``scipy.fft.set_workers`` (F-asm-8), capped by ``fft.workers``.
+    ``limit=False`` disables the Matsushima band limit (tests only).
     """
 
     grid: GridSpec = dataclasses.field(default_factory=GridSpec)
@@ -113,14 +154,16 @@ class AngularSpectrum:
             # The chief ray (ny//2, nx//2) lands on the padded centre (nyp//2, nxp//2).
             y0, x0 = nyp // 2 - ny // 2, nxp // 2 - nx // 2
             if pad == 1:
-                spec = sfft.fft2(u)
+                spec = fft2(u)
             else:
                 buf = np.zeros((nyp, nxp), FIELD_DTYPE)
                 buf[y0 : y0 + ny, x0 : x0 + nx] = u
-                spec = sfft.fft2(buf, overwrite_x=True)
-            h, _, _ = transfer_function((nyp, nxp), field.dx, field.dy, wl_m_mm, ds, limit=self.limit)
-            spec *= h
-            out = sfft.ifft2(spec, overwrite_x=True)
+                spec = fft2(buf, overwrite_x=True)
+            h, _, _ = cached_transfer_quadrant(
+                (nyp, nxp), field.dx, field.dy, field.wl0_mm, ds, medium, limit=self.limit
+            )
+            apply_quadrant(spec, h)
+            out = ifft2(spec, overwrite_x=True)
             if pad != 1:
                 out = out[y0 : y0 + ny, x0 : x0 + nx].copy()
 

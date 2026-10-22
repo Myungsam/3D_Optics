@@ -38,7 +38,7 @@ from __future__ import annotations
 import dataclasses
 import math
 from dataclasses import dataclass
-from typing import get_args
+from typing import NamedTuple, get_args
 
 import numpy as np
 import scipy.fft as sfft
@@ -55,6 +55,7 @@ from optray.contracts.wave_types import (
     PropResult,
     WaveWarning,
 )
+from optray.wave import fft as wfft
 from optray.wave.pilot import debye_criterion_rad
 from optray.wave.propagators._common import check_inputs, make_result
 
@@ -139,8 +140,27 @@ def to_pupil_dc(field: Field, d_alpha: float, d_beta: float, *, method: str = "l
     if field.representation != "sphere_exact":
         raise ValueError(f"expected a 'sphere_exact' field, got {field.representation!r}")
     R = _sphere_radius(field)
+    if method != "linear":
+        geometry = _pupil_geometry(field, d_alpha, d_beta, R)
+        yc, xc = _plane_coords(field)
+        interp = RegularGridInterpolator(
+            (yc, xc), np.asarray(field.u), method=method, bounds_error=False, fill_value=0.0
+        )
+        p = interp(geometry.pts) * geometry.sqrt_jacobian
+        p[geometry.outside] = 0.0
+    else:
+        p = _linear_pupil(field, d_alpha, d_beta, R)
+    return dataclasses.replace(field, u=p.astype(FIELD_DTYPE), dx=d_alpha, dy=d_beta, representation="pupil_dc")
+
+
+class _PupilGeometry(NamedTuple):
+    pts: NDArray[np.float64]  # (ny, nx, 2) plane points (y, x) of the (α, β) samples
+    sqrt_jacobian: NDArray[np.float64]  # √|∂(x, y)/∂(α, β)| = |R|/γ², 0 where γ² ≤ 0
+    outside: NDArray[np.bool_]  # γ² ≤ 0
+
+
+def _pupil_geometry(field: Field, d_alpha: float, d_beta: float, R: float) -> _PupilGeometry:
     ny, nx = field.u.shape
-    yc, xc = _plane_coords(field)
     beta = (np.arange(ny) - ny // 2) * d_beta
     alpha = (np.arange(nx) - nx // 2) * d_alpha
     a2, b2 = np.meshgrid(alpha, beta)
@@ -149,19 +169,61 @@ def to_pupil_dc(field: Field, d_alpha: float, d_beta: float, *, method: str = "l
     gamma = np.sqrt(np.where(inside, g2, 1.0))
     scale = math.copysign(abs(R), R) / gamma  # x = sgn(R)·|R|·α/γ
     pts = np.stack((b2 * scale, a2 * scale), axis=-1)
-    interp = RegularGridInterpolator((yc, xc), np.asarray(field.u), method=method, bounds_error=False, fill_value=0.0)
-    p = interp(pts) * np.sqrt(energy_jacobian(a2, b2, R))
-    p[~inside] = 0.0
-    return dataclasses.replace(field, u=p.astype(FIELD_DTYPE), dx=d_alpha, dy=d_beta, representation="pupil_dc")
+    return _PupilGeometry(pts, np.sqrt(energy_jacobian(a2, b2, R)), ~inside)
+
+
+def _linear_pupil(field: Field, d_alpha: float, d_beta: float, R: float) -> NDArray[np.complex128]:
+    """``RegularGridInterpolator(method="linear", fill_value=0)`` at the pupil points, times √J, bit for bit.
+
+    The cell indices, the four corner weights and the masks depend on the grids and R only, so they are built
+    once (with the interpolator's own index search) and cached in ``wave.fft.kernel_cache``; a call gathers the
+    four corners and sums them in the interpolator's order: ``0 + Σ_c u[c]·(w_y·w_x)`` in complex128. Only the
+    samples inside the plane window with γ² > 0 are evaluated; the others are 0 in the interpolator path too.
+    """
+    ny, nx = field.u.shape
+
+    def build():
+        geometry = _pupil_geometry(field, d_alpha, d_beta, R)
+        yc, xc = _plane_coords(field)
+        rgi = RegularGridInterpolator((yc, xc), np.zeros((ny, nx)), bounds_error=False, fill_value=0.0)
+        xi = rgi._prepare_xi(geometry.pts)[0]
+        (iy, ix), (ty, tx) = rgi._find_indices(xi.T)
+        corners, weights = [], []
+        for cy, wy in ((iy, 1 - ty), (iy + 1, ty)):  # scipy's hypercube order: (i0, i1), (i0, i1+1), ...
+            for cx, wx in ((ix, 1 - tx), (ix + 1, tx)):
+                corners.append(cy * nx + cx)
+                weights.append(np.array([1.0]) * wy * wx)
+        keep = np.flatnonzero(~rgi._find_out_of_bounds(xi.T) & ~geometry.outside.ravel())
+        return keep, np.stack(corners)[:, keep], np.stack(weights)[:, keep], geometry.sqrt_jacobian.ravel()[keep]
+
+    key = ("debye_pupil_map", (ny, nx), float(field.dx), float(field.dy), float(d_alpha), float(d_beta), float(R))
+    keep, corners, weights, sqrt_jacobian = wfft.kernel_cache.get(key, build)
+    u = np.asarray(field.u).ravel()
+    value = np.array([0.0])
+    for c, w in zip(corners, weights, strict=True):
+        value = value + u[c] * w
+    p = np.zeros(ny * nx, np.complex128)
+    p[keep] = value * sqrt_jacobian
+    return p.reshape(ny, nx)
+
+
+def _defocus_factor(pupil: Field, dz_mm: float) -> NDArray[np.complex128]:
+    """``exp(−i·k·(γ − 1)·Δz)`` on the pupil grid, cached in ``wave.fft.kernel_cache``."""
+
+    def build():
+        k = 2.0 * math.pi * pupil.n / pupil.wl0_mm
+        beta, alpha = _plane_coords(pupil)
+        rho2 = alpha[None, :] ** 2 + beta[:, None] ** 2
+        gamma = np.sqrt(np.clip(1.0 - rho2, 0.0, None))
+        return np.exp(1j * k * dz_mm * rho2 / (1.0 + gamma))
+
+    key = wfft.kernel_key("debye_defocus", pupil.u.shape, pupil.dx, pupil.dy, pupil.wl0_mm, dz_mm, pupil.n)
+    return wfft.kernel_cache.get(key, build)
 
 
 def _defocused(pupil: Field, dz_mm: float) -> NDArray[np.complex128]:
     """``P·exp(−i·k·(γ − 1)·Δz)`` with ``γ − 1 = −(α² + β²)/(1 + γ)`` (cancellation-free)."""
-    k = 2.0 * math.pi * pupil.n / pupil.wl0_mm
-    beta, alpha = _plane_coords(pupil)
-    rho2 = alpha[None, :] ** 2 + beta[:, None] ** 2
-    gamma = np.sqrt(np.clip(1.0 - rho2, 0.0, None))
-    return pupil.u * np.exp(1j * k * dz_mm * rho2 / (1.0 + gamma))
+    return pupil.u * _defocus_factor(pupil, dz_mm)
 
 
 def focal_field(
@@ -171,6 +233,13 @@ def focal_field(
 
     Returns ``(u, dx_out, dy_out)`` on a grid of the pupil's shape, axis at (ny//2, nx//2).
     """
+    return _focal_field(pupil, dz_mm, pad, workers, None)
+
+
+def _focal_field(
+    pupil: Field, dz_mm: float, pad: int, workers: int | None, defocused: NDArray[np.complex128] | None
+) -> tuple[NDArray[np.complex64], float, float]:
+    """``focal_field`` that takes ``_defocused(pupil, dz_mm)`` when the caller already has it."""
     if pupil.representation != "pupil_dc":
         raise ValueError(f"expected a 'pupil_dc' field, got {pupil.representation!r}")
     if pad < 1:
@@ -180,15 +249,21 @@ def focal_field(
     nyp, nxp = pad * ny, pad * nx
     wl_m = pupil.wl0_mm / pupil.n
     k = 2.0 * math.pi / wl_m
-    buf = np.zeros((nyp, nxp), np.complex128)
-    y0, x0 = nyp // 2 - ny // 2, nxp // 2 - nx // 2
-    buf[y0 : y0 + ny, x0 : x0 + nx] = _defocused(pupil, dz_mm)
-    spec = sfft.fftshift(sfft.fft2(sfft.ifftshift(buf), overwrite_x=True, workers=workers))
+    if defocused is None:
+        defocused = _defocused(pupil, dz_mm)
+    buf = wfft.to_wrapped(defocused, (nyp, nxp))  # = ifftshift of the centred zero padding
+    spec = wfft.from_wrapped(sfft.fft2(buf, overwrite_x=True, workers=wfft.workers(workers)), (ny, nx))
     dxo, dyo = wl_m / (nxp * pupil.dx), wl_m / (nyp * pupil.dy)
-    yo, xo = (np.arange(ny) - ny // 2) * dyo, (np.arange(nx) - nx // 2) * dxo
-    lateral = np.exp(1j * k * (xo[None, :] ** 2 + yo[:, None] ** 2) / (2.0 * R))
-    pref = -1j * math.copysign(1.0, R) * pupil.dx * pupil.dy / wl_m
-    u = (pref * lateral * spec[y0 : y0 + ny, x0 : x0 + nx]).astype(FIELD_DTYPE)
+
+    def build_lateral():  # prefactor times the lateral phase, cached as one array
+        yo, xo = (np.arange(ny) - ny // 2) * dyo, (np.arange(nx) - nx // 2) * dxo
+        lateral = np.exp(1j * k * (xo[None, :] ** 2 + yo[:, None] ** 2) / (2.0 * R))
+        return -1j * math.copysign(1.0, R) * pupil.dx * pupil.dy / wl_m * lateral
+
+    key = wfft.kernel_key(
+        "debye_lateral", (ny, nx), dxo, dyo, pupil.wl0_mm, R, pupil.n, float(pupil.dx), float(pupil.dy)
+    )
+    u = (wfft.kernel_cache.get(key, build_lateral) * spec).astype(FIELD_DTYPE)
     return u, dxo, dyo
 
 
@@ -204,7 +279,7 @@ def _nyquist_ratio(p: NDArray[np.complex128]) -> float:
         a, b = np.swapaxes(p, 0, axis), np.swapaxes(live, 0, axis)
         both = b[1:] & b[:-1]
         if both.any():
-            worst = max(worst, float(np.abs(np.angle(a[1:] * np.conj(a[:-1])))[both].max()))
+            worst = max(worst, float(np.abs(np.angle(a[1:][both] * np.conj(a[:-1][both]))).max()))
     return worst / NYQUIST_GRADIENT_LIMIT
 
 
@@ -256,7 +331,8 @@ class DebyeFocus:
             raise ValueError(f"Debye needs 'sphere_exact' or 'pupil_dc', got {field.representation!r}")
         R = _sphere_radius(pupil)
         dz = ds + R  # distance from the centre of curvature (s_mm − R)
-        u, dxo, dyo = focal_field(pupil, dz, pad=self.pad, workers=self.workers)
+        defocused = _defocused(pupil, dz)
+        u, dxo, dyo = _focal_field(pupil, dz, self.pad, self.workers, defocused)
 
         if p_in is None:
             pu = np.asarray(pupil.u, np.complex128)
@@ -264,7 +340,7 @@ class DebyeFocus:
         uo = u.astype(np.complex128)
         p_out = float(np.vdot(uo, uo).real) * dxo * dyo
         na = pupil_na(pupil)
-        nyq = _nyquist_ratio(_defocused(pupil, dz))
+        nyq = _nyquist_ratio(defocused)
 
         warnings: list[WaveWarning] = []
         if na > NA_SCALAR_LIMIT:
