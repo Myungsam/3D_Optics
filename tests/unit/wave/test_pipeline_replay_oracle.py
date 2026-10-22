@@ -702,3 +702,37 @@ def test_a_loss_inside_a_bound_asm_window_is_reported_once(glass):
     ratio, warned = _lossy(cache, narrow, cache.replay(narrow, -1.0))
     assert ratio < 1.0 - TOL_POWER  # premise: a loss above the threshold
     assert len(warned) == 1, warned
+
+
+# --- V3d blocker 1: the kind of the target-plane pitch note (_onto, R3d N1) -------------------------------------------
+
+
+def _onto_pitch_notes(cache, s):
+    """The replay's target-plane pitch notes (``_onto``: "replay s = … mm: 격자 간격 …"), as (code, text)."""
+    head = f"replay s = {s:.6g} mm: 격자 간격"
+    return [(code, text) for code, text in cache.replay_warnings() if text.startswith(head)]
+
+
+def test_target_plane_pitch_note_is_grid_promoted_when_finer_and_nyquist_otherwise(fresnel2_build):
+    """I5 V3d blocker 1 (R3d N1, contract C3: consumers resample a finer grid): a replay that lands on its own grid at the
+    target plane notes it as ``grid_promoted`` when that grid is at least as fine as the build's on both axes, and as
+    ``nyquist`` when it is coarser on any axis. On the fresnel2-route C1 TEM00 build (w = 1 mm):
+    - a narrower TEM00 (w = 0.5) at s = 140 lands finer on both axes (80.3 vs 87.1 µm): grid_promoted, and no nyquist;
+    - the same at s = 100 lands coarser on both (1.024 vs 0.944 µm): nyquist;
+    - a 1e-3 y tilt at s = 100 keeps x (0.944 µm) and lands coarser on y (1.82 µm): nyquist (one finer-or-equal axis
+      does not make the grid finer)."""
+    cache, plane, tem00 = fresnel2_build
+    narrow = _tem00_input(plane, 0.5 * M1_W, M1_WAIST_S)[0]
+    _, y = grid_coords(plane.shape, plane.dx_mm, plane.dy_mm)
+    y_tilted = dataclasses.replace(tem00, u=(tem00.u * np.exp(-1j * tem00.k0_per_mm * 1e-3 * y)).astype(np.complex64))
+    for field_in, s, finer, code in (
+        (narrow, 140.0, True, "grid_promoted"),
+        (narrow, 100.0, False, "nyquist"),
+        (y_tilted, 100.0, False, "nyquist"),
+    ):
+        out, ref = cache.replay(field_in, s), cache.at(s)
+        assert (out.dx <= ref.dx and out.dy <= ref.dy) == finer and (out.dx, out.dy) != (ref.dx, ref.dy), (s, out.dx)
+        notes = _onto_pitch_notes(cache, s)
+        assert [c for c, _ in notes] == [code], (s, notes)
+        if finer:
+            assert not any(c == "nyquist" for c, _ in cache.replay_warnings()), (s, cache.replay_warnings())
