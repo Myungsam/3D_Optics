@@ -245,8 +245,10 @@ def test_ray_model_calls_a2_in_element_mode_with_the_parabasal_seed(la1131, glas
     assert [(c[0], c[1], c[2]) for c in calls] == [(1, 2, None)]
     seed = calls[0][3]
     assert seed is not None and seed(1).shape == (4, 4)
-    cache.at(2.67)  # interior plane: the element operator to out_s_mm
-    assert calls[-1][:3] == (1, 2, pytest.approx(2.67))
+    cache.at(2.67)  # interior plane: the element operator to its glass gap's entry plane (S1), then the hop
+    assert calls[-1][:3] == (1, 2, pytest.approx(0.0)) and calls[-1][3] is seed
+    cache.at(4.0)  # the entry is kept: another plane of the same gap is one hop, no operator call
+    assert len(calls) == 2
 
 
 def test_seed_frames_are_the_parabasal_tangent_bases(la1131, glass):
