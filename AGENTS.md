@@ -10,7 +10,7 @@ Zemax `.zmx` 렌즈 파일을 읽어 가상 광원(레이저, LED)에 대해 **�
 2. Ray tracing과 ray-transfer(ABCD) matrix 방법에 파동 광학(Gaussian beam, 회절)을 더해 빔 단면 계산
 3. 대상 이미지가 렌즈를 통과한 뒤 어떻게 변형되는지(왜곡, 흐림, PSF) 재현
 
-현재(2026-10-22) git 저장소이고 소스는 `src/optray/`에 있다. 합의 계획(`.omc/plans/optical-ray-simulation-plan.md`)을 wave W0–W7로 team 실행 중이며, `main` = 태그 `wave-4`(W0–W4 완료). W5 통합 브랜치 `int/i5`(worktree `%LOCALAPPDATA%\optray\worktrees\int-i5`), W6 조기 레인 진행 중. 최신 상태는 `.omc/handoffs/gate-I*.md`와 `team-exec-W*.md`를 본다.
+현재(2026-10-23) git 저장소이고 소스는 `src/optray/`에 있다. 합의 계획(`.omc/plans/optical-ray-simulation-plan.md`)을 wave W0–W7로 team 실행 중이며, `main` = 태그 `wave-5`(W0–W5 완료, 게이트 I5 통과). W6 통합 브랜치 `int/i6`(worktree `%LOCALAPPDATA%\optray\worktrees\int-i6`). 최신 상태는 `.omc/handoffs/gate-I*.md`와 `team-exec-W*.md`를 본다.
 **확정 사양: `.omc/specs/deep-interview-optical-ray-simulation.md`** (deep-interview 2026-10-21, ambiguity 15.2%). 요약:
 - Python 3.12 + uv, PySide6 데스크톱 GUI, numpy/scipy (CPU; CUDA 없음)
 - ZMX `MODE SEQ`, 표면 STANDARD·EVENASPH·ODDASPHE·COORDBRK·TOROIDAL만 지원 (그 외는 이유 표시 후 거부)
