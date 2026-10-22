@@ -37,7 +37,6 @@ WL_UM = 0.6328
 LA1131_EXIT_S = 5.34  # plano face of LA1131 (curved side first)
 LA1131_BFL_MM = 46.3  # Thorlabs back focal length from the plano face (AGENTS.md, spec PDF)
 FAN_HALF_MM, FAN_N = 12.0, 301  # ray fan over the 25.4 mm lens (the Gaussian w = 5 keeps < 1e-10 beyond 12 mm)
-LOSS_CODES = ("energy_loss", "nyquist")
 SHIFT_TOL_REL = (
     0.02  # numerics only (no AC key): a tilted beam's centroid vs its geometric chief, as test_pipeline's f·θ
 )
@@ -91,11 +90,23 @@ def _tem00_input(plane, w, waist_s):
     return _plane_field(plane, np.exp(-0.5j * pilot.k0_per_mm * (x * x + y * y) * q_inv)), pilot
 
 
+def _is_loss_nyquist(code, text):
+    """A replay ``nyquist`` that reports power (전력) leaving a frozen window or a crop (module docstring "Replay").
+    A tilt, sampling or pitch ``nyquist`` says nothing about power (lane pilot-m2 at 5090806: HG60 loses 2.7 % with
+    only those)."""
+    return code == "nyquist" and "전력" in text
+
+
+def _loss_warnings(cache):
+    """The last replay's power-loss warnings: ``energy_loss`` or a power-loss ``nyquist``."""
+    return [
+        (code, text) for code, text in cache.replay_warnings() if code == "energy_loss" or _is_loss_nyquist(code, text)
+    ]
+
+
 def _lossy(cache, field_in, out):
-    """The replay at ``out`` kept less than 1 − tol_rel_power of ``field_in``'s power: (ratio, warned codes)."""
-    ratio = _power(out) / _power(field_in)
-    codes = [code for code, _ in cache.replay_warnings() if code in LOSS_CODES]
-    return ratio, codes
+    """(``out``'s power over ``field_in``'s, the replay's power-loss warnings)."""
+    return _power(out) / _power(field_in), _loss_warnings(cache)
 
 
 def _ray_fan_radii(system, glass, w, last_row, planes):
@@ -237,7 +248,7 @@ def test_replay_that_walks_out_of_a_frozen_asm_window_warns_nyquist(glass):
     tilted = _tilted(own, WALK_TILT)
     ratio, _ = _lossy(cache, tilted, cache.replay(tilted, -1.0))
     assert ratio < build - TOL_POWER  # premise: the walk-off costs power the build's own call keeps
-    assert any(code == "nyquist" for code, _ in cache.replay_warnings()), cache.replay_warnings()
+    assert any(_is_loss_nyquist(code, text) for code, text in cache.replay_warnings()), cache.replay_warnings()
 
 
 def _gaussian_field(n, d, w, cx=0.0):
@@ -256,7 +267,7 @@ def test_putting_a_replay_back_on_the_build_grid_warns_when_the_crop_drops_power
     out = pl._onto(wide, ref, notes, "s = 0 mm")
     assert (out.u.shape, out.dx, out.dy) == (ref.u.shape, ref.dx, ref.dy)
     assert 1.0 - _power(out) / _power(wide) > TOL_POWER  # premise: the crop drops power
-    assert [code for code, _ in notes] == ["nyquist"], notes
+    assert len(notes) == 1 and _is_loss_nyquist(*notes[0]), notes
 
 
 def test_putting_a_replay_back_on_the_build_grid_is_silent_when_the_crop_keeps_power():
