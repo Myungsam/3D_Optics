@@ -768,16 +768,18 @@ class PipelineCache:
     def s_range(self) -> tuple[float, float]:
         return self._range
 
-    def at(self, s_mm: float) -> Field:
-        return self._query(s_mm)[0]
+    def at(self, s_mm: float, *, cancel: CancelToken | None = None) -> Field:
+        """The field at ``s_mm`` (module docstring, "Field cache"); one transform per query, so ``cancel`` (contract
+        v1.12) is checked once, before a plane that is not in the LRU is computed."""
+        return self._query(s_mm, cancel)[0]
 
     def pilot_at(self, s_mm: float) -> PilotState:
         return self._query(s_mm)[1]
 
-    def warnings_at(self, s_mm: float) -> list[WaveWarning]:
+    def warnings_at(self, s_mm: float, *, cancel: CancelToken | None = None) -> list[WaveWarning]:
         """Operator and propagator warnings that apply to the section at ``s_mm``: those accumulated from the
         source up to that plane (operators passed, grid adaptations, the free-segment call that reaches it)."""
-        return list(dict.fromkeys(self._query(s_mm)[2]))
+        return list(dict.fromkeys(self._query(s_mm, cancel)[2]))
 
     def ideal_at(self, s_mm: float) -> NDArray[np.float64]:
         field, pilot, _ = self._query(s_mm)
@@ -821,7 +823,9 @@ class PipelineCache:
         lo, hi = self._range
         return lo if abs(s_mm - lo) <= S_TOL_MM else hi if abs(s_mm - hi) <= S_TOL_MM else float(s_mm)
 
-    def _query(self, s_mm: float) -> tuple[Field, PilotState, tuple[WaveWarning, ...]]:
+    def _query(
+        self, s_mm: float, cancel: CancelToken | None = None
+    ) -> tuple[Field, PilotState, tuple[WaveWarning, ...]]:
         s = self._snap(s_mm)
         key = s
         with self._lock:
@@ -829,6 +833,8 @@ class PipelineCache:
             if hit is not None:
                 self._lru.move_to_end(key)
                 return hit
+        if cancel is not None and cancel.is_cancelled():
+            raise CancelledError(f"section at s = {s} mm cancelled")
         field, pilot, warnings = self._evaluate(s)
         here = tuple(w for label, w in self.located if label <= s + S_TOL_MM)
         value = (field, pilot, (*here, *warnings))

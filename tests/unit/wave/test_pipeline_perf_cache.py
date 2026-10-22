@@ -391,3 +391,31 @@ def test_in_glass_sections_stay_within_the_pinned_bounds_of_the_a2_path(glass, p
             assert pl._power(new) == pytest.approx(pl._power(piece.entry(i)[1].field), rel=HOP_POWER_REL)
             kinds = {code for code, _ in cache.warnings_at(s)} - {code for code, _ in piece.prior}
             assert kinds == {code for code, _ in former.warnings}, s
+
+
+# --- contract v1.12: per-query cancel ----------------------------------------------------------------------------------
+
+
+class _Token:
+    def __init__(self, cancelled):
+        self.cancelled = cancelled
+
+    def is_cancelled(self):
+        return self.cancelled
+
+
+def test_a_cancelled_query_token_stops_a_new_plane_and_serves_a_kept_one(la1131, glass):
+    """v1.12 ``at``/``warnings_at(s, cancel=...)``: one transform per query, so a set token raises CancelledError
+    before a plane outside the LRU is computed (nothing stored); a plane already kept is served."""
+    from concurrent.futures import CancelledError
+
+    cache = pl.WavePipeline(la1131, glass, LaserSource(WL_UM, (1.0, 1.0), -10.0, (1.0, 1.0)), GRID).build_cache(
+        preview=True
+    )
+    kept = cache.at(30.0, cancel=_Token(False))
+    assert cache.at(30.0, cancel=_Token(True)) is kept
+    assert cache.warnings_at(30.0, cancel=_Token(True)) == cache.warnings_at(30.0)
+    for query in (cache.at, cache.warnings_at):
+        with pytest.raises(CancelledError):
+            query(2.67, cancel=_Token(True))
+    assert 2.67 not in cache._lru

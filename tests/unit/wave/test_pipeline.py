@@ -501,9 +501,10 @@ def _with_iris(system, after_index, gap_mm, radius_mm):
     return build_system([*head, *tail], wavelengths_um=system.wavelengths_um)
 
 
-@pytest.mark.parametrize("model", ["ray", "thin"])
-def test_air_aperture_that_clips_nothing_changes_nothing(glass, model):
-    """I4 R1 H2: a non-clipping iris after a PARAXIAL lens leaves the Fresnel focus as it is (r1 was +472 %)."""
+def test_air_aperture_that_clips_nothing_changes_nothing(glass):
+    """I4 R1 H2: a non-clipping iris after a PARAXIAL lens leaves the Fresnel focus as it is (r1 was +472 %). Every
+    surface model builds this system alike (PARAXIAL operator, a1 iris), so one model is run (I4 R1 LOW)."""
+    model = "thin"
     a, z = 41.06, 187.5
     lens = _paraxial(z, z, aperture=a)
     source = PlaneWaveSource(0.532, 2.0 * a)
@@ -513,10 +514,10 @@ def test_air_aperture_that_clips_nothing_changes_nothing(glass, model):
     np.testing.assert_array_equal(with_iris.at(z).u, plain.at(z).u)
 
 
-@pytest.mark.parametrize("model", ["ray", "thin"])
-def test_air_aperture_keeps_the_segment_binding(glass, model):
+def test_air_aperture_keeps_the_segment_binding(glass):
     """I4 R1 H2: a clipping iris (r = 35 mm, 5 mm behind the a = 41 mm lens) keeps the PARAXIAL Fresnel binding;
-    the focus is the Fresnel Airy focus of the iris, r1 = 0.6098·λ·182.5/35."""
+    the focus is the Fresnel Airy focus of the iris, r1 = 0.6098·λ·182.5/35 (one model: all build it alike)."""
+    model = "thin"
     a, z = 41.06, 187.5
     lens = _paraxial(z, z, aperture=a)
     source = PlaneWaveSource(0.532, 2.0 * a)
