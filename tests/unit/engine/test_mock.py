@@ -367,6 +367,23 @@ def test_newer_job_cancels_older():
     s.close()
 
 
+def test_kind_scoped_cancel_spares_other_kinds():
+    """v1.12: cancel(gen, "mask") ends the mask job and leaves the same generation's LED job running."""
+    s = MockSession(step_s=0.5)
+    led: list[ProgressUpdate] = []
+    mask: list[ProgressUpdate] = []
+    gen = s.start_led_section(1.0, led.append)
+    s.start_mask_imaging(_mask(), 5.0, mask.append)
+    time.sleep(0.1)
+    s.cancel(gen, "mask")
+    t0 = time.perf_counter()
+    while not (mask and mask[-1].done) and time.perf_counter() - t0 < 1.0:
+        time.sleep(0.005)
+    assert mask[-1].done and mask[-1].cancelled
+    assert not any(u.cancelled for u in led)
+    s.close()
+
+
 def test_callback_exception_stops_task_quietly(sess):
     def bad(u):
         raise RuntimeError("boom")
