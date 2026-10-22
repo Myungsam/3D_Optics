@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib
 import inspect
+import logging
 import sys
 from collections.abc import Sequence
 from functools import partial
@@ -11,6 +12,7 @@ from typing import Any
 from optray.config import data_root
 from optray.contracts.engine_api import ENTRYPOINTS, LensIndex, PanelName
 
+_log = logging.getLogger(__name__)
 _PANEL_NAMES: tuple[PanelName, ...] = (
     "side_view", "section_view", "profile_view", "source_panel", "lens_browser", "mask_tab", "lens_data_tab",
 )
@@ -35,11 +37,22 @@ def build_factories(extras: dict[str, dict[str, Any]] | None = None) -> dict[str
     return {name: partial(make, name) for name in _PANEL_NAMES}
 
 
+class _EmptyIndex:
+    """Stands in for the archive index when it cannot be opened, so the window still starts."""
+
+    def search(self, term: str, limit: int = 50) -> list[Any]:
+        return []
+
+
 def default_extras(lens_index: LensIndex | None = None) -> dict[str, dict[str, Any]]:
     """Keyword dependencies of the panels, bound by ``build_factories``. ``lens_index`` defaults to the
     archive index built from the configured data root (``open_lens_index``)."""
     if lens_index is None:
-        lens_index = _resolve("lens_index")(data_root())
+        try:
+            lens_index = _resolve("lens_index")(data_root())
+        except Exception:  # noqa: BLE001 - a missing archive must not stop the app from starting
+            _log.exception("lens index unavailable; the lens browser will list nothing")
+            lens_index = _EmptyIndex()
     return {
         "lens_browser": {"lens_index": lens_index},
         "source_panel": {"presets": _resolve("sources.presets")()},

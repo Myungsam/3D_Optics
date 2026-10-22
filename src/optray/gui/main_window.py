@@ -3,16 +3,23 @@ tabs, source panel and lens browser as docks. Panels come from injected factorie
 the shared z cursor is forwarded between the S panels here (``SPanel`` contract, AC-23)."""
 from __future__ import annotations
 
+import importlib
+import inspect
 import logging
 from collections.abc import Mapping
+from typing import Any
 
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from optray.contracts.engine_api import S_PANELS, PanelFactory, SessionPanel, SessionProtocol
+from optray.gui.status_panel import StatusPanel
 
 # a source edit must not reset the editor itself, the lens list or a running mask job
 _SOURCE_PUSH_SKIP = frozenset({"source_panel", "lens_browser", "mask_tab"})
 _log = logging.getLogger(__name__)
+POLL_INTERVAL_MS = 100
+_LED_FEED = "optray.gui.led_feed:LedFeed"  # added by the gui-sections lane; absent until then
+_PROGRESS_SIGNAL = "progress_updated"  # optional Signal(ProgressUpdate) on the LED feed and on panels
 _TAB_TITLES = {"mask_tab": "Mask imaging", "lens_data_tab": "Lens data"}
 _DOCKS = (("lens_browser", "Lens browser", QtCore.Qt.DockWidgetArea.LeftDockWidgetArea),
           ("source_panel", "Source", QtCore.Qt.DockWidgetArea.RightDockWidgetArea))
@@ -32,6 +39,11 @@ class MainWindow(QtWidgets.QMainWindow):
         factories = dict(panels or {})
         for name, factory in factories.items():
             self.panels[name] = factory(parent=self)
+
+        self.status_panel = StatusPanel(self)
+        self.statusBar().addPermanentWidget(self.status_panel, 1)
+        self.led_feed = self._make_led_feed()
+        self._last_generation: int | None = None
 
         tabs = QtWidgets.QTabWidget(self)
         tabs.addTab(self._build_simulation_page(), "Simulation")
@@ -60,8 +72,62 @@ class MainWindow(QtWidgets.QMainWindow):
             if signal is not None:
                 signal.connect(slot)
 
+        self._wire_led_feed()
+        # the status strip and the lens-data refresh poll cheap getters; nothing here waits for the engine
+        self._timer = QtCore.QTimer(self)
+        self._timer.setInterval(POLL_INTERVAL_MS)
+        self._timer.timeout.connect(self._poll)
+        self._timer.start()
+
         if session is not None:
             self.set_session(session)
+
+    def _make_led_feed(self) -> Any | None:
+        """One shared ``LedFeed`` when the module exists; ``None`` (a no-op) before gui-sections lands."""
+        mod, attr = _LED_FEED.split(":")
+        try:
+            cls = getattr(importlib.import_module(mod), attr)
+        except (ImportError, AttributeError):
+            return None
+        try:
+            return cls(parent=self) if "parent" in inspect.signature(cls).parameters else cls()
+        except Exception:  # noqa: BLE001 - the LED path is optional; the laser path must still start
+            _log.exception("LedFeed could not be created")
+            return None
+
+    def _wire_led_feed(self) -> None:
+        feed = self.led_feed
+        if feed is not None:
+            for panel in self.panels.values():
+                attach = getattr(panel, "attach_led_feed", None)
+                if callable(attach):
+                    attach(feed)
+        for source in (feed, *self.panels.values()):
+            signal = getattr(source, _PROGRESS_SIGNAL, None)
+            if hasattr(signal, "connect"):
+                signal.connect(self.status_panel.report_progress)
+
+    def _poll(self) -> None:
+        session = self._session
+        if session is None:
+            return
+        self.status_panel.poll()
+        generation = session.generation
+        if generation != self._last_generation:
+            self._refresh_lens_data()
+            self._last_generation = generation
+
+    def _refresh_lens_data(self) -> None:
+        refresh = getattr(self.panels.get("lens_data_tab"), "refresh", None)
+        if callable(refresh):
+            try:
+                refresh()
+            except Exception:  # noqa: BLE001
+                _log.exception("lens data refresh failed")
+
+    def closeEvent(self, event: QtGui.QCloseEvent) -> None:  # noqa: N802
+        self._timer.stop()
+        super().closeEvent(event)
 
     def _widget(self, name: str) -> QtWidgets.QWidget:
         w = self.panels[name]
@@ -94,6 +160,14 @@ class MainWindow(QtWidgets.QMainWindow):
         session = self._session
         if session is None:
             return
+        self._last_generation = session.generation
+        feed_set = getattr(self.led_feed, "set_session", None)
+        if callable(feed_set):
+            try:
+                feed_set(session)
+            except Exception:  # noqa: BLE001
+                _log.exception("LedFeed failed to attach the session")
+        self.status_panel.set_session(session)
         for name, panel in self.panels.items():
             if name in skip:
                 continue

@@ -217,3 +217,74 @@ def test_set_session_isolates_failing_panel(qtbot):
     w.set_session(s)
     assert w.panels["lens_data_tab"].sessions == [s]
     s.close()
+
+
+def test_status_panel_follows_session(window):
+    assert window.status_panel.parent() is not None
+    assert "Cache:" in window.status_panel.cache_label.text()
+
+
+def test_generation_change_refreshes_lens_data(qtbot):
+    class Tab(FakePanel):
+        refreshed = 0
+
+        def refresh(self) -> None:
+            Tab.refreshed += 1
+
+    f = _factories()
+    f["lens_data_tab"] = partial(Tab)
+    session = MockSession(step_s=0)
+    w = MainWindow(session, f)
+    qtbot.addWidget(w)
+    base = Tab.refreshed
+    w._poll()
+    assert Tab.refreshed == base  # same generation: no refresh
+    session.set_object_distance(123.0)
+    w._poll()
+    assert Tab.refreshed == base + 1
+    w._poll()
+    assert Tab.refreshed == base + 1
+    session.close()
+
+
+def test_led_feed_absent_is_noop(window):
+    assert window.led_feed is None  # until gui-sections adds optray.gui.led_feed
+
+
+def test_led_feed_is_created_once_and_attached(qtbot, monkeypatch):
+    import sys
+    import types
+
+    from optray.contracts.engine_api import ProgressUpdate
+    from optray.gui import main_window as mw
+
+    class Feed(QtCore.QObject):
+        progress_updated = QtCore.Signal(object)
+
+        def __init__(self, parent=None) -> None:
+            super().__init__(parent)
+            self.session = None
+
+        def set_session(self, session) -> None:
+            self.session = session
+
+    class Viewer(FakeSPanel):
+        feeds: list = []
+
+        def attach_led_feed(self, feed) -> None:
+            self.feeds.append(feed)
+
+    mod = types.ModuleType("optray.gui.led_feed")
+    mod.LedFeed = Feed
+    monkeypatch.setitem(sys.modules, "optray.gui.led_feed", mod)
+    f = _factories()
+    f["section_view"] = partial(Viewer)
+    f["profile_view"] = partial(Viewer)
+    session = MockSession(step_s=0)
+    w = mw.MainWindow(session, f)
+    qtbot.addWidget(w)
+    assert isinstance(w.led_feed, Feed) and w.led_feed.session is session
+    assert Viewer.feeds == [w.led_feed, w.led_feed]
+    w.led_feed.progress_updated.emit(ProgressUpdate("led", session.generation, 0.5, 1, 2, None, 1.0, 1.0, True, False))
+    qtbot.waitUntil(lambda: "LED section" in w.status_panel.job_label.text(), timeout=2000)
+    session.close()

@@ -228,8 +228,9 @@ class _FakeSession:
         self.system = object() if has_system else None
         self.calls = 0
 
-    def side_view(self, n_rays: int = 11) -> SideViewData:
+    def side_view(self, n_rays: int = 11, **kwargs) -> SideViewData:
         self.calls += 1
+        self.last = (n_rays, kwargs)
         return make_data(n_rays=n_rays, generation=self.generation)
 
 
@@ -275,7 +276,7 @@ def test_set_session_without_system_clears(view):
 
 
 class _BrokenSideSession(_FakeSession):
-    def side_view(self, n_rays: int = 11) -> SideViewData:
+    def side_view(self, n_rays: int = 11, **kwargs) -> SideViewData:
         raise ValueError("no rays reach the image")
 
 
@@ -283,3 +284,83 @@ def test_engine_error_is_shown_not_raised(view):
     """Review R7 M1: an engine error in side_view() must not escape set_session."""
     view.set_session(_BrokenSideSession())
     assert "no rays reach the image" in view.plotItem.titleLabel.text
+
+
+# -- ray-fan controls --------------------------------------------------------------------------
+
+
+def test_default_call_passes_only_n_rays(view):
+    s = _FakeSession()
+    view.set_session(s)
+    assert s.last == (11, {})
+
+
+def test_fan_combo_switches_to_spiral_and_back(view):
+    s = _FakeSession()
+    view.set_session(s)
+    view.controls.fan.setCurrentIndex(1)
+    assert s.last == (11, {"fan": "full"})
+    view.controls.fan.setCurrentIndex(0)
+    assert s.last == (11, {})
+
+
+def test_n_rays_spin_is_odd_only_for_meridional(view):
+    spin = view.controls.n_rays
+    assert spin.minimum() == 1 and spin.singleStep() == 2
+    spin.setValue(8)
+    assert spin.value() % 2 == 1
+    spin.stepUp()
+    assert spin.value() % 2 == 1
+    spin.setValue(1)
+    spin.stepDown()
+    assert spin.value() == 1
+
+
+def test_n_rays_spin_takes_any_count_for_spiral(view):
+    view.controls.fan.setCurrentIndex(1)
+    spin = view.controls.n_rays
+    assert spin.singleStep() == 1
+    spin.setValue(8)
+    assert spin.value() == 8
+    view.controls.fan.setCurrentIndex(0)  # back to meridional: the even count is made odd
+    assert spin.value() % 2 == 1
+
+
+def test_even_count_never_reaches_session_for_meridional(view):
+    s = _FakeSession()
+    view.set_session(s)
+    seen = []
+    orig = s.side_view
+
+    def spy(n_rays=11, **kw):
+        seen.append(n_rays)
+        return orig(n_rays, **kw)
+
+    s.side_view = spy  # type: ignore[method-assign]
+    view.controls.n_rays.setValue(6)
+    assert seen and all(n % 2 == 1 for n in seen)
+
+
+def test_field_list_is_parsed_and_passed(view):
+    s = _FakeSession()
+    view.set_session(s)
+    view.controls.fields.setText("0, 0; 0, 5; 1 2")
+    view.controls.fields.editingFinished.emit()
+    assert s.last[1] == {"fields": ((0.0, 0.0), (0.0, 5.0), (1.0, 2.0))}
+    assert view.fields == ((0.0, 0.0), (0.0, 5.0), (1.0, 2.0))
+
+
+@pytest.mark.parametrize("text", ["", "1", "1,2,3", "a,b", "nan,0", "inf, 1"])
+def test_invalid_field_list_is_flagged_and_ignored(view, text):
+    s = _FakeSession()
+    view.set_session(s)
+    calls = s.calls
+    view.controls.fields.setText(text)
+    view.controls.fields.editingFinished.emit()
+    assert s.calls == calls and view.fields == ((0.0, 0.0),)
+    assert "Invalid" in view.controls.fields.toolTip()
+
+
+def test_controls_stay_in_the_top_band(view):
+    view.show()
+    assert view.controls.geometry().bottom() < view.height() // 3
