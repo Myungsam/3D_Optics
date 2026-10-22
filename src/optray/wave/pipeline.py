@@ -225,7 +225,8 @@ from optray.trace.tracer import trace
 from optray.wave.pilot import is_in, near_caustic_warning, segment_route, waist_plane_s_mm
 from optray.wave.pilot import propagate as propagate_pilot
 from optray.wave.pilot_m2 import M2_ROUTE_MIN, RouteFit, fit_route, nyquist_ratio
-from optray.wave.propagators.pop4 import SUPPORT_REL_AMPLITUDE, debye_estimate_rad, theta_max_rad
+from optray.wave.propagators.fresnel2 import band_half_width_px
+from optray.wave.propagators.pop4 import BAND_TAIL_REL, SUPPORT_REL_AMPLITUDE, debye_estimate_rad, theta_max_rad
 
 __all__ = ["PipelineCache", "WavePipeline"]
 
@@ -415,6 +416,9 @@ class _Segment:
     analytic: bool = False  # the TEM00 source leg (no pop4 call to replay)
     ideal: PilotState | None = None  # paraxial pilot at ``start`` when a routing pilot walks the field (ideal_at)
     waist_call_d: float | None = None  # the waist anchor came from its own call over this path (None: segment extras)
+    plans: dict = dataclasses.field(
+        default_factory=dict
+    )  # replay: the build anchor's leg plan per (anchor, ds) (frozen)
 
     def path(self, s: float) -> float:
         return 0.0 if self.hi <= self.lo else (s - self.lo) * self.length / (self.hi - self.lo)
@@ -432,12 +436,23 @@ class _Segment:
 
     def frozen(self, anchor: tuple[Field, PilotState], ds: float) -> Callable[..., PropResult]:
         """``prop`` with the route frozen to the build's field for a call of ``ds`` from ``anchor``: θ_max is bound
-        already, and the Debye criterion is the one pop4 estimates from the build's anchor field (0 when it gives
-        none, the same route), so another input on the same plane takes the same legs."""
-        if getattr(self.prop, "debye_rad", 0.0) is not None:
-            return self.prop
-        est = debye_estimate_rad(anchor[0], anchor[1], ds)
-        return replace(self.prop, debye_rad=0.0 if est is None else est)  # type: ignore[type-var]
+        already, the Debye criterion is the one pop4 estimates from the build's anchor field (0 when it gives none,
+        the same route), and the leg plan (kinds, cuts, Fresnel pads: ``Pop4.plan``) is the one the call on the
+        build's anchor field makes (recorded once per anchor and ``ds``), so another input on the same plane takes
+        the same legs and grids (rca-mask C2)."""
+        prop = self.prop
+        if getattr(prop, "debye_rad", 0.0) is None:
+            est = debye_estimate_rad(anchor[0], anchor[1], ds)
+            prop = replace(prop, debye_rad=0.0 if est is None else est)  # type: ignore[type-var]
+        if getattr(prop, "plan", 0) is None:
+            key = (id(anchor[0]), ds)
+            plan = self.plans.get(key)
+            if plan is None:
+                record: list = []
+                replace(prop, record=record)(anchor[0], anchor[1], ds, self.medium)  # type: ignore[type-var]
+                plan = self.plans[key] = tuple(record)
+            prop = replace(prop, plan=plan)  # type: ignore[type-var]
+        return prop
 
 
 @dataclass(eq=False)
@@ -1199,7 +1214,60 @@ class _Build:
         pts = self.chief.pos[k, 0] + (rad * hx * np.cos(ang))[:, None] * ex + (rad * hy * np.sin(ang))[:, None] * ey
         m = self.frames[k]
         loc = (pts - m[:3, 3]) @ m[:3, :2]
+        if not bool(np.all(aperture_pass(self.surfaces[k], loc[:, 0], loc[:, 1]))):
+            return True
+        return self._band_clips(k)
+
+    def _band_clips(self, k: int) -> bool:
+        """True when a band ray (:meth:`_source_band`) lands on surface k outside its aperture (rca-mask C1)."""
+        if self.env_band is None:
+            return False
+        res, start = self.env_band
+        row = k - start + 1  # the ray positions on surface k
+        if not 0 < row < res.pos.shape[0]:
+            return False
+        pts = res.pos[row]
+        ok = np.all(np.isfinite(pts), axis=1)
+        m = self.frames[k]
+        loc = (pts[ok] - m[:3, 3]) @ m[:3, :2]
         return not bool(np.all(aperture_pass(self.surfaces[k], loc[:, 0], loc[:, 1])))
+
+    def _source_band(self, field: Field, pilot: PilotState, start: int) -> None:
+        """rca-mask C1: an ``input_field`` (a mask) diffracts into its band, which the envelope rays along the reference
+        normals do not see (a flat illumination's normals meet the 4f stop at its centre: 0.56 mm against r = 2 mm, so
+        the stop was skipped). Band rays start at the support points (fractions 0, ½, 1 × ``ENVELOPE_DIRECTIONS``
+        azimuths) with their direction cosines offset by ±α_B in 8 compass directions, α_B = λ_m·B per axis (``B``
+        the half-band holding all but ``BAND_TAIL_REL``); traced once without apertures, they are read only by
+        :meth:`_clips`, never by the window sizing."""
+        self.env_band = None
+        if self.pipe.input_field is None:
+            return
+        wl_m = field.wl0_mm / field.n
+        alpha = [
+            wl_m * (band_half_width_px(field.u, axis, BAND_TAIL_REL) + 0.5) / (field.u.shape[axis] * d)
+            for axis, d in ((1, field.dx), (0, field.dy))
+        ]
+        hx, hy = _support_half_widths(field)
+        ang = 2.0 * math.pi * np.arange(ENVELOPE_DIRECTIONS) / ENVELOPE_DIRECTIONS
+        fracs = (0.0, *ENVELOPE_FRACTIONS)
+        frac = np.repeat(np.asarray(fracs), ENVELOPE_DIRECTIONS)
+        x0 = frac * hx * np.tile(np.cos(ang), len(fracs))
+        y0 = frac * hy * np.tile(np.sin(ang), len(fracs))
+        a0, b0 = _ray_cosines(field, pilot, x0, y0)
+        xs, ys, aa, bb = [], [], [], []
+        for sa, sb in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+            diag = math.sqrt(2.0) if sa and sb else 1.0
+            xs.append(x0)
+            ys.append(y0)
+            aa.append(a0 + sa * alpha[0] / diag)
+            bb.append(b0 + sb * alpha[1] / diag)
+        x, y, a, b = (np.concatenate(v) for v in (xs, ys, aa, bb))
+        g = np.sqrt(np.clip(1.0 - a * a - b * b, 0.0, None))
+        ex, ey, ez, o = _axes(field.frame)
+        pos = o + x[:, None] * ex + y[:, None] * ey
+        dirs = a[:, None] * ex + b[:, None] * ey + g[:, None] * ez
+        res = trace(self.free, RayBundle(pos, dirs, self.wl, surface_index=start), self.pipe.glass, start_surface=start)
+        self.env_band = (res, start)
 
     def _source_envelope(self, field: Field, pilot: PilotState) -> None:
         """Rays from the source support edge along the wavefront normals, traced once through the system without
@@ -1228,6 +1296,7 @@ class _Build:
                 inside = np.isfinite(loc[:, 0]) & (np.hypot(loc[:, 0], loc[:, 1]) <= _radius(self.surfaces[k]))
             alive.append(alive[-1] & inside)
         self.env = (res, start, alive)
+        self._source_band(field, pilot, start)
 
     def _unclipped_support(self, k: int, field: Field, pilot: PilotState) -> tuple[float, float]:
         """Support half-widths along the field axes on surface k's input plane with no aperture anywhere: the
