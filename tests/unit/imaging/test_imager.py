@@ -1029,3 +1029,87 @@ def test_a_wavelength_left_without_points_is_reported():
     assert any("스펙트럼" in msg for _, msg in accs[-1].warnings)
     accs = _drain(imager.image_mask(_system_4f(), FakeGlass(), led, mask, 3 * F, _grid(), None, n_points=9))
     assert not any("스펙트럼" in msg for _, msg in accs[-1].warnings)
+
+
+# --- I5 re-review N1 (_split recursion) and _kind of integer-looking floats -------------------------------
+
+
+@pytest.mark.parametrize("total", [2000, 100_000])
+@pytest.mark.parametrize("weights", [[1.0], [1 / 9] * 9, [0.4, 0.25, 0.15, 0.1, 0.05, 0.03, 0.01, 0.007, 0.003]])
+def test_split_is_iterative_exact_and_follows_the_weights(total, weights):
+    """Independent statement of the rule: one point per λ first, then the rest by largest remainder."""
+    w = np.asarray(weights)
+    counts = imager._split(total, w)
+    assert counts.dtype.kind == "i" and counts.sum() == total and np.all(counts >= 1)
+    ideal = 1 + (total - len(w)) * w / w.sum()
+    assert np.all(np.abs(counts - ideal) < 1.0)
+    # largest remainder: no λ is more than one point from its ideal, and the rounding favours larger remainders
+    frac = ideal - np.floor(ideal)
+    up = counts > np.floor(ideal)
+    assert not up.any() or frac[up].min() >= frac[~up].max(initial=0.0) - 1e-12
+
+
+def test_split_below_the_number_of_wavelengths_follows_the_weights():
+    w = np.array([0.5, 0.3, 0.1, 0.1])
+    counts = imager._split(3, w)
+    assert counts.sum() == 3 and np.all(np.abs(counts - 3 * w) < 1.0)
+
+
+@pytest.mark.parametrize("n_points", [2000, 100_000])
+@pytest.mark.parametrize("fwhm", [0.0, 0.03])
+def test_abbe_points_with_thousands_of_points_keeps_the_exact_count(n_points, fwhm):
+    """Repro of I5 re-review N1: n_points = 2000 raised RecursionError (the GUI allows 100k)."""
+    led = _kohler(emitter=2.4, fwhm=fwhm)
+    full = imager.abbe_points(led, (L, L))
+    pts = imager.abbe_points(led, (L, L), n_points=n_points)
+    total = sum(len(p.weight) for p in full)
+    assert sum(len(p.weight) for p in pts) == min(n_points, total)
+    np.testing.assert_allclose([p.weight.sum() for p in pts], [p.weight.sum() for p in full])  # λ weights kept
+    for p in pts:
+        steps = np.rint(p.nu * L)
+        assert len(np.unique(steps, axis=0)) == len(steps)  # distinct lattice points
+        np.testing.assert_array_equal(p.nu[0], [0.0, 0.0])
+
+
+def test_large_subsets_keep_voronoi_weights_and_spread():
+    (full,) = imager.abbe_points(_kohler(), (L, L))
+    (sub,) = imager.abbe_points(_kohler(), (L, L), n_points=3000)
+    from scipy.spatial import cKDTree
+
+    a, b = np.rint(full.nu * L), np.rint(sub.nu * L)
+    dist, _ = cKDTree(b).query(a)
+    assert dist.max() <= 2.0 * math.sqrt(len(a) / 3000)  # every lattice point has a chosen point nearby
+    nearest_d = cKDTree(b).query(a, k=4)[0]
+    ties = np.isclose(nearest_d[:, 0], nearest_d[:, 1])
+    owner = cKDTree(b).query(a[~ties])[1]
+    lo = np.bincount(owner, minlength=3000)
+    counts = sub.weight * len(full.weight)
+    assert np.all(counts >= lo - 1e-9) and counts.sum() == pytest.approx(len(full.weight))
+
+
+def test_kind_ignores_every_measured_value_but_keeps_surface_ids():
+    """A .3g ratio that happens to print as an integer ("비 3") is the same check as "비 2.4"; a surface id is not
+    (I5 re-review LOW)."""
+    k = imager._kind
+    assert k(("nyquist", "면 1 a2 잔여 위상이 Nyquist 한계를 넘음 (비 2.4)")) == k(
+        ("nyquist", "면 1 a2 잔여 위상이 Nyquist 한계를 넘음 (비 3)")
+    )
+    assert k(("nyquist", "초점 표본 부족: waist 2.5 px/w0 < 4 (창 제한 N 512)")) == k(
+        ("nyquist", "초점 표본 부족: waist 3 px/w0 < 4 (창 제한 N 1024)")
+    )
+    assert k(("nyquist", "면 2..4: Nyquist 비 1.50 → 격자 N 512")) == k(
+        ("nyquist", "면 2..4: Nyquist 비 2 → 격자 N 1024")
+    )
+    assert k(("nyquist", "면 2..4: Nyquist 비 1.50")) != k(("nyquist", "면 2..5: Nyquist 비 1.50"))
+    assert k(("nyquist", "면 1 a2 (비 2.4)")) != k(("nyquist", "면 3 a2 (비 2.4)"))
+    assert k(("energy_loss", "chief ray failed at surface 3 (x)")) != k(
+        ("energy_loss", "chief ray failed at surface 4 (x)")
+    )
+    FakePipeline.build_warn = (("nyquist", "면 1 a2 잔여 위상 (비 2.4)"),)
+    FakePipeline.replay_warn = staticmethod(lambda f: [("nyquist", "면 1 a2 잔여 위상 (비 3)")])
+    accs = _drain(
+        imager.image_mask(
+            _system_4f(), FakeGlass(), _kohler(emitter=0.3), _grating(periodic=False), 3 * F, _grid(), None
+        )
+    )
+    assert accs[-1].n_own_builds == 0

@@ -68,8 +68,9 @@ source.
 ``n_points=None`` uses the whole lattice. ``n_points = K`` takes a stratified subset of K points over all
 λ: K is split over λ by largest remainder of ``K·w_λ``, at least one point per λ when K reaches the number
 of λ. Below that, some λ get no point, and a ``nyquist`` note says how many were computed. Within one λ the
-subset is a farthest-point selection from the on-axis point, in lattice steps, and every lattice point adds
-its weight to the nearest selected point (Voronoi weights), so each λ keeps its total weight.
+subset is a farthest-point selection from the on-axis point, in lattice steps, up to ``FPS_MAX_POINTS``
+points, and the first k points of the van der Corput order above that. Every lattice point adds its weight
+to the nearest selected point (Voronoi weights), so each λ keeps its total weight.
 
 Build and replay (C1, C2; plan l.195 isoplanatic reuse)
 -------------------------------------------------------
@@ -153,6 +154,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 from numpy.typing import NDArray
 from scipy import ndimage
+from scipy.spatial import cKDTree
 
 from optray.contracts.engine_api import ENTRYPOINTS
 from optray.contracts.glass_types import GlassProvider
@@ -201,7 +203,9 @@ FOURIER4F_BATCH_POINTS_2D = 64  # the same for a 2D mask, so cancel is checked e
 FOURIER4F_GEOM_TOL = 1e-9  # relative to f1 + f2
 ILLUMINATION_FLAT_TOL = 1e-3  # |u/u(0) − 1| over the mask window for the 4f dispatch
 _RIM_TOL = 1e-12  # lattice points on the emitter rim are inside
-_NUMBER = re.compile(r"[-+]?(?:\d+\.\d*|\.\d+)(?:[eE][-+]?\d+)?|[-+]?\d+[eE][-+]?\d+")  # floats only
+FPS_MAX_POINTS = 1024  # farthest-point subsets up to this size, van der Corput prefix above
+_NUMBER = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
+_SURFACE_ID = re.compile(r"((?:면|surface|Surface|surfaces) )(\d+(?:\.\.\d+)?)")
 
 F64 = NDArray[np.float64]
 C128 = NDArray[np.complex128]
@@ -402,7 +406,15 @@ def _order(steps: F64) -> NDArray[np.int64]:
 
 
 def _subset(steps: F64, w: F64, k: int) -> tuple[NDArray[np.int64], F64]:
-    """Farthest-point subset of ``k`` points (nearest to the axis first) with Voronoi-summed weights."""
+    """Stratified subset of ``k`` points (nearest to the axis first) with Voronoi-summed weights.
+
+    Up to ``FPS_MAX_POINTS`` it is a farthest-point selection (O(N·k)). Above that it is the first k points
+    of the van der Corput order (:func:`_order`), with the Voronoi weights from a k-d tree (O(N log k)), so
+    subsets of 10⁵ points stay cheap."""
+    if k > FPS_MAX_POINTS:
+        sel = _order(steps)[:k]
+        owner = cKDTree(steps[sel]).query(steps)[1]
+        return sel.astype(np.int64), np.bincount(owner, weights=w, minlength=k)
     first = int(np.argmin(np.einsum("ij,ij->i", steps, steps)))
     chosen = [first]
     diff = steps - steps[first]
@@ -419,14 +431,14 @@ def _subset(steps: F64, w: F64, k: int) -> tuple[NDArray[np.int64], F64]:
 
 
 def _split(total: int, w: F64) -> NDArray[np.int64]:
-    """Largest-remainder split of ``total`` points over the λ weights ``w``; every λ gets at least one point
-    when ``total >= len(w)``."""
-    if total >= len(w):
-        return 1 + _split(total - len(w), w) if total > len(w) else np.ones(len(w), np.int64)
-    share = total * w / w.sum()
+    """Split of ``total`` points over the λ weights ``w``: one point per λ first when ``total >= len(w)``,
+    then the rest by largest remainder of ``rest·w`` (one pass, no recursion; I5 re-review N1)."""
+    base = np.ones(len(w), np.int64) if total >= len(w) else np.zeros(len(w), np.int64)
+    rest = total - int(base.sum())
+    share = rest * w / w.sum()
     out = np.floor(share).astype(np.int64)
-    out[np.argsort(-(share - out), kind="stable")[: total - int(out.sum())]] += 1
-    return out
+    out[np.argsort(-(share - out), kind="stable")[: rest - int(out.sum())]] += 1
+    return base + out
 
 
 def abbe_points(
@@ -557,9 +569,16 @@ def _reverse_about_centre(img: F64) -> F64:
 
 
 def _kind(warning: WaveWarning) -> tuple[str, str]:
-    """A warning with its floating-point values blanked: the same check on another point or call is the same
-    kind. Integers (surface indices, segment labels) are kept, so a new surface is a new kind."""
-    return warning[0], _NUMBER.sub("#", warning[1])
+    """A warning with every measured value blanked, so the same check on another point or call is the same
+    kind. Only surface ids (``면 k``, ``면 a..b``, ``surface k``) are kept, so a new surface is a new kind.
+    A value is blanked whether it prints as a float or as an integer: ``.3g`` prints 3.0 as ``3``."""
+    text = warning[1]
+    parts, pos = [], 0
+    for m in _SURFACE_ID.finditer(text):
+        parts += [_NUMBER.sub("#", text[pos : m.start()]), m.group(1), m.group(2)]
+        pos = m.end()
+    parts.append(_NUMBER.sub("#", text[pos:]))
+    return warning[0], "".join(parts)
 
 
 class MaskImageAccumulator(IntensityAccumulator):
