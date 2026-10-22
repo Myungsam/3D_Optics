@@ -117,9 +117,11 @@ its ASM window differently is put back on the build's grid; a different pitch st
 ``replay_warnings()`` holds the calls' own warnings plus ``nyquist`` when the input's mean tilt steps the phase
 by more than ``NYQUIST_GRADIENT_LIMIT`` per pixel, when a free segment keeps less power than the build's own
 call (the tilted beam left a frozen window, e.g. the fresnel2 focus grid that follows the on-axis spot), or
-when putting a field back on the build's grid drops power. A laser cache whose source leg is the analytic
-TEM00 has no pop4 call to replay (``ValueError``: build it with ``input_field``); a point source has no field
-before its input plane.
+when putting a field back on the build's grid or cropping it to an operator's input window drops power; and
+``energy_loss`` when the whole replay keeps less power than the build's own path to that plane by more than
+``ENERGY_LOSS_WARN_REL`` (per-step losses below it add up: an HG60 replay on a TEM00 build kept 0.973 silently).
+A laser cache whose source leg is the analytic TEM00 has no pop4 call to replay (``ValueError``: build it with
+``input_field``); a point source has no field before its input plane.
 
 Window and grid
 ---------------
@@ -486,10 +488,16 @@ class _OpStep:
     refine: tuple[int, int] | None = None  # routed element: the one band-limited refinement of its input
     post: tuple[Representation, tuple[float, float] | None] | None = None  # routed element: the fitted reference
 
-    def prepare(self, field: Field) -> Field:
+    def prepare(self, field: Field, notes: list[WaveWarning] | None = None) -> Field:
+        """The operator input as the build prepared it; a replay field cropped to the build's window by more than
+        ``ENERGY_LOSS_WARN_REL`` of its power adds a power ``nyquist`` to ``notes`` (I5 R3b M4)."""
         if self.ref_q is not None:
             field = _as_sphere_quad(field, self.ref_q)
+        p_in = _power(field) if notes is not None and field.u.shape != self.shape else 0.0
         field = _pad_to(field, self.shape)
+        if p_in > 0.0 and 1.0 - _power(field) / p_in > ENERGY_LOSS_WARN_REL:
+            text = f"replay s = {field.s_mm:.6g} mm: 연산자 입력 창 밖 전력 {1.0 - _power(field) / p_in:.3g}"
+            notes.append(("nyquist", text))  # type: ignore[union-attr]
         for _ in range(self.n_up):
             field = _upsample2(field)
         if self.refine is not None and self.refine != self.shape:
@@ -687,7 +695,7 @@ class PipelineCache:
                     break
                 field = self._replay_segment(step, field, notes)[0]
                 continue
-            prepared = step.prepare(field)
+            prepared = step.prepare(field, notes)
             if step.interior is not None and step.interior is target:
                 res = target.build(target.a2_s(s))(prepared, step.pilot)  # type: ignore[union-attr]
                 notes.extend(res.warnings)
@@ -698,6 +706,12 @@ class PipelineCache:
             field = replace(step.finish(res.field), s_mm=step.end_label)
         assert out is not None  # every s has a piece of the chain (the backward point leg is excluded above)
         out = _onto(out, ref, notes, f"s = {s:.6g} mm")
+        p_in = _power(field_in)
+        if p_in > 0.0 and self._power > 0.0:  # cumulative (I5 R3b M4): small per-step losses add up silently
+            ratio, build = _power(out) / p_in, _power(ref) / self._power
+            if ratio < build - ENERGY_LOSS_WARN_REL:
+                text = f"replay s = {s:.6g} mm: 누적 전력 손실 P_out/P_in {ratio:.4f} (빌드 {build:.4f})"
+                notes.append(("energy_loss", text))
         with self._lock:
             self._replay_warnings = list(dict.fromkeys(notes))
         return out
