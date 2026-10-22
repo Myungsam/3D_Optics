@@ -79,6 +79,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self._timer.timeout.connect(self._poll)
         self._timer.start()
 
+        # the lens-data tab explains a rejected load (reason text); older tabs without the slot are skipped
+        show = getattr(self.panels.get("lens_data_tab"), "show_load_result", None)
+        opened = getattr(self.panels.get("lens_browser"), "lens_opened", None)
+        if callable(show) and opened is not None:
+            opened.connect(show)
+
         if session is not None:
             self.set_session(session)
 

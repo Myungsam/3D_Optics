@@ -288,3 +288,36 @@ def test_led_feed_is_created_once_and_attached(qtbot, monkeypatch):
     w.led_feed.progress_updated.emit(ProgressUpdate("led", session.generation, 0.5, 1, 2, None, 1.0, 1.0, True, False))
     qtbot.waitUntil(lambda: "LED section" in w.status_panel.job_label.text(), timeout=2000)
     session.close()
+
+
+def test_lens_opened_reaches_show_load_result_when_tab_has_it(qtbot):
+    class Browser(FakePanel):
+        lens_opened = QtCore.Signal(object)
+
+    class Tab(FakePanel):
+        def __init__(self, parent=None) -> None:
+            super().__init__(parent)
+            self.results: list = []
+
+        def show_load_result(self, result) -> None:
+            self.results.append(result)
+
+    f = _factories()
+    f["lens_browser"] = partial(Browser)
+    f["lens_data_tab"] = partial(Tab)
+    w = MainWindow(MockSession(step_s=0), f)
+    qtbot.addWidget(w)
+    rejected = object()  # not ok: the window must not refresh, but the tab still gets the result
+    w.panels["lens_browser"].lens_opened.emit(rejected)
+    assert w.panels["lens_data_tab"].results == [rejected]
+
+
+def test_lens_opened_without_show_load_result_is_tolerated(qtbot):
+    class Browser(FakePanel):
+        lens_opened = QtCore.Signal(object)
+
+    f = _factories()
+    f["lens_browser"] = partial(Browser)
+    w = MainWindow(MockSession(step_s=0), f)
+    qtbot.addWidget(w)
+    w.panels["lens_browser"].lens_opened.emit(object())
