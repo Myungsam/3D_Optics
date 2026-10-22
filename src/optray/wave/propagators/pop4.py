@@ -106,6 +106,7 @@ from optray.contracts.wave_types import (
     WaveWarning,
     sphere_exact_phase,
 )
+from optray.wave import fft as wfft
 from optray.wave.pilot import (
     asm_region_s_mm,
     debye_criterion_rad,
@@ -136,6 +137,7 @@ CAUSTIC_LIT_REL = 0.1
 CAUSTIC_MARGIN = 2.5  # D5 grid: the focal window holds ± this × λ_m·B·|R|
 CAUSTIC_OVERSAMPLE = 1.5  # D5 grid: focal pitch λ_m/(2·this·NA)
 CAUSTIC_UPSAMPLE = 2  # D5: the residual is FFT-upsampled this × before the pupil interpolation (cubic lost 0.5 %)
+LIT_STEP_BLOCK_ROWS = 128  # lit_phase_step splits the rows into ≤ MAX_WORKERS blocks of at least this many rows
 MEASURED_STEP_LIMIT = 0.75 * math.pi  # rad/px: a measured wrapped phase step above this is aliasing (lit_phase_step)
 HANDOFF_TAIL_REL = 1e-3  # residual spectral power a concentric leg may push out of its scaled window, per axis (D3)
 SPECTRUM_OVERSAMPLE = 2.0  # a coarsened ASM pitch still samples the field's band twice over Nyquist
@@ -153,21 +155,39 @@ def lit_phase_step(u: NDArray) -> float:
     - A wrapped step reads at most π, so the limit must sit below π to see aliasing at all; 3π/4 sits between the π/2
       design margin and the π alias limit (a pad-1 caustic pupil aliases at π).
     - The dim rim below 0.1·max (a hard edge's ringing and sign flips, which read π) carries 3e-5..3e-3 of the power
-      (AC-16, AC-10 element outputs): ringing, not aliasing, so it is not read."""
+      (AC-16, AC-10 element outputs): ringing, not aliasing, so it is not read.
+    - W6 perf-fft: the rows are split into blocks on ``wave.fft.thread_map``. The peak and the worst step are maxima,
+      so the blocks give the single-pass value exactly; a block also reads the y pair into the next block's row 0."""
     a = np.asarray(u)
-    inten = a.real * a.real + a.imag * a.imag
-    peak = float(inten.max(initial=0.0))
+    ny = a.shape[0]
+    k = max(1, min(wfft.MAX_WORKERS, ny // LIT_STEP_BLOCK_ROWS))
+    edges = [ny * i // k for i in range(k + 1)]
+    blocks = [(r0, r1) for r0, r1 in zip(edges, edges[1:], strict=False) if r1 > r0]
+
+    def intensity(block: tuple[int, int]) -> NDArray:
+        x = a[block[0] : block[1]]
+        return x.real * x.real + x.imag * x.imag
+
+    parts = wfft.thread_map(intensity, blocks)
+    peak = max((float(p.max(initial=0.0)) for p in parts), default=0.0)
     if peak <= 0.0:
         return 0.0
-    lit = inten >= CAUSTIC_LIT_REL * CAUSTIC_LIT_REL * peak
-    worst = 0.0
-    for pair, nxt, cur in (
-        (lit[:, 1:] & lit[:, :-1], a[:, 1:], a[:, :-1]),
-        (lit[1:] & lit[:-1], a[1:], a[:-1]),
-    ):
-        if pair.any():
-            worst = max(worst, float(np.abs(np.angle(nxt[pair] * np.conj(cur[pair]))).max()))
-    return worst
+    lit = np.concatenate([p >= CAUSTIC_LIT_REL * CAUSTIC_LIT_REL * peak for p in parts])
+
+    def block_step(block: tuple[int, int]) -> float:
+        r0, r1 = block
+        r2 = min(r1 + 1, ny)
+        b, lb = a[r0:r2], lit[r0:r2]
+        worst = 0.0
+        for pair, nxt, cur in (
+            (lb[: r1 - r0, 1:] & lb[: r1 - r0, :-1], b[: r1 - r0, 1:], b[: r1 - r0, :-1]),
+            (lb[1:] & lb[:-1], b[1:], b[:-1]),
+        ):
+            if pair.any():
+                worst = max(worst, float(np.abs(np.angle(nxt[pair] * np.conj(cur[pair]))).max()))
+        return worst
+
+    return max(wfft.thread_map(block_step, blocks))
 
 
 def _coords(shape: tuple[int, ...], dx: float, dy: float) -> tuple[NDArray[np.float64], NDArray[np.float64]]:

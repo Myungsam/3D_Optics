@@ -64,6 +64,7 @@ from optray.contracts.wave_types import (
     PropResult,
     WaveWarning,
 )
+from optray.wave import fft as wfft
 from optray.wave.pilot import fresnel_eps_rad, waist_plane_s_mm
 from optray.wave.propagators._common import check_inputs, make_result
 
@@ -82,9 +83,23 @@ NOISE_FLOOR_REL = 1e-8  # an outer-marginal median at most this × its peak is r
 
 def scaled_dft(f: NDArray, alpha: float, m: int, axis: int, workers: int | None = None) -> NDArray[np.complex128]:
     """``X[q] = Σ_p f[p]·exp(+2πi·alpha·p·q)`` along ``axis`` with centred indices
-    ``p = j − N//2``, ``q = i − m//2`` (Bluestein: ``pq = (p² + q² − (q − p)²)/2``)."""
+    ``p = j − N//2``, ``q = i − m//2`` (Bluestein: ``pq = (p² + q² − (q − p)²)/2``). The chirps and the transformed
+    kernel depend on (n, m, alpha) only and are cached in ``wave.fft.kernel_cache`` (W6 perf-fft)."""
     f = np.moveaxis(np.asarray(f, np.complex128), axis, -1)
     n = f.shape[-1]
+    size = sfft.next_fast_len(n + m - 1)
+    w = wfft.workers(workers)
+    chirp_p, kernel, chirp_q = wfft.kernel_cache.get(
+        ("bluestein", n, m, float(alpha)), lambda: _bluestein(n, m, alpha, size, w)
+    )
+    a = sfft.fft(f * chirp_p, size, axis=-1, workers=w)
+    a *= kernel
+    c = sfft.ifft(a, axis=-1, overwrite_x=True, workers=w)[..., n - 1 : n - 1 + m]
+    return np.moveaxis(c * chirp_q, -1, axis)
+
+
+def _bluestein(n: int, m: int, alpha: float, size: int, workers: int):
+    """(chirp over p, FFT of the conjugate chirp over q − p, chirp over q) of :func:`scaled_dft`."""
     p = np.arange(n) - n // 2
     q = np.arange(m) - m // 2
     t = np.arange(-(m // 2) - (n - 1 - n // 2), m - m // 2 + n // 2)  # all q − p, length n + m − 1
@@ -92,11 +107,36 @@ def scaled_dft(f: NDArray, alpha: float, m: int, axis: int, workers: int | None 
     def chirp(x: NDArray) -> NDArray[np.complex128]:  # exp(iπ·alpha·x²), reduced mod 1 turn
         return np.exp(2j * math.pi * np.mod(0.5 * alpha * x.astype(np.float64) ** 2, 1.0))
 
-    size = sfft.next_fast_len(n + m - 1)
-    a = sfft.fft(f * chirp(p), size, axis=-1, workers=workers)
-    a *= sfft.fft(np.conj(chirp(t)), size)
-    c = sfft.ifft(a, axis=-1, overwrite_x=True, workers=workers)[..., n - 1 : n - 1 + m]
-    return np.moveaxis(c * chirp(q), -1, axis)
+    return chirp(p), sfft.fft(np.conj(chirp(t)), size, workers=workers), chirp(q)
+
+
+def _pre_chirp(
+    shape: tuple[int, int], dx: float, dy: float, c: NDArray, d: float, n: float, wl0_mm: float
+) -> NDArray[np.complex128]:
+    """``exp(−i·k0/2·(rᵀ C r + (n/d)·r²))``: a step's input chirp (also the band estimate's), cached."""
+
+    def build():
+        k0 = 2.0 * math.pi / wl0_mm
+        x, y = _coords(shape, dx, dy)
+        return np.exp(-0.5j * k0 * (_quad(c, x, y) + (n / d) * (x * x + y * y)))
+
+    key = wfft.kernel_key("fresnel2_pre", shape, dx, dy, wl0_mm, d, n, np.asarray(c, np.float64).tobytes())
+    return wfft.kernel_cache.get(key, build)
+
+
+def _post_chirp(
+    shape: tuple[int, int], dx: float, dy: float, c: NDArray, d: float, n: float, wl0_mm: float
+) -> NDArray[np.complex128]:
+    """``exp(i·post)``, ``post = −k0/2·((n/d)·r² − rᵀ C r)``: a step's output chirp, cached."""
+
+    def build():
+        k0 = 2.0 * math.pi / wl0_mm
+        x, y = _coords(shape, dx, dy)
+        post = -0.5 * k0 * ((n / d) * (x * x + y * y) - _quad(c, x, y))
+        return np.exp(1j * post)
+
+    key = wfft.kernel_key("fresnel2_post", shape, dx, dy, wl0_mm, d, n, np.asarray(c, np.float64).tobytes())
+    return wfft.kernel_cache.get(key, build)
 
 
 def _coords(shape: tuple[int, int], dx: float, dy: float) -> tuple[NDArray, NDArray]:
@@ -146,8 +186,8 @@ def _tail_half_width_px(marginal: NDArray[np.float64], rel: float) -> int:
 
 def _power_spectrum(u: NDArray, workers: int | None = None) -> NDArray[np.float64]:
     """Centred ``|FFT|²`` in float64 from a complex128 FFT (c64 round-off would set the band floor)."""
-    a = sfft.ifftshift(np.asarray(u).astype(np.complex128))
-    return np.abs(sfft.fftshift(sfft.fft2(a, workers=workers))) ** 2
+    a = wfft.to_wrapped(np.asarray(u), np.shape(u), dtype=np.complex128)  # = ifftshift(u.astype(complex128))
+    return np.abs(wfft.from_wrapped(sfft.fft2(a, overwrite_x=True, workers=wfft.workers(workers)), a.shape)) ** 2
 
 
 def _marginal_band_px(marginal: NDArray[np.float64], rel: float) -> int:
@@ -198,10 +238,8 @@ def fresnel2_grids(
     else:
         band: list[float] = [0.0, 0.0]
         if None in waist_mm:
-            k0 = 2.0 * math.pi / wl0_mm
-            x, y = _coords(field.u.shape, field.dx, field.dy)
             c1 = np.linalg.inv(field.ref_Q).real if field.representation == "sphere_quad" else np.zeros((2, 2))
-            g = np.asarray(field.u, np.complex128) * np.exp(-0.5j * k0 * (_quad(c1, x, y) + (n / d1) * (x * x + y * y)))
+            g = np.asarray(field.u, np.complex128) * _pre_chirp(field.u.shape, field.dx, field.dy, c1, d1, n, wl0_mm)
             spec = _power_spectrum(g, workers)  # step-1 pre-chirped input
             for i, axis in enumerate((1, 0)):  # x, y
                 band_px = _marginal_band_px(spec.sum(axis=1 - axis), WAIST_TAIL_REL) + 1  # + the last bin's edge
@@ -280,14 +318,10 @@ class TwoStepFresnel:
         wl0_mm: float,
     ) -> NDArray[np.complex128]:
         """One Fresnel step: residual ``u`` against ``ca`` on grid a → residual against ``cb`` on grid b."""
-        k0 = 2.0 * math.pi / wl0_mm
-        x, y = _coords(u.shape, dxa, dya)
-        g = u.astype(np.complex128) * np.exp(-0.5j * k0 * (_quad(ca, x, y) + (n / d) * (x * x + y * y)))
+        g = u.astype(np.complex128) * _pre_chirp(u.shape, dxa, dya, ca, d, n, wl0_mm)
         g = scaled_dft(g, dxa * dxb * n / (wl0_mm * d), u.shape[1], axis=1, workers=self.workers)
         g = scaled_dft(g, dya * dyb * n / (wl0_mm * d), u.shape[0], axis=0, workers=self.workers)
-        x, y = _coords(u.shape, dxb, dyb)
-        post = -0.5 * k0 * ((n / d) * (x * x + y * y) - _quad(cb, x, y))
-        return (1j * n / (wl0_mm * d)) * dxa * dya * g * np.exp(1j * post)
+        return (1j * n / (wl0_mm * d)) * dxa * dya * g * _post_chirp(u.shape, dxb, dyb, cb, d, n, wl0_mm)
 
     def __call__(self, field: Field, pilot: PilotState, ds: float, medium: Medium) -> PropResult:
         if field.representation not in ("plane", "sphere_quad"):
