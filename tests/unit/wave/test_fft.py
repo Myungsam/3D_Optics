@@ -184,3 +184,60 @@ def test_concurrent_gets_return_one_stored_object():
 
 def test_module_cache_has_a_finite_budget():
     assert 0 < wfft.kernel_cache.max_bytes <= 512 * 2**20
+
+
+def test_requested_workers_are_capped_too():
+    assert workers(2) == 2 and workers(16) == MAX_WORKERS and workers(0) == 1
+    with sfft.set_workers(3):
+        assert workers(None) == 3 and workers(1) == 1
+
+
+def test_kernel_key_takes_a_bare_index():
+    assert _key(medium=1.5) == _key(medium=Medium(1.5, "N-BK7"))
+
+
+def _centred_resize(u, shape):
+    out = np.zeros(shape, u.dtype)
+    src, dst = [], []
+    for n, m_new in zip(u.shape, shape, strict=True):
+        m = min(n, m_new)
+        src.append(slice(n // 2 - m // 2, n // 2 - m // 2 + m))
+        dst.append(slice(m_new // 2 - m // 2, m_new // 2 - m // 2 + m))
+    out[tuple(dst)] = u[tuple(src)]
+    return out
+
+
+@pytest.mark.parametrize("shape", [(8, 8), (7, 9), (8, 5)])
+@pytest.mark.parametrize("new", [(16, 16), (15, 20), (5, 3), (8, 8), (7, 9), (11, 4)])
+def test_wrapped_order_equals_shift_of_the_centred_resize(shape, new):
+    rng = np.random.default_rng(0)
+    u = (rng.standard_normal(shape) + 1j * rng.standard_normal(shape)).astype(np.complex64)
+    np.testing.assert_array_equal(wfft.to_wrapped(u, new), np.fft.ifftshift(_centred_resize(u, new)))
+    x = (rng.standard_normal(new) + 1j * rng.standard_normal(new)).astype(np.complex128)
+    np.testing.assert_array_equal(wfft.from_wrapped(x, shape), _centred_resize(np.fft.fftshift(x), shape))
+
+
+@pytest.mark.parametrize("axis", [0, 1, -1])
+def test_wrapped_order_along_one_axis(axis):
+    u = np.arange(6 * 9, dtype=np.float64).reshape(6, 9)
+    new = list(u.shape)
+    new[axis] = 20
+    want = np.fft.ifftshift(_centred_resize(u, tuple(new)), axes=axis)
+    np.testing.assert_array_equal(wfft.to_wrapped(u, tuple(new), axes=(axis,)), want)
+    np.testing.assert_array_equal(wfft.from_wrapped(want, u.shape, axes=(axis,)), u)
+    assert wfft.to_wrapped(u, tuple(new), axes=(axis,), dtype=np.complex128).dtype == np.complex128
+    with pytest.raises(ValueError, match="outside axes"):
+        wfft.to_wrapped(u, (20, 20), axes=(axis,))
+
+
+@pytest.mark.parametrize("shape", [(16, 16), (15, 20), (1, 2), (2, 1), (3, 3)])
+def test_quadrant_helpers_rebuild_an_even_function_of_f(shape):
+    fy, fx = sfft.fftfreq(shape[0], 0.3), sfft.fftfreq(shape[1], 0.7)
+    full = np.exp(1j * (fy[:, None] ** 2 + 2 * fx[None, :] ** 2))
+    qy, qx = wfft.freq_quadrant(shape[0], 0.3), wfft.freq_quadrant(shape[1], 0.7)
+    quad = np.exp(1j * (qy[:, None] ** 2 + 2 * qx[None, :] ** 2))
+    np.testing.assert_array_equal(wfft.unfold_quadrant(quad, shape), full)
+    spec = np.arange(shape[0] * shape[1], dtype=np.complex128).reshape(shape)
+    want = spec * full
+    wfft.apply_quadrant(spec, quad)
+    np.testing.assert_array_equal(spec, want)

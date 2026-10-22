@@ -7,6 +7,11 @@
 - ``kernel_cache``: process-wide, thread-safe LRU of transfer kernels bounded in bytes. Keys come from
   ``kernel_key`` = (kind, padded shape, dx, dy, λ0, dz, medium index, *extra): a kernel is reused only on an
   exact match, so a hit returns the same values a fresh build would. Stored arrays are read-only.
+- Quadrant kernels: a kernel that depends on f_x², f_y² only is built on FFT bins 0..n//2 per axis
+  (``freq_quadrant``) and applied through mirrored views (``apply_quadrant``); bin k ≥ n//2 + 1 takes the value
+  of bin n − k, which has the same f² exactly.
+- ``to_wrapped`` / ``from_wrapped``: centred array ↔ FFT (wrapped) order with zero padding or cropping, equal to
+  ``ifftshift(centred_resize(u))`` and ``centred_resize(fftshift(x))`` without the intermediate copies.
 
 No pyfftw or other new dependency (W6 binding decision); precision follows the input (complex64 fields stay
 complex64, contract ``FIELD_DTYPE``).
@@ -33,9 +38,11 @@ KERNEL_CACHE_BYTES = 256 * 2**20
 T = TypeVar("T")
 
 
-def workers() -> int:
-    """FFT worker count for this thread: the caller's ``set_workers`` context, at most ``MAX_WORKERS``."""
-    return max(1, min(sfft.get_workers(), MAX_WORKERS))
+def workers(requested: int | None = None) -> int:
+    """FFT worker count: ``requested`` (a propagator option) or else the caller's ``set_workers`` context,
+    at most ``MAX_WORKERS``."""
+    n = sfft.get_workers() if requested is None else int(requested)
+    return max(1, min(n, MAX_WORKERS))
 
 
 def fft2(x: np.ndarray, *, overwrite_x: bool = False) -> np.ndarray:
@@ -62,10 +69,11 @@ def kernel_key(
     dy: float,
     wl0_mm: float,
     dz: float,
-    medium: Medium,
+    medium: Medium | float,
     *extra: Hashable,
 ) -> tuple:
-    """Cache key of a transfer kernel. The medium enters by its index only (``glass_name`` feeds warnings)."""
+    """Cache key of a transfer kernel. The medium enters by its index only (``glass_name`` feeds warnings);
+    a bare float is taken as the index."""
     return (
         kind,
         (int(shape[0]), int(shape[1])),
@@ -73,9 +81,89 @@ def kernel_key(
         float(dy),
         float(wl0_mm),
         float(dz),
-        float(medium.n),
+        float(getattr(medium, "n", medium)),
         *extra,
     )
+
+
+def freq_quadrant(n: int, d: float) -> np.ndarray:
+    """|f| (cycles per unit of ``d``) of FFT bins 0..n//2 of an ``n``-point grid."""
+    return np.abs(sfft.fftfreq(n, d)[: n // 2 + 1])
+
+
+def _mirrored(quadrant: np.ndarray, shape: tuple[int, int]):
+    """(target slices, quadrant view) pairs that cover the full FFT-ordered ``shape`` grid."""
+    ny, nx = shape
+    hy, hx = quadrant.shape
+    rows = ((slice(0, hy), slice(None)), (slice(hy, ny), slice(ny - hy, 0, -1)))
+    cols = ((slice(0, hx), slice(None)), (slice(hx, nx), slice(nx - hx, 0, -1)))
+    for ty, qy in rows:
+        for tx, qx in cols:
+            yield (ty, tx), quadrant[qy, qx]
+
+
+def unfold_quadrant(quadrant: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
+    """Full FFT-ordered ``shape`` grid from its quadrant of bins 0..n//2."""
+    out = np.empty(shape, quadrant.dtype)
+    for target, view in _mirrored(quadrant, shape):
+        out[target] = view
+    return out
+
+
+def apply_quadrant(spec: np.ndarray, quadrant: np.ndarray) -> None:
+    """``spec *= H`` in place, with ``H`` given by its quadrant; no full-grid copy of ``H``."""
+    for target, view in _mirrored(quadrant, spec.shape):
+        spec[target] *= view
+
+
+def _wrap_slices(n: int, n_new: int) -> tuple[tuple[slice, slice], tuple[slice, slice]]:
+    """(centred, wrapped) slice pairs: centred sample n//2 + t ↔ wrapped sample t mod n_new, for the
+    min(n, n_new) samples t ∈ [−(m//2), m − m//2) kept by a centred resize."""
+    m, c = min(n, n_new), n // 2
+    return (slice(c, c + m - m // 2), slice(0, m - m // 2)), (slice(c - m // 2, c), slice(n_new - m // 2, n_new))
+
+
+def _axes(ndim: int, axes) -> tuple[int, ...]:
+    return tuple(range(ndim)) if axes is None else tuple(a % ndim for a in axes)
+
+
+def _check_shape(have: tuple[int, ...], want: tuple[int, ...], axes: tuple[int, ...]) -> None:
+    if len(want) != len(have) or any(want[i] != have[i] for i in range(len(have)) if i not in axes):
+        raise ValueError(f"shape {want} must match {have} outside axes {axes}")
+
+
+def _copy_wrapped(src: np.ndarray, dst: np.ndarray, axes: tuple[int, ...], to_wrapped: bool) -> None:
+    pairs = [((slice(None), slice(None)),)] * src.ndim
+    for ax in axes:
+        n_c = src.shape[ax] if to_wrapped else dst.shape[ax]
+        n_w = dst.shape[ax] if to_wrapped else src.shape[ax]
+        pairs[ax] = _wrap_slices(n_c, n_w)
+    for combo in np.ndindex(*(len(p) for p in pairs)):
+        c_idx = tuple(pairs[ax][i][0] for ax, i in enumerate(combo))
+        w_idx = tuple(pairs[ax][i][1] for ax, i in enumerate(combo))
+        if to_wrapped:
+            dst[w_idx] = src[c_idx]
+        else:
+            dst[c_idx] = src[w_idx]
+
+
+def to_wrapped(u: np.ndarray, shape: tuple[int, ...], axes=None, dtype=None) -> np.ndarray:
+    """``ifftshift(centred_resize(u, shape), axes)``: centre pixel n//2 → index 0, zero padded or cropped
+    along ``axes`` (all by default); the other axes keep their length and order."""
+    ax = _axes(u.ndim, axes)
+    _check_shape(u.shape, shape, ax)
+    out = np.zeros(shape, u.dtype if dtype is None else dtype)
+    _copy_wrapped(u, out, ax, True)
+    return out
+
+
+def from_wrapped(x: np.ndarray, shape: tuple[int, ...], axes=None) -> np.ndarray:
+    """``centred_resize(fftshift(x, axes), shape)``: the inverse mapping of ``to_wrapped``."""
+    ax = _axes(x.ndim, axes)
+    _check_shape(x.shape, shape, ax)
+    out = np.zeros(shape, x.dtype)
+    _copy_wrapped(x, out, ax, False)
+    return out
 
 
 class CacheInfo(NamedTuple):

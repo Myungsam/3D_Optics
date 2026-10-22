@@ -81,6 +81,7 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
+import scipy.fft as sfft
 from numpy.typing import NDArray
 
 from optray.contracts.wave_types import (
@@ -96,6 +97,7 @@ from optray.contracts.wave_types import (
     WaveWarning,
     sphere_exact_phase,
 )
+from optray.wave import fft as wfft
 from optray.wave.pilot import (
     asm_region_s_mm,
     debye_criterion_rad,
@@ -108,7 +110,7 @@ from optray.wave.propagators.asm import AngularSpectrum
 from optray.wave.propagators.concentric import ConcentricTransfer
 from optray.wave.propagators.debye import REF_R_ISOTROPY_TOL, DebyeFocus
 from optray.wave.propagators.fresnel1 import Fresnel1
-from optray.wave.propagators.fresnel2 import TwoStepFresnel
+from optray.wave.propagators.fresnel2 import TwoStepFresnel, scaled_dft
 
 SUPPORT_REL_AMPLITUDE = 1e-4  # |u| above this fraction of max|u| is field support (θ_max, Debye a)
 WINDOW_TAIL_REL = 1e-6  # marginal power allowed outside an ASM or Fresnel output window, per axis
@@ -355,14 +357,18 @@ def _centred_resize(u: NDArray, n_new: int, axis: int) -> NDArray:
 def _decimate(u: NDArray, r: int, n_new: int, axis: int) -> NDArray[np.complex128]:
     """Band-limited resampling along ``axis`` to ``n_new`` samples at ``r``× the pitch.
 
-    The field is padded (or cropped) to ``r·n_new`` samples, whose DFT bins at ``|m| ≤ n_new/2`` are
-    exactly the bins of the coarse grid; the rest of the spectrum is dropped (anti-aliasing).
+    The field is padded (or cropped) to ``N = r·n_new`` samples, whose DFT bins at ``|m| ≤ n_new/2`` are
+    exactly the bins of the coarse grid; the rest of the spectrum is dropped (anti-aliasing). Only those
+    ``n_new`` bins are computed, by the Bluestein ``scaled_dft`` with ``alpha = −1/N`` (W6 perf-fft: the
+    length-N FFT was the cost of a widened window; the result agrees to complex128 round-off).
     """
-    big = _centred_resize(np.asarray(u, np.complex128), r * n_new, axis)
-    spec = np.fft.fft(np.fft.ifftshift(big, axes=axis), axis=axis)
-    keep = np.r_[0 : n_new - n_new // 2, r * n_new - n_new // 2 : r * n_new]
-    out = np.fft.ifft(np.take(spec, keep, axis=axis), axis=axis) / r  # samples keep their values
-    return np.fft.fftshift(out, axes=axis)
+    n = u.shape[axis]
+    big_n = r * n_new
+    m = min(n, big_n)
+    src = np.take(np.asarray(u, np.complex128), np.arange(n // 2 - m // 2, n // 2 - m // 2 + m), axis=axis)
+    spec = scaled_dft(src, -1.0 / big_n, n_new, axis=axis, workers=wfft.workers())  # bins q = −n_new//2 …
+    out = sfft.ifft(sfft.ifftshift(spec, axes=axis), axis=axis, overwrite_x=True, workers=wfft.workers()) / r
+    return sfft.fftshift(out, axes=axis)  # samples keep their values
 
 
 def _fit_window(field: Field, pilot: PilotState, ds: float, n_max: int) -> tuple[Field, WaveWarning | None]:
@@ -395,7 +401,10 @@ def _fit_window(field: Field, pilot: PilotState, ds: float, n_max: int) -> tuple
         r = 1
         if 2 * math.ceil(need_px) + 2 > n_max:
             if spec is None:
-                spec = np.abs(np.fft.fftshift(np.fft.fft2(np.fft.ifftshift(field.u)))) ** 2
+                shape = field.u.shape
+                # numpy's own complex64 FFT, as before W6: the BAND_TAIL_REL tail lies near its round-off
+                # floor, so another FFT (scipy, complex128) moves band_px and with it the grid (35 → 45 px).
+                spec = np.abs(wfft.from_wrapped(np.fft.fft2(wfft.to_wrapped(field.u, shape)), shape)) ** 2
             band_px = max(_tail_half_width_px(spec.sum(axis=1 - axis), BAND_TAIL_REL), 1)
             r_band = int(n_ax / (2.0 * band_px * SPECTRUM_OVERSAMPLE))
             r_fit = math.ceil(2.0 * need_px / max(n_max - 4, 1))  # 2·⌈need/r⌉ + 2 ≤ n_max

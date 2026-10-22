@@ -59,6 +59,7 @@ from optray.contracts.wave_types import (
     PropResult,
     WaveWarning,
 )
+from optray.wave import fft as wfft
 from optray.wave.pilot import fresnel_eps_rad
 from optray.wave.propagators._common import check_inputs, make_result
 
@@ -101,21 +102,13 @@ def _band_limit(n_pad: int, d_mm: float, wl_m_mm: float, z_mm: float) -> float:
     return 1.0 / (wl_m_mm * math.sqrt((2.0 * df * z_mm) ** 2 + 1.0))
 
 
-def _residual_asm(res, du, dv, wl_m_mm, zu, zv, pad, limit, workers):
-    """BL-ASM of the residual envelope with per-axis distances (zu, zv) on a fixed grid.
-
-    The envelope kernel ``exp(+i·2π·(z_u·f_u² + z_v·f_v²)/(a + √(a² − f²)))``, ``a = 1/λ_m``,
-    is the D18 ASM kernel when z_u = z_v; evanescent components are removed.
-    """
-    ny, nx = res.shape
-    nyp, nxp = ny * pad, nx * pad
-    y0, x0 = nyp // 2 - ny // 2, nxp // 2 - nx // 2
-    buf = np.zeros((nyp, nxp), np.complex128)
-    buf[y0 : y0 + ny, x0 : x0 + nx] = res
-    spec = sfft.fft2(buf, overwrite_x=True, workers=workers)
+def residual_kernel(shape, du, dv, wl_m_mm, zu, zv, limit):
+    """Quadrant (``wave.fft`` bins 0..n//2) of the residual BL-ASM kernel on the padded ``shape`` grid, and
+    the (u, v) band limits. The kernel depends on f_u², f_v² only (see ``_residual_asm``)."""
+    nyp, nxp = shape
     a = 1.0 / wl_m_mm
-    fu = sfft.fftfreq(nxp, du)[None, :]
-    fv = sfft.fftfreq(nyp, dv)[:, None]
+    fu = wfft.freq_quadrant(nxp, du)[None, :]
+    fv = wfft.freq_quadrant(nyp, dv)[:, None]
     f2 = fu**2 + fv**2
     prop = f2 < a * a
     root = np.sqrt(np.where(prop, a * a - f2, 0.0))
@@ -127,7 +120,27 @@ def _residual_asm(res, du, dv, wl_m_mm, zu, zv, pad, limit, workers):
         h = h * ((np.abs(fu) <= lu) & (np.abs(fv) <= lv))
     else:
         lu = lv = math.inf
-    out = sfft.ifft2(spec * h, overwrite_x=True, workers=workers)
+    return h, lu, lv
+
+
+def _residual_asm(res, du, dv, wl0_mm, n, zu, zv, pad, limit, workers):
+    """BL-ASM of the residual envelope with per-axis distances (zu, zv) on a fixed grid.
+
+    The envelope kernel ``exp(+i·2π·(z_u·f_u² + z_v·f_v²)/(a + √(a² − f²)))``, ``a = 1/λ_m``,
+    is the D18 ASM kernel when z_u = z_v; evanescent components are removed. The kernel is cached in
+    ``wave.fft.kernel_cache`` keyed (padded shape, du, dv, λ0, z_u, n, z_v, limit).
+    """
+    ny, nx = res.shape
+    nyp, nxp = ny * pad, nx * pad
+    y0, x0 = nyp // 2 - ny // 2, nxp // 2 - nx // 2
+    buf = np.zeros((nyp, nxp), np.complex128)
+    buf[y0 : y0 + ny, x0 : x0 + nx] = res
+    w = wfft.workers(workers)
+    spec = sfft.fft2(buf, overwrite_x=True, workers=w)
+    key = wfft.kernel_key("concentric", (nyp, nxp), du, dv, wl0_mm, zu, n, float(zv), bool(limit))
+    h, lu, lv = wfft.kernel_cache.get(key, lambda: residual_kernel((nyp, nxp), du, dv, wl0_mm / n, zu, zv, limit))
+    wfft.apply_quadrant(spec, h)
+    out = sfft.ifft2(spec, overwrite_x=True, workers=w)
     return out[y0 : y0 + ny, x0 : x0 + nx], lu, lv
 
 
@@ -142,7 +155,7 @@ def _nyquist_step(res) -> float:
     pairs = ((res[1:], res[:-1], keep[1:] & keep[:-1]), (res[:, 1:], res[:, :-1], keep[:, 1:] & keep[:, :-1]))
     for a, b, both in pairs:
         if both.any():
-            steps.append(float(np.abs(np.angle(a * np.conj(b)))[both].max()))
+            steps.append(float(np.abs(np.angle(a[both] * np.conj(b[both]))).max()))
     return max(steps)
 
 
@@ -179,7 +192,10 @@ def _plane_residual(field: Field, pilot: PilotState, n: float):
         theta = 0.0
     c, s = math.cos(theta), math.sin(theta)
     x, y = _coords(field.u.shape, field.dx, field.dy)
-    phi = reference_phase(c * x + s * y, -s * x + c * y, radii, field.k0_per_mm, n)
+    if theta == 0.0:  # (c·x + s·y, −s·x + c·y) is exactly (x, y): keep the 1-D broadcast coordinates
+        phi = reference_phase(x, y, radii, field.k0_per_mm, n)
+    else:
+        phi = reference_phase(c * x + s * y, -s * x + c * y, radii, field.k0_per_mm, n)
     res = np.asarray(field.u, np.complex128) * np.exp(-1j * phi)
     if theta == 0.0:
         return res, radii, 0.0, field.dx, field.dy
@@ -216,7 +232,8 @@ class ConcentricTransfer:
     ``sphere_exact`` with ``ref_R = R₁ + Δs`` on the scaled grid ``d·R₂/R₁``.
 
     ``pad`` is the residual-ASM zero padding (2 = linear convolution, 1 = circular); ``limit``
-    applies the Matsushima band limit; ``workers=None`` defers to the scheduler (F-asm-8).
+    applies the Matsushima band limit; ``workers=None`` defers to the scheduler (F-asm-8). Workers are
+    capped by ``wave.fft.workers`` and the residual kernel is cached in ``wave.fft.kernel_cache``.
     """
 
     pad: int = 2
@@ -245,11 +262,12 @@ class ConcentricTransfer:
                 )
         mu, mv = r2[0] / r1[0], r2[1] / r1[1]
 
-        wl_m_mm = field.wl0_mm / n
         if ds == 0.0:
             out, lu, lv = res.copy(), math.inf, math.inf
         else:
-            out, lu, lv = _residual_asm(res, du, dv, wl_m_mm, ds / mu, ds / mv, self.pad, self.limit, self.workers)
+            out, lu, lv = _residual_asm(
+                res, du, dv, field.wl0_mm, n, ds / mu, ds / mv, self.pad, self.limit, self.workers
+            )
         out = out / math.sqrt(mu * mv)
         dx2, dy2 = du * mu, dv * mv
 

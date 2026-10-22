@@ -48,6 +48,7 @@ from optray.contracts.wave_types import (
     PropResult,
     WaveWarning,
 )
+from optray.wave import fft as wfft
 from optray.wave.pilot import fresnel_eps_rad, is_in
 from optray.wave.propagators._common import check_inputs, make_result
 
@@ -92,6 +93,15 @@ def _quad_phase(a: np.ndarray, k0: float, x: np.ndarray, y: np.ndarray) -> np.nd
     return np.exp(1j * phase).astype(FIELD_DTYPE)
 
 
+def _chirp(
+    a: np.ndarray, field: Field, ds: float, n: float, shape: tuple[int, int], dx: float, dy: float
+) -> np.ndarray:
+    """``_quad_phase`` on the centred ``shape`` grid of pitch (dx, dy), cached in ``wave.fft.kernel_cache``."""
+    ny, nx = shape
+    key = wfft.kernel_key("fresnel1_chirp", shape, dx, dy, field.wl0_mm, ds, n, tuple(np.asarray(a).ravel().tolist()))
+    return wfft.kernel_cache.get(key, lambda: _quad_phase(a, field.k0_per_mm, _coords(nx, dx), _coords(ny, dy)))
+
+
 def _max_w(pilot_q: np.ndarray, wl0_mm: float) -> float:
     """Largest 1/e² radius of the pilot: ``w² = λ0/(π·μ)`` with μ the eigenvalues of −Im(Q⁻¹)."""
     mu = np.linalg.eigvalsh(-np.linalg.inv(pilot_q).imag)
@@ -105,7 +115,8 @@ class Fresnel1:
 
     ``pad`` is the zero-padding factor per axis (``GridSpec.pad``); ``output`` selects the output
     representation (``auto`` = by the pilot POP case at the output plane).
-    ``workers=None`` defers to the caller's ``scipy.fft.set_workers`` context (F-asm-8).
+    ``workers=None`` defers to the caller's ``scipy.fft.set_workers`` context (F-asm-8); either is capped by
+    ``wave.fft.workers``. The input and output chirps are cached in ``wave.fft.kernel_cache``.
     """
 
     pad: Literal[1, 2] = 2
@@ -155,21 +166,15 @@ class Fresnel1:
             p_inv = np.linalg.inv(np.asarray(pilot.Q, np.complex128)).real
             a_nyq = a_in + 0.5 * (p_inv + p_inv.T)
         nyquist = _chirp_ratio(a_nyq, k0, _support_box(u, field.dx, field.dy), field.dx, field.dy)
-        g = u * _quad_phase(a_in, k0, _coords(nx, field.dx), _coords(ny, field.dy))
+        g = u * _chirp(a_in, field, ds, n, (ny, nx), field.dx, field.dy)
 
-        # Axis (ny//2, nx//2) lands on the padded centre and back (as in the ASM lane).
-        y0, x0 = nyp // 2 - ny // 2, nxp // 2 - nx // 2
-        if self.pad == 1:
-            buf = g
-        else:
-            buf = np.zeros((nyp, nxp), FIELD_DTYPE)
-            buf[y0 : y0 + ny, x0 : x0 + nx] = g
-        buf = sfft.ifftshift(buf)
+        # Axis (ny//2, nx//2) lands on the padded centre and back (as in the ASM lane); ``to_wrapped`` and
+        # ``from_wrapped`` are the ifftshift of the centred zero padding and the centred crop of the fftshift.
+        buf = wfft.to_wrapped(g, (nyp, nxp))
         # exp(+i·k_m·r·r′/ds) = exp(±2πi·j·m/M): inverse DFT for ds > 0, forward for ds < 0.
         transform = sfft.ifft2 if ds > 0.0 else sfft.fft2
-        spec = sfft.fftshift(transform(buf, norm="ortho", overwrite_x=True, workers=self.workers))
-        if self.pad != 1:
-            spec = spec[y0 : y0 + ny, x0 : x0 + nx]
+        spec = transform(buf, norm="ortho", overwrite_x=True, workers=wfft.workers(self.workers))
+        spec = wfft.from_wrapped(spec, (ny, nx))
         scale = math.copysign(1.0, ds) * math.sqrt(field.dx * field.dy / (dx_out * dy_out))
         out = (spec * np.complex64(1j * scale)).astype(FIELD_DTYPE)
 
@@ -180,7 +185,7 @@ class Fresnel1:
         if rep == "plane":
             box = _support_box(out, dx_out, dy_out)
             nyquist = max(nyquist, _chirp_ratio(a_out, k0, box, dx_out, dy_out))
-            out = out * _quad_phase(a_out, k0, _coords(nx, dx_out), _coords(ny, dy_out))
+            out = out * _chirp(a_out, field, ds, n, (ny, nx), dx_out, dy_out)
             ref_q = None
         else:
             ref_q = (ds / n) * np.eye(2, dtype=np.complex128)

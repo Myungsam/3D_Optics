@@ -55,6 +55,7 @@ from optray.contracts.wave_types import (
     PropResult,
     WaveWarning,
 )
+from optray.wave import fft as wfft
 from optray.wave.pilot import debye_criterion_rad
 from optray.wave.propagators._common import check_inputs, make_result
 
@@ -155,13 +156,23 @@ def to_pupil_dc(field: Field, d_alpha: float, d_beta: float, *, method: str = "l
     return dataclasses.replace(field, u=p.astype(FIELD_DTYPE), dx=d_alpha, dy=d_beta, representation="pupil_dc")
 
 
+def _defocus_factor(pupil: Field, dz_mm: float) -> NDArray[np.complex128]:
+    """``exp(−i·k·(γ − 1)·Δz)`` on the pupil grid, cached in ``wave.fft.kernel_cache``."""
+
+    def build():
+        k = 2.0 * math.pi * pupil.n / pupil.wl0_mm
+        beta, alpha = _plane_coords(pupil)
+        rho2 = alpha[None, :] ** 2 + beta[:, None] ** 2
+        gamma = np.sqrt(np.clip(1.0 - rho2, 0.0, None))
+        return np.exp(1j * k * dz_mm * rho2 / (1.0 + gamma))
+
+    key = wfft.kernel_key("debye_defocus", pupil.u.shape, pupil.dx, pupil.dy, pupil.wl0_mm, dz_mm, pupil.n)
+    return wfft.kernel_cache.get(key, build)
+
+
 def _defocused(pupil: Field, dz_mm: float) -> NDArray[np.complex128]:
     """``P·exp(−i·k·(γ − 1)·Δz)`` with ``γ − 1 = −(α² + β²)/(1 + γ)`` (cancellation-free)."""
-    k = 2.0 * math.pi * pupil.n / pupil.wl0_mm
-    beta, alpha = _plane_coords(pupil)
-    rho2 = alpha[None, :] ** 2 + beta[:, None] ** 2
-    gamma = np.sqrt(np.clip(1.0 - rho2, 0.0, None))
-    return pupil.u * np.exp(1j * k * dz_mm * rho2 / (1.0 + gamma))
+    return pupil.u * _defocus_factor(pupil, dz_mm)
 
 
 def focal_field(
@@ -180,15 +191,18 @@ def focal_field(
     nyp, nxp = pad * ny, pad * nx
     wl_m = pupil.wl0_mm / pupil.n
     k = 2.0 * math.pi / wl_m
-    buf = np.zeros((nyp, nxp), np.complex128)
-    y0, x0 = nyp // 2 - ny // 2, nxp // 2 - nx // 2
-    buf[y0 : y0 + ny, x0 : x0 + nx] = _defocused(pupil, dz_mm)
-    spec = sfft.fftshift(sfft.fft2(sfft.ifftshift(buf), overwrite_x=True, workers=workers))
+    buf = wfft.to_wrapped(_defocused(pupil, dz_mm), (nyp, nxp))  # = ifftshift of the centred zero padding
+    spec = wfft.from_wrapped(sfft.fft2(buf, overwrite_x=True, workers=wfft.workers(workers)), (ny, nx))
     dxo, dyo = wl_m / (nxp * pupil.dx), wl_m / (nyp * pupil.dy)
-    yo, xo = (np.arange(ny) - ny // 2) * dyo, (np.arange(nx) - nx // 2) * dxo
-    lateral = np.exp(1j * k * (xo[None, :] ** 2 + yo[:, None] ** 2) / (2.0 * R))
+
+    def build_lateral():
+        yo, xo = (np.arange(ny) - ny // 2) * dyo, (np.arange(nx) - nx // 2) * dxo
+        return np.exp(1j * k * (xo[None, :] ** 2 + yo[:, None] ** 2) / (2.0 * R))
+
+    key = wfft.kernel_key("debye_lateral", (ny, nx), dxo, dyo, pupil.wl0_mm, R, pupil.n)
+    lateral = wfft.kernel_cache.get(key, build_lateral)
     pref = -1j * math.copysign(1.0, R) * pupil.dx * pupil.dy / wl_m
-    u = (pref * lateral * spec[y0 : y0 + ny, x0 : x0 + nx]).astype(FIELD_DTYPE)
+    u = (pref * lateral * spec).astype(FIELD_DTYPE)
     return u, dxo, dyo
 
 
@@ -204,7 +218,7 @@ def _nyquist_ratio(p: NDArray[np.complex128]) -> float:
         a, b = np.swapaxes(p, 0, axis), np.swapaxes(live, 0, axis)
         both = b[1:] & b[:-1]
         if both.any():
-            worst = max(worst, float(np.abs(np.angle(a[1:] * np.conj(a[:-1])))[both].max()))
+            worst = max(worst, float(np.abs(np.angle(a[1:][both] * np.conj(a[:-1][both]))).max()))
     return worst / NYQUIST_GRADIENT_LIMIT
 
 

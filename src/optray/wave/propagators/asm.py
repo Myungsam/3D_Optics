@@ -25,7 +25,6 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
-import scipy.fft as sfft
 
 from optray.contracts.wave_types import (
     FIELD_DTYPE,
@@ -35,7 +34,16 @@ from optray.contracts.wave_types import (
     PilotState,
     PropResult,
 )
-from optray.wave.fft import fft2, ifft2, kernel_cache, kernel_key, padded_shape
+from optray.wave.fft import (
+    apply_quadrant,
+    fft2,
+    freq_quadrant,
+    ifft2,
+    kernel_cache,
+    kernel_key,
+    padded_shape,
+    unfold_quadrant,
+)
 from optray.wave.propagators._common import check_inputs, make_result
 
 
@@ -48,43 +56,16 @@ def band_limit(n_pad: int, d_mm: float, wl_m_mm: float, ds_mm: float) -> float:
 @functools.lru_cache(maxsize=8)
 def _kernel(shape: tuple[int, int], dx: float, dy: float, wl_m_mm: float):
     """ds-independent parts of H on the quadrant of FFT bins 0..n//2 per axis: |f|, phase per mm (rad/mm) and
-    the evanescent mask. H depends on f² only and bin k has the same f² as bin n − k, so ``_unfold`` mirrors
-    the quadrant onto the full grid exactly."""
+    the evanescent mask (``fft`` quadrant kernels: H depends on f² only)."""
     ny, nx = shape
     a = 1.0 / wl_m_mm
-    fx = np.abs(sfft.fftfreq(nx, dx)[: nx // 2 + 1])
-    fy = np.abs(sfft.fftfreq(ny, dy)[: ny // 2 + 1])
+    fx, fy = freq_quadrant(nx, dx), freq_quadrant(ny, dy)
     f2 = fy[:, None] ** 2 + fx[None, :] ** 2
     phase_per_mm = 2.0 * math.pi * f2 / (a + np.sqrt(np.abs(a * a - f2)))
     evan = f2 >= a * a
     for arr in (fx, fy, phase_per_mm, evan):
         arr.flags.writeable = False
     return fx, fy, phase_per_mm, evan
-
-
-def _mirrored(quadrant: np.ndarray, shape: tuple[int, int]):
-    """(target slices, quadrant view) pairs covering the full FFT-ordered ``shape`` grid: bin k ≥ n//2 + 1
-    takes the value of bin n − k."""
-    ny, nx = shape
-    hy, hx = quadrant.shape
-    rows = ((slice(0, hy), slice(None)), (slice(hy, ny), slice(ny - hy, 0, -1)))
-    cols = ((slice(0, hx), slice(None)), (slice(hx, nx), slice(nx - hx, 0, -1)))
-    for ty, qy in rows:
-        for tx, qx in cols:
-            yield (ty, tx), quadrant[qy, qx]
-
-
-def _unfold(quadrant: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
-    out = np.empty(shape, quadrant.dtype)
-    for target, view in _mirrored(quadrant, shape):
-        out[target] = view
-    return out
-
-
-def apply_quadrant(spec: np.ndarray, quadrant: np.ndarray) -> None:
-    """``spec *= H`` in place, with ``H`` given by its quadrant (``transfer_quadrant``); no full-grid copy."""
-    for target, view in _mirrored(quadrant, spec.shape):
-        spec[target] *= view
 
 
 def transfer_quadrant(
@@ -124,7 +105,7 @@ def transfer_function(
 ) -> tuple[np.ndarray, float, float]:
     """Envelope transfer function on an FFT-ordered ``shape`` grid, and the (fx, fy) band limits."""
     h, ux, uy = transfer_quadrant(shape, dx, dy, wl_m_mm, ds, limit=limit)
-    return _unfold(h, shape), ux, uy
+    return unfold_quadrant(h, shape), ux, uy
 
 
 def cached_transfer_quadrant(
