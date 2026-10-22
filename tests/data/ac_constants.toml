@@ -498,11 +498,13 @@ tol_rel_cutoff = 0.05
 source = "plan L801 cost budget"
 n_x = 256
 source_spacing_lpmm = 0.4                  # 1/L
-source_disc_radius_lpmm = 24.0             # σNA/λ
-n_source_points = 11300                    # approx
+source_disc_radius_lpmm = 24.0             # σNA/λ (disc lattice of imaging.fourier4f.source_lattice)
+source_half_side_lpmm = 24.0               # σNA/λ, half side of the square source (USER DECISION 2026-10-22: rectangular emitter)
+n_source_points = 14641                    # (2·60 + 1)² on the 1/L lattice, rim included (was ≈ 11,300 for the disc)
 max_1d_batch_s = 2.0
 stationarity_n = 256
-stationarity_source_points = 1257          # 3/L spacing
+stationarity_source_points = 1257          # 3/L spacing, disc (fourier4f.source_lattice helper test)
+stationarity_source_points_square = 1681   # 3/L spacing, square source: (2·20 + 1)²
 stationarity_s = 3.0                       # approx
 
 [ac15.numerics_check]
