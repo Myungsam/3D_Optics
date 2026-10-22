@@ -151,6 +151,9 @@ Window and grid
   (a beam-following Fresnel grid too small for an aberrated focus, e.g. LA1131 a1 in glass through a
   virtual waist, 2.2 % at 512²) is recomputed with the start window doubled (zero padding) within the cap.
 - Tier cap: ``grid.n_max`` (full); ``grid.n`` (preview), so a preview stays quick.
+- Concentric → ASM hand-off (W5 P3b D3, ``Pop4.handoff``): pop4 cuts an inbound concentric leg where its scaled
+  window stops holding the residual's spread (padding the input when needed). The build segment's plan is bound
+  into the segment's prop, so ``at`` queries, waist anchors and replays use the build's cut and grid.
 - One side of a focus: pop4 runs a call that it would route ``out_out`` through a waist outside the call's span as
   one concentric leg (``Pop4._legs``, W5 P3), for the build, ``at`` queries, waist anchors and replays alike.
 
@@ -1281,7 +1284,11 @@ class _Build:
         diag = res.diagnostics
         if bind.get("theta_max_rad") is None and "theta_max_rad" in diag:
             bind = {**bind, "theta_max_rad": float(diag["theta_max_rad"])}
+        plan = getattr(prop, "handoff_plan", None)
+        plan = None if plan is None else plan(field, pilot, length)  # the build call's concentric → ASM hand-off
         prop = replace(self.pop4, **bind)  # type: ignore[type-var]
+        if plan is not None:
+            prop = replace(prop, handoff=plan)  # frozen for at() and replay (arch-caustic P2 risk)
         end = _relabel(res.field, res.pilot, hi)
         seg = _Segment(lo, hi, length, medium, prop, (field, pilot), end, prior=prior, notes=tuple(notes))
         seg.end_warnings = res.warnings

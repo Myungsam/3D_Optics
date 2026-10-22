@@ -1172,3 +1172,14 @@ def test_stopped_converging_cone_keeps_the_geometric_disc(glass, s):
     got = _radial(np.abs(field.u.astype(complex)) ** 2, field.dx, field.dy, bins)
     ref = _radial(oracle, 0.005, 0.005, bins)
     assert np.linalg.norm(got - ref) / np.linalg.norm(ref) < 0.03
+
+
+def test_segment_binds_the_build_hand_off_plan(la1131, glass):
+    """W5 P3b D3: every pop4 segment carries the hand-off plan of its build call (Pop4.handoff), so at() queries
+    and replays from its anchors take the build's cut and padding, not one planned from their own field."""
+    cache = _cache(la1131, glass, _laser(5.0), grid=GridSpec(n=256, n_max=1024))
+    segs = [p for p in cache._pieces if isinstance(p, pl._Segment) and not p.analytic and p.length > 0.0]
+    assert segs and all(p.prop.handoff is not None for p in segs)
+    seg = segs[-1]
+    unbound = dataclasses.replace(seg.prop, handoff=None)
+    assert seg.prop.handoff == unbound.handoff_plan(*seg.start, seg.length)

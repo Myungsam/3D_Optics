@@ -168,7 +168,11 @@ def _plane_residual(field: Field, pilot: PilotState, n: float):
     """Residual of a ``plane`` field against the pilot-centred exact reference.
 
     Returns ``(residual, (R_u, R_v), θ, du, dv)``; when θ ≠ 0 the residual is resampled onto a
-    grid along the principal axes with spacing ``min(dx, dy)``.
+    grid along the principal axes with spacing ``d = min(dx, dy)`` that covers the ellipse inscribed in
+    the input window (half-axes ``a = nx·dx/2``, ``b = ny·dy/2``): ``n_u = 2⌈h_u/d⌉``, ``n_v = 2⌈h_v/d⌉``
+    with ``h_u = √((a·cosθ)² + (b·sinθ)²)``, ``h_v = √((a·sinθ)² + (b·cosθ)²)`` (W5 P3b, arch-caustic D2:
+    the input's pixel counts at the finer pitch dropped half of one axis when dy = 2·dx). A square input
+    with dx = dy keeps its shape.
     """
     q = np.asarray(pilot.Q) + ((field.s_mm - pilot.s_mm) / n) * np.eye(2)
     here = PilotState(q, field.s_mm, n, pilot.wl0_um, pilot.frame)
@@ -185,7 +189,10 @@ def _plane_residual(field: Field, pilot: PilotState, n: float):
         return res, radii, 0.0, field.dx, field.dy
     d = min(field.dx, field.dy)
     ny, nx = res.shape
-    uu, vv = _coords(res.shape, d, d)
+    a, b = 0.5 * nx * field.dx, 0.5 * ny * field.dy
+    h_u, h_v = math.hypot(c * a, s * b), math.hypot(s * a, c * b)
+    shape = (2 * math.ceil(h_v / d - 1e-9), 2 * math.ceil(h_u / d - 1e-9))  # a square input keeps its shape
+    uu, vv = _coords(shape, d, d)
     xs = c * uu - s * vv
     ys = s * uu + c * vv
     idx = [ys / field.dy + ny // 2, xs / field.dx + nx // 2]
