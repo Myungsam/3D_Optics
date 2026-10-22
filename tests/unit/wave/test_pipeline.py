@@ -1393,3 +1393,27 @@ def test_band_rays_count_a_miss_as_clipping_and_sample_the_corners(glass, monkey
     missed[2, 0] = np.nan  # one band ray misses surface 2 (the stop)
     build.env_band = (dataclasses.replace(res, pos=missed), start)
     assert build._band_clips(2)
+
+
+def test_replay_warnings_belong_to_the_calling_thread(glass):
+    """I5 R3b LOW 10: two threads replaying on one cache each read the warnings of their own last replay (a tilted
+    input that warns, an untilted one that does not), not whichever replay finished last."""
+    import threading
+
+    laser, tem00 = _paraxial_laser(glass)
+    tilted = _tilted(tem00, 0.3 * WL_UM * 1e-3 / tem00.dx)  # warns the input-tilt nyquist
+    barrier = threading.Barrier(2)
+    seen = {}
+
+    def run(name, field):
+        laser.replay(field, -5.0)
+        barrier.wait()  # both replays done before either reads
+        seen[name] = laser.replay_warnings()
+
+    threads = [threading.Thread(target=run, args=a) for a in (("tilted", tilted), ("plain", tem00))]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    assert any("기울기" in text for _, text in seen["tilted"])
+    assert not any("기울기" in text for _, text in seen["plain"])

@@ -119,7 +119,8 @@ grids only while the input's own band fits them (fresnel2's band rule); a wider 
 runs on its own grids, since the frozen waist window would truncate its focus (a TEM00 of half the build's width
 read 2.7 % wide past the focus, silently; R3c F1). Other legs that land on another grid are put back on the build's
 grid where the pitch matches (power-checked) and reported where it does not.
-``replay_warnings()`` holds the calls' own warnings plus ``nyquist`` when the input's mean tilt steps the phase
+``replay_warnings()`` (per calling thread: the warnings of that thread's last replay) holds the calls' own warnings
+plus ``nyquist`` when the input's mean tilt steps the phase
 by more than ``NYQUIST_GRADIENT_LIMIT`` per pixel, when a free segment keeps less power than the build's own
 call (the tilted beam left a frozen window, e.g. the fresnel2 focus grid that follows the on-axis spot), or
 when putting a field back on the build's grid or cropping it to an operator's input window drops power; and
@@ -587,7 +588,7 @@ class PipelineCache:
         self.chain: tuple[_Segment | _OpStep, ...] = ()  # the frozen build, source to image (replay)
         self._lru: OrderedDict[float, tuple[Field, PilotState, tuple[WaveWarning, ...]]] = OrderedDict()
         self._lock = threading.Lock()
-        self._replay_warnings: list[WaveWarning] = []
+        self._replay_local = threading.local()  # per thread: the warnings of its last replay (R3b LOW 10)
 
     def s_range(self) -> tuple[float, float]:
         return self._range
@@ -750,13 +751,13 @@ class PipelineCache:
             if ratio < build - ENERGY_LOSS_WARN_REL:
                 text = f"replay s = {s:.6g} mm: 누적 전력 손실 P_out/P_in {ratio:.4f} (빌드 {build:.4f})"
                 notes.append(("energy_loss", text))
-        with self._lock:
-            self._replay_warnings = list(dict.fromkeys(notes))
+        self._replay_local.warnings = list(dict.fromkeys(notes))
         return out
 
     def replay_warnings(self) -> list[WaveWarning]:
-        with self._lock:
-            return list(self._replay_warnings)
+        """The warnings of the CALLING THREAD's most recent :meth:`replay` on this cache (contract v1.9 C2: "the most
+        recent replay"; kept per thread, so two threads replaying on one cache never read each other's; R3b LOW 10)."""
+        return list(getattr(self._replay_local, "warnings", ()))
 
     @staticmethod
     def _replay_segment(seg: _Segment, field: Field, notes: list[WaveWarning]) -> tuple[Field, PropResult | None]:
