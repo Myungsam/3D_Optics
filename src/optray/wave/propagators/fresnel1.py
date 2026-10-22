@@ -51,6 +51,7 @@ from optray.contracts.wave_types import (
 from optray.wave import fft as wfft
 from optray.wave.pilot import fresnel_eps_rad, is_in
 from optray.wave.propagators._common import check_inputs, make_result
+from optray.wave.propagators.fresnel2 import scaled_dft
 
 SUPPORT_REL = 1e-6  # pixels with |u|² below this fraction of the peak are ignored by the Nyquist watch
 EDGE_RAY_W = 1.5  # θ_max uses the ray at 1.5·w (all but exp(−4.5) of the intensity)
@@ -117,17 +118,29 @@ class Fresnel1:
     representation (``auto`` = by the pilot POP case at the output plane).
     ``workers=None`` defers to the caller's ``scipy.fft.set_workers`` context (F-asm-8); either is capped by
     ``wave.fft.workers``. The input and output chirps are cached in ``wave.fft.kernel_cache``.
+
+    ``out_grid = ((ny, nx), dx_out, dy_out)`` (W6 perf-fft, zoom Fresnel) evaluates the same Fresnel integral onto
+    that grid with two scaled DFTs (``fresnel2.scaled_dft``, Bluestein, complex128) instead of the padded FFT, whose
+    output pitch is fixed at ``λ_m·|ds|/(N_pad·dx)`` and whose window then has to be cropped: per axis
+    ``u_out[q] = i·dx·dy/(λ_m·ds) · Σ_p g[p]·exp(2πi·α·p·q)`` with ``α = dx·dx_out/(λ_m·ds)``. On the pad path's own
+    grid it equals that path to round-off. ``pad`` is then unused; an output window longer than the DFT period
+    (``N_out·|α| > 1``) aliases and enters ``nyquist_ratio``.
     """
 
     pad: Literal[1, 2] = 2
     output: Literal["auto", "plane", "sphere_quad"] = "auto"
     workers: int | None = None
+    out_grid: tuple[tuple[int, int], float, float] | None = None
 
     def __post_init__(self) -> None:
         if self.pad not in (1, 2):
             raise ValueError(f"pad must be 1 or 2, got {self.pad!r}")
         if self.output not in ("auto", "plane", "sphere_quad"):
             raise ValueError(f"unknown output representation {self.output!r}")
+        if self.out_grid is not None:
+            (my, mx), dxo, dyo = self.out_grid
+            if not (int(my) > 0 and int(mx) > 0 and all(math.isfinite(v) and v > 0.0 for v in (dxo, dyo))):
+                raise ValueError(f"out_grid needs a positive shape and finite pitches > 0, got {self.out_grid!r}")
 
     def __call__(self, field: Field, pilot: PilotState, ds: float, medium: Medium) -> PropResult:
         if field.representation not in ("plane", "sphere_quad"):
@@ -151,8 +164,12 @@ class Fresnel1:
         u = np.asarray(field.u, dtype=FIELD_DTYPE)
         ny, nx = u.shape
         nyp, nxp = ny * self.pad, nx * self.pad
-        dx_out = output_spacing(nxp, field.dx, wl_m_mm, ds)
-        dy_out = output_spacing(nyp, field.dy, wl_m_mm, ds)
+        if self.out_grid is None:
+            dx_out = output_spacing(nxp, field.dx, wl_m_mm, ds)
+            dy_out = output_spacing(nyp, field.dy, wl_m_mm, ds)
+            out_shape = (ny, nx)
+        else:
+            out_shape, dx_out, dy_out = (int(self.out_grid[0][0]), int(self.out_grid[0][1])), *self.out_grid[1:]
 
         # Input chirp: the sphere_quad reference plus the Fresnel kernel's exp(−i·k_m·r²/(2·ds)).
         a_in = (n / ds) * np.eye(2)
@@ -168,15 +185,23 @@ class Fresnel1:
         nyquist = _chirp_ratio(a_nyq, k0, _support_box(u, field.dx, field.dy), field.dx, field.dy)
         g = u * _chirp(a_in, field, ds, n, (ny, nx), field.dx, field.dy)
 
-        # Axis (ny//2, nx//2) lands on the padded centre and back (as in the ASM lane); ``to_wrapped`` and
-        # ``from_wrapped`` are the ifftshift of the centred zero padding and the centred crop of the fftshift.
-        buf = wfft.to_wrapped(g, (nyp, nxp))
-        # exp(+i·k_m·r·r′/ds) = exp(±2πi·j·m/M): inverse DFT for ds > 0, forward for ds < 0.
-        transform = sfft.ifft2 if ds > 0.0 else sfft.fft2
-        spec = transform(buf, norm="ortho", overwrite_x=True, workers=wfft.workers(self.workers))
-        spec = wfft.from_wrapped(spec, (ny, nx))
-        scale = math.copysign(1.0, ds) * math.sqrt(field.dx * field.dy / (dx_out * dy_out))
-        out = (spec * np.complex64(1j * scale)).astype(FIELD_DTYPE)
+        if self.out_grid is None:
+            # Axis (ny//2, nx//2) lands on the padded centre and back (as in the ASM lane); ``to_wrapped`` and
+            # ``from_wrapped`` are the ifftshift of the centred zero padding and the centred crop of the fftshift.
+            buf = wfft.to_wrapped(g, (nyp, nxp))
+            # exp(+i·k_m·r·r′/ds) = exp(±2πi·j·m/M): inverse DFT for ds > 0, forward for ds < 0.
+            transform = sfft.ifft2 if ds > 0.0 else sfft.fft2
+            spec = transform(buf, norm="ortho", overwrite_x=True, workers=wfft.workers(self.workers))
+            spec = wfft.from_wrapped(spec, (ny, nx))
+            scale = math.copysign(1.0, ds) * math.sqrt(field.dx * field.dy / (dx_out * dy_out))
+            out = (spec * np.complex64(1j * scale)).astype(FIELD_DTYPE)
+        else:  # zoom Fresnel: exp(+i·k_m·x·x′/ds) = exp(2πi·α·p·q), α = dx·dx_out/(λ_m·ds), per axis
+            alpha_x = field.dx * dx_out / (wl_m_mm * ds)
+            alpha_y = field.dy * dy_out / (wl_m_mm * ds)
+            spec = scaled_dft(g, alpha_x, out_shape[1], axis=1, workers=self.workers)
+            spec = scaled_dft(spec, alpha_y, out_shape[0], axis=0, workers=self.workers)
+            out = (spec * (1j * field.dx * field.dy / (wl_m_mm * ds))).astype(FIELD_DTYPE)
+            nyquist = max(nyquist, out_shape[1] * abs(alpha_x), out_shape[0] * abs(alpha_y))
 
         rep = self.output
         if rep == "auto":
@@ -185,7 +210,7 @@ class Fresnel1:
         if rep == "plane":
             box = _support_box(out, dx_out, dy_out)
             nyquist = max(nyquist, _chirp_ratio(a_out, k0, box, dx_out, dy_out))
-            out = out * _chirp(a_out, field, ds, n, (ny, nx), dx_out, dy_out)
+            out = out * _chirp(a_out, field, ds, n, out_shape, dx_out, dy_out)
             ref_q = None
         else:
             ref_q = (ds / n) * np.eye(2, dtype=np.complex128)

@@ -63,8 +63,16 @@ def _gaussian(z_mm, n, d, n_med=1.0, w0=W0_MM):
 
 def _field(u, d, n_med=1.0, s_mm=0.0, rep="plane", ref_q=None, frame=IDENTITY_FRAME):
     return Field(
-        u=np.asarray(u).astype(np.complex64), dx=d, dy=d, wl0_um=WL_UM, n=n_med, s_mm=s_mm,
-        representation=rep, ref_Q=ref_q, ref_R=None, frame=frame,
+        u=np.asarray(u).astype(np.complex64),
+        dx=d,
+        dy=d,
+        wl0_um=WL_UM,
+        n=n_med,
+        s_mm=s_mm,
+        representation=rep,
+        ref_Q=ref_q,
+        ref_R=None,
+        frame=frame,
     )
 
 
@@ -168,7 +176,9 @@ def test_auto_output_follows_pilot_pop_case():
 def test_glass_sphere_quad_reference_is_reduced():
     """In glass ref_Q = ds/n, so φ_ref = −k0·n·r²/(2·ds) = −k_m·r²/(2·ds)."""
     ds, n_med, n, d = 1000.0, 1.5, 512, 0.024
-    res = Fresnel1(output="sphere_quad")(_field(_gaussian(0.0, n, d, n_med), d, n_med), _pilot(n_med), ds, Medium(n_med, "N-BK7"))
+    res = Fresnel1(output="sphere_quad")(
+        _field(_gaussian(0.0, n, d, n_med), d, n_med), _pilot(n_med), ds, Medium(n_med, "N-BK7")
+    )
     np.testing.assert_allclose(res.field.ref_Q, (ds / n_med) * np.eye(2), rtol=0, atol=1e-12)
     assert res.field.n == n_med and res.pilot.n == n_med
 
@@ -362,3 +372,92 @@ def test_nyquist_includes_the_plane_input_phase():
     res = fresnel1(_field(u, NYQ_D), pilot, NYQ_DS, AIR)
     assert res.diagnostics["nyquist_ratio"] > 1.0
     assert "nyquist" in [c for c, _ in res.warnings]
+
+
+# --- W6 perf-fft: zoom Fresnel onto a given output grid (scaled DFT instead of pad-then-crop) ---------------------
+
+
+ZOOM_ROUNDOFF_REL = 2e-6  # complex64 FFT (pad path) vs complex128 Bluestein (zoom path), max |Δu| / max |u|
+
+
+@pytest.mark.parametrize("pad", [1, 2])
+@pytest.mark.parametrize("ds", [1000.0, -1000.0])
+@pytest.mark.parametrize("rep", ["plane", "sphere_quad"])
+def test_zoom_on_the_pad_grid_equals_pad_then_crop(pad, ds, rep):
+    d, n = 0.03, 256
+    z0 = 400.0 if rep == "sphere_quad" else 0.0
+    u = _gaussian(z0, n, d)
+    pilot = _pilot(s_mm=z0)
+    ref_q = np.asarray(pilot.Q) if rep == "sphere_quad" else None
+    if rep == "sphere_quad":  # residual against the pilot's own sphere
+        x, y = _grid(n, d)
+        u = u * np.exp(0.5j * _k() * (x * x + y * y) * np.linalg.inv(ref_q).real[0, 0])
+    f = _field(u, d, s_mm=z0, rep=rep, ref_q=ref_q)
+    base = Fresnel1(pad=pad)(f, pilot, ds, AIR)
+    grid = (base.field.u.shape, base.field.dx, base.field.dy)
+    zoom = Fresnel1(pad=pad, out_grid=grid)(f, pilot, ds, AIR)
+    assert (zoom.field.dx, zoom.field.dy, zoom.field.u.shape) == (base.field.dx, base.field.dy, base.field.u.shape)
+    assert zoom.field.representation == base.field.representation
+    err = np.abs(zoom.field.u.astype(np.complex128) - base.field.u).max() / np.abs(base.field.u).max()
+    assert err <= ZOOM_ROUNDOFF_REL, err
+    assert zoom.diagnostics["energy_ratio"] == pytest.approx(base.diagnostics["energy_ratio"], abs=1e-6)
+    assert [c for c, _ in zoom.warnings] == [c for c, _ in base.warnings]
+
+
+def _direct_fresnel(u, d_in, shape_out, dxo, dyo, ds, k_m):
+    """The single-step Fresnel sum of a pre-chirped plane input, brute force (oracle)."""
+    ny, nx = u.shape
+    xi, yi = (np.arange(nx) - nx // 2) * d_in, (np.arange(ny) - ny // 2) * d_in
+    xo, yo = (np.arange(shape_out[1]) - shape_out[1] // 2) * dxo, (np.arange(shape_out[0]) - shape_out[0] // 2) * dyo
+    g = u * np.exp(-0.5j * k_m * (xi[None, :] ** 2 + yi[:, None] ** 2) / ds)
+    kx = np.exp(1j * k_m * np.outer(xi, xo) / ds)  # (nx, mx)
+    ky = np.exp(1j * k_m * np.outer(yo, yi) / ds)  # (my, ny)
+    wl_m = 2 * math.pi / k_m
+    out = (1j * d_in * d_in / (wl_m * ds)) * (ky @ g @ kx)
+    return out * np.exp(-0.5j * k_m * (xo[None, :] ** 2 + yo[:, None] ** 2) / ds)
+
+
+@pytest.mark.parametrize(
+    ("shape_out", "dxo", "dyo"), [((17, 19), 0.11, 0.09), ((32, 32), 0.05, 0.05), ((9, 40), 0.2, 0.03)]
+)
+@pytest.mark.parametrize("ds", [700.0, -450.0])
+def test_zoom_matches_the_direct_fresnel_sum(shape_out, dxo, dyo, ds):
+    rng = np.random.default_rng(7)
+    d, n = 0.04, 24
+    u = (rng.standard_normal((n, n)) + 1j * rng.standard_normal((n, n))) * np.exp(-((np.arange(n) - 12) ** 2) / 40.0)
+    f = _field(u, d)
+    res = Fresnel1(output="plane", out_grid=(shape_out, dxo, dyo))(f, _pilot(), ds, AIR)
+    want = _direct_fresnel(f.u.astype(np.complex128), d, shape_out, dxo, dyo, ds, _k())
+    assert res.field.u.shape == shape_out and (res.field.dx, res.field.dy) == (dxo, dyo)
+    np.testing.assert_allclose(res.field.u, want, rtol=0, atol=1e-6 * np.abs(want).max())
+
+
+def test_zoom_onto_a_section_grid_follows_the_analytic_beam():
+    # 512² input at 0.03 mm → a 200² section at 0.05 mm, 1 m away (the pad path would give 0.0631 mm on 512²).
+    d, n, ds = 0.03, 512, 1000.0
+    f = _field(_gaussian(0.0, n, d), d)
+    res = Fresnel1(output="plane", out_grid=((200, 200), 0.05, 0.05))(f, _pilot(), ds, AIR)
+    x, y = np.meshgrid(_coords(200, 0.05), _coords(200, 0.05))
+    k, zr = _k(), _k() * W0_MM**2 / 2
+    q = ds + 1j * zr
+    want = (1j * zr / q) * np.exp(-1j * k * (x**2 + y**2) / (2 * q))
+    assert np.abs(res.field.u - want).max() / np.abs(want).max() < 1e-4
+    assert res.diagnostics["energy_ratio"] == pytest.approx(1.0, abs=TOL_POWER)
+
+
+def test_zoom_window_beyond_the_dft_period_warns_nyquist():
+    d, n, ds = 0.03, 128, 1000.0
+    period = WL_UM * 1e-3 * ds / d  # λ|ds|/d: 21 mm
+    f = _field(_gaussian(0.0, n, d), d)  # sphere_quad output: no output-chirp sampling term, only the DFT period
+    inside = Fresnel1(output="sphere_quad", out_grid=((64, 64), 0.9 * period / 64, 0.9 * period / 64))
+    beyond = Fresnel1(output="sphere_quad", out_grid=((64, 64), 1.2 * period / 64, 1.2 * period / 64))
+    inside, beyond = inside(f, _pilot(), ds, AIR), beyond(f, _pilot(), ds, AIR)
+    assert "nyquist" not in [c for c, _ in inside.warnings]
+    assert "nyquist" in [c for c, _ in beyond.warnings]
+    assert beyond.diagnostics["nyquist_ratio"] >= 1.2 - 1e-9
+
+
+@pytest.mark.parametrize("bad", [((0, 4), 0.1, 0.1), ((4, 4), 0.0, 0.1), ((4, 4), 0.1, float("inf"))])
+def test_zoom_grid_is_validated(bad):
+    with pytest.raises(ValueError, match="out_grid"):
+        Fresnel1(out_grid=bad)
