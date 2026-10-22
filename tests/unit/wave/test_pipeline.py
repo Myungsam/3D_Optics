@@ -1357,3 +1357,28 @@ def test_replay_of_a_wider_input_lands_on_the_build_grid(glass):
         assert not any("다름" in text for _, text in warned), (s, warned)  # no pitch mismatch
         adapted = {text for code, text in warned if code == "grid_promoted"}
         assert adapted <= {text for code, text in cache.warnings_at(s) if code == "grid_promoted"}, (s, adapted)
+
+
+def test_band_rays_count_a_miss_as_clipping_and_sample_the_corners(glass, monkeypatch):
+    """I5 R3c F7: (a) a band ray that misses an aperture surface (non-finite on it) counts as clipping, not as a pass;
+    (b) the band rays also start on the support's bounding-box corners and leave with the full corner offsets
+    (±α_x, ±α_y), not only the inscribed ellipse and the band disc (the square-mask corner case)."""
+    system, t, f1, _ = _f_mask_4f(-2)
+    _, caches = _image_mask_caches(monkeypatch, system, glass, t, 0.01, f1 + 400.0, 256, 0.02)
+    cache = next(c for c in caches if not c.is_preview)
+    field, pilot = cache.chain[0].start
+    pipe = pl.WavePipeline(system, glass, PlaneWaveSource(0.5, 10.24), GridSpec(n=256), input_field=(field, pilot))
+    build = pl._Build(pipe, None, False)
+    build._prepare()
+    build._source_band(field, pilot, 1)
+    res, start = build.env_band
+    p0, d0 = res.pos[0], res.dir[0]
+    hx, hy = pl._support_half_widths(field)
+    assert np.any(np.isclose(np.abs(p0[:, 0]), hx) & np.isclose(np.abs(p0[:, 1]), hy))  # bounding-box corners
+    ax = np.max(np.abs(d0[:, 0]))
+    corner = np.isclose(np.abs(d0[:, 0]), ax) & np.isclose(np.abs(d0[:, 1]), np.max(np.abs(d0[:, 1])))
+    assert corner.any()  # full (±α_x, ±α_y) offsets
+    missed = res.pos.copy()
+    missed[2, 0] = np.nan  # one band ray misses surface 2 (the stop)
+    build.env_band = (dataclasses.replace(res, pos=missed), start)
+    assert build._band_clips(2)
