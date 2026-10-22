@@ -27,15 +27,18 @@ Illumination and source points (D18: a point of spatial frequency ν multiplies 
   has the same weight (uniform emitter). The emission pattern becomes the mask envelope
   ``√(pattern·cos³φ)``, with ``n·sin φ = r/f``.
 - ``LedSource`` ``direct`` (LEAD DECISION, W5): the emitter lies on the mask plane (D12), so the LED is a
-  backlight. Each emitter sample ``x_e`` lights the whole mask as a unit-amplitude plane wave tilted toward
-  the SURF 1 vertex, ``sin θ = −x_e/D`` (``D = distance_mm``), with weight ``emission_weight·cos^(m+3)`` at
-  that slope (:func:`_direct_backlight_lattice`). This is partially coherent illumination with
-  ``σ = (emitter half size)/(D·NA_obj)``, i.e. Köhler with ``f_cond = D``: an emitter point at +x tilts
-  the wave toward −x in both. (The lead brief writes Köhler as ``sin θ = x_e/f`` and so calls the direct
-  sign opposite.) The lead's sphere case "mask after the emitter" (``s_m > s_e``) cannot occur, because
-  the mask plane IS ``−distance_mm`` for an LED.
+  backlight. Each emitter sample ``x_e`` lights the whole mask as a unit-amplitude plane wave along its
+  chief direction to the SURF 1 vertex, ``α = −x_e/√(x_e² + y_e² + D²)`` (``D = distance_mm``,
+  ``ν = n·α/λ``), with weight ``emission_weight·cos^(m+3)`` at that slope
+  (:func:`_direct_backlight_lattice`). This is partially coherent illumination with
+  ``σ = (emitter half size)/(D·NA_obj)``, Köhler with ``f_cond = D`` to first order in ``x_e/D``: an
+  emitter point at +x tilts the wave toward −x in both. (The lead brief writes Köhler as
+  ``sin θ = x_e/f`` and so calls the direct sign opposite.) The sphere case "mask after the emitter"
+  (``s_m > s_e``) cannot occur, because the mask plane IS ``−distance_mm`` for an LED.
 - The emitter is the hard-edged ellipse inscribed in ``emitter_mm`` (a disc for a square emitter). This is
-  the σ = NA_ill/NA of AC-15 and the uniform disc source of its Hopkins oracle (w2-notes l.39).
+  the σ = NA_ill/NA of AC-15 and the uniform disc source of its Hopkins oracle (w2-notes l.39). Note that
+  ``sources.led.make_patches`` (LED sections) splits the full RECTANGLE ``emitter_mm`` instead. The two
+  emitter shapes differ (I5 review item).
 - Spectrum: ``sources.led.sample_spectrum`` gives the λ samples. Each λ has its own lattice, its own
   reference build, and the weight of its spectrum sample.
 
@@ -317,19 +320,23 @@ def _direct_backlight_lattice(
     led: LedSource, wl_um: float, n_obj: float, window: tuple[float, float]
 ) -> tuple[F64, F64]:
     """LEAD DECISION (W5, direct LED as a backlight): emitter point ``x_e`` on the mask plane lights the whole
-    mask as a unit-amplitude plane wave toward the SURF 1 vertex, ``n·sin θ = −n·x_e/D`` (``D = distance_mm``,
-    so ``ν = −n·x_e/(D·λ)``), weighted by ``emission_weight·cos^(m+3)`` at that slope (pattern × projected
-    solid angle). Partially coherent illumination with σ = (emitter half size)/(D·NA_obj): Köhler with
-    ``f_cond = D``. Points are the 1/L lattice inside the emitter ellipse; unordered."""
+    mask as a unit-amplitude plane wave along its chief direction to the SURF 1 vertex,
+    ``α = −x_e/√(x_e² + y_e² + D²)`` (``D = distance_mm``, ``ν = n·α/λ``), weighted by
+    ``emission_weight·cos^(m+3)`` at that slope (pattern × projected solid angle). Partially coherent
+    illumination with σ = (emitter half size)/(D·NA_obj), i.e. Köhler with ``f_cond = D`` to first order.
+    Points are the 1/L lattice inside the emitter ellipse; unordered."""
     lam = wl_um * 1e-3
     d = float(led.distance_mm)
+    ex, ey = led.emitter_mm
     nux, nuy = _lattice_disc(
-        window, n_obj * 0.5 * led.emitter_mm[0] / (d * lam), n_obj * 0.5 * led.emitter_mm[1] / (d * lam)
+        window, n_obj * 0.5 * ex / math.hypot(0.5 * ex, d) / lam, n_obj * 0.5 * ey / math.hypot(0.5 * ey, d) / lam
     )
-    sx, sy = -lam * nux / n_obj, -lam * nuy / n_obj  # sin θ = x_e / D (emitter side)
-    keep = _inside_ellipse(d * sx, d * sy, led.emitter_mm) & (sx * sx + sy * sy < 1.0)
-    cos = np.sqrt(1.0 - sx[keep] ** 2 - sy[keep] ** 2)
-    w = emission_weight(led, sx[keep] / cos, sy[keep] / cos) * cos**3
+    a, b = lam * nux / n_obj, lam * nuy / n_obj  # direction cosines of the wave
+    g2 = 1.0 - a * a - b * b
+    g = np.sqrt(np.where(g2 > 0.0, g2, 1.0))  # cos θ
+    xe, ye = -d * a / g, -d * b / g  # the emitter point whose chief ray has that direction
+    keep = (g2 > 0.0) & _inside_ellipse(xe, ye, led.emitter_mm)
+    w = emission_weight(led, xe[keep] / d, ye[keep] / d) * g[keep] ** 3
     return np.stack([nux[keep], nuy[keep]], axis=1), np.asarray(w, dtype=np.float64)
 
 
@@ -350,7 +357,8 @@ def _lattice(
         return np.zeros((1, 2)), np.ones(1)
     if isinstance(source, PointSource):  # one backlight point (the direct-LED rule)
         x, y = source.xy_mm
-        return np.array([[-x, -y]]) * float(index(wl_um)) / (source.distance_mm * lam), np.ones(1)
+        rho = math.sqrt(x * x + y * y + source.distance_mm**2)
+        return np.array([[-x, -y]]) * float(index(wl_um)) / (rho * lam), np.ones(1)
     if source.illumination != "kohler":
         return _direct_backlight_lattice(source, wl_um, float(index(wl_um)), window)
     if source.f_condenser_mm is None or not source.f_condenser_mm > 0.0:
@@ -525,13 +533,17 @@ def _kind(warning: WaveWarning) -> tuple[str, str]:
 
 
 class MaskImageAccumulator(IntensityAccumulator):
-    """``IntensityAccumulator`` that also carries the wave warnings of the points summed so far (build
-    warnings at ``out_s_mm``, per-point replay warnings, fallback notes): the first of each kind
-    (:func:`_kind`), in arrival order. ``n_own_builds`` counts the points that needed a build of their own."""
+    """``IntensityAccumulator`` with two documented extra attributes (not in the ``ProgressiveAccumulator``
+    Protocol; the session reads them with ``getattr``):
+
+    - ``warnings: list[WaveWarning]``: the wave warnings of the points summed so far (build warnings at
+      ``out_s_mm``, per-point replay warnings, fallback notes), the first of each kind (:func:`_kind`), in
+      arrival order;
+    - ``n_own_builds``: the number of points that needed a build of their own."""
 
     def __init__(self, *args: object, **kwargs: object) -> None:
         super().__init__(*args, **kwargs)  # type: ignore[arg-type]
-        self.warnings: tuple[WaveWarning, ...] = ()
+        self.warnings: list[WaveWarning] = []
         self.n_own_builds = 0
 
     def note(self, warnings: Iterable[WaveWarning]) -> None:
@@ -541,7 +553,7 @@ class MaskImageAccumulator(IntensityAccumulator):
             if _kind(w) not in seen:
                 seen.add(_kind(w))
                 new.append(w)
-        self.warnings = (*self.warnings, *new)
+        self.warnings.extend(new)
 
 
 class _Output:

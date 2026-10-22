@@ -70,6 +70,10 @@ def make_patches(led: LedSource, patches: tuple[int, int] = LED_PATCHES_DEFAULT)
 
     ``j_eff`` is the identity placeholder; ``led_section`` replaces it with the measured Jacobian.
     Order is row-major (y outer, x inner).
+
+    The emitter here is the full RECTANGLE ``emitter_mm``. ``imaging.imager`` (Abbe mask imaging) uses the
+    inscribed ellipse instead (AC-15 σ and its Hopkins disc source). The two emitter shapes differ (I5
+    review item).
     """
     px, py = patches
     if px < 1 or py < 1:
