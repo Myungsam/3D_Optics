@@ -92,7 +92,9 @@ def scaled_dft(f: NDArray, alpha: float, m: int, axis: int, workers: int | None 
     chirp_p, kernel, chirp_q = wfft.kernel_cache.get(
         ("bluestein", n, m, float(alpha)), lambda: _bluestein(n, m, alpha, size, w)
     )
-    a = sfft.fft(f * chirp_p, size, axis=-1, workers=w)
+    buf = np.zeros(f.shape[:-1] + (size,), np.complex128)  # the zero padding fft(x, size) would add
+    np.multiply(f, chirp_p, out=buf[..., :n])
+    a = sfft.fft(buf, axis=-1, overwrite_x=True, workers=w)
     a *= kernel
     c = sfft.ifft(a, axis=-1, overwrite_x=True, workers=w)[..., n - 1 : n - 1 + m]
     return np.moveaxis(c * chirp_q, -1, axis)
@@ -318,7 +320,7 @@ class TwoStepFresnel:
         wl0_mm: float,
     ) -> NDArray[np.complex128]:
         """One Fresnel step: residual ``u`` against ``ca`` on grid a → residual against ``cb`` on grid b."""
-        g = u.astype(np.complex128) * _pre_chirp(u.shape, dxa, dya, ca, d, n, wl0_mm)
+        g = np.multiply(u, _pre_chirp(u.shape, dxa, dya, ca, d, n, wl0_mm), dtype=np.complex128)
         g = scaled_dft(g, dxa * dxb * n / (wl0_mm * d), u.shape[1], axis=1, workers=self.workers)
         g = scaled_dft(g, dya * dyb * n / (wl0_mm * d), u.shape[0], axis=0, workers=self.workers)
         return (1j * n / (wl0_mm * d)) * dxa * dya * g * _post_chirp(u.shape, dxb, dyb, cb, d, n, wl0_mm)
