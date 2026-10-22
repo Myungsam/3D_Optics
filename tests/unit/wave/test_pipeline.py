@@ -325,7 +325,8 @@ def test_nyquist_warning_reroutes_to_a_finer_grid(la1131, glass, monkeypatch):
         op = real(*args, **kw)
 
         def call(field, pilot):
-            seen.append(field.u.shape[0])
+            if kw.get("out_s_mm") is None:  # the element calls (an in-glass entry plane has its out_s_mm)
+                seen.append(field.u.shape[0])
             res = op(field, pilot)
             ratio = 3.0 if field.u.shape[0] < 256 else 0.5
             return dataclasses.replace(res, diagnostics={**res.diagnostics, "nyquist_ratio": ratio})
