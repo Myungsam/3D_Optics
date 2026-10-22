@@ -136,12 +136,38 @@ CAUSTIC_LIT_REL = 0.1
 CAUSTIC_MARGIN = 2.5  # D5 grid: the focal window holds ± this × λ_m·B·|R|
 CAUSTIC_OVERSAMPLE = 1.5  # D5 grid: focal pitch λ_m/(2·this·NA)
 CAUSTIC_UPSAMPLE = 2  # D5: the residual is FFT-upsampled this × before the pupil interpolation (cubic lost 0.5 %)
+MEASURED_STEP_LIMIT = 0.75 * math.pi  # rad/px: a measured wrapped phase step above this is aliasing (lit_phase_step)
 HANDOFF_TAIL_REL = 1e-3  # residual spectral power a concentric leg may push out of its scaled window, per axis (D3)
 SPECTRUM_OVERSAMPLE = 2.0  # a coarsened ASM pitch still samples the field's band twice over Nyquist
 MAX_PITCH_COARSEN = 16  # an ASM window adaptation never makes the pitch more than 16x coarser (I2 R3 L2)
 STEP_SKIP_MM = 1e-9  # a Debye centre this close to the leg end is not followed by an ASM leg
 INPUT_REPRESENTATIONS: tuple[Representation, ...] = ("plane", "sphere_quad", "sphere_exact")
 DROPPED_LEG_WARNINGS = ("pop_case_mismatch", "fresnel_invalid")
+
+
+def lit_phase_step(u: NDArray) -> float:
+    """Largest wrapped phase step (rad per pixel) between x or y neighbours that are both lit (|u| ≥
+    ``CAUSTIC_LIT_REL``·max), in one vectorised pass: the measured counterpart of a predicted Nyquist ratio (I5 R3b
+    LOW 8, R3d N2), judged against ``MEASURED_STEP_LIMIT``.
+
+    - A wrapped step reads at most π, so the limit must sit below π to see aliasing at all; 3π/4 sits between the π/2
+      design margin and the π alias limit (a pad-1 caustic pupil aliases at π).
+    - The dim rim below 0.1·max (a hard edge's ringing and sign flips, which read π) carries 3e-5..3e-3 of the power
+      (AC-16, AC-10 element outputs): ringing, not aliasing, so it is not read."""
+    a = np.asarray(u)
+    inten = a.real * a.real + a.imag * a.imag
+    peak = float(inten.max(initial=0.0))
+    if peak <= 0.0:
+        return 0.0
+    lit = inten >= CAUSTIC_LIT_REL * CAUSTIC_LIT_REL * peak
+    worst = 0.0
+    for pair, nxt, cur in (
+        (lit[:, 1:] & lit[:, :-1], a[:, 1:], a[:, :-1]),
+        (lit[1:] & lit[:-1], a[1:], a[:-1]),
+    ):
+        if pair.any():
+            worst = max(worst, float(np.abs(np.angle(nxt[pair] * np.conj(cur[pair]))).max()))
+    return worst
 
 
 def _coords(shape: tuple[int, ...], dx: float, dy: float) -> tuple[NDArray[np.float64], NDArray[np.float64]]:

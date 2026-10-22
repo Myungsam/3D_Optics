@@ -243,7 +243,14 @@ from optray.wave.pilot import is_in, near_caustic_warning, segment_route, waist_
 from optray.wave.pilot import propagate as propagate_pilot
 from optray.wave.pilot_m2 import M2_ROUTE_MIN, RouteFit, fit_route, nyquist_ratio, sphere_cosines
 from optray.wave.propagators.fresnel2 import band_half_width_px
-from optray.wave.propagators.pop4 import BAND_TAIL_REL, SUPPORT_REL_AMPLITUDE, debye_estimate_rad, theta_max_rad
+from optray.wave.propagators.pop4 import (
+    BAND_TAIL_REL,
+    MEASURED_STEP_LIMIT,
+    SUPPORT_REL_AMPLITUDE,
+    debye_estimate_rad,
+    lit_phase_step,
+    theta_max_rad,
+)
 
 __all__ = ["PipelineCache", "WavePipeline"]
 
@@ -740,6 +747,8 @@ class PipelineCache:
             res = step.call(prepared, step.pilot)
             notes.extend(w for w in res.warnings if step.post is None or w[0] != "nyquist")
             field = replace(step.finish(res.field), s_mm=step.end_label)
+            if step.post is not None:
+                _residual_note(field, notes)
         assert out is not None  # every s has a piece of the chain (the backward point leg is excluded above)
         out = _onto(out, ref, notes, f"s = {s:.6g} mm")
         p_in = _power(field_in)
@@ -846,6 +855,17 @@ def _pop_notes(res: PropResult, f_in: Field, ref_in: Field, ref_out: Field, note
         notes.append(_Loss("nyquist", text, ratio / build))
     else:
         notes.extend(res.warnings)
+
+
+def _residual_note(field: Field, notes: list[WaveWarning]) -> None:
+    """``nyquist`` when a replayed routed element's output, on the build's fitted sphere, steps its phase by more than
+    ``MEASURED_STEP_LIMIT`` per pixel over lit pixels (I5 R3b LOW 8, :func:`lit_phase_step`): the build's
+    ray-predicted ratio holds for the build's pilot only, not for an input whose phase it does not predict (tilts,
+    masks)."""
+    step = lit_phase_step(field.u)
+    if step > MEASURED_STEP_LIMIT:
+        text = f"replay s = {field.s_mm:.6g} mm: 맞춤 구면 기준 잔여 위상 계단 측정 {step:.2f} rad/px > 3π/4"
+        notes.append(("nyquist", text))
 
 
 def _tilt_note(field: Field, notes: list[WaveWarning]) -> None:
@@ -1182,10 +1202,14 @@ class _Build:
         post = _fitted_reference(fit)
         out = _rereference(res.field, post)
         final = nyquist_ratio(fit, field.k0_per_mm, max(field.dx, field.dy))
+        measured = lit_phase_step(out.u)  # R3b LOW 8: the rays miss tilts and masks
         warnings = tuple(w for w in res.warnings if w[0] != "nyquist")
-        if final > 1.0:
+        if final > 1.0 or measured > MEASURED_STEP_LIMIT:
             grid_note = f"격자 N {field.u.shape[1]}, 상한 {self.cap}"
-            text = f"면 {op.first}..{op.end}: 맞춤 구면 기준 잔여 위상 Nyquist 비 {final:.2f} ({grid_note})"
+            text = (
+                f"면 {op.first}..{op.end}: 맞춤 구면 기준 잔여 위상 Nyquist 비 {final:.2f}, "
+                f"잔여 위상 계단 측정 {measured:.2f} rad/px ({grid_note})"
+            )
             warnings = (*warnings, ("nyquist", text))
         res = PropResult(
             out, res.pilot, res.extras, {**res.diagnostics, "nyquist_ratio": final}, warnings, res.pop_case

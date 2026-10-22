@@ -1152,6 +1152,53 @@ def test_replay_of_a_routed_build_equals_at(la1131, glass):
         np.testing.assert_array_equal(cache.replay(given[0], s).u, cache.at(s).u)
 
 
+def _measured_step_notes(warnings):
+    return [text for code, text in warnings if code == "nyquist" and "잔여 위상 계단" in text]
+
+
+def test_routed_residual_is_measured_on_lit_pixels(la1131, glass):
+    """I5 R3b LOW 8: the routed element's fitted-sphere Nyquist ratio is predicted by the build's rays, which do not see
+    an input phase the pilot does not carry. A symmetric phase grating on the input (no mean tilt, so no input-tilt
+    note) steps the element output's residual (LA1131 w = 3 mm): the largest wrapped step over lit pixels
+    (|u| ≥ 0.1·max) above 3π/4 warns nyquist, in the replay to the element output and in the build of that input.
+    Both sides of the limit: grating amplitude 4 (2.67 rad/px) warns; amplitude 2 (1.76 rad/px, above the π/2
+    design margin but below 3π/4) and the plain input (0.84 rad/px) stay silent."""
+    source, grid = _laser(3.0), GridSpec(n=256, preview_n=128, n_max=1024)
+    plane = pl.WavePipeline(la1131, glass, source, grid).input_plane()
+    given = _tem00_input(plane, 3.0, 0.0)
+    cache = _cache(la1131, glass, source, grid=grid, input_field=given)
+    step = next(p for p in cache.chain if isinstance(p, pl._OpStep))
+    assert step.post is not None  # routed
+    assert not any(code == "nyquist" for code, _ in cache.warnings_at(step.end_label))
+    x, _ = _plane_coords(plane)
+    for m, warns in ((0.0, False), (2.0, False), (4.0, True)):
+        grating = dataclasses.replace(
+            given[0], u=(given[0].u * np.exp(1j * m * np.cos(2.0 * math.pi * x))).astype(np.complex64)
+        )
+        cache.replay(grating, step.end_label)
+        assert bool(_measured_step_notes(cache.replay_warnings())) == warns, (m, cache.replay_warnings())
+    built = _cache(la1131, glass, source, grid=grid, input_field=(grating, given[1]))
+    assert _measured_step_notes(built.warnings_at(step.end_label))
+
+
+def test_measured_residual_step_is_silent_on_hard_edged_ac_builds(la1131, glass):
+    """I5 R3b LOW 8: the routed element outputs of AC-16 (the corner point hx −10, hy +10: 1.63 rad/px over
+    |u|² ≥ 1e-2·peak) and AC-10's clipped hybrid build (built to the π/2 margin, 1.57 rad/px) carry no measured-step
+    note. Their steps above π/2 sit on the hard edge's dim rim (|u|² 1e-3..1.2e-2 of peak, 3e-5..3e-3 of the power),
+    which the 0.1·max lit rule leaves out."""
+    from tests.ac.test_ac10_energy import CLIPPED_W_MM
+    from tests.ac.test_ac10_energy import _build_cache as _ac10_cache
+    from tests.ac.test_ac16_distortion import C as AC16
+    from tests.ac.test_ac16_distortion import _load_system, _point_source
+
+    system = _load_system()
+    ac16 = pl.WavePipeline(system, glass, _point_source(system, -10.0, 10.0), GridSpec(n=AC16["n"], pad=2), "ray")
+    cache = ac16.build_cache()
+    assert not _measured_step_notes(cache.warnings_at(cache.s_range()[1]))
+    ac10 = _ac10_cache(la1131, CLIPPED_W_MM, "hybrid")
+    assert not _measured_step_notes(ac10.warnings_at(ac10.s_range()[1]))
+
+
 def _defocus_oracle(wl_um, a, r_conv, d, dx, n):
     """Exact ASM of a uniform disc of radius ``a`` converging to ``r_conv`` (exp(+i·k·r²/(2·r_conv)), D18) over
     ``d``: the intensity on an n×n grid of pitch dx (pad 2)."""
