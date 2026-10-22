@@ -941,3 +941,42 @@ def test_caustic_debye_leg_keeps_the_power_and_binds_its_grid():
     bound = dataclasses.replace(pop, plan=tuple(record))
     a, b = bound(field, pilot, 50.0, AIR), bound(tilted, pilot, 50.0, AIR)
     assert (b.field.u.shape, b.field.dx) == (a.field.u.shape, a.field.dx) == (res.field.u.shape, res.field.dx)
+
+
+# --- I5 R3b LOW 5: the hand-off's sampling bound at the cut --------------------------------------------------
+
+
+def _cut_plane_step(field, pilot, plan):
+    """Largest wrapped phase step (rad/px) of the plane field at the hand-off cut, over |u| ≥ 1e-2·max."""
+    from optray.wave.propagators.pop4 import _pad_at_least, _to_plane
+
+    s_cut, shape = plan[0], plan[1]
+    f = _pad_at_least(field, shape) if shape is not None else field
+    plane = _to_plane(concentric(f, pilot, s_cut - field.s_mm, AIR).field)
+    u = np.asarray(plane.u, np.complex128)
+    lit = np.abs(u) >= 1e-2 * np.abs(u).max()
+    step = 0.0
+    for axis in (0, 1):
+        pair = np.delete(lit, 0, axis=axis) & np.delete(lit, -1, axis=axis)
+        d = np.abs(np.angle(np.delete(u, 0, axis=axis) * np.conj(np.delete(u, -1, axis=axis))))
+        step = max(step, float(d[pair].max()))
+    return step
+
+
+def test_hand_off_cut_keeps_the_plane_field_within_half_nyquist():
+    """R3b LOW 5: in the scaled frame the residual keeps its band B, so at the cut the plane field steps
+    d·(h·R/(λ_m·R1²) + B)·2π per pixel: R_max = (1/(4d) − B)·λ_m·R1²/h keeps it ≤ π/2. The old bound scaled B by R/|R1|
+    and cut where the plane field stepped 2.34 rad/px (caustic disc, N 1024)."""
+    field, pilot = _caustic_disc(1024)
+    plan = _CAUSTIC_POP4.handoff_plan(field, pilot, 92.2)
+    assert plan is not None and plan[0] is not None
+    assert _cut_plane_step(field, pilot, plan) <= 0.5 * math.pi * 1.05
+
+
+def test_capped_hand_off_padding_warns():
+    """R3b LOW 5: when the padding the cut needs is capped at n_max (here the input's own N), the plane field at the cut
+    is under-sampled and the call says so (nyquist), where it was silent."""
+    field, pilot = _caustic_disc(1024)
+    capped = dataclasses.replace(_CAUSTIC_POP4, grid=GridSpec(n_max=1024))
+    res = capped(field, pilot, 92.2, AIR)
+    assert any(code == "nyquist" and "전환" in text for code, text in res.warnings), res.warnings

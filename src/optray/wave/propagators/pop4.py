@@ -300,18 +300,20 @@ def _one_side_sphere(field: Field, pilot: PilotState) -> Field | None:
 
 def _concentric_handoff(
     field: Field, pilot: PilotState, legs: list[tuple[str, float, float]], n_max: int
-) -> tuple[float | None, tuple[int, int] | None]:
+) -> tuple[float | None, tuple[int, int] | None, bool]:
     """Cut and padding of an inbound first concentric leg (W5 P3b, arch-caustic D3; module docstring).
 
     The leg shrinks its window with |R| while the residual's spread does not: per inbound axis the residual half-band
     ``B`` (all but ``HANDOFF_TAIL_REL`` of the marginal spectral power) moves by ``λ_m·B·Δs·|R1|/|R2|`` in the scaled
     frame, so the leg holds it while ``|R| ≥ R_min = λ_m·B·R1² / (H − h + λ_m·B·|R1|)`` (``H`` the half-window,
-    ``h`` the residual's ``WINDOW_TAIL_REL`` half-width). The plane field at the cut (pitch ``d·R/|R1|``) keeps its
-    edge frequency within π/2 per pixel while ``|R| ≤ R_max = |R1| / (4·d·(h/(|R1|·λ_m) + B))``; when
-    ``R_min > R_max`` the input is zero-padded (same pitch, up to ``n_max``) to the ``H`` that gives
-    ``R_min = R_max``. Returns ``(s_cut, (ny, nx))``, each None when not needed."""
+    ``h`` the residual's ``WINDOW_TAIL_REL`` half-width). In the scaled frame the residual keeps its band ``B``
+    (cycles/mm at the input pitch ``d``), so at the cut the plane field steps ``2π·d·(h·R/(λ_m·R1²) + B)`` per pixel:
+    within π/2 while ``|R| ≤ R_max = (1/(4d) − B)·λ_m·R1²/h`` (I5 R3b LOW 5: the bound scaled ``B`` by R/|R1| and cut
+    where the plane field stepped 2.34 rad/px). When ``R_min > R_max`` the input is zero-padded (same pitch, up to
+    ``n_max``) to the ``H`` that gives ``R_min = R_max``. Returns ``(s_cut, (ny, nx), capped)``: the cut and the
+    padded shape (None when not needed) and whether the padding was capped short of that (the call warns)."""
     if not legs or legs[0][0] != "concentric":
-        return None, None
+        return None, None, False
     _, a, b = legs[0]
     if field.representation == "sphere_exact":
         radii = (float(field.ref_R[0]), float(field.ref_R[1]))
@@ -322,17 +324,17 @@ def _concentric_handoff(
         phase = sphere_exact_phase(x, y, radii, field.k0_per_mm, field.n)
         res = np.asarray(field.u, np.complex128) * np.exp(-1j * phase)
     else:
-        return None, None
+        return None, None, False
     d = b - a
     if not all(math.isfinite(r) and r != 0.0 for r in radii):
-        return None, None
+        return None, None, False
     if not any(r * (r + d) > 0.0 and abs(r + d) < abs(r) for r in radii):
-        return None, None
+        return None, None, False
     wl_m = field.wl0_mm / field.n
     spec = np.fft.fftshift(np.abs(np.fft.fft2(np.fft.ifftshift(res))) ** 2)
     inten = np.abs(res) ** 2
     shape = list(res.shape)
-    s_cut = None
+    s_cut, capped = None, False
     for axis, i, pitch in ((1, 0, field.dx), (0, 1, field.dy)):
         r1 = radii[i]
         r2 = r1 + d
@@ -343,7 +345,8 @@ def _concentric_handoff(
         h = _tail_half_width_px(inten.sum(axis=1 - axis), WINDOW_TAIL_REL) * pitch
         spread = wl_m * band
         big_h = (n_ax // 2) * pitch
-        r_max = abs(r1) / (4.0 * pitch * (h / (abs(r1) * wl_m) + band))
+        margin = 0.25 / pitch - band  # the edge-frequency budget the R-dependent term may still use
+        r_max = margin * wl_m * r1 * r1 / h if margin > 0.0 and h > 0.0 else 0.0
         r_min = spread * r1 * r1 / max(big_h - h + spread * abs(r1), 1e-30)
         if r_min > r_max and r_min > abs(r2):
             h_need = h + spread * r1 * r1 / max(r_max, abs(r2)) - spread * abs(r1)
@@ -352,12 +355,13 @@ def _concentric_handoff(
                 shape[axis] = n_need
                 big_h = (n_need // 2) * pitch
                 r_min = spread * r1 * r1 / max(big_h - h + spread * abs(r1), 1e-30)
+            capped = capped or (r_min > r_max * (1.0 + 1e-9) and r_min > abs(r2))
         if r_min > abs(r2):
             s_i = (a - r1) - math.copysign(r_min, d)  # |R(s_i)| = R_min on the approach side of the centre
             s_i = min(max(s_i, a), b) if d > 0 else max(min(s_i, a), b)
             s_cut = s_i if s_cut is None else (min(s_cut, s_i) if d > 0 else max(s_cut, s_i))
     padded = (shape[0], shape[1]) if tuple(shape) != res.shape else None
-    return s_cut, padded
+    return s_cut, padded, capped and s_cut is not None
 
 
 def _caustic_coupling(field: Field, r: float, d: float) -> tuple[float, float]:
@@ -731,7 +735,7 @@ class Pop4:
     grid: GridSpec = dataclasses.field(default_factory=GridSpec)
     theta_max_rad: float | None = None
     debye_rad: float | None = None
-    handoff: tuple[float | None, tuple[int, int] | None] | None = None
+    handoff: tuple[float | None, tuple[int, int] | None, bool] | None = None
     """W5 P3b D3: a bound concentric → ASM hand-off ``(s_cut, padded shape)`` (:meth:`handoff_plan` of a build
     call), used as it is instead of planning from the call's own field, so a replay keeps the build's cut and grid."""
     plan: tuple[tuple[str, float, float, int, tuple[tuple[int, int], float, float] | None], ...] | None = None
@@ -753,7 +757,7 @@ class Pop4:
 
     def handoff_plan(
         self, field: Field, pilot: PilotState, ds: float
-    ) -> tuple[float | None, tuple[int, int] | None] | None:
+    ) -> tuple[float | None, tuple[int, int] | None, bool] | None:
         """The concentric → ASM hand-off this call would make (``_concentric_handoff``); None with ``auto_promote``
         off (the hand-off is a window adaptation; AC-18 keeps the route's legs) or nothing to route."""
         if ds == 0.0 or not self.grid.auto_promote or field.representation not in INPUT_REPRESENTATIONS:
@@ -790,7 +794,7 @@ class Pop4:
         _, a, b = legs[0]
         if r is None or not (r * (r + (b - a)) > 0.0 and abs(r + (b - a)) < abs(r)):
             return legs  # not inbound on a stigmatic sphere
-        s_cut, _ = _concentric_handoff(field, pilot, legs, self.grid.n_max)
+        s_cut = _concentric_handoff(field, pilot, legs, self.grid.n_max)[0]
         into_caustic = len(legs) >= 2 and legs[1][0] == "asm"
         if s_cut is None and not into_caustic:
             return legs  # a plane before the caustic: the concentric leg alone reaches it
@@ -842,6 +846,9 @@ class Pop4:
                     text = f"격자 조정: 동심 → ASM 전환 전 창 확대 ({grown})"
                     warnings.append(("grid_promoted", text))
             legs = _hand_off(legs, handoff[0])
+            if len(handoff) > 2 and handoff[2] and handoff[0] is not None:
+                text = "동심 → ASM 전환: 창 확대가 상한 N에 막혀 전환 평면의 평면 필드가 π/2/px를 넘음"
+                warnings.append(("nyquist", text))
         seq = [(k, a, b, pad, None) for k, a, b in legs] if self.plan is None else list(self.plan)
         for kind, a, b, leg_pad, window in seq:
             d = b - a
