@@ -606,13 +606,26 @@ def _centred_resize(u: NDArray, n_new: int, axis: int) -> NDArray:
     return out
 
 
+class PowerLoss(tuple):
+    """A power warning ``(code, text)`` (a plain ``WaveWarning`` to every consumer) that also carries the fraction of
+    the power it reports as kept, so a caller that reports the same loss in a sum knows it is already reported
+    (I5 R3c F4, R3d N10: one physical loss, one power warning)."""
+
+    kept: float
+
+    def __new__(cls, code: str, text: str, kept: float) -> PowerLoss:
+        note = super().__new__(cls, (code, text))
+        note.kept = kept
+        return note
+
+
 def _onto_window(
     field: Field, window: tuple[tuple[int, int], float, float], warnings: list[WaveWarning], tag: str
 ) -> Field:
     """``field`` on a bound ASM window ``(shape, dx, dy)`` (I5 R3b M1): per axis the build's integer pitch factor
     (band-limited, :func:`_decimate`) and its sample count (centred zero-padding or cropping). A crop that drops more
-    than ``ENERGY_LOSS_WARN_REL`` of the power warns a power ``nyquist``; a pitch the field cannot reach by an integer
-    factor keeps the field's own and warns ``nyquist``."""
+    than ``ENERGY_LOSS_WARN_REL`` of the power warns a power ``nyquist`` (:class:`PowerLoss`); a pitch the field
+    cannot reach by an integer factor keeps the field's own and warns ``nyquist``."""
     shape, dx_w, dy_w = window
     u = np.asarray(field.u)
     pitch = [field.dx, field.dy]
@@ -626,7 +639,8 @@ def _onto_window(
             warnings.append(("nyquist", f"{tag} replay: 격자 간격 {pitch[i]:.3g} mm가 빌드 창 {target:.3g} mm와 다름"))
     out = dataclasses.replace(field, u=np.asarray(u, FIELD_DTYPE), dx=pitch[0], dy=pitch[1])
     if p_in > 0.0 and 1.0 - _power(out) / p_in > ENERGY_LOSS_WARN_REL:
-        warnings.append(("nyquist", f"{tag} replay: 고정 ASM 창 밖 전력 {1.0 - _power(out) / p_in:.3g}"))
+        kept = _power(out) / p_in
+        warnings.append(PowerLoss("nyquist", f"{tag} replay: 고정 ASM 창 밖 전력 {1.0 - kept:.3g}", kept))
     return out
 
 

@@ -247,6 +247,7 @@ from optray.wave.propagators.pop4 import (
     BAND_TAIL_REL,
     MEASURED_STEP_LIMIT,
     SUPPORT_REL_AMPLITUDE,
+    PowerLoss,
     debye_estimate_rad,
     lit_phase_step,
     theta_max_rad,
@@ -535,7 +536,7 @@ class _OpStep:
         if p_in > 0.0 and 1.0 - _power(field) / p_in > ENERGY_LOSS_WARN_REL:
             kept = _power(field) / p_in
             text = f"replay s = {field.s_mm:.6g} mm: 연산자 입력 창 밖 전력 {1.0 - kept:.3g}"
-            notes.append(_Loss("nyquist", text, kept))  # type: ignore[union-attr]
+            notes.append(PowerLoss("nyquist", text, kept))  # type: ignore[union-attr]
         for _ in range(self.n_up):
             field = _upsample2(field)
         if self.refine is not None and self.refine != self.shape:
@@ -816,21 +817,8 @@ def _onto(field: Field, ref: Field, notes: list[WaveWarning], where: str) -> Fie
     out = replace(_pad_to(field, ref.u.shape), dx=ref.dx, dy=ref.dy)
     if p > 0.0 and 1.0 - _power(out) / p > ENERGY_LOSS_WARN_REL:
         kept = _power(out) / p
-        notes.append(_Loss("nyquist", f"replay {where}: 고정 창 밖 전력 {1.0 - kept:.3g}", kept))
+        notes.append(PowerLoss("nyquist", f"replay {where}: 고정 창 밖 전력 {1.0 - kept:.3g}", kept))
     return out
-
-
-class _Loss(tuple):
-    """A replay power warning ``(code, text)`` (a plain ``WaveWarning`` to every consumer) that also carries the
-    fraction of the power it reports as kept, so the end-of-replay check knows which loss is already reported
-    (I5 R3c F4: one physical loss, one power warning)."""
-
-    kept: float
-
-    def __new__(cls, code: str, text: str, kept: float) -> _Loss:
-        note = super().__new__(cls, (code, text))
-        note.kept = kept
-        return note
 
 
 def _unwarned_ratio(f_in: Field, f_out: Field, warnings: tuple[WaveWarning, ...]) -> float:
@@ -845,14 +833,15 @@ def _unwarned_ratio(f_in: Field, f_out: Field, warnings: tuple[WaveWarning, ...]
 def _pop_notes(res: PropResult, f_in: Field, ref_in: Field, ref_out: Field, notes: list[WaveWarning]) -> None:
     """A replayed free segment's warnings, and ``nyquist`` when it keeps less power than the build's own call
     (``ref_in`` to ``ref_out``) by more than ``ENERGY_LOSS_WARN_REL``: the input left the frozen window. That note
-    then stands for the call's own ``energy_loss`` lines (one physical loss, one power warning; R3c F4)."""
+    then stands for the call's own power lines, ``energy_loss`` and the :class:`PowerLoss` of a bound window crop
+    (one physical loss, one power warning; R3c F4, R3d N10)."""
     p_in, p_ref = _power(f_in), _power(ref_in)
     ratio = _power(res.field) / p_in if p_in > 0.0 else 1.0
     build = _power(ref_out) / p_ref if p_ref > 0.0 else 1.0
     if ratio < build - ENERGY_LOSS_WARN_REL:
-        notes.extend(w for w in res.warnings if w[0] != "energy_loss")
+        notes.extend(w for w in res.warnings if w[0] != "energy_loss" and not isinstance(w, PowerLoss))
         text = f"replay: 고정 격자 창 밖으로 전력 손실 (P_out/P_in {ratio:.4f}, 빌드 {build:.4f})"
-        notes.append(_Loss("nyquist", text, ratio / build))
+        notes.append(PowerLoss("nyquist", text, ratio / build))
     else:
         notes.extend(res.warnings)
 

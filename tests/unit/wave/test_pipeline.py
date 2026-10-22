@@ -1283,6 +1283,25 @@ def test_replay_through_a_padded_hand_off_lands_on_the_build_grid(la1131, glass)
         assert (other.u.shape, other.dx, other.dy) == (a.u.shape, a.dx, a.dy), s
 
 
+def test_a_window_crop_is_one_loss_per_segment():
+    """I5 R3d N10 (with the oracle red test): a bound ASM window crop inside a replayed segment (pop4's PowerLoss) is
+    part of the loss the segment reports against the build, so the segment gives one power note; a second segment
+    that loses again still gives its own (R3c F4: one physical loss, one power warning, not one per replay)."""
+    from optray.wave.propagators.pop4 import PowerLoss
+
+    def plane(power):
+        return types.SimpleNamespace(u=np.full((1, 1), math.sqrt(power)), dx=1.0, dy=1.0)
+
+    crop = PowerLoss("nyquist", "[asm 0→1 mm] replay: 고정 ASM 창 밖 전력 0.03", 0.97)
+    notes: list = []
+    for _ in range(2):  # two segments, each cropping 3 % where the build kept everything
+        res = types.SimpleNamespace(field=plane(0.97), warnings=(crop, ("grid_promoted", "격자 조정")))
+        pl._pop_notes(res, plane(1.0), plane(1.0), plane(1.0), notes)
+    power = [n for n in notes if n[0] in ("nyquist", "energy_loss")]
+    assert len(power) == 2 and crop not in notes, notes
+    assert [n for n in notes if n[0] == "grid_promoted"] == [("grid_promoted", "격자 조정")] * 2
+
+
 # --- rca-mask C1/C2: hard asymmetric mask through a PARAXIAL 4f (i5-r2 H2) -----------------------------------
 
 
