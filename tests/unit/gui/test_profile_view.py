@@ -4,11 +4,23 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from optray.contracts.engine_api import S_CLAMPED_WARNING, SectionResult, SessionPanel, SPanel
+from optray.contracts.engine_api import (
+    S_CLAMPED_WARNING,
+    CacheStatus,
+    ProgressUpdate,
+    SectionResult,
+    SessionPanel,
+    SPanel,
+)
 from optray.contracts.optics_types import Frame
+from optray.contracts.source_imaging_types import LedSource, Spectrum
 from optray.engine.mock import MockSession
+from optray.gui.led_feed import NO_ABCD_FOR_LED, LedFeed
 from optray.gui.profile_view import ProfileView, chief_cuts
 
+LED = LedSource((1.0, 1.0), Spectrum(0.53, 0.03), "lambertian", 1.0, 40.0)
+
+_TIMEOUT = 5000
 _I4 = ((1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0))
 
 
@@ -88,8 +100,8 @@ def test_set_current_s_fetches_that_section_without_emitting(view, session, qtbo
     target = 0.5 * (lo + hi)
     with qtbot.assertNotEmitted(view.current_s_changed):
         view.set_current_s(target)
-    assert calls == [target]
-    assert view.current_s == pytest.approx(target)
+        assert view.current_s == pytest.approx(target)  # the cursor moves at once, the fetch is coalesced
+        qtbot.waitUntil(lambda: calls == [target], timeout=_TIMEOUT)
     assert view.result().s_mm == pytest.approx(target)
 
 
@@ -102,12 +114,14 @@ def test_set_current_s_clamps_to_s_range(view, session):
     assert view.current_s == pytest.approx(lo)
 
 
-def test_profile_changes_with_s(view, session):
+def test_profile_changes_with_s(view, session, qtbot):
     view.set_session(session)
     lo, hi = session.s_range()
     view.set_current_s(lo)
+    qtbot.waitUntil(lambda: view.result().s_mm == pytest.approx(lo), timeout=_TIMEOUT)
     a = view.curves("x")[0][1].copy()
     view.set_current_s(hi)
+    qtbot.waitUntil(lambda: view.result().s_mm == pytest.approx(hi), timeout=_TIMEOUT)
     b = view.curves("x")[0][1]
     assert not np.array_equal(a, b)
 
@@ -169,3 +183,126 @@ def test_engine_errors_are_shown_not_raised(view):
     view.set_current_s(3.0)
     assert "no range" in view._status.text()
     s.close()
+
+
+# --- W6 gui-sections: coalesced fetches, terminal states (R3a M1), idle/LED (R3a L3), LedFeed, badge --------
+
+
+class _Counting(MockSession):
+    def __init__(self) -> None:
+        super().__init__(step_s=0.0)
+        self.calls: list[float] = []
+
+    def section_at(self, s_mm, *, tier="auto"):
+        self.calls.append(float(s_mm))
+        return super().section_at(s_mm, tier=tier)
+
+
+class _Terminal(_Counting):
+    def __init__(self, state: str, has_preview: bool = True) -> None:
+        super().__init__()
+        self.state, self.has_preview = state, has_preview
+
+    def cache_status(self):
+        return CacheStatus(self.generation, self.state, "MemoryError: full grid")
+
+    def section_at(self, s_mm, *, tier="auto"):
+        if not self.has_preview:
+            self.calls.append(float(s_mm))
+            raise RuntimeError(f"no section cache ({self.state}): MemoryError: full grid")
+        return super().section_at(s_mm, tier="preview")
+
+
+class _Led(_Counting):
+    def __init__(self) -> None:
+        super().__init__()
+        self.led_starts: list[float] = []
+        self.led_callbacks: list = []
+
+    @property
+    def source(self):
+        return LED
+
+    def cache_status(self):
+        return CacheStatus(self.generation, "idle", "LED source: sections come from start_led_section")
+
+    def section_at(self, s_mm, *, tier="auto"):
+        self.calls.append(float(s_mm))
+        raise ValueError("LED source: sections come from start_led_section")
+
+    def start_led_section(self, s_mm, on_progress):
+        self.led_starts.append(float(s_mm))
+        self.led_callbacks.append(on_progress)
+        return self.generation
+
+
+def test_rapid_moves_are_coalesced_into_one_fetch(view, qtbot):
+    s = _Counting()
+    view.set_session(s)
+    s.calls.clear()
+    lo, hi = s.s_range()
+    for f in (0.1, 0.2, 0.3, 0.4, 0.5):
+        view.set_current_s(lo + f * (hi - lo))
+    final = lo + 0.5 * (hi - lo)
+    qtbot.waitUntil(lambda: any(abs(c - final) < 1e-9 for c in s.calls), timeout=_TIMEOUT)
+    assert len(s.calls) == 1
+    s.close()
+
+
+@pytest.mark.parametrize("state", ["failed", "cancelled"])
+def test_preview_is_still_shown_after_the_full_build_ended(view, state):
+    """R3a M1: the session still serves the preview; the panel draws it and stops polling."""
+    s = _Terminal(state)
+    view.set_session(s)
+    assert view.result() is not None and view.result().is_preview
+    assert view.curves("x")[0][1].size > 0
+    assert state in view._status.text() and "MemoryError" in view._status.text()
+    assert not view._badge.isHidden()
+    assert not view._poll_timer.isActive()
+    s.close()
+
+
+def test_terminal_state_without_a_preview_stops_polling(view):
+    s = _Terminal("cancelled", has_preview=False)
+    view.set_session(s)
+    assert "unavailable" in view._status.text() and "MemoryError" in view._status.text()
+    assert not view._poll_timer.isActive()
+    s.close()
+
+
+def test_led_source_without_a_feed_is_neutral_and_does_not_poll(view):
+    """R3a L3."""
+    s = _Led()
+    view.set_session(s)
+    assert "LED source" in view._status.text()
+    assert "unavailable" not in view._status.text()
+    assert not view._poll_timer.isActive()
+    assert s.calls == []
+    s.close()
+
+
+def test_led_source_with_a_feed_plots_the_led_cuts_and_no_ideal(view, qtbot):
+    s = _Led()
+    feed = LedFeed()
+    feed.set_session(s)
+    view.attach_led_feed(feed)
+    view.set_session(s)
+    qtbot.waitUntil(lambda: bool(s.led_starts), timeout=_TIMEOUT)
+    img = np.arange(16 * 16, dtype=float).reshape(16, 16)
+    s.led_callbacks[-1](ProgressUpdate("led", s.generation, 0.1, 1, 9, img, 0.1, 0.2, True, False))
+    qtbot.waitUntil(lambda: view.curves("x")[0][1].size > 0, timeout=_TIMEOUT)
+    (wx, wy), (ix, iy) = view.curves("x")
+    assert np.array_equal(wy, img[8, :]) and np.allclose(wx, (np.arange(16) - 8) * 0.1)
+    assert iy.size == 0  # no ideal curve for an LED
+    assert NO_ABCD_FOR_LED in view._status.text()
+    assert not view._badge.isHidden()
+    assert s.calls == []
+    s.close()
+
+
+def test_preview_badge_hidden_for_a_full_result(view):
+    assert view.set_result(make_result())
+    assert view._badge.isHidden()
+    r = make_result()
+    view.set_result(SectionResult(**{**r.__dict__, "is_preview": True}))
+    assert not view._badge.isHidden() and "preview" in view._badge.text().lower()
