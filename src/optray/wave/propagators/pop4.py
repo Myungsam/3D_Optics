@@ -91,6 +91,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from optray.contracts.wave_types import (
+    ENERGY_LOSS_WARN_REL,
     FIELD_DTYPE,
     NYQUIST_GRADIENT_LIMIT,
     DiagnosticKey,
@@ -473,6 +474,30 @@ def _centred_resize(u: NDArray, n_new: int, axis: int) -> NDArray:
     return out
 
 
+def _onto_window(
+    field: Field, window: tuple[tuple[int, int], float, float], warnings: list[WaveWarning], tag: str
+) -> Field:
+    """``field`` on a bound ASM window ``(shape, dx, dy)`` (I5 R3b M1): per axis the build's integer pitch factor
+    (band-limited, :func:`_decimate`) and its sample count (centred zero-padding or cropping). A crop that drops more
+    than ``ENERGY_LOSS_WARN_REL`` of the power warns a power ``nyquist``; a pitch the field cannot reach by an integer
+    factor keeps the field's own and warns ``nyquist``."""
+    shape, dx_w, dy_w = window
+    u = np.asarray(field.u)
+    pitch = [field.dx, field.dy]
+    p_in = _power(field)
+    for axis, i, target in ((1, 0, dx_w), (0, 1, dy_w)):
+        r = round(target / pitch[i])
+        if r >= 1 and math.isclose(r * pitch[i], target, rel_tol=1e-9):
+            u = _decimate(u, r, shape[axis], axis) if r > 1 else _centred_resize(u, shape[axis], axis)
+            pitch[i] = target
+        else:
+            warnings.append(("nyquist", f"{tag} replay: 격자 간격 {pitch[i]:.3g} mm가 빌드 창 {target:.3g} mm와 다름"))
+    out = dataclasses.replace(field, u=np.asarray(u, FIELD_DTYPE), dx=pitch[0], dy=pitch[1])
+    if p_in > 0.0 and 1.0 - _power(out) / p_in > ENERGY_LOSS_WARN_REL:
+        warnings.append(("nyquist", f"{tag} replay: 고정 ASM 창 밖 전력 {1.0 - _power(out) / p_in:.3g}"))
+    return out
+
+
 def _decimate(u: NDArray, r: int, n_new: int, axis: int) -> NDArray[np.complex128]:
     """Band-limited resampling along ``axis`` to ``n_new`` samples at ``r``× the pitch.
 
@@ -617,14 +642,14 @@ class Pop4:
     theta_max_rad: float | None = None
     debye_rad: float | None = None
     handoff: tuple[float | None, tuple[int, int] | None] | None = None
-    plan: tuple[tuple[str, float, float, int], ...] | None = None
-    """rca-mask C2 / R3b: a bound leg plan ``(kind, s_from, s_to, pad)`` (the decisions a build call made, recorded
-    with ``record``), run as it is instead of deciding from the call's own field, so a replay keeps the build's legs
-    and Fresnel pads."""
-    record: list | None = dataclasses.field(default=None, compare=False)
-    """When a list, each leg's decision ``(kind, s_from, s_to, pad)`` is appended to it (the build records its plan)."""
     """W5 P3b D3: a bound concentric → ASM hand-off ``(s_cut, padded shape)`` (:meth:`handoff_plan` of a build
     call), used as it is instead of planning from the call's own field, so a replay keeps the build's cut and grid."""
+    plan: tuple[tuple[str, float, float, int, tuple[tuple[int, int], float, float] | None], ...] | None = None
+    """rca-mask C2 / R3b M1: a bound leg plan ``(kind, s_from, s_to, pad, window)`` (the decisions a build call made,
+    recorded with ``record``; ``window`` = an ASM leg's input ``(shape, dx, dy)`` after its window fit), run as it is
+    instead of deciding from the call's own field, so a replay keeps the build's legs, Fresnel pads and ASM windows."""
+    record: list | None = dataclasses.field(default=None, compare=False)
+    """When a list, each leg's decision ``(kind, s_from, s_to, pad, window)`` is appended (the build's plan)."""
 
     def _route(self, field: Field, pilot: PilotState, ds: float):
         theta = self.theta_max_rad if self.theta_max_rad is not None else theta_max_rad(field, pilot, ds)
@@ -692,8 +717,8 @@ class Pop4:
                     text = f"격자 조정: 동심 → ASM 전환 전 창 확대 ({grown})"
                     warnings.append(("grid_promoted", text))
             legs = _hand_off(legs, plan[0])
-        seq = [(k, a, b, pad) for k, a, b in legs] if self.plan is None else list(self.plan)
-        for kind, a, b, leg_pad in seq:
+        seq = [(k, a, b, pad, None) for k, a, b in legs] if self.plan is None else list(self.plan)
+        for kind, a, b, leg_pad, window in seq:
             d = b - a
             if d == 0.0:
                 continue
@@ -702,14 +727,15 @@ class Pop4:
                     kind = "asm"
                 else:
                     leg_pad = fresnel_leg_pad(cur, cur_pilot, d, pad)
-            if self.record is not None:
-                self.record.append((kind, a, b, leg_pad))
             if kind == "asm":
                 f_in = _to_plane(cur)
-                if self.grid.auto_promote:
+                if window is not None:  # a bound plan: the build's window, not one fitted to this input (R3b M1)
+                    f_in = _onto_window(f_in, window, warnings, f"[asm {a:.6g}→{b:.6g} mm]")
+                elif self.grid.auto_promote:
                     f_in, promoted = _fit_window(f_in, cur_pilot, d, self.grid.n_max)
                     if promoted is not None:
                         warnings.append(promoted)
+                window = (f_in.u.shape, f_in.dx, f_in.dy)
             elif kind in ("fresnel", "fresnel2"):
                 f_in = _to_fresnel(cur, cur_pilot)
             elif kind == "concentric" and route.out_route == "fresnel":  # the one-sided leg (_legs)
@@ -718,6 +744,8 @@ class Pop4:
                 f_in = cur if cur.representation in ("plane", "sphere_exact") else _to_plane(cur)
             else:
                 f_in = _to_debye(cur, cur_pilot)
+            if self.record is not None:
+                self.record.append((kind, a, b, leg_pad, window))
             prop = Fresnel1(pad=leg_pad) if kind == "fresnel" and leg_pad != pad else props[kind]
             res = prop(f_in, cur_pilot, d, medium)
             tag = f"[{kind} {a:.6g}→{b:.6g} mm] "
