@@ -372,25 +372,27 @@ def test_n_points_larger_than_the_lattice_takes_the_lattice():
         imager.abbe_points(_kohler(), (L, L), n_points=0)
 
 
-def test_direct_led_backlight_points_tilt_toward_the_vertex_with_sin_theta_x_over_d():
+def test_direct_led_backlight_points_are_emitter_chief_directions_to_the_vertex():
     led = LedSource((0.1, 0.1), Spectrum(0.55, 0.0), "lambertian", 1.0, 200.0)
     (pts,) = imager.abbe_points(led, (2.56, 2.56))
-    # radius (0.05/200)/λ = 0.4545 lp/mm against the 1/L = 0.3906 lp/mm lattice
+    # radius (0.05/√(0.05² + 200²))/λ = 0.4545 lp/mm against the 1/L = 0.3906 lp/mm lattice
     assert len(pts.weight) == 5
-    sin_x = 0.55e-3 * pts.nu[:, 0]  # n = 1
-    xe = -200.0 * sin_x  # sin θ = −x_e / D
+    a = 0.55e-3 * pts.nu  # direction cosines, n = 1
+    g = np.sqrt(1 - (a * a).sum(1))
+    xe = -200.0 * a / g[:, None]  # α = −x_e/√(x_e² + y_e² + D²)
+    np.testing.assert_allclose(-xe[:, 0] / np.sqrt((xe**2).sum(1) + 200.0**2), a[:, 0], atol=1e-15)
     assert np.max(np.abs(xe)) <= 0.05 * (1 + 1e-12)
-    cos = np.sqrt(1 - sin_x**2)
-    np.testing.assert_allclose(pts.weight / pts.weight[0], cos**4)  # emission cos^m · cos³, m = 1
+    np.testing.assert_allclose(pts.weight / pts.weight[0], g**4)  # emission cos^m · cos³, m = 1
 
 
-def test_direct_backlight_is_koehler_with_f_cond_equal_to_the_distance():
+def test_direct_backlight_is_koehler_with_f_cond_equal_to_the_distance_to_first_order():
     direct = LedSource((1.2, 0.8), Spectrum(WL, 0.0), "lambertian", 0.0, F)
     kohler = dataclasses.replace(direct, illumination="kohler", f_condenser_mm=F)
     (a,) = imager.abbe_points(direct, (L, L))
     (b,) = imager.abbe_points(kohler, (L, L))
-    np.testing.assert_allclose(a.nu, b.nu)
-    np.testing.assert_allclose(a.weight, b.weight, rtol=1e-3)  # m = 0: only cos³ ≈ 1 − 1e-4 differs
+    sa, sb = {tuple(np.rint(v * L).astype(int)) for v in a.nu}, {tuple(np.rint(v * L).astype(int)) for v in b.nu}
+    assert sa <= sb and len(sb - sa) <= 0.01 * len(sb)  # only rim points differ: √(x² + D²) vs D
+    np.testing.assert_allclose(a.weight / a.weight.max(), 1.0, atol=3e-4)  # m = 0: cos³ ≥ 1 − 3·(0.6/100)²
     with pytest.raises(ValueError, match="f_condenser_mm"):
         imager.abbe_points(dataclasses.replace(direct, illumination="kohler"), (L, L))
 
@@ -398,7 +400,8 @@ def test_direct_backlight_is_koehler_with_f_cond_equal_to_the_distance():
 def test_point_source_is_one_backlight_point():
     src = PointSource(WL, (0.3, -0.4), 100.0, 0.1)
     (pts,) = imager.abbe_points(src, (L, L), n_obj=1.5)
-    np.testing.assert_allclose(pts.nu, [[-1.5 * 0.3 / 100.0 / 5e-4, 1.5 * 0.4 / 100.0 / 5e-4]])
+    rho = math.sqrt(0.09 + 0.16 + 1e4)
+    np.testing.assert_allclose(pts.nu, [[-1.5 * 0.3 / rho / 5e-4, 1.5 * 0.4 / rho / 5e-4]])
     assert pts.weight.tolist() == [1.0]
 
 
@@ -848,7 +851,7 @@ def test_preview_carries_the_build_warnings():
         )
     )
     assert isinstance(accs[0], imager.MaskImageAccumulator)
-    assert accs[0].warnings == (("nyquist", "초점 표본 부족"),)
+    assert accs[0].warnings == [("nyquist", "초점 표본 부족")]
     assert ("nyquist", "초점 표본 부족") in accs[-1].warnings
 
 
@@ -863,4 +866,4 @@ def test_warnings_that_differ_only_in_numbers_are_one_kind_and_do_not_trigger_a_
         )
     )
     assert len(FakePipeline.caches) == 2 and accs[-1].n_own_builds == 0
-    assert accs[-1].warnings == FakePipeline.build_warn
+    assert accs[-1].warnings == list(FakePipeline.build_warn)
