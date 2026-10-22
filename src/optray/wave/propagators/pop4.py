@@ -75,7 +75,8 @@ window was adapted, plus the legs' own, each prefixed with its leg (``[asm 48→
 per-leg trace; dropped are the per-leg ``pop_case_mismatch`` (pop4 covers every case and runs ASM over
 out axes on purpose) and ``fresnel_invalid`` (the route already decided with its own θ_max). A leg's
 ``energy_loss`` is kept even when the segment total is within tolerance (a later leg can gain power
-and hide an earlier loss); the segment total is judged once more without a prefix. (Diagnostics take
+and hide an earlier loss); the segment total is judged once more without a prefix, unless exactly one leg
+reported a loss (the total then repeats it: one physical loss, one warning; I5 R3c F4). (Diagnostics take
 only float values under contract keys, so the trace lives in the warning texts.) ``extras``: ``waist``
 (field on the route's waist plane when a leg ends there, or the two-step Fresnel waist) and ``pupil``
 (Debye).
@@ -890,7 +891,13 @@ class Pop4:
         }
         if debye_rad is not None:
             diagnostics["debye_criterion_rad"] = debye_rad
-        return make_result(cur, cur_pilot, pilot, ds, diagnostics, tuple(dict.fromkeys(warnings)), extras=extras)
+        res = make_result(cur, cur_pilot, pilot, ds, diagnostics, tuple(dict.fromkeys(warnings)), extras=extras)
+        legs_lost = [w for w in res.warnings if w[0] == "energy_loss" and w[1].startswith("[")]
+        if len(legs_lost) == 1:  # one leg lost it: the segment total repeats that loss (I5 R3c F4)
+            res = dataclasses.replace(
+                res, warnings=tuple(w for w in res.warnings if w[0] != "energy_loss" or w[1].startswith("["))
+            )
+        return res
 
 
 pop4 = Pop4()

@@ -513,8 +513,9 @@ class _OpStep:
         p_in = _power(field) if notes is not None and field.u.shape != self.shape else 0.0
         field = _pad_to(field, self.shape)
         if p_in > 0.0 and 1.0 - _power(field) / p_in > ENERGY_LOSS_WARN_REL:
-            text = f"replay s = {field.s_mm:.6g} mm: 연산자 입력 창 밖 전력 {1.0 - _power(field) / p_in:.3g}"
-            notes.append(("nyquist", text))  # type: ignore[union-attr]
+            kept = _power(field) / p_in
+            text = f"replay s = {field.s_mm:.6g} mm: 연산자 입력 창 밖 전력 {1.0 - kept:.3g}"
+            notes.append(_Loss("nyquist", text, kept))  # type: ignore[union-attr]
         for _ in range(self.n_up):
             field = _upsample2(field)
         if self.refine is not None and self.refine != self.shape:
@@ -726,6 +727,8 @@ class PipelineCache:
         p_in = _power(field_in)
         if p_in > 0.0 and self._power > 0.0:  # cumulative (I5 R3b M4): small per-step losses add up silently
             ratio, build = _power(out) / p_in, _power(ref) / self._power
+            for note in notes:  # losses already reported explain part of it (R3c F4)
+                build *= getattr(note, "kept", 1.0)
             if ratio < build - ENERGY_LOSS_WARN_REL:
                 text = f"replay s = {s:.6g} mm: 누적 전력 손실 P_out/P_in {ratio:.4f} (빌드 {build:.4f})"
                 notes.append(("energy_loss", text))
@@ -785,20 +788,37 @@ def _onto(field: Field, ref: Field, notes: list[WaveWarning], where: str) -> Fie
     p = _power(field)
     out = replace(_pad_to(field, ref.u.shape), dx=ref.dx, dy=ref.dy)
     if p > 0.0 and 1.0 - _power(out) / p > ENERGY_LOSS_WARN_REL:
-        notes.append(("nyquist", f"replay {where}: 고정 창 밖 전력 {1.0 - _power(out) / p:.3g}"))
+        kept = _power(out) / p
+        notes.append(_Loss("nyquist", f"replay {where}: 고정 창 밖 전력 {1.0 - kept:.3g}", kept))
     return out
 
 
+class _Loss(tuple):
+    """A replay power warning ``(code, text)`` (a plain ``WaveWarning`` to every consumer) that also carries the
+    fraction of the power it reports as kept, so the end-of-replay check knows which loss is already reported
+    (I5 R3c F4: one physical loss, one power warning)."""
+
+    kept: float
+
+    def __new__(cls, code: str, text: str, kept: float) -> _Loss:
+        note = super().__new__(cls, (code, text))
+        note.kept = kept
+        return note
+
+
 def _pop_notes(res: PropResult, f_in: Field, ref_in: Field, ref_out: Field, notes: list[WaveWarning]) -> None:
-    """A replayed free segment's warnings, plus ``nyquist`` when it keeps less power than the build's own call
-    (``ref_in`` to ``ref_out``) by more than ``ENERGY_LOSS_WARN_REL``: the input left the frozen window."""
-    notes.extend(res.warnings)
+    """A replayed free segment's warnings, and ``nyquist`` when it keeps less power than the build's own call
+    (``ref_in`` to ``ref_out``) by more than ``ENERGY_LOSS_WARN_REL``: the input left the frozen window. That note
+    then stands for the call's own ``energy_loss`` lines (one physical loss, one power warning; R3c F4)."""
     p_in, p_ref = _power(f_in), _power(ref_in)
-    if p_in <= 0.0 or p_ref <= 0.0:
-        return
-    ratio, build = _power(res.field) / p_in, _power(ref_out) / p_ref
+    ratio = _power(res.field) / p_in if p_in > 0.0 else 1.0
+    build = _power(ref_out) / p_ref if p_ref > 0.0 else 1.0
     if ratio < build - ENERGY_LOSS_WARN_REL:
-        notes.append(("nyquist", f"replay: 고정 격자 창 밖으로 전력 손실 (P_out/P_in {ratio:.4f}, 빌드 {build:.4f})"))
+        notes.extend(w for w in res.warnings if w[0] != "energy_loss")
+        text = f"replay: 고정 격자 창 밖으로 전력 손실 (P_out/P_in {ratio:.4f}, 빌드 {build:.4f})"
+        notes.append(_Loss("nyquist", text, ratio / build))
+    else:
+        notes.extend(res.warnings)
 
 
 def _tilt_note(field: Field, notes: list[WaveWarning]) -> None:
