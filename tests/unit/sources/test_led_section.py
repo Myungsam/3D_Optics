@@ -1036,3 +1036,21 @@ def test_kernel_spill_is_noted_once_per_tier():
     )
     warnings = list(it)[-1].warnings
     assert sum("커널" in text for _, text in warnings) == 1, warnings
+
+
+def test_default_window_keeps_the_power_of_a_wider_window():
+    # lead pin (W6): the no-pitch default window holds >= 99.5 % of what a twice-as-wide window at the same pitch
+    # holds (the wave-5 default cut 9.8 % of the AC-19 LED image at its edge patches)
+    led = dataclasses.replace(_coh_led(0.0), emitter_mm=(1.0, 1.0))
+    factory = functools.partial(_MapPipeline, m=-np.eye(2))
+
+    def final(grid):
+        it = mod._led_iter(
+            _coh_system(), None, led, 1.0, grid, (3, 3), None, preview=False, factory=factory, resample=resample_to_grid
+        )
+        acc = list(it)[-1]
+        return acc.image().sum() * acc.dx_mm * acc.dy_mm, acc.dx_mm
+
+    default, dx = final(GridSpec(n=64, preview_n=64, auto_promote=False))
+    wide, _ = final(GridSpec(n=128, preview_n=128, dx_mm=dx, dy_mm=dx, auto_promote=False))
+    assert default >= 0.995 * wide
