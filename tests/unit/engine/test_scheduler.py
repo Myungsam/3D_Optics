@@ -704,3 +704,47 @@ def test_report_warnings_ride_on_every_later_update_including_the_terminal(sched
         assert all(u.warnings == (_W1, _W2) for u in ups[2:]), [u.warnings for u in ups]
         last = ups[-1]
         assert last.done and (last.cancelled, last.failed) == (ending == "cancelled", ending == "failed")
+
+
+_W3 = ("energy_loss", "preview-only spill")
+
+
+def test_full_tier_updates_drop_the_preview_tiers_warnings(sched):
+    """R3a carry-over (perf-sources): warnings reset per tier. Warnings reported before the first preview
+    update (a job-wide note, e.g. the session's s_clamped) ride on every update; the preview's own ride on
+    the preview updates only; from the first full-tier update on, only the full tier's are added."""
+    sink = Sink()
+    img = np.ones((2, 2))
+
+    def fn(ctx: JobContext) -> None:
+        ctx.report(0.0, warnings=(_W2,))  # job-wide, before any tier
+        ctx.report(0.05, image=img, is_preview=True, warnings=(_W3,))
+        ctx.report(0.1, is_preview=True)
+        ctx.report(0.5, image=img, is_preview=False, warnings=(_W1,))
+        ctx.report(0.9, image=img, is_preview=False)
+
+    sched.submit("led", 1, fn, sink)
+    assert sink.done.wait(_WAIT)
+    ups = sink.updates()
+    assert [u.warnings for u in ups] == [(_W2,), (_W2, _W3), (_W2, _W3), (_W2, _W1), (_W2, _W1), (_W2, _W1)]
+    assert ups[-1].done and not ups[-1].is_preview
+
+
+def test_a_job_cancelled_in_its_preview_keeps_the_preview_warnings(sched):
+    sink = Sink()
+    started, release = threading.Event(), threading.Event()
+
+    def fn(ctx: JobContext) -> None:
+        ctx.report(0.05, image=np.ones((2, 2)), is_preview=True, warnings=(_W3,))
+        started.set()
+        while not release.wait(0.005):
+            if ctx.token.is_cancelled():
+                return
+
+    sched.submit("led", 1, fn, sink)
+    assert started.wait(_WAIT)
+    sched.cancel(1)
+    assert sink.done.wait(_WAIT)
+    release.set()
+    last = sink.updates()[-1]
+    assert last.cancelled and last.warnings == (_W3,)
