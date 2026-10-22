@@ -7,10 +7,12 @@ import time
 
 import numpy as np
 import pytest
+import scipy.fft
 
 from optray.contracts.engine_api import CANCEL_DEADLINE_S, HEARTBEAT_S, ProgressUpdate
 from optray.engine import scheduler as sch
 from optray.engine.scheduler import LANE_FFT_WORKERS, LANE_THREADS, JobContext, Scheduler
+from optray.wave import fft as wave_fft
 
 _WAIT = 10.0  # generous condition timeout; never a pass criterion
 _SHORT_SHUTDOWN_S = 0.2  # shutdown timeout for the uncooperative-job test (well under _WAIT)
@@ -59,7 +61,13 @@ def _blocker(started: threading.Event, release: threading.Event):
 
 def test_lane_policy():
     assert LANE_THREADS == {"interactive": 1, "background": 2}
-    assert LANE_FFT_WORKERS == {"interactive": 6, "background": 1}
+    assert LANE_FFT_WORKERS == {"interactive": 4, "background": 1}
+
+
+def test_lane_policy_stays_within_eight_cores():
+    """R8: every lane thread may run its FFT workers at once; together at most 8 cores."""
+    assert sum(LANE_THREADS[lane] * LANE_FFT_WORKERS[lane] for lane in LANE_THREADS) <= 8
+    assert max(LANE_FFT_WORKERS.values()) <= wave_fft.MAX_WORKERS
 
 
 def test_normal_job_reports_generation_and_final_done(sched):
@@ -328,7 +336,28 @@ def test_context_exposes_lane_fft_workers(sched):
     sched.submit("cache", 1, lambda ctx: seen.__setitem__("i", ctx.fft_workers), s1, lane="interactive")
     sched.submit("led", 1, lambda ctx: seen.__setitem__("b", ctx.fft_workers), s2)
     assert s1.done.wait(_WAIT) and s2.done.wait(_WAIT)
-    assert seen == {"i": 6, "b": 1}
+    assert seen == {"i": 4, "b": 1}
+
+
+def test_jobs_run_inside_their_lanes_fft_workers_context(sched):
+    """R8: the lane's FFT worker count is the job thread's ``scipy.fft`` context, which ``wave.fft`` reads
+    (F-asm-8); the pool thread is back at the default afterwards."""
+    seen: dict[str, tuple[int, int]] = {}
+
+    def probe(key: str):
+        return lambda ctx: seen.__setitem__(key, (scipy.fft.get_workers(), wave_fft.workers()))
+
+    s1, s2 = Sink(), Sink()
+    sched.submit("cache", 1, probe("i"), s1, lane="interactive")
+    sched.submit("led", 1, probe("b"), s2)
+    assert s1.done.wait(_WAIT) and s2.done.wait(_WAIT)
+    assert seen == {"i": (4, 4), "b": (1, 1)}
+    s3 = Sink()
+    sched.submit("cache", 2, lambda ctx: None, s3, lane="interactive")
+    assert s3.done.wait(_WAIT)
+    after: list[int] = []
+    sched._pool.submit(lambda: after.append(scipy.fft.get_workers())).result(_WAIT)
+    assert after == [1]
 
 
 def test_shutdown_cancels_live_jobs_and_rejects_new_ones():
