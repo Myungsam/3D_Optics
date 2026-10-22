@@ -1,0 +1,552 @@
+"""Pipeline cache costs (W6 perf-cache, wave/pipeline.py): in-glass sections, frozen replay plans, kept per-call work.
+
+Each cost change keeps the result bit for bit, except the in-glass sections: they changed method (a2 to the gap's
+entry plane + a pop4 hop instead of an a2 trace to every plane), and their bounds against the former a2-to-the-plane
+section are pinned here (wave/pipeline.py, "In-glass sections")."""
+
+import dataclasses
+import math
+import threading
+import time
+import tomllib
+from pathlib import Path
+
+import numpy as np
+import pytest
+from scipy import ndimage
+
+from optray.contracts.optics_types import IDENTITY_FRAME
+from optray.contracts.source_imaging_types import LaserSource, PlaneWaveSource
+from optray.contracts.wave_types import Field, GridSpec, Medium, pilot_from_waist
+from optray.contracts.zmx_types import build_system, make_surface, paraxial_surface
+from optray.glass.catalog import default_glass_provider
+from optray.wave import pipeline as pl
+from optray.wave.propagators.pop4 import Pop4, debye_estimate_rad
+from optray.wave.surface_op import inverse_aim
+
+DATA = Path(__file__).resolve().parents[2] / "data"
+GRID = GridSpec(n=128, preview_n=64, n_max=512)  # small grids keep the unit tests fast
+WL_UM = 0.6328
+with (DATA / "ac_constants.toml").open("rb") as _fh:
+    AC18 = tomllib.load(_fh)["ac18"]
+# In-glass hop vs the former a2-to-the-plane section on the AC-18 beam (w0 = 1 mm, waist s = −50, [ac18].n, no
+# promotion): (complex rel L2, intensity rel L2) bounds, numerics-only (no AC key). Measured 2026-10-23: LA1131
+# 4.1e-4 / 6.6e-6, AL100200G 1.6e-3 / 3.1e-5, 45-089 2.7e-2 / 6.8e-3 (w0 overfills its r = 1.25 mm). The gap is the
+# diffraction the geometric a2 map leaves out (a2 with rays at every pixel agrees with 128² rays to 1e-8 on LA1131).
+IN_GLASS_BOUND = {"LA1131": (1e-3, 2e-5), "AL100200G": (3e-3, 1e-4), "45-089": (4e-2, 1.2e-2)}
+HOP_POWER_REL = 1e-6  # the hop is free propagation in one medium: it keeps the entry's power
+HOP_GRID_REL = 5e-5  # LA1131 hop at 512² vs 1024² (measured 1.0e-5; its distance to a2 is 4e-4 on both)
+
+
+@pytest.fixture(scope="module")
+def glass():
+    return default_glass_provider()
+
+
+def _load(part):
+    result = pl._resolve("load_zmx")(DATA / "zmx" / f"{part}.zmx")
+    assert result.ok, result.message
+    return result.system
+
+
+@pytest.fixture(scope="module")
+def la1131():
+    return _load("LA1131")
+
+
+def _plane_coords(plane):
+    ny, nx = plane.shape
+    return (np.arange(nx) - nx // 2)[None, :] * plane.dx_mm, (np.arange(ny) - ny // 2)[:, None] * plane.dy_mm
+
+
+def _tem00_input(plane, w, waist_s, wl_um=WL_UM):
+    x, y = _plane_coords(plane)
+    pilot = pilot_from_waist((w, w), (waist_s, waist_s), plane.s_mm, plane.n, wl_um, plane.frame)
+    q_inv = 1.0 / complex(pilot.Q[0, 0])
+    u = np.exp(-0.5j * pilot.k0_per_mm * (x * x + y * y) * q_inv).astype(np.complex64)
+    return Field(u, plane.dx_mm, plane.dy_mm, wl_um, plane.n, plane.s_mm, "plane", None, None, plane.frame), pilot
+
+
+def _tilted(field, sin_x):
+    x, _ = _plane_coords(pl._plane_of(field))
+    u = (field.u * np.exp(-1j * field.k0_per_mm * field.n * sin_x * x)).astype(np.complex64)
+    return dataclasses.replace(field, u=u)
+
+
+def _c1(system, glass, source, w=1.0, waist_s=-10.0, model="ray"):
+    """C1 build with a TEM00 input on the source plane (replayable), and that input."""
+    given = _tem00_input(pl.WavePipeline(system, glass, source, GRID, model).input_plane(), w, waist_s, source.wl_um)
+    return pl.WavePipeline(system, glass, source, GRID, model, input_field=given).build_cache(), given[0]
+
+
+def _paraxial(f_mm, length_mm):
+    return build_system(
+        [make_surface(0, thickness=math.inf), paraxial_surface(1, f_mm, length_mm), make_surface(2)],
+        wavelengths_um=(WL_UM,),
+    )
+
+
+@pytest.fixture(scope="module")
+def replay_cases(glass, la1131):
+    """(cache, own input): LA1131 a2 element (C1 laser), an f = 100 PARAXIAL lens into its focus (C1 laser), and
+    LA1131 by a1 (glass gap as a pop4 segment) under a plane wave."""
+    laser = LaserSource(WL_UM, (1.0, 1.0), -10.0, (1.0, 1.0))
+    cases = [_c1(la1131, glass, laser), _c1(_paraxial(100.0, 150.0), glass, laser)]
+    plane_wave = pl.WavePipeline(la1131, glass, PlaneWaveSource(WL_UM, 4.0), GRID, "thin").build_cache()
+    cases.append((plane_wave, plane_wave.chain[0].start[0]))
+    return cases
+
+
+def _segments(cache):
+    return [p for p in cache._pieces if isinstance(p, pl._Segment) and isinstance(p.prop, Pop4) and p.length > 0.0]
+
+
+def _rerun(seg, anchor, ds):
+    """The frozen prop the former ``_Segment.frozen`` made: the anchor call re-run with ``record``."""
+    prop = seg.prop
+    if prop.debye_rad is None:
+        est = debye_estimate_rad(anchor[0], anchor[1], ds)
+        prop = dataclasses.replace(prop, debye_rad=0.0 if est is None else est)
+    record = []
+    dataclasses.replace(prop, record=record)(anchor[0], anchor[1], ds, seg.medium)
+    return dataclasses.replace(prop, plan=tuple(record))
+
+
+def _same_frozen(a, b):
+    return (a.plan, a.debye_rad, a.theta_max_rad, a.handoff) == (b.plan, b.debye_rad, b.theta_max_rad, b.handoff)
+
+
+# --- frozen plans recorded as the calls run (prof-mask "plan recording", prof-led C3) ---------------------------------
+
+
+def test_the_build_freezes_each_segment_call_as_a_rerun_would(replay_cases):
+    """The build keeps every segment call's frozen prop (Debye criterion, leg plan) as it runs; it equals what
+    re-running that call with ``record`` gives, and ``frozen`` hands it out without another call."""
+    checked = 0
+    for cache, _ in replay_cases:
+        for seg in _segments(cache):
+            key = (id(seg.start[0]), seg.length)
+            kept = seg.plans[key]
+            assert _same_frozen(kept, _rerun(seg, seg.start, seg.length)), (seg.lo, seg.hi)
+            assert seg.frozen(seg.start, seg.length) is kept
+            if seg.waist_call_d is not None:
+                waist = seg.plans[(id(seg.start[0]), seg.waist_call_d)]
+                assert _same_frozen(waist, _rerun(seg, seg.start, seg.waist_call_d))
+            checked += 1
+    assert checked >= 4
+
+
+def test_an_at_query_freezes_its_call_so_the_replay_runs_each_segment_once(replay_cases, monkeypatch):
+    """A replay to a plane inside a segment takes the plan of the ``at()`` call for that plane (the replay's own
+    ``at(s)``): every pop4 call of the replay runs a bound plan (no recording run), and its own input lands on at(s)
+    bit for bit."""
+    cache, own = replay_cases[1]  # PARAXIAL f = 100: source segment, lens, segment into the focus
+    calls = []
+    real = Pop4.__call__
+
+    def counting(self, *args, **kw):
+        calls.append(self.plan is not None)
+        return real(self, *args, **kw)
+
+    monkeypatch.setattr(Pop4, "__call__", counting)
+    for s in (50.0, 99.0, 120.0):
+        ref = cache.at(s)
+        calls.clear()
+        out = cache.replay(_tilted(own, 1e-5), s)
+        assert all(calls) and 2 <= len(calls) <= 3, (s, calls)  # source segment, (whole segment,) the call to s
+        np.testing.assert_array_equal(cache.replay(own, s).u, ref.u)
+        assert out.u.shape == ref.u.shape
+
+
+def test_frozen_queries_are_bounded(replay_cases):
+    cache, _ = replay_cases[1]
+    seg = _segments(cache)[-1]
+    for k in range(pl.FROZEN_QUERIES + 10):
+        cache.at(seg.lo + (k + 1) * (seg.hi - seg.lo) / (pl.FROZEN_QUERIES + 20))
+    assert len(seg.queried) == pl.FROZEN_QUERIES
+    assert len(seg.anchors) <= pl.FROZEN_QUERIES
+
+
+def test_waist_anchor_is_decided_once_per_plane(replay_cases, monkeypatch):
+    """I5 R3d: the waist-anchor decision (``_route`` + ``_legs``: FFTs) is kept per path offset."""
+    cache, _ = replay_cases[1]
+    seg = next(p for p in _segments(cache) if p.waist is not None)
+    d = seg.waist_d - 0.01 * seg.length  # nearer the waist: the leg check runs
+    routes = []
+    real = Pop4._route
+
+    def counting(self, *args, **kw):
+        routes.append(1)
+        return real(self, *args, **kw)
+
+    monkeypatch.setattr(Pop4, "_route", counting)
+    first = seg.waist_anchor(d)
+    assert routes == [1]
+    assert seg.waist_anchor(d) is first and routes == [1]
+    assert seg._waist_anchor(d) == first
+
+
+# --- per-replay work kept (prof-mask cause 2) --------------------------------------------------------------------------
+
+
+def _gaussian(n, dx, w):
+    x = (np.arange(n) - n // 2) * dx
+    u = np.exp(-(x[None, :] ** 2 + x[:, None] ** 2) / w**2).astype(np.complex64)
+    return Field(u, dx, dx, WL_UM, 1.0, 0.0, "plane", None, None, IDENTITY_FRAME)
+
+
+def test_operator_input_rereference_is_computed_once_per_grid(monkeypatch):
+    """``_OpStep.prepare`` keeps the re-reference factor of the last input grid and reference (the same on every
+    replay of the frozen chain); the prepared field is the one ``_as_sphere_quad`` gives, bit for bit."""
+    ref_q = np.eye(2, dtype=np.complex128) * complex(50.0, 400.0)
+    step = pl._OpStep(0.0, None, ref_q, (64, 64), 0, None)
+    made = []
+    real = pl._sphere_quad_factor
+
+    def counting(field, q):
+        made.append(field.u.shape)
+        return real(field, q)
+
+    monkeypatch.setattr(pl, "_sphere_quad_factor", counting)
+    a, b = _gaussian(64, 0.01, 0.1), _gaussian(64, 0.01, 0.2)
+    for field in (a, b, a):
+        np.testing.assert_array_equal(step.prepare(field, []).u, pl._as_sphere_quad(field, ref_q, real(field, ref_q)).u)
+    assert made == [(64, 64)]
+    step.prepare(_gaussian(64, 0.02, 0.1), [])  # another pitch: a new factor
+    assert len(made) == 2
+
+
+def _tilt_reference(field):
+    """The former ``_tilt_note``: complex128 power spectrum centroid."""
+    spec = np.abs(np.fft.fft2(np.asarray(field.u, np.complex128))) ** 2
+    total = float(spec.sum())
+    if total <= 0.0:
+        return []
+    ny, nx = field.u.shape
+    steps = (
+        abs(float((spec.sum(axis=0) * np.fft.fftfreq(nx)).sum()) / total),
+        abs(float((spec.sum(axis=1) * np.fft.fftfreq(ny)).sum()) / total),
+    )
+    step = 2.0 * math.pi * max(steps)
+    if step > pl.NYQUIST_GRADIENT_LIMIT:
+        return [("nyquist", f"replay 입력 기울기: 위상 {step:.2f} rad/px > π/2 (고정 격자)")]
+    return []
+
+
+def test_tilt_note_screen_gives_the_complex128_note_exactly():
+    """The complex64 screen decides only far from the limit; every note (and no note) equals the complex128 one,
+    tilts swept across the limit and around the screen's margin."""
+    base = _gaussian(128, 0.01, 0.2)
+    x = (np.arange(128) - 64)[None, :]
+    limit = pl.NYQUIST_GRADIENT_LIMIT
+    phis = [0.0, 0.5 * limit, 2.0 * limit, limit - 2 * pl.TILT_SCREEN_RAD, limit + 2 * pl.TILT_SCREEN_RAD]
+    phis += list(limit + np.linspace(-1.5, 1.5, 31) * pl.TILT_SCREEN_RAD)
+    hits = 0
+    for phi in phis:
+        field = dataclasses.replace(base, u=(base.u * np.exp(1j * phi * x)).astype(np.complex64))
+        notes = []
+        pl._tilt_note(field, notes)
+        assert notes == _tilt_reference(field), phi
+        hits += bool(notes)
+    assert 0 < hits < len(phis)
+    zero, notes = dataclasses.replace(base, u=np.zeros_like(base.u)), []
+    pl._tilt_note(zero, notes)
+    assert notes == []
+
+
+def test_power_is_kept_per_field_object():
+    field = _gaussian(64, 0.01, 0.1)
+    p = pl._power(field)
+    assert p == float(np.sum(np.abs(field.u) ** 2, dtype=np.float64)) * field.dx * field.dy
+    assert pl._POWERS[field] == p and pl._power(field) == p
+
+
+# --- in-glass sections -------------------------------------------------------------------------------------------------
+
+
+def _interior(cache):
+    return next(p for p in cache._pieces if isinstance(p, pl._Interior))
+
+
+def test_in_glass_plane_is_the_entry_plane_plus_one_pop4_hop(la1131, glass):
+    """An interior plane = the a2 element to its gap's entry plane (S1, out_s at its label) and one pop4 call in the
+    glass over the path to it, θ_max bound to the entry's a2 value; the surface plane itself is the entry."""
+    for preview in (True, False):
+        build = pl._Build(
+            pl.WavePipeline(la1131, glass, LaserSource(WL_UM, (1.0, 1.0), -10.0, (1.0, 1.0)), GRID), None, preview
+        )
+        cache = build.run()
+        piece = _interior(cache)
+        entry = piece.build(build.labels[1])(*piece.start)
+        np.testing.assert_array_equal(cache.at(build.labels[1]).u, entry.field.u)
+        hop = dataclasses.replace(build.pop4, theta_max_rad=float(entry.diagnostics["theta_max_rad"]))
+        medium = Medium(float(build.media[1]), "N-BK7")
+        for s in (0.5, 2.67, 5.0):
+            out = hop(entry.field, entry.pilot, s - build.labels[1], medium)
+            got = cache.at(s)
+            np.testing.assert_array_equal(got.u, out.field.u)
+            assert (got.dx, got.dy, got.representation, got.ref_R, got.frame) == (
+                out.field.dx,
+                out.field.dy,
+                out.field.representation,
+                out.field.ref_R,
+                out.field.frame,
+            )
+            assert got.s_mm == s and got.n == pytest.approx(medium.n)
+            assert pl._power(got) == pytest.approx(pl._power(entry.field), rel=HOP_POWER_REL)
+
+
+def test_each_glass_gap_takes_its_own_entry_once_even_from_two_threads(glass, monkeypatch):
+    """45-089 (cemented): a plane in the second glass takes the entry on S2's plane; each entry operator is built
+    once per gap, also when two threads ask for planes of the same gap together."""
+    system = _load("45-089")
+    calls = []
+    real = inverse_aim.build_operator
+
+    def spy(system_, glass_, chief, first, wl, **kw):
+        calls.append(kw["out_s_mm"])
+        return real(system_, glass_, chief, first, wl, **kw)
+
+    monkeypatch.setattr(inverse_aim, "build_operator", spy)
+    cache = pl.WavePipeline(system, glass, LaserSource(0.5876, (0.5, 0.5), -10.0, (1.0, 1.0)), GRID).build_cache(
+        preview=True
+    )
+    built = len(calls)
+    piece = _interior(cache)
+    assert [a for a, _ in piece.gaps] == pytest.approx([0.0, 1.97])
+    threads = [threading.Thread(target=cache.at, args=(s,)) for s in (2.2, 2.5)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    cache.at(1.0)
+    cache.at(2.9)
+    assert sorted(calls[built:]) == pytest.approx([0.0, 1.97])
+    assert cache.at(2.5).n == pytest.approx(piece.gaps[1][1].n) and piece.gaps[1][1].n != pytest.approx(
+        piece.gaps[0][1].n
+    )
+
+
+def test_in_glass_replay_runs_the_kept_entry_map_and_the_frozen_hop(la1131, glass, monkeypatch):
+    """A replay to an interior plane: the source segment, the entry operator's kept map (no trace), the hop on the
+    plan of that plane's at() call; its own input gives at(s) bit for bit."""
+    cache, own = _c1(la1131, glass, LaserSource(WL_UM, (1.0, 1.0), -10.0, (1.0, 1.0)))
+    traced = []
+    real_map = inverse_aim.InverseAimOperator._map
+
+    def counting_map(self, *args, **kw):
+        traced.append(1)
+        return real_map(self, *args, **kw)
+
+    pops = []
+    real_pop = Pop4.__call__
+
+    def counting_pop(self, *args, **kw):
+        pops.append(self.plan is not None)
+        return real_pop(self, *args, **kw)
+
+    for s in (2.67, 4.0):
+        ref = cache.at(s)
+        monkeypatch.setattr(inverse_aim.InverseAimOperator, "_map", counting_map)
+        monkeypatch.setattr(Pop4, "__call__", counting_pop)
+        out = cache.replay(_tilted(own, 1e-5), s)
+        assert traced == [] and pops == [True, True], (s, traced, pops)
+        np.testing.assert_array_equal(cache.replay(own, s).u, ref.u)
+        assert (out.dx, out.u.shape) == (ref.dx, ref.u.shape)
+        monkeypatch.undo()
+        pops.clear()
+
+
+def _on_grid(a, b):
+    """``b`` sampled on ``a``'s grid (cubic on its residual) and put on ``a``'s reference."""
+    x, y = np.broadcast_arrays(*pl._coords(a.u.shape, a.dx, a.dy))
+    nyb, nxb = b.u.shape
+    at = [y / b.dy + nyb // 2, x / b.dx + nxb // 2]
+    ub = np.asarray(b.u, np.complex128)
+    u = ndimage.map_coordinates(ub.real, at, order=3) + 1j * ndimage.map_coordinates(ub.imag, at, order=3)
+    return u * np.exp(1j * (pl._ref_phase(b, x, y) - pl._ref_phase(a, x, y)))
+
+
+@pytest.mark.parametrize("part", AC18["parts"])
+def test_in_glass_sections_stay_within_the_pinned_bounds_of_the_a2_path(glass, part):
+    """The AC-18 beam at [ac18].n (no promotion): every in-glass section against the former a2 trace to the same plane
+    within ``IN_GLASS_BOUND`` (complex and intensity rel L2), the hop keeps the entry's power, and the sections warn
+    the same kinds as the a2 path did."""
+    system = _load(part)
+    source = LaserSource(system.wavelengths_um[0], (1.0, 1.0), -50.0, (1.0, 1.0))
+    grid = GridSpec(n=int(AC18["n"]), preview_n=256, auto_promote=False)
+    cache = pl.WavePipeline(system, glass, source, grid, "ray").build_cache()
+    piece = _interior(cache)
+    tol, tol_i = IN_GLASS_BOUND[part]
+    ends = [a for a, _ in piece.gaps] + [piece.a2_s(piece.hi)]
+    for i in range(len(piece.gaps)):
+        for frac in (0.5, 0.999):
+            t = ends[i] + frac * (ends[i + 1] - ends[i])
+            s = piece.lo + t - piece.a2_s(piece.lo)  # an on-axis element: labels are paths
+            former = piece.build(piece.a2_s(s))(*piece.start)
+            new = cache.at(s)
+            a = np.asarray(former.field.u, np.complex128)
+            b = _on_grid(former.field, new)
+            assert np.linalg.norm(b - a) / np.linalg.norm(a) <= tol, s
+            ia, ib = np.abs(a) ** 2, np.abs(b) ** 2
+            assert np.linalg.norm(ib - ia) / np.linalg.norm(ia) <= tol_i, s
+            assert pl._power(new) == pytest.approx(pl._power(piece.entry(i)[1].field), rel=HOP_POWER_REL)
+            kinds = {code for code, _ in cache.warnings_at(s)} - {code for code, _ in piece.prior}
+            assert kinds == {code for code, _ in former.warnings}, s
+
+
+# --- contract v1.12: per-query cancel ----------------------------------------------------------------------------------
+
+
+class _Token:
+    def __init__(self, cancelled):
+        self.cancelled = cancelled
+
+    def is_cancelled(self):
+        return self.cancelled
+
+
+def test_a_set_query_token_is_ignored_by_the_one_transform_cache(la1131, glass):
+    """v1.12 ``at``/``warnings_at(s, cancel=...)``: one transform per query, so the token is accepted and ignored: a
+    set token gives the same field and warnings, on a new plane and on a kept one."""
+    plain = pl.WavePipeline(la1131, glass, LaserSource(WL_UM, (1.0, 1.0), -10.0, (1.0, 1.0)), GRID).build_cache(
+        preview=True
+    )
+    other = pl.WavePipeline(la1131, glass, LaserSource(WL_UM, (1.0, 1.0), -10.0, (1.0, 1.0)), GRID).build_cache(
+        preview=True
+    )
+    for s in (-5.0, 2.67, 30.0, 30.0):
+        np.testing.assert_array_equal(other.at(s, cancel=_Token(True)).u, plain.at(s).u)
+        assert other.warnings_at(s, cancel=_Token(True)) == plain.warnings_at(s)
+
+
+# --- replay memo (keyword extension for GsmCache, perf-sources) --------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def memo_cases(glass, la1131):
+    """(cache, own input, planes): LA1131 a2 element (object side, glass, image side, past focus), the routed LA1131
+    w = 5 build whose image-side segment runs a caustic Debye leg, and an f = 100 PARAXIAL focus (waist anchor)."""
+    laser = LaserSource(WL_UM, (1.0, 1.0), -10.0, (1.0, 1.0))
+    cases = [(*_c1(la1131, glass, laser), (-5.0, 0.0, 1.0, 2.67, 4.0, 5.34, 30.0, 46.0, 60.0))]
+    source, grid = LaserSource(WL_UM, (5.0, 5.0), 0.0, (1.0, 1.0)), GridSpec(n=256, preview_n=128, n_max=1024)
+    plane = pl.WavePipeline(la1131, glass, source, grid).input_plane(preview=True)
+    given = _tem00_input(plane, 5.0, 0.0)
+    routed = pl.WavePipeline(la1131, glass, source, grid, input_field=given).build_cache(preview=True)
+    assert [leg[0] for leg in routed.chain[-1].frozen(routed.chain[-1].start, routed.chain[-1].length).plan][:1] == [
+        "debye_caustic"
+    ]
+    cases.append((routed, given[0], (2.67, 30.0, 45.0, 51.0, 5.34)))
+    cases.append((*_c1(_paraxial(100.0, 150.0), glass, laser), (50.0, 99.0, 100.0, 120.0, 150.0, -5.0)))
+    return cases
+
+
+def test_memo_replays_equal_plain_replays_bit_for_bit(memo_cases):
+    """One memo per input field: replays to planes in any order (object side, glass, image side, a caustic Debye leg,
+    a waist anchor) give the plain replay's field and warnings bit for bit."""
+    for cache, own, planes in memo_cases:
+        for field in (own, _tilted(own, 2e-5)):
+            memo = {}
+            for s in (*planes, *reversed(planes)):
+                got = cache.replay(field, s, memo=memo)
+                warned = cache.replay_warnings()
+                want = cache.replay(field, s)
+                np.testing.assert_array_equal(got.u, want.u, err_msg=f"s = {s}")
+                assert (got.dx, got.dy, got.s_mm, got.frame) == (want.dx, want.dy, want.s_mm, want.frame)
+                assert warned == cache.replay_warnings(), s
+
+
+def test_memo_resumes_at_the_target_piece(memo_cases, monkeypatch):
+    """After a memo replay, a replay of the same field to another plane runs only the target piece: no source-segment
+    call, no element map application, the interior entry reused."""
+    cache, own, _ = memo_cases[0]
+    field, memo = _tilted(own, 2e-5), {}
+    cache.replay(field, 30.0, memo=memo)
+    cache.replay(field, 2.67, memo=memo)
+    pops, maps = [], []
+    real_pop, real_apply = Pop4.__call__, inverse_aim.InverseAimOperator._apply
+
+    def count_pop(self, *args, **kw):
+        pops.append(1)
+        return real_pop(self, *args, **kw)
+
+    def count_apply(self, *args, **kw):
+        maps.append(1)
+        return real_apply(self, *args, **kw)
+
+    monkeypatch.setattr(Pop4, "__call__", count_pop)
+    monkeypatch.setattr(inverse_aim.InverseAimOperator, "_apply", count_apply)
+    for s in (cache.at(46.0), cache.at(4.0)):  # the at() queries first, so only the replay is counted
+        pops.clear()
+        maps.clear()
+        cache.replay(field, s.s_mm, memo=memo)
+        assert (len(pops), len(maps)) == (1, 0), (s.s_mm, pops, maps)
+
+
+def test_memo_of_another_cache_raises_and_another_field_resets_it(memo_cases):
+    (cache, own, _), (other, other_own, _) = memo_cases[2], memo_cases[0]
+    memo = {}
+    cache.replay(own, 120.0, memo=memo)
+    with pytest.raises(ValueError, match="another cache"):
+        other.replay(other_own, 30.0, memo=memo)
+    tilted = _tilted(own, 2e-5)
+    np.testing.assert_array_equal(cache.replay(tilted, 120.0, memo=memo).u, cache.replay(tilted, 120.0).u)
+    assert memo["input"] is tilted
+
+
+# --- in-glass: lead conditions (W6 B approval) -------------------------------------------------------------------------
+
+
+def test_the_concentric_lit_step_watch_runs_on_an_in_glass_hop(la1131, glass):
+    """N15: an under-sampled in-glass hop (LA1131 filled by w0 = 8 mm on 128², no promotion: residual steps ~π per
+    pixel) warns the concentric leg's lit-pixel nyquist on the section, as on any free segment."""
+    grid = dataclasses.replace(GRID, auto_promote=False)
+    cache = pl.WavePipeline(la1131, glass, LaserSource(WL_UM, (8.0, 8.0), -10.0, (1.0, 1.0)), grid).build_cache()
+    for s in (1.6, 3.2, 5.0):
+        hop = [t for c, t in cache.warnings_at(s) if c == "nyquist" and t.startswith("[concentric")]
+        assert hop and "동심 전달 잔여 위상 Nyquist" in hop[0], (s, cache.warnings_at(s))
+
+
+def test_in_glass_hop_has_converged_on_la1131_so_its_deviation_is_diffraction(la1131, glass):
+    """The AC-18 beam at 512² and 1024²: the hop changes by < HOP_GRID_REL between them, ten times less than its
+    distance to the a2 path, and that distance stays the same on both grids (diffraction, not sampling)."""
+    source = LaserSource(la1131.wavelengths_um[0], (1.0, 1.0), -50.0, (1.0, 1.0))
+    runs = {}
+    for n in (512, 1024):
+        cache = pl.WavePipeline(la1131, glass, source, GridSpec(n=n, n_max=2048, auto_promote=False)).build_cache()
+        runs[n] = (cache, _interior(cache))
+    s = 4.8
+    hop = {n: runs[n][0].at(s) for n in runs}
+    a2 = {n: runs[n][1].build(runs[n][1].a2_s(s))(*runs[n][1].start).field for n in runs}
+
+    def rel(a, b):
+        u = np.asarray(a.u, np.complex128)
+        return np.linalg.norm(_on_grid(a, b) - u) / np.linalg.norm(u)
+
+    grid_change = rel(hop[1024], hop[512])
+    dev = [rel(a2[n], hop[n]) for n in runs]
+    assert grid_change < HOP_GRID_REL and dev[0] > 10 * grid_change
+    assert dev[1] == pytest.approx(dev[0], rel=0.05)
+
+
+def test_a_full_build_makes_its_entry_planes_in_the_background(glass, monkeypatch):
+    """A full-tier build starts one thread per glass gap that makes its entry plane, so the first in-glass section is
+    one hop; a preview build leaves them to the first query; a cancelled build token skips the work."""
+    system = _load("45-089")
+    source = LaserSource(0.5876, (0.5, 0.5), -10.0, (1.0, 1.0))
+    full = pl.WavePipeline(system, glass, source, GRID).build_cache()
+    piece = _interior(full)
+    deadline = time.monotonic() + 60.0
+    while len(piece.entries) < len(piece.gaps) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert sorted(piece.entries) == [0, 1]
+    calls = []
+    monkeypatch.setattr(piece, "build", lambda out_s: calls.append(out_s))
+    full.at(1.0)
+    full.at(2.5)
+    assert calls == []
+    preview = _interior(pl.WavePipeline(system, glass, source, GRID).build_cache(preview=True))
+    time.sleep(0.2)
+    assert preview.entries == {}
+    pl._warm(preview, 0, _Token(True))
+    assert preview.entries == {}

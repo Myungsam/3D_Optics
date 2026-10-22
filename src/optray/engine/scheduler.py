@@ -135,7 +135,10 @@ class Job:
         self._n_done = 0
         self._n_total = 0
         self._image: NDArray[np.float64] | None = None
-        self._warnings: tuple[WaveWarning, ...] = ()  # accumulated, de-duplicated, arrival order
+        self._warnings: tuple[WaveWarning, ...] = ()  # job-wide + current tier, de-duplicated, arrival order
+        self._job_warnings: tuple[WaveWarning, ...] = ()  # reported before the first preview update
+        self._tier_warnings: tuple[WaveWarning, ...] = ()  # of the current tier (reset at preview -> full)
+        self._tier: Literal["preview", "full"] | None = None
         self._dx = 0.0
         self._dy = 0.0
         self._is_preview = False
@@ -212,7 +215,15 @@ class Job:
         with self._lock:
             if self._terminal:
                 return
-            self._warnings = tuple(dict.fromkeys((*self._warnings, *warnings)))
+            if is_preview:
+                self._tier = "preview"
+            elif self._tier == "preview":  # the first full-tier update: the preview's warnings no longer apply
+                self._tier, self._tier_warnings = "full", ()
+            if self._tier is None:
+                self._job_warnings = tuple(dict.fromkeys((*self._job_warnings, *warnings)))
+            else:
+                self._tier_warnings = tuple(dict.fromkeys((*self._tier_warnings, *warnings)))
+            self._warnings = tuple(dict.fromkeys((*self._job_warnings, *self._tier_warnings)))
             self._progress = min(1.0, max(self._progress, float(progress)))
             self._n_done, self._n_total = n_done, n_total
             if image is not None:
@@ -281,7 +292,9 @@ class JobContext:
     ) -> None:
         """Send a progress update (progress is clamped monotone). Dropped after cancel. ``warnings`` join
         the job's de-duplicated list (arrival order), which rides on every later update, the heartbeats
-        and the terminal update included (contract v1.10 ``ProgressUpdate.warnings``)."""
+        and the terminal update included (contract v1.10 ``ProgressUpdate.warnings``), per tier: warnings
+        reported before the first ``is_preview`` update are job-wide; those of the preview tier stop at
+        the first full-tier (``is_preview=False``) update after it, which starts the full tier's list."""
         self._job._report(progress, n_done, n_total, image, dx_mm, dy_mm, is_preview, message, warnings)
 
     def checkpoint(self) -> bool:

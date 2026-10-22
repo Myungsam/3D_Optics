@@ -364,3 +364,17 @@ def test_concurrent_calls_match_a_fresh_hybrid():
         got = list(pool.map(lambda f: op(f, pilot), jobs))
     for g, w in zip(got, want, strict=True):
         _same(g, w)
+
+
+@pytest.mark.parametrize(("part", "w"), [("LA1131", WEAK_W_MM), ("AL100200G", 0.5 * STRONG_FILL_MM)], ids=["a1", "a2"])
+def test_map_energy_ratio_is_the_chosen_operators(part, w):
+    """Contract v1.12: the hybrid reports ``map_energy_ratio`` of the operator it chose (a1 or a2)."""
+    lens = _Lens(part, 1)
+    field = lens.gaussian(w) if part == "LA1131" else lens.filled(STRONG_FILL_MM)
+    pilot = lens.pilot(field, w)
+    op = lens.operator()
+    res = op(field, pilot)
+    chosen = (thin if op.selection == "thin" else inverse_aim).build_operator(
+        lens.system, lens.glass, lens.chief, 1, WL_UM
+    )
+    assert res.diagnostics["map_energy_ratio"] == chosen(field, pilot).diagnostics["map_energy_ratio"]

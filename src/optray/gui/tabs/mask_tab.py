@@ -364,9 +364,9 @@ class MaskTab(QtWidgets.QWidget):
         self._cancel_session_job(self._job_gen)
 
     def _cancel_session_job(self, generation: int) -> None:
-        """The only place that talks to ``session.cancel`` (swap for a mask-kind cancel here)."""
+        """The only place that talks to ``session.cancel``; kind="mask" spares same-generation LED jobs."""
         if self._session is not None:
-            self._session.cancel(generation)
+            self._session.cancel(generation, "mask")
 
     def warnings(self) -> list[WaveWarning]:
         return list(self._warnings)

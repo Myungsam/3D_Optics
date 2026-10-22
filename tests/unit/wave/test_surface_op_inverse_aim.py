@@ -1062,3 +1062,67 @@ def test_concurrent_calls_share_the_maps_and_match_serial_results():
         got = list(pool.map(lambda job: op(*job), jobs))
     for g, w in zip(got, want, strict=True):
         _assert_same_result(g, w)
+
+
+# --- map_energy_ratio (contract v1.12): the numeric map's power ratio, aperture clipping excluded ------------------
+
+MAP_RATIO_TOL_REL = 1e-6  # the same sum with float32 map weights against the complex64 multiplier
+CLIP_W_MM, CLIP_HALF_MM = 8.0, 16.0  # LA1131 (r = 12.7 mm apertures on both faces) clips 0.65 % of w = 8 mm
+
+
+def _without_apertures(system):
+    return replace(system, surfaces=tuple(replace(s, apertures=()) for s in system.surfaces))
+
+
+def test_map_energy_ratio_is_the_total_ratio_without_apertures():
+    """v1.12: on LA1131 at w = 1 mm the r = 12.7 mm apertures pass everything, so the map ratio is the
+    operator's total power ratio."""
+    lens, field, pilot = _replay_lens()
+    res = lens.operator(end_surface_index=2)(field, pilot)
+    d = res.diagnostics
+    assert d["map_energy_ratio"] == pytest.approx(d["energy_ratio"], rel=MAP_RATIO_TOL_REL)
+
+
+def test_map_energy_ratio_excludes_the_aperture_clip():
+    """v1.12: LA1131 at w = 8 mm loses 0.65 % at its apertures (physical, D20). The map ratio leaves the clip
+    out: it equals the total ratio of the same element with its apertures removed, and stays within
+    ENERGY_LOSS_WARN_REL of 1. Field and warnings are those of the clipped call (only a diagnostic is added)."""
+    lens = _Lens("LA1131", 1, WL_UM)
+    field, pilot = lens.gaussian(CLIP_W_MM, REPLAY_N, CLIP_HALF_MM)
+    res = lens.operator(end_surface_index=2)(field, pilot)
+    assert res.diagnostics["energy_ratio"] < 1.0 - 5e-3  # premise: the apertures clip
+    free = _without_apertures(lens.system)
+    open_res = build_operator(free, lens.glass, lens.chief, 1, lens.wl_um, end_surface_index=2)(field, pilot)
+    expected = open_res.diagnostics["energy_ratio"]
+    assert res.diagnostics["map_energy_ratio"] == pytest.approx(expected, rel=MAP_RATIO_TOL_REL)
+    assert abs(res.diagnostics["map_energy_ratio"] - 1.0) <= ENERGY_LOSS_WARN_REL
+
+
+def test_map_energy_ratio_shows_the_holes():
+    """v1.12: the hemisphere of test_missed_rays_leave_holes (no apertures) leaves holes; the map ratio reports
+    that numeric loss, equal to the total ratio, and the map-loss warning stands."""
+    surface = std(1, 10.0, curv=1.0 / 5.0, glass_name="G")
+    system, glass, chief = _single(surface, (1.0, N_GLASS, 1.0, 1.0))
+    d = 0.1875
+    x, _ = _grid(128, d)
+    field = _field(np.ones_like(x), d, 1.0, IDENTITY_FRAME)
+    pilot = pilot_from_waist((12.0, 12.0), (0.0, 0.0), 0.0, 1.0, WL_UM, IDENTITY_FRAME)
+    res = build_operator(system, glass, chief, 1, WL_UM, n_rays=64)(field, pilot)
+    ratio = res.diagnostics["map_energy_ratio"]
+    assert res.diagnostics["n_holes"] > 0 and 1.0 - ratio > ENERGY_LOSS_WARN_REL
+    assert ratio == pytest.approx(res.diagnostics["energy_ratio"], rel=MAP_RATIO_TOL_REL)
+    assert "energy_loss" in _codes(res)
+
+
+def test_map_energy_ratio_is_the_calls_own_on_a_cached_map(traces):
+    """The ratio depends on the input envelope, so a cached call reports its own (as a fresh trace does)."""
+    lens = _Lens("LA1131", 1, WL_UM)
+    field, pilot = lens.gaussian(CLIP_W_MM, REPLAY_N, CLIP_HALF_MM)
+    op = lens.operator(end_surface_index=2)
+    op(field, pilot)
+    other = _offset_narrow(field)
+    traces.clear()
+    cached = op(other, pilot)
+    assert traces == []
+    fresh = lens.operator(end_surface_index=2)(other, pilot)
+    assert cached.diagnostics["map_energy_ratio"] == fresh.diagnostics["map_energy_ratio"]
