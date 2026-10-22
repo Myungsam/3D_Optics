@@ -683,3 +683,22 @@ def test_build_ledger_leaves_out_an_operator_with_apertures(la1131, glass):
     first, last = _segments(cache)[0], _segments(cache)[-1]
     assert _power(last.start[0]) / _power(first.end[0]) < 1.0 - 1e-3  # premise: the operator loses power
     assert last.kept_before == pytest.approx(_power(first.end[0]) / _power(first.start[0]), rel=LEDGER_TOL_REL)
+
+
+# --- R3d N10: one loss inside a bound ASM window, one power warning ---------------------------------------------------
+
+
+def test_a_loss_inside_a_bound_asm_window_is_reported_once(glass):
+    """I5 R3d N10 (red until _pop_notes' loss branch also takes the call's power nyquist): a C1 TEM00 (w 0.05 mm, waist
+    on the input plane s = −10; GRID n 128 = n_max) whose source ASM leg the build coarsened ×8 (bound window 20² of
+    18.75 µm). A narrower TEM00 (w 0.015 mm) replayed to s = −1 loses its band beyond the coarse Nyquist in that one
+    window (keeps 0.972): one physical loss, one power warning. int/i5 33432f9 gives two: pop4's "[asm] replay: 고정
+    ASM 창 밖 전력" nyquist and _pop_notes' "고정 격자 창 밖으로 전력 손실"."""
+    grid = GridSpec(n=128, preview_n=64, n_max=128)
+    system, source = _paraxial(1e4, 10.0), LaserSource(WL_UM, (0.05, 0.05), -10.0, (1.0, 1.0))
+    plane = pl.WavePipeline(system, glass, source, grid, "ray").input_plane()
+    cache = _cache(system, glass, source, grid=grid, input_field=_tem00_input(plane, 0.05, -10.0))
+    narrow = _tem00_input(plane, 0.015, -10.0)[0]
+    ratio, warned = _lossy(cache, narrow, cache.replay(narrow, -1.0))
+    assert ratio < 1.0 - TOL_POWER  # premise: a loss above the threshold
+    assert len(warned) == 1, warned
