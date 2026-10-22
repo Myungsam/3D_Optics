@@ -22,7 +22,7 @@ from numpy.polynomial.hermite import hermval
 from optray.contracts.optics_types import IDENTITY_FRAME, RayBundle
 from optray.contracts.source_imaging_types import LaserSource, PlaneWaveSource
 from optray.contracts.wave_types import DEBYE_THRESHOLD_RAD, Field, GridSpec, pilot_from_waist
-from optray.contracts.zmx_types import build_system, make_surface, paraxial_surface
+from optray.contracts.zmx_types import Aperture, build_system, make_surface, paraxial_surface
 from optray.glass.catalog import default_glass_provider
 from optray.trace.tracer import trace
 from optray.wave import pipeline as pl
@@ -556,3 +556,130 @@ def test_build_section_keeps_the_source_power_or_warns_after_sub_threshold_losse
     kept = _power(cache.at(100.0)) / cache._power
     warned = [w for w in cache.warnings_at(100.0) if w[0] == "energy_loss" or _is_loss_nyquist(*w)]
     assert kept >= 1.0 - TOL_POWER or warned, (kept, cache.warnings_at(100.0))
+
+
+# --- R3d N4: a band ray that misses an aperture surface counts as clipping --------------------------------------------
+
+
+def test_a_band_ray_that_misses_the_stop_counts_as_clipping(glass):
+    """I5 R3d N4 (R3c F7 "a miss counts as clipping"): a C1 TEM00 (w = 1 mm) through an f = 100 PARAXIAL lens onto an
+    r = 5 mm stop 50 mm behind it. Every band ray lands well inside the stop (premise: the stop does not clip), so the
+    only thing that can make it clip is one band ray made non-finite on the stop: it is not known to pass, so it clips.
+    (The F-mask test's m = −2 stop clips the band anyway, so it cannot see this rule.)"""
+    stop = (Aperture("circ", 0.0, 5.0, 5.0, 0.0, 0.0, False),)
+    system = build_system(
+        [
+            make_surface(0, thickness=math.inf),
+            paraxial_surface(1, 100.0, 50.0),
+            make_surface(2, thickness=100.0, apertures=stop, semi_diameter=5.0),
+            make_surface(3),
+        ],
+        wavelengths_um=(WL_UM,),
+    )
+    source = LaserSource(WL_UM, (1.0, 1.0), -10.0, (1.0, 1.0))
+    field, pilot = _tem00_input(pl.WavePipeline(system, glass, source, GRID, "ray").input_plane(), 1.0, -10.0)
+    build = pl._Build(pl.WavePipeline(system, glass, source, GRID, "ray", input_field=(field, pilot)), None, False)
+    build._prepare()
+    build._source_band(field, pilot, 1)
+    assert not build._band_clips(2)  # premise: the band clears the stop
+    res, start = build.env_band
+    missed = res.pos.copy()
+    missed[2, 0] = np.nan  # one band ray misses surface 2 (row 2 of a trace started on surface 1)
+    build.env_band = (dataclasses.replace(res, pos=missed), start)
+    assert build._band_clips(2)
+
+
+# --- R3d N7: the fresnel2 band fit on the y axis, and its fallback note -----------------------------------------------
+
+
+def test_y_tilted_replay_runs_fresnel2_on_its_own_grid_with_the_fallback_note(glass, fresnel2_build):
+    """I5 R3d N7 (R3c F1): a 1e-3 tilt along y on the fresnel2-route C1 TEM00 build widens the input band on y only. The
+    band fit must check y too: past the waist (s = 100, 140) the replay runs fresnel2 on its own grid (the pitch of an
+    own build of the same input, wider on y than the build's) and says so with a note tagged with its fresnel2 leg that
+    the build's sections do not carry (any kind: lane pilot-m2 is moving it from nyquist to grid_promoted, R3d N1). The
+    beam keeps its power and lands on its tilted chief θ·(L0 + s(1 − L0/f)) on y. Checking x only binds the build's
+    narrow waist grid and keeps 0.3 %."""
+    cache, plane, tem00 = fresnel2_build
+    _, y = grid_coords(plane.shape, plane.dx_mm, plane.dy_mm)
+    sin_y = 1e-3
+    tilted = dataclasses.replace(tem00, u=(tem00.u * np.exp(-1j * tem00.k0_per_mm * sin_y * y)).astype(np.complex64))
+    source = LaserSource(WL_UM, (M1_W, M1_W), M1_WAIST_S, (1.0, 1.0))
+    own = _cache(_paraxial(M1_F, 150.0), glass, source, input_field=(tilted, _tem00_input(plane, M1_W, M1_WAIST_S)[1]))
+    lead = -plane.s_mm
+    for s in (100.0, 140.0):
+        out, ref, own_s = cache.replay(tilted, s), cache.at(s), own.at(s)
+        build_texts = {text for _, text in cache.warnings_at(s)}
+        notes = [text for _, text in cache.replay_warnings() if "[fresnel2 " in text and text not in build_texts]
+        assert notes, (s, cache.replay_warnings())
+        assert (out.dx, out.dy) == (own_s.dx, own_s.dy) and out.dy != ref.dy, (s, out.dx, out.dy, ref.dy)
+        assert _power(out) / _power(tilted) >= 1.0 - TOL_POWER, s
+        inten = np.abs(out.u.astype(np.complex128)) ** 2
+        _, yy = grid_coords(out.u.shape, out.dx, out.dy)
+        chief = sin_y * (lead + s * (1.0 - lead / M1_F))
+        assert float((inten * yy).sum() / inten.sum()) == pytest.approx(chief, rel=SHIFT_TOL_REL), s
+
+
+# --- R3d N9: the build-side ledger ------------------------------------------------------------------------------------
+
+RELAY_GRID = GridSpec(n=128, preview_n=64, n_max=128)  # no window doubling: a segment that loses > 1 % warns
+
+
+@pytest.fixture(scope="module")
+def warned_relay(glass):
+    """A 2 mm plane-wave disc (window ±1.25 mm) through f = 1e4 PARAXIAL lenses at s = 0, 100 and 200 (image 900, so
+    the source plane is s = −180): the 180 mm source segment loses 1.3 % (warned energy_loss), the next two 100 mm
+    segments 0.71 % and 0.60 % (each under the threshold, not warned)."""
+    surfaces = [make_surface(0, thickness=math.inf)]
+    surfaces += [paraxial_surface(k, WALK_SYSTEM_F_MM, t) for k, t in ((1, 100.0), (2, 100.0), (3, 700.0))]
+    system = build_system([*surfaces, make_surface(4)], wavelengths_um=(WL_UM,))
+    cache = _cache(system, glass, PlaneWaveSource(WL_UM, 2.0), grid=RELAY_GRID)
+    assert cache.plane.s_mm == -180.0
+    return cache
+
+
+@pytest.mark.parametrize("s", [199.0, 250.0])
+def test_build_ledger_stays_silent_after_an_earlier_reported_loss(warned_relay, s):
+    """I5 R3d N9 (a), current behaviour by design: one physical loss, one warning. The source segment's 1.3 % is
+    reported (its energy_loss applies from there on); the unwarned losses after it add up past the threshold (to 1.3 %
+    by s = 199 and 1.7 % by s = 250 against the section after the first lens), and the build's cumulative note does not
+    fire on top: a section that already carries an energy_loss gets no second one."""
+    cache = warned_relay
+    after_first = _power(cache.at(0.0))
+    assert _power(cache.at(s)) / after_first < 1.0 - TOL_POWER  # premise: the later unwarned losses add up
+    losses = [text for code, text in cache.warnings_at(s) if code == "energy_loss"]
+    assert len(losses) == 1 and "누적" not in losses[0], losses
+
+
+LEDGER_TOL_REL = 1e-6  # numerics only: the ledger's products against power sums of the stored float32 fields
+
+
+def _segments(cache):
+    return [p for p in cache._pieces if isinstance(p, pl._Segment)]
+
+
+def _la1131_c1(glass, system, w):
+    source = LaserSource(WL_UM, (w, w), 0.0, (1.0, 1.0))
+    plane = pl.WavePipeline(system, glass, source, GRID, "ray").input_plane()
+    return _cache(system, glass, source, input_field=_tem00_input(plane, w, 0.0))
+
+
+def test_build_ledger_counts_an_aperture_free_operators_numeric_loss(la1131, glass):
+    """I5 R3d N9 (b): LA1131 with its apertures removed, a w = 16 mm TEM00: a2 drops the rim rays that miss the
+    curved surface (r > 25.75 mm), 0.64 % of the power, unwarned. With every step unwarned and nothing clipping, the
+    ledger at the image-side segment is the power the build actually kept from the source to it."""
+    bare = build_system([dataclasses.replace(s, apertures=()) for s in la1131.surfaces], wavelengths_um=(WL_UM,))
+    cache = _la1131_c1(glass, bare, 16.0)
+    first, last = _segments(cache)[0], _segments(cache)[-1]
+    assert _power(last.start[0]) / _power(first.end[0]) < 1.0 - 1e-3  # premise: the operator loses power
+    assert last.kept_before == pytest.approx(_power(last.start[0]) / cache._power, rel=LEDGER_TOL_REL)
+
+
+def test_build_ledger_leaves_out_an_operator_with_apertures(la1131, glass):
+    """I5 R3d N9 (b), the known gap: LA1131 (r = 12.7 mm apertures on both faces) at w = 8 mm; a2 drops 0.65 % at the
+    apertures (physical clipping, D20: never in the ledger). The ledger leaves the whole operator out, numeric share
+    included: it is the source segment's ratio alone. Contract v1.12 ``map_energy_ratio`` (a2's numeric map ratio)
+    lets the ledger take the operator's numeric share; this number changes then."""
+    cache = _la1131_c1(glass, la1131, 8.0)
+    first, last = _segments(cache)[0], _segments(cache)[-1]
+    assert _power(last.start[0]) / _power(first.end[0]) < 1.0 - 1e-3  # premise: the operator loses power
+    assert last.kept_before == pytest.approx(_power(first.end[0]) / _power(first.start[0]), rel=LEDGER_TOL_REL)
