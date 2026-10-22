@@ -177,6 +177,15 @@ plane, or the pop4 call from the anchor, plus the call that made the waist ancho
 warning from a later part of the same segment (e.g. a Debye leg past the plane) is not included.
 ``at(s)`` always returns a spatial field (never ``pupil_dc``).
 
+Power ledger (I5 R3c F4, build side): every free segment and every operator whose span has no explicit aperture
+multiplies its unwarned power ratio into a numeric-loss ledger (a step that warned ``energy_loss`` already reported
+its loss and counts as 1). A segment section whose ledger × the loss within its segment falls below
+``1 − ENERGY_LOSS_WARN_REL`` with no ``energy_loss`` among its warnings gets ``energy_loss`` "누적 전력 손실":
+sub-threshold losses (0.65 % per 100 mm of a disc's edge diffraction past its window) add up instead of staying
+silent. Physical clipping (D20 apertures) never enters it. Known gap: an operator WITH apertures in its span does
+not expose its numeric share (a2's map ratio is internal; diagnostics keys are a contract Literal), so its step is
+left out of the ledger; element interior sections are not checked.
+
 Cancel: :meth:`WavePipeline.build_cache` checks the token between operators and segments and raises
 ``concurrent.futures.CancelledError``.
 """
@@ -418,9 +427,8 @@ class _Segment:
     analytic: bool = False  # the TEM00 source leg (no pop4 call to replay)
     ideal: PilotState | None = None  # paraxial pilot at ``start`` when a routing pilot walks the field (ideal_at)
     waist_call_d: float | None = None  # the waist anchor came from its own call over this path (None: segment extras)
-    plans: dict = dataclasses.field(
-        default_factory=dict
-    )  # replay: the build anchor's leg plan per (anchor, ds) (frozen)
+    plans: dict = dataclasses.field(default_factory=dict)  # replay: the build anchor's leg plan per (anchor, ds)
+    kept_before: float = 1.0  # build: the numeric power ledger at ``start`` (R3c F4, ``_unwarned_ratio``)
 
     def path(self, s: float) -> float:
         return 0.0 if self.hi <= self.lo else (s - self.lo) * self.length / (self.hi - self.lo)
@@ -684,6 +692,11 @@ class PipelineCache:
                 field, pilot = _relabel(res.field, res.pilot, s)
                 warnings = (*piece.prior, *local, *res.warnings)
         ideal = piece.ideal_at(d, s, pilot.frame)  # ideal_at and pilot_at stay paraxial under a routing pilot
+        p_start = _power(piece.start[0])
+        total = piece.kept_before * (_power(field) / p_start if p_start > 0.0 else 1.0)
+        if total < 1.0 - ENERGY_LOSS_WARN_REL and not any(code == "energy_loss" for code, _ in warnings):
+            text = f"누적 전력 손실: 소스부터 수치 손실 누계 P {total:.4f} (조리개 제외, 단계마다 허용 이하)"
+            warnings = (*warnings, ("energy_loss", text))  # build side (R3c F4): sub-threshold losses add up
         return field, pilot if ideal is None else ideal, warnings
 
     # --- replay (contract v1.9 C2) ------------------------------------------------------------------
@@ -804,6 +817,15 @@ class _Loss(tuple):
         note = super().__new__(cls, (code, text))
         note.kept = kept
         return note
+
+
+def _unwarned_ratio(f_in: Field, f_out: Field, warnings: tuple[WaveWarning, ...]) -> float:
+    """``P(f_out)/P(f_in)`` of a build step for the numeric-loss ledger, 1 when the step already warned
+    ``energy_loss`` (that loss is reported; R3c F4: one physical loss, one power warning)."""
+    if any(code == "energy_loss" for code, _ in warnings):
+        return 1.0
+    p_in = _power(f_in)
+    return _power(f_out) / p_in if p_in > 0.0 else 1.0
 
 
 def _pop_notes(res: PropResult, f_in: Field, ref_in: Field, ref_out: Field, notes: list[WaveWarning]) -> None:
@@ -1514,6 +1536,7 @@ class _Build:
         self._source_envelope(field, pilot)
         p0 = _power(field)
         cur, ideal, m2 = (field, pilot), pilot, 1.0  # (field, routing pilot), paraxial pilot, embedded M²
+        kept = 1.0  # numeric-loss ledger (free segments, aperture-free operators), unwarned losses only (R3c F4)
         cur_label, cur_station = field.s_mm, 0 if not isinstance(self.pipe.source, PointSource) else self.first_station
         bind: dict[str, float | None] = {"theta_max_rad": None, "debye_rad": None}
         analytic = self._gauss_prop if isinstance(self.pipe.source, LaserSource) and not given else None
@@ -1526,6 +1549,7 @@ class _Build:
             seg = self._gap(cur, cur_label, cur_station, op.first, bind, analytic, ideal, m2)
             analytic = None
             pieces.append(seg)
+            seg.kept_before, kept = kept, kept * _unwarned_ratio(seg.start[0], seg.end[0], seg.end_warnings)
             f_in, r_in = seg.end
             p_in = seg.ideal_end()
             seed = (lambda i: mats[i - start_surface]) if self._seed_ok(f_in, op.first) else None
@@ -1536,6 +1560,8 @@ class _Build:
                 step.interior = self._interior(op, (used, p_in), seed, tuple(self.warnings))
                 pieces.append(step.interior)
             self.warnings.extend(res.warnings)
+            if not any(self.surfaces[k].apertures for k in range(op.first, op.end + 1)):  # numeric only (D20)
+                kept *= _unwarned_ratio(used, res.field, res.warnings)
             if op.end != op.first:
                 self._near_caustic(op, p_in, mats)
             label = self.labels[op.end]
@@ -1560,6 +1586,7 @@ class _Build:
                 bind = {"theta_max_rad": None, "debye_rad": None}
         self._check_cancel()
         pieces.append(self._gap(cur, cur_label, cur_station, self.last, bind, analytic, ideal, m2))
+        pieces[-1].kept_before = kept
         chain.append(pieces[-1])
         point = isinstance(self.pipe.source, PointSource)
         if point and given:
