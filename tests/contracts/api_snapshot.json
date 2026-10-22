@@ -324,7 +324,7 @@
           "kind": "protocol",
           "methods": {
             "cache_status": "(self) -> CacheStatus",
-            "cancel": "(self, generation: Generation | None = None) -> None",
+            "cancel": "(self, generation: Generation | None = None, kind: ProgressKind | None = None) -> None",
             "close": "(self) -> None",
             "generation": "property -> Generation",
             "lens_data": "(self) -> LensDataView",
@@ -1248,11 +1248,11 @@
           ],
           "kind": "protocol",
           "methods": {
-            "at": "(self, s_mm: float) -> Field",
+            "at": "(self, s_mm: float, cancel: CancelToken | None = None) -> Field",
             "ideal_at": "(self, s_mm: float) -> NDArray[np.float64]",
             "medium_mask": "(self, s_mm: float) -> NDArray[np.bool_]",
             "s_range": "(self) -> tuple[float, float]",
-            "warnings_at": "(self, s_mm: float) -> list[WaveWarning]"
+            "warnings_at": "(self, s_mm: float, cancel: CancelToken | None = None) -> list[WaveWarning]"
           }
         },
         "GridSpec": {
