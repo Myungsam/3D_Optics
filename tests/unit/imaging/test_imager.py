@@ -39,6 +39,8 @@ from optray.contracts.wave_types import (
 from optray.contracts.zmx_types import Aperture, build_system, make_surface, paraxial_surface
 from optray.imaging import imager
 
+_REAL_RESOLVERS = (imager._pipeline_factory, imager._resample, imager._fourier4f)  # before the fakes patch them
+
 WL = 0.5
 F = 100.0
 RHO = 1.0
@@ -1251,3 +1253,63 @@ def test_band_resampled_intensity_is_unchanged_by_the_cache(monkeypatch):
     oy = (0.0099 / 0.0104) * np.sinc((yo[:, None] - yi[None, :]) / 0.0104)
     v = oy @ u.astype(np.complex128) @ ox.T
     np.testing.assert_allclose(first, np.abs(v) ** 2, rtol=1e-9, atol=1e-12)
+
+
+# --- I5 V3c: second guard for the C3 field resample, on the REAL pipeline ------------------------------------
+
+
+def test_real_pipeline_image_at_a_non_native_output_pitch_matches_fourier4f(monkeypatch):
+    """Real wave pipeline + real resample + real fourier4f (no fakes). PARAXIAL 4f with m = −2, a smooth
+    band-limited mask (Gaussian envelope × gratings), one plane-wave point. The pipeline lands the image at its
+    own native pitch, which is not the 20 µm GridSpec pitch. Squaring the band-limited field gives the
+    fourier4f image within 1 % rel L2. Area-resampling the under-sampled intensity instead (the pre-C3 path)
+    gives 0.19, so this test fails under it."""
+    monkeypatch.setattr(imager, "_pipeline_factory", _REAL_RESOLVERS[0])
+    monkeypatch.setattr(imager, "_resample", _REAL_RESOLVERS[1])
+    monkeypatch.setattr(imager, "_fourier4f", _REAL_RESOLVERS[2])
+    m, n, dx, rho, wl = -2, 256, 0.01, 2.0, 0.5
+    f1, f2 = 100.0, 200.0
+    stop = make_surface(
+        2,
+        thickness=f2,
+        apertures=(Aperture("circ", 0.0, rho, rho, 0.0, 0.0, False),),
+        semi_diameter=rho,
+        semi_diameter_auto=False,
+        is_stop=True,
+    )
+    system = build_system(
+        [
+            make_surface(0, thickness=f1),
+            paraxial_surface(1, f1, f1),
+            stop,
+            paraxial_surface(3, f2, f2),
+            make_surface(4),
+        ],
+        wavelengths_um=(wl,),
+    )
+    ax = (np.arange(n) - n // 2) * dx
+    x, y = np.meshgrid(ax, ax)
+    window = n * dx
+    t = np.exp(-((x**2 + y**2) / 0.6**2)) * (
+        1 + 0.5 * np.cos(2 * np.pi * 51 / window * x) + 0.3 * np.cos(2 * np.pi * 36 / window * y)
+    )  # 20 and 14 lp/mm in the mask, inside the 40 lp/mm pupil
+    grid = GridSpec(n=n, preview_n=n, n_max=n, auto_promote=False, dx_mm=-m * dx, dy_mm=-m * dx, pad=2)
+    src = PlaneWaveSource(wl, 4 * window)
+    glass = FakeGlass()
+    native: list[float] = []
+    orig = imager._Output.field_image
+
+    def spy(self, field, preview):
+        native.append(field.dx)
+        return orig(self, field, preview)
+
+    monkeypatch.setattr(imager._Output, "field_image", spy)
+
+    def run(periodic: bool) -> np.ndarray:
+        mask = Mask(t, dx, dx, periodic=periodic)
+        return _final(_drain(imager.image_mask(system, glass, src, mask, f1 + 2 * f2, grid, None)))
+
+    ref = run(True)  # fourier4f (exact for this periodic, flat-lit layout)
+    img = run(False)  # wave pipeline build
+    assert native and not math.isclose(native[-1], grid.dx_mm, rel_tol=1e-6)  # precondition: pitches differ
+    assert np.linalg.norm(img - ref) / np.linalg.norm(ref) <= 0.01
