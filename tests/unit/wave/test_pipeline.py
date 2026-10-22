@@ -1295,3 +1295,45 @@ def test_fourier_stop_clips_a_hard_masks_diffraction(glass, monkeypatch):
     cache = next(c for c in caches if not c.is_preview)
     assert _in_stop_power(cache, f1) < 0.99  # the stop does clip this mask's diffraction
     assert any(abs(p.lo - f1) < 1e-9 for p in cache._pieces)  # the stop (s = f1) is a station
+
+
+def test_fourier_stop_power_is_the_exact_in_stop_power(glass, monkeypatch):
+    """rca-mask C1 + C2: after the 4f stop the power is the exact in-stop power of the build's input (0.986); the
+    mask → lens-1 Fresnel1 leg at pad 2 kept half its alias period (2.5 mm) and cut the band (0.9614)."""
+    system, t, f1, _ = _f_mask_4f(-2)
+    _, caches = _image_mask_caches(monkeypatch, system, glass, t, 0.01, f1 + 2 * 200.0, 256, 0.02)
+    cache = next(c for c in caches if not c.is_preview)
+    assert _power(cache.at(f1)) / cache._power == pytest.approx(_in_stop_power(cache, f1), abs=2e-3)
+    assert not any(code == "energy_loss" for code, _ in cache.warnings_at(f1))
+
+
+@pytest.mark.parametrize(("m", "tol"), [(-2, 0.025), (-1, 0.01)], ids=["m-2", "m-1"])
+def test_hard_mask_image_matches_exact_4f(glass, monkeypatch, m, tol):
+    """i5-r2 H2 / rca-mask: the real pipeline's image of the asymmetric hard F mask through the PARAXIAL 4f agrees
+    with fourier4f (exact periodic 4f). Measured with C1 + C2 (pipeline) and C3 (imager's band-limited field
+    resample): rel. L2 0.0163 at m = −2 and 0.0020 at m = −1 (were 0.20 and 0.25); the bounds keep ~50 % and
+    5× margin for numerics (tier grids, FFT round-off), well below the 0.2 a regression gives."""
+    system, t, f1, f2 = _f_mask_4f(m)
+    out_s, odx = f1 + 2.0 * f2, -m * 0.01
+    pipe_acc, _ = _image_mask_caches(monkeypatch, system, glass, t, 0.01, out_s, 256, odx, periodic=False)
+    exact_acc, _ = _image_mask_caches(monkeypatch, system, glass, t, 0.01, out_s, 256, odx, periodic=True)
+    a, b = exact_acc.image(), pipe_acc.image()
+    assert np.linalg.norm(b - a) / np.linalg.norm(a) <= tol
+    assert not any(code == "energy_loss" for code, _ in getattr(pipe_acc, "warnings", []))
+
+
+def test_replay_runs_the_builds_leg_plan(glass, monkeypatch):
+    """rca-mask C2 / R3b M1: a replay runs the legs and Fresnel pads the build call made from its own anchor field
+    (Pop4.plan, recorded per anchor and ds): a smooth Gaussian replayed on the F-mask build (whose broadband
+    mask → lens leg runs at pad 1) lands on at(s)'s grid, although its own band would pick pad 2."""
+    system, t, f1, f2 = _f_mask_4f(-2)
+    _, caches = _image_mask_caches(monkeypatch, system, glass, t, 0.01, f1 + 2 * f2, 256, 0.02)
+    cache = next(c for c in caches if not c.is_preview)
+    first = cache.chain[0]
+    assert any(leg[3] == 1 for leg in first.frozen(first.start, first.length).plan)  # the build's leg runs at pad 1
+    own = first.start[0]
+    x, y = _plane_coords(pl._plane_of(own))
+    smooth = dataclasses.replace(own, u=np.exp(-(x * x + y * y) / 0.3**2).astype(np.complex64))
+    for s in (0.5 * f1, f1, f1 + 2 * f2):
+        a, b = cache.at(s), cache.replay(smooth, s)
+        assert (b.u.shape, b.dx, b.dy) == (a.u.shape, a.dx, a.dy), s

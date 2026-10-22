@@ -416,6 +416,9 @@ class _Segment:
     analytic: bool = False  # the TEM00 source leg (no pop4 call to replay)
     ideal: PilotState | None = None  # paraxial pilot at ``start`` when a routing pilot walks the field (ideal_at)
     waist_call_d: float | None = None  # the waist anchor came from its own call over this path (None: segment extras)
+    plans: dict = dataclasses.field(
+        default_factory=dict
+    )  # replay: the build anchor's leg plan per (anchor, ds) (frozen)
 
     def path(self, s: float) -> float:
         return 0.0 if self.hi <= self.lo else (s - self.lo) * self.length / (self.hi - self.lo)
@@ -433,12 +436,23 @@ class _Segment:
 
     def frozen(self, anchor: tuple[Field, PilotState], ds: float) -> Callable[..., PropResult]:
         """``prop`` with the route frozen to the build's field for a call of ``ds`` from ``anchor``: θ_max is bound
-        already, and the Debye criterion is the one pop4 estimates from the build's anchor field (0 when it gives
-        none, the same route), so another input on the same plane takes the same legs."""
-        if getattr(self.prop, "debye_rad", 0.0) is not None:
-            return self.prop
-        est = debye_estimate_rad(anchor[0], anchor[1], ds)
-        return replace(self.prop, debye_rad=0.0 if est is None else est)  # type: ignore[type-var]
+        already, the Debye criterion is the one pop4 estimates from the build's anchor field (0 when it gives none,
+        the same route), and the leg plan (kinds, cuts, Fresnel pads: ``Pop4.plan``) is the one the call on the
+        build's anchor field makes (recorded once per anchor and ``ds``), so another input on the same plane takes
+        the same legs and grids (rca-mask C2)."""
+        prop = self.prop
+        if getattr(prop, "debye_rad", 0.0) is None:
+            est = debye_estimate_rad(anchor[0], anchor[1], ds)
+            prop = replace(prop, debye_rad=0.0 if est is None else est)  # type: ignore[type-var]
+        if getattr(prop, "plan", 0) is None:
+            key = (id(anchor[0]), ds)
+            plan = self.plans.get(key)
+            if plan is None:
+                record: list = []
+                replace(prop, record=record)(anchor[0], anchor[1], ds, self.medium)  # type: ignore[type-var]
+                plan = self.plans[key] = tuple(record)
+            prop = replace(prop, plan=plan)  # type: ignore[type-var]
+        return prop
 
 
 @dataclass(eq=False)
