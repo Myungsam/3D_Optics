@@ -187,17 +187,30 @@ In-glass sections (W6 perf-cache)
 --------------------------------
 A plane inside an a2/a3 element lies in the glass gap after one of its surfaces. Its field is the element operator
 to that gap's entry plane (the plane through the surface's chief hit, ``out_s_mm`` = its label; one operator call per
-gap and tier, made on first use and kept with its map), then one pop4 call in the gap's medium over the chief path to
-the plane, θ_max bound to the entry's a2 value as after any a2 element. The free gap is homogeneous, so the hop is
-the scalar wave solution (exact-sphere concentric transfer plus residual BL-ASM for these converging beams): it keeps
-the power exactly and adds the diffraction the geometric a2 map to each plane left out. Against that former a2-to-
-the-plane section (AC-18 beam, 512²): complex rel L2 ≤ 4.2e-4 for LA1131 and ≤ 1.6e-3 for AL100200G over their
-glass, intensity ≤ 3.1e-5; 45-089 at w0 = 1 mm (over twice its 1.25 mm semi-diameter, 11 rad of residual phase)
-≤ 2.7e-2 / 6.8e-3. A section costs the hop (~0.07 s at 512²) instead of a fresh a2 trace (0.35-0.72 s); the first
-query of a gap also pays its entry call. The entry planes are not made in the build, which would add an a2 call
-per gap to the AC-18 rebuild clock. Surface planes (path 0) are the entry itself, as before. pop4's route note
-``fresnel_invalid`` is left out of a hop's warnings (a section of the a2 path had none); a replay to an interior
-plane runs the entry operator's kept map and the hop on the plan of the ``at()`` call for that plane.
+gap and tier, kept with its map), then one pop4 call in the gap's medium over the chief path to the plane, θ_max
+bound to the entry's a2 value as after any a2 element. The free gap is homogeneous, so the hop is the scalar wave
+solution (exact-sphere concentric transfer plus residual BL-ASM for these converging beams): it keeps the power
+exactly and adds the diffraction that the geometric a2 map to each plane left out (lead decision, W6: a wave hop in
+the glass is the spec's "면별 파동 전파, 렌즈 내부 포함"). Against that former a2-to-the-plane section (AC-18 beam):
+
+- LA1131 ≤ 4.2e-4 complex / 6.6e-6 intensity rel L2 and AL100200G ≤ 1.6e-3 / 3.1e-5, the same at 512² and 1024²,
+  while each path changes by only 1e-5 between those grids: converged, so physics (diffraction).
+- 45-089 (its r = 1.25 mm apertures clip 0.5 % of the 1 mm beam on S1) ≤ 2.7e-2 / 6.8e-3. The difference sits in the
+  diffraction of that hard clip edge, which neither path resolves: each changes by 1.2e-2 from 512² to 1024², all of
+  it in that edge's region (the beam core within r = 1 mm agrees to 1e-4 at s = 0.985). That is edge sampling, shared
+  with any field behind a clipping aperture; a2 did not converge there either, so it is no fallback.
+- Steep residuals warn as on every free segment: the concentric leg's lit-pixel watch (N15) runs on the hop output.
+- Exit surface: the chain keeps the element operator (a single-surface a2 on a strong exit surface aliases, I3 R2 M1).
+  The hop to the exit plane carried through that surface alone matches the chain's field after it to the same bound
+  (LA1131 4.1e-4, AL100200G 1.6e-3), so sections do not jump at the exit beyond the in-glass deviation.
+
+A section costs the hop (~0.06 s at 512²) instead of a fresh a2 trace (0.35-0.72 s). A full-tier build starts one
+background thread per gap that makes its entry plane right after the build (off the AC-18 rebuild clock; skipped when
+the build's token is cancelled); a query that comes earlier waits for that gap's entry only. The preview tier takes
+the same path and makes its entries on first use (55-120 ms). Surface planes (path 0) are the entry itself, as
+before. pop4's route note ``fresnel_invalid`` is left out of a hop's warnings (a section of the a2 path had none); a
+replay to an interior plane runs the entry operator's kept map and the hop on the plan of the ``at()`` call for that
+plane.
 
 Power ledger (I5 R3c F4, build side): every free segment and every operator whose span has no explicit aperture
 multiplies its unwarned power ratio into a numeric-loss ledger (a step that warned ``energy_loss`` already reported
@@ -607,6 +620,7 @@ class _Interior:
     entries: dict = dataclasses.field(default_factory=dict)  # gap -> (entry operator, its build result, bound hop)
     queried: OrderedDict = dataclasses.field(default_factory=OrderedDict)  # frozen hops per (gap, path), bounded
     lock: threading.Lock = dataclasses.field(default_factory=threading.Lock)
+    gates: dict = dataclasses.field(default_factory=dict)  # gap -> the lock its entry is made under
 
     def gap(self, s: float) -> tuple[int, float]:
         """The glass gap holding plane ``s`` (the last entry at or before it, as a2's s rule) and the path to it."""
@@ -615,9 +629,16 @@ class _Interior:
         return i, t - self.gaps[i][0]
 
     def entry(self, i: int) -> tuple[Callable[[Field, PilotState], PropResult], PropResult, Callable[..., PropResult]]:
-        """Gap ``i``'s entry operator, its result on the element input and the hop bound to it (first use builds)."""
+        """Gap ``i``'s entry operator, its result on the element input and the hop bound to it (made once, by the
+        first caller; the gaps of one element are made independently, so a query never waits for another gap)."""
         with self.lock:
             hit = self.entries.get(i)
+            if hit is not None:
+                return hit
+            gate = self.gates.setdefault(i, threading.Lock())
+        with gate:
+            with self.lock:
+                hit = self.entries.get(i)
             if hit is None:
                 op = self.build(self.gaps[i][0])
                 res = op(*self.start)
@@ -625,7 +646,9 @@ class _Interior:
                 hop = self.hop
                 if theta is not None and getattr(hop, "theta_max_rad", 0.0) is None:
                     hop = replace(hop, theta_max_rad=float(theta))  # type: ignore[type-var]
-                hit = self.entries[i] = (op, res, hop)
+                hit = (op, res, hop)
+                with self.lock:
+                    self.entries[i] = hit
             return hit
 
     def section(self, s: float) -> tuple[PropResult, tuple[WaveWarning, ...]]:
@@ -1868,6 +1891,11 @@ class _Build:
         cache.plane, cache.plane_wl_um, cache.chain = _plane_of(field), self.wl, tuple(chain)
         cache.located = tuple((self.labels[k], w) for k, w in self.located)
         cache.warnings = tuple(dict.fromkeys((*(w for _, w in self.located), *cache.warnings)))
+        if not self.preview:  # in-glass entry planes, made after the build (off the rebuild clock)
+            for piece in pieces:
+                if isinstance(piece, _Interior):
+                    for i in range(len(piece.gaps)):
+                        threading.Thread(target=_warm, args=(piece, i, self.cancel), daemon=True).start()
         return cache
 
     def _gap(
@@ -1959,6 +1987,18 @@ class _Build:
             sj = math.copysign(1.0, float(self.chief.dir[j - 1, 0] @ fj[:3, 2]))
             gaps.append(_GlassGap(k, j, fk, fj, sk, sj, _radius(self.surfaces[k]), _radius(self.surfaces[j])))
         return tuple(gaps)
+
+
+def _warm(piece: _Interior, i: int, cancel: CancelToken | None) -> None:
+    """Background: make gap ``i``'s entry plane of a full-tier build that has just finished, so the first in-glass
+    section costs one hop (module docstring, "In-glass sections"); skipped when the build's token is cancelled. A
+    failure is left to the query, which makes the entry again and raises."""
+    if cancel is not None and cancel.is_cancelled():
+        return
+    try:
+        piece.entry(i)
+    except Exception:  # noqa: BLE001 - the query that needs this entry reports it
+        return
 
 
 def _plane_of(field: Field) -> InputPlane:
