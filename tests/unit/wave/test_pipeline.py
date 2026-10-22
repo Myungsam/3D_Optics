@@ -829,6 +829,13 @@ def _plane_coords(plane):
     return (np.arange(nx) - nx // 2)[None, :] * plane.dx_mm, (np.arange(ny) - ny // 2)[:, None] * plane.dy_mm
 
 
+def _rotated_frame(frame):
+    """``frame`` with its transverse axes turned by 90° about local z (another basis for the same plane)."""
+    m = np.asarray(frame.matrix).copy()
+    m[:3, 0], m[:3, 1] = m[:3, 1].copy(), -m[:3, 0]
+    return Frame(tuple(tuple(float(v) for v in r) for r in m))
+
+
 def _disc_input(plane, a, wl_um=WL_UM):
     """The plane-wave source field rebuilt from the public plane query (anti-aliased disc, waist pilot)."""
     u = pl._disc(a, plane.shape, plane.dx_mm, plane.dy_mm)
@@ -939,7 +946,7 @@ def test_hg01_input_focuses_through_a_paraxial_lens_as_the_analytic_mode(glass):
     assert _power(focus) == pytest.approx(_power(field), rel=POWER_TOL_REL)
 
 
-@pytest.mark.parametrize("defect", ["shape", "pitch", "s", "frame", "wavelength", "pilot", "tier"])
+@pytest.mark.parametrize("defect", ["shape", "pitch", "s", "frame", "wavelength", "pilot", "pilot_frame", "tier"])
 def test_input_field_off_the_plane_is_rejected(la1131, glass, defect):
     source = PlaneWaveSource(WL_UM, 8.0)
     plane = pl.WavePipeline(la1131, glass, source, GRID).input_plane()
@@ -951,6 +958,7 @@ def test_input_field_off_the_plane_is_rejected(la1131, glass, defect):
         "frame": (dataclasses.replace(field, frame=field.frame.translated_along_z(1.0)), pilot),
         "wavelength": (dataclasses.replace(field, wl0_um=0.5), dataclasses.replace(pilot, wl0_um=0.5)),
         "pilot": (field, dataclasses.replace(pilot, s_mm=pilot.s_mm + 1.0)),
+        "pilot_frame": (field, dataclasses.replace(pilot, frame=_rotated_frame(pilot.frame))),  # R3b LOW 9
         "tier": (field, pilot),  # built for the full tier, used for the preview
     }[defect]
     with pytest.raises(ValueError, match="input_field"):

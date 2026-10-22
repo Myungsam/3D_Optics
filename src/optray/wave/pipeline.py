@@ -76,7 +76,7 @@ Input field (contract v1.9 C1)
 the chief ray, the frame and the s range. :meth:`WavePipeline.input_plane` (per tier) returns that plane
 (``s_mm``, ``frame``, ``n``, pitch and shape): the laser or plane-wave source plane s0, or a point source's
 first-operator input tangent plane. The build checks the field against it (shape, pitch, s, frame, n, λ, and
-the pilot's s, n, λ) and raises ``ValueError`` when it is off. The rest of the build is unchanged and reads
+the pilot's s, n, λ and frame) and raises ``ValueError`` when it is off. The rest of the build is unchanged and reads
 only the field and its pilot (envelope rays, window, routes), so the source-built field passed back gives the
 same cache bit for bit. Two differences: a laser's gap to the first operator is a pop4 segment (the analytic
 TEM00 leg holds for TEM00 only), and for a point source the s range starts on the input plane (there is no
@@ -1512,6 +1512,9 @@ class _Build:
         bad = _off_plane(field, _plane_of(built), self.wl)
         if abs(pilot.s_mm - field.s_mm) > S_TOL_MM or pilot.n != field.n or pilot.wl0_um != field.wl0_um:
             bad.append("pilot s_mm/n/wl0_um")
+        frame_err = np.max(np.abs(np.asarray(pilot.frame.matrix) - np.asarray(built.frame.matrix)))
+        if not frame_err <= FRAME_MATCH_TOL:  # a Q in another basis would route in the wrong axes (R3b LOW 9)
+            bad.append("pilot frame")
         if bad:
             tier = "preview" if self.preview else "full"
             raise ValueError(f"input_field does not lie on the {tier}-tier input plane ({', '.join(bad)} differ)")
