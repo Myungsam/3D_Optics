@@ -80,12 +80,15 @@ class _FakeCache:
         ax = (np.arange(self._n) - self._n // 2) * d
         return ax[None, :], ax[:, None], d, w
 
-    def at(self, s_mm: float) -> Field:
+    def at(self, s_mm: float, *, cancel=None) -> Field:
         self.calls.append(("at", s_mm))
+        self._factory.query_tokens.append(cancel)
         self._factory.at_started.set()
         while not self._factory.at_gate.wait(0.005):  # a slow query (a GSM section: K²−1 replays)
-            if self._cancel is not None and self._cancel.is_cancelled():
+            if any(tok is not None and tok.is_cancelled() for tok in (self._cancel, cancel)):
                 raise CancelledError("gsm pipeline cancelled")
+        if self._cancel is not None and self._cancel.is_cancelled():  # GsmCache checks its build token first
+            raise CancelledError("gsm pipeline cancelled")
         x, y, d, w = self._xy(s_mm)
         u = np.exp(-(x * x + y * y) / (w * w)).astype(np.complex64)
         return Field(u, d, d, self._wl, 1.0, s_mm, "plane", None, None, IDENTITY_FRAME.translated_along_z(s_mm))
@@ -99,7 +102,7 @@ class _FakeCache:
         self.calls.append(("medium_mask", s_mm))
         return np.zeros((self._n, self._n), dtype=np.bool_)
 
-    def warnings_at(self, s_mm: float) -> list:
+    def warnings_at(self, s_mm: float, *, cancel=None) -> list:
         self.calls.append(("warnings_at", s_mm))
         near_focus = [("near_caustic", "focus")] if abs(s_mm - 100.0) < 1.0 else []
         tier = self._factory.preview_warnings if self.is_preview else []
@@ -152,6 +155,7 @@ class _FakeFactory:
         self.at_gate = threading.Event()
         self.at_gate.set()
         self.at_started = threading.Event()
+        self.query_tokens: list = []  # the per-query token of every at() (v1.12)
 
     def __call__(self, system, glass, source, grid, surface_model="ray") -> WavePipeline:
         p = _FakePipeline(self, system, glass, source, grid, surface_model)
@@ -1054,13 +1058,14 @@ def test_section_at_is_built_by_section_real(lens_sess, monkeypatch):
     calls = []
     real = session_mod.build_section
 
-    def spy(cache, s_req, s_range, generation, tier="auto"):
-        calls.append((cache, s_req, s_range, generation, tier))
-        return real(cache, s_req, s_range, generation, tier)
+    def spy(cache, s_req, s_range, generation, tier="auto", *, cancel=None):
+        calls.append((cache, s_req, s_range, generation, tier, type(cancel)))
+        return real(cache, s_req, s_range, generation, tier, cancel=cancel)
 
     monkeypatch.setattr(session_mod, "build_section", spy)
     res = lens_sess.section_at(12.0, tier="full")
-    assert calls == [(lens_sess._full, 12.0, lens_sess.s_range(), lens_sess.generation, "full")]
+    want = (lens_sess._full, 12.0, lens_sess.s_range(), lens_sess.generation, "full", session_mod.Token)
+    assert calls == [want]  # with the query's own token (v1.12)
     assert res.s_mm == 12.0 and not res.wave.flags.writeable and not res.ideal.flags.writeable
 
 
@@ -1444,3 +1449,107 @@ def test_an_injected_gsm_factory_builds_both_tiers_as_before(w5_sess):
     gen = w5_sess.set_source(_gsm_laser())
     _wait_state(w5_sess, ("ready",), gen)
     assert len(gsm.pipelines) == 1 and gsm.builds == [True, False]  # one pipeline, called without max_modes
+
+
+# --- v1.12: per-query section tokens and kind-scoped cancel ------------------------------------------------
+
+
+def _in_flight_section(sess: Session, fake: _FakeFactory, s_mm: float = 30.0):
+    """Start a section on a thread that blocks inside the cache's at(); returns (thread, errors, results)."""
+    fake.at_gate.clear()
+    fake.at_started.clear()
+    errors: list[Exception] = []
+    results: list = []
+
+    def query() -> None:
+        try:
+            results.append(sess.section_at(s_mm))
+        except Exception as exc:  # noqa: BLE001 - recorded for the assert
+            errors.append(exc)
+
+    t = threading.Thread(target=query, daemon=True)
+    t.start()
+    assert fake.at_started.wait(WAIT_S)
+    return t, errors, results
+
+
+def test_each_section_query_gets_its_own_token(lens_sess, fake):
+    fake.query_tokens.clear()
+    lens_sess.section_at(11.0)
+    lens_sess.section_at(12.0)
+    a, b = fake.query_tokens
+    assert a is not None and b is not None and a is not b and not a.is_cancelled()
+
+
+@pytest.mark.parametrize(
+    ("call", "cancelled"),
+    [("cancel()", True), ("cancel(gen, 'cache')", True), ("cancel(None, 'cache')", True),
+     ("cancel(gen)", False), ("cancel(gen, 'led')", False), ("cancel(gen, 'mask')", False),
+     ("cancel(gen - 1, 'cache')", False)],
+)  # fmt: skip
+def test_session_cancel_trips_in_flight_sections_per_the_v1_12_table(lens_sess, fake, call, cancelled):
+    """CCR perf-session 1/2: cancel(None) and kind "cache" stop a section of the current cache (a RuntimeError,
+    the cache stays served); a background-kind or another generation's cancel leaves it running."""
+    gen = lens_sess.generation
+    t, errors, results = _in_flight_section(lens_sess, fake)
+    eval(f"lens_sess.{call}", {"lens_sess": lens_sess, "gen": gen})  # noqa: S307 - the parametrised call
+    if cancelled:
+        t.join(WAIT_S)
+        assert not t.is_alive() and not results
+        assert len(errors) == 1 and isinstance(errors[0], RuntimeError) and "section cancelled" in str(errors[0])
+    fake.at_gate.set()
+    t.join(WAIT_S)
+    assert not t.is_alive()
+    if not cancelled:
+        assert not errors and results[0].generation == gen
+    assert lens_sess.cache_status().state == "ready"
+    assert lens_sess.section_at(31.0).generation == gen  # the cache is still served
+
+
+def test_kind_scoped_cancel_stops_only_that_kind(w5_sess, prog):
+    """R3a H1 follow-up: a mask-tab cancel no longer stops the LED feed's job of the same generation."""
+    w5_sess.set_source(_led())
+    prog.gate.clear()
+    mask = Mask(t=np.ones((8, 8)), dx_mm=0.01, dy_mm=0.01)
+    led, msk = _Sink(), _Sink()
+    gen = w5_sess.start_led_section(10.0, led)
+    w5_sess.start_mask_imaging(mask, 150.0, msk)
+    w5_sess.cancel(gen, "mask")
+    assert msk.done.wait(WAIT_S) and msk.last().cancelled
+    assert not led.done.is_set()
+    w5_sess.cancel(None, "led")
+    assert led.done.wait(WAIT_S) and led.last().cancelled
+    led2, msk2 = _Sink(), _Sink()
+    w5_sess.start_led_section(10.0, led2)
+    w5_sess.start_mask_imaging(mask, 150.0, msk2)
+    w5_sess.cancel(gen, "led")
+    assert led2.done.wait(WAIT_S) and led2.last().cancelled and not msk2.done.is_set()
+    prog.gate.set()
+    assert msk2.done.wait(WAIT_S) and not msk2.last().cancelled
+
+
+def test_cache_kind_cancel_ends_the_build_and_keeps_serving_the_preview(sess, fake):
+    """kind="cache": the laser build of that generation ends cancelled; the published preview stays served,
+    even for a cache that checks its build token on every query (GsmCache)."""
+    sess.set_system(_thin_lens())
+    fake.full_gate.clear()
+    gen = sess.set_source(_laser())
+    _wait_state(sess, ("building_full",), gen)
+    sess.cancel(gen, "cache")
+    assert _wait_state(sess, ("cancelled", "ready"), gen).state == "cancelled"
+    res = sess.section_at(10.0)
+    assert res.is_preview and res.generation == gen
+    fake.full_gate.set()
+    sess.cancel(gen - 1, "cache")  # an older generation: nothing to do
+    assert sess.cache_status().state == "cancelled"
+
+
+def test_cancel_none_also_keeps_a_published_preview_served(sess, fake):
+    sess.set_system(_thin_lens())
+    fake.full_gate.clear()
+    gen = sess.set_source(_laser())
+    _wait_state(sess, ("building_full",), gen)
+    sess.cancel()
+    _wait_state(sess, ("cancelled",), gen)
+    assert sess.section_at(10.0).is_preview
+    fake.full_gate.set()

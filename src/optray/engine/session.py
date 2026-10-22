@@ -47,10 +47,14 @@ State rules:
   clamped to ``s_range()`` and to the cache's own range (warning ``s_clamped``) and passed to the cache
   unchanged, so a section at a surface's s is the post-surface field (``FieldCache.at``). The warnings
   are ``s_clamped`` followed by ``FieldCache.warnings_at(s)`` (v1.8), identical tuples once. Radii are
-  ISO 11146 (``wave.metrics``); a dark section gets NaN radii. The session keeps the build token of
-  the caches it serves and sets it when it drops them (new generation, ``close``): a GSM cache checks
-  it once per mode, so a stale in-flight section stops and ``section_at`` raises ``RuntimeError``
-  ("section cancelled", I5 N2).
+  ISO 11146 (``wave.metrics``); a dark section gets NaN radii. Every query gets its own token, passed
+  to ``build_section`` and on to ``FieldCache.at`` / ``warnings_at`` (v1.12; a GSM cache checks it once
+  per mode). It is set by a bump (queries of older generations), ``cancel(None)``,
+  ``cancel(gen | None, "cache")`` and ``close``; a query cancelled that way raises ``RuntimeError``
+  ("section cancelled: ...", I5 N2), a non-blocking terminal for the panels, which keep polling.
+  Each tier's build token is cancelled with its job only while that tier builds, and again when the
+  session drops the caches, so a cache that also checks its build token (GsmCache) stops stale queries
+  and still serves a published preview after the full build was cancelled.
 - ``start_led_section`` (LED source only, else ``ValueError``) and ``start_mask_imaging`` run
   ``gui.adapters.progressive_real.progressive_job`` over ``led_section_iter`` / ``image_mask`` on the
   scheduler's background lane, with the session's system copy (D12), source and grid. The iterators
@@ -66,8 +70,11 @@ State rules:
   past the last surface, where ``s_range()`` ends (the cache extrapolates along the last free
   segment). Mask imaging of a laser with M² ≠ (1, 1) carries ``M2_NOT_MODELLED_WARNING`` (the imager's illumination is
   coherent).
-- ``cancel(generation)`` cancels that generation's background work only (LED and mask jobs), never its
-  laser cache build; ``cancel(None)`` cancels everything, the build included.
+- ``cancel(generation, kind)`` (v1.12): ``kind=None`` with a generation cancels that generation's
+  background work only (LED and mask jobs), never its laser cache build; ``cancel(None)`` cancels
+  everything, the build and in-flight sections included. ``kind="cache"`` cancels the laser build of the
+  generation (``None``: any) and its in-flight sections (a published preview stays served); ``"led"`` /
+  ``"mask"`` only that job kind. Never bumps the generation.
 - A laser with M² ≠ (1, 1) builds its cache with ``gsm_pipeline`` (C6), every other source with
   ``wave_pipeline``. The resolved ``GsmPipeline`` builds the preview tier with ``max_modes =
   GSM_PREVIEW_MODES`` (the embedded Gaussian: HG00 of w_b = w0/√M², with GsmPipeline's truncation note
@@ -287,13 +294,32 @@ class _BuildInputs:
     model: SurfaceModel
 
 
+class _TierToken:
+    """Build token of one cache tier: cancelled with its job while the tier builds, and by ``set`` when the
+    session drops the cache. A built tier outlives a later cancel of its job (the preview stays served)."""
+
+    def __init__(self, job: CancelToken) -> None:
+        self._job = job
+        self._built = False
+        self._dropped = threading.Event()
+
+    def is_cancelled(self) -> bool:
+        return self._dropped.is_set() or (not self._built and self._job.is_cancelled())
+
+    def built(self) -> None:
+        self._built = True
+
+    def set(self) -> None:
+        self._dropped.set()
+
+
 def _publish(
     ref: weakref.ref[Session],
     status: CacheStatus,
     on_status: CacheCallback | None,
     cache: FieldCache | None = None,
     preview: bool = False,
-    token: Token | None = None,
+    token: _TierToken | None = None,
 ) -> bool:
     """Store ``status`` (and a built cache with its build ``token``) if its generation is current. False when
     the session is gone or the generation already ended (failed / cancelled): a late job publish never
@@ -306,8 +332,8 @@ def _publish(
             if sess._cache.generation == status.generation and sess._cache.state in _TERMINAL:
                 return False
             sess._cache = status
-            if cache is not None:
-                sess._cache_token = token
+            if token is not None:
+                sess._cache_tokens.append(token)
             if cache is not None and preview:
                 sess._preview = cache
             elif cache is not None:
@@ -332,11 +358,13 @@ def _build_job(
     for preview, building, building_msg, built, built_msg in steps:
         if not _publish(ref, CacheStatus(gen, building, building_msg, time.perf_counter() - t0), on_status):
             return
-        cache = (preview_pipeline if preview else pipeline).build_cache(cancel=ctx.token, preview=preview)
+        token = _TierToken(ctx.token)
+        cache = (preview_pipeline if preview else pipeline).build_cache(cancel=token, preview=preview)
         if ctx.token.is_cancelled():
             return
+        token.built()
         status = CacheStatus(gen, built, built_msg, time.perf_counter() - t0)
-        if not _publish(ref, status, on_status, cache, preview, ctx.token):
+        if not _publish(ref, status, on_status, cache, preview, token):
             return
 
 
@@ -380,7 +408,8 @@ class Session:
         self._cache = CacheStatus(0, "idle", NO_LENS)
         self._preview: FieldCache | None = None
         self._full: FieldCache | None = None
-        self._cache_token: Token | None = None  # build token of _preview / _full (set when they are dropped)
+        self._cache_tokens: list[_TierToken] = []  # build tokens of _preview / _full (set when they are dropped)
+        self._queries: dict[Token, Generation] = {}  # in-flight section_at tokens
         self._preimport_thread: threading.Thread | None = None
         self._sections: OrderedDict[tuple[Generation, int, float], SectionResult] = OrderedDict()
         self._closed = False
@@ -416,11 +445,17 @@ class Session:
 
     def _drop_caches_locked(self) -> None:
         """Forget the caches and cancel their in-flight queries (a GSM cache checks its build token per mode)."""
-        if self._cache_token is not None:
-            self._cache_token.set()
-            self._cache_token = None
+        for token in self._cache_tokens:
+            token.set()
+        self._cache_tokens = []
+        self._cancel_queries_locked(lambda g: g < self._gen)
         self._preview = self._full = None
         self._sections.clear()
+
+    def _cancel_queries_locked(self, which: Callable[[Generation], bool]) -> None:
+        for token, g in self._queries.items():
+            if which(g):
+                token.set()
 
     def _start_preimport(self) -> None:
         with self._cond:
@@ -610,14 +645,26 @@ class Session:
                 self._sections.move_to_end(key)
                 return dataclasses.replace(hit)
             lo, hi = self._s_range_locked()
-            token = self._cache_token
+            query = Token()
+            self._queries[query] = gen
+            tokens = (query, *self._cache_tokens)
         try:
-            result = build_section(cache, s_req, (lo, hi), gen, tier)
+            result = build_section(cache, s_req, (lo, hi), gen, tier, cancel=query)
         except CancelledError as exc:
-            if token is None or not token.is_cancelled():
+            if not any(token.is_cancelled() for token in tokens):
                 raise
-            why = "a newer generation exists" if self.generation != gen else "the session was closed"
+            with self._cond:
+                why = (
+                    "a newer generation exists"
+                    if self._gen != gen
+                    else "the session was closed"
+                    if self._closed
+                    else "cancelled"
+                )
             raise RuntimeError(f"section cancelled: {why}") from exc
+        finally:
+            with self._cond:
+                self._queries.pop(query, None)
         result.ideal = np.array(result.ideal, dtype=np.float64)  # may alias the cache's own arrays
         result.medium_mask = np.array(result.medium_mask, dtype=np.bool_)
         for arr in (result.wave, result.ideal, result.medium_mask):
@@ -755,18 +802,24 @@ class Session:
 
     # -- lifecycle --------------------------------------------------------------------------------
 
-    def cancel(self, generation: Generation | None = None) -> None:
-        """``generation``: its background work (LED and mask jobs) only, never its laser cache build;
-        ``None``: everything, the cache build included."""
-        if generation is None:
-            self._scheduler.cancel()
-            return
-        for kind in _BACKGROUND_KINDS:
+    def cancel(self, generation: Generation | None = None, kind: ProgressKind | None = None) -> None:
+        """v1.12 (module docstring): ``kind=None`` with a generation is its background work (LED and mask jobs)
+        only, never its laser cache build; ``cancel()`` is everything, in-flight sections included;
+        ``"cache"`` is the laser build and the in-flight sections of ``generation`` (``None``: any);
+        ``"led"`` / ``"mask"`` only that job kind."""
+        if kind == "cache" or (kind is None and generation is None):
+            with self._cond:
+                self._cancel_queries_locked(lambda g: generation is None or g == generation)
+        if kind is None and generation is not None:
+            for k in _BACKGROUND_KINDS:
+                self._scheduler.cancel(generation, k)
+        else:
             self._scheduler.cancel(generation, kind)
 
     def close(self) -> None:
         with self._cond:
             self._closed = True
-            if self._cache_token is not None:  # in-flight sections stop; the caches stay readable
-                self._cache_token.set()
+            for token in self._cache_tokens:  # in-flight sections stop; the caches stay readable
+                token.set()
+            self._cancel_queries_locked(lambda g: True)
         self._scheduler.shutdown(wait=True)
