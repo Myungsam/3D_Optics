@@ -19,6 +19,7 @@ from optray.contracts.wave_types import (
     PilotState,
     ReplayableFieldCache,
 )
+from optray.sources import gsm_pipeline
 from optray.sources.gsm_pipeline import GsmPipeline
 from optray.wave.metrics import second_moment_radius
 
@@ -446,3 +447,46 @@ def test_at_is_cancellable_and_large_m2_builds_on_the_full_tier():
     tok.flag = True
     with pytest.raises(CancelledError):
         cache.at(1.0)
+
+
+class _CancelAfter(_FakeCache):
+    """Sets ``token`` once ``after`` replays are done (a cancel arriving mid-query)."""
+
+    token: _Token | None = None
+    after = 0
+
+    def replay(self, field_in: Field, out_s_mm: float) -> Field:
+        out = super().replay(field_in, out_s_mm)
+        if self.token is not None and self.replays >= self.after:
+            self.token.flag = True
+        return out
+
+
+def test_at_takes_a_per_query_cancel_token_checked_per_mode():
+    # I5 re-review N2: the build token is never set once the build has finished, so a section must be
+    # cancellable through its own token; a cancelled query leaves the LRU alone and the next query works
+    _, cache = _build(_laser(m2=(1.2, 1.2)), _Recorder(3.0, cache_cls=_CancelAfter))
+    base = cache.base
+    query = _Token()
+    base.token, base.after = query, 2
+    with pytest.raises(CancelledError):
+        cache.at(5.0, cancel=query)
+    assert base.replays < len(cache.modes) - 1  # stopped between modes, not after the whole sum
+    base.token = None
+    with pytest.raises(CancelledError):
+        cache.warnings_at(5.0, cancel=query)  # still set
+    done = base.replays
+    field = cache.at(5.0)  # no token: the build token only (never set), computed afresh
+    assert base.replays == done + len(cache.modes) - 1 and _power(field) > 0.0
+    assert cache.at(5.0, cancel=query) is field  # an LRU hit needs no work, so it is never cancelled
+
+
+def test_mode_replays_on_the_pool_sum_in_mode_order():
+    # W6 perf: the modes replay on MODE_THREADS threads, the sum is taken in mode order (the serial bits)
+    _, cache = _build(_laser(m2=(1.5, 1.5)), _Recorder(3.0, f_mm=50.0, s_lens=0.0))
+    s = 30.0
+    total = cache.modes[0].weight * np.abs(cache.base.at(s).u.astype(np.complex128)) ** 2
+    for mode in cache.modes[1:]:
+        total += mode.weight * np.abs(cache.base.replay(cache._mode_field(mode), s).u.astype(np.complex128)) ** 2
+    assert len(cache.modes) > gsm_pipeline.MODE_THREADS
+    np.testing.assert_array_equal(cache.at(s).u, np.sqrt(total).astype(FIELD_DTYPE))

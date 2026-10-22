@@ -24,10 +24,14 @@ incoherent sum of Hermite-Gaussian modes of width ``w_b = w0/√M²`` (``sources
   Gaussian: the pilot intensity of the w_b basis beam stretched by √M² per axis about the chief pixel.
 
 Gouy phases of the modes are dropped: modes are summed incoherently, so only ``|u_m|²`` matters. The sum is lazy
-per query (a small LRU keeps the last planes, a lock serialises queries): one replay per mode, so ``at(s)`` takes
-K²−1 replays (about one build call each; the realtime ≤ 16 modes target is a W6 perf item). ``at`` and
-``build_cache`` raise ``concurrent.futures.CancelledError`` when the build's ``cancel`` token is set (``at`` checks
-it once per mode).
+per query (a small LRU keeps the last planes, a lock serialises queries): ``at(s)`` takes mode 0's ``base.at(s)``
+and K²−1 replays, run on a pool of ``MODE_THREADS`` threads shared by every cache (``replay_warnings`` are per
+calling thread, contract v1.11) and summed in mode order, so the sum does not depend on the thread timing.
+
+Cancel: ``build_cache`` raises ``concurrent.futures.CancelledError`` when its ``cancel`` token is set. ``at`` and
+``warnings_at`` take a per-query ``cancel`` keyword (I5 re-review N2: the session never sets the build token once
+the build has finished) and check it, with the build's token, before every mode and every ``POLL_S`` while they
+wait; a cancelled query raises ``CancelledError`` and leaves the LRU unchanged.
 """
 
 from __future__ import annotations
@@ -38,7 +42,7 @@ import math
 import threading
 from collections import OrderedDict
 from collections.abc import Callable
-from concurrent.futures import CancelledError
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from typing import cast
 
 import numpy as np
@@ -71,6 +75,10 @@ LRU_QUERIES = 8  # mode sums of the last planes
 IDEAL_SPLINE_ORDER = 3
 PREVIEW_MODES_PER_AXIS = 4  # 4 x 4 = MAX_REALTIME_MODES
 FULL_MODES_PER_AXIS = 32  # 32 x 32 = MAX_GSM_MODES
+MODE_THREADS = 3  # mode replays of one query in parallel (R8: <= 4 cores per lane; FFT workers give nothing here)
+POLL_S = 0.02  # a query checks its tokens this often while it waits for a mode
+
+_POOL = ThreadPoolExecutor(MODE_THREADS, thread_name_prefix="gsm-mode")  # shared by every GsmCache
 
 F64 = NDArray[np.float64]
 
@@ -203,6 +211,25 @@ def _check(cancel: CancelToken | None) -> None:
         raise CancelledError("gsm pipeline cancelled")
 
 
+class _Either:
+    """``CancelToken`` set when the build's token or the query's own token is."""
+
+    def __init__(self, *tokens: CancelToken | None) -> None:
+        self._tokens = [t for t in tokens if t is not None]
+
+    def is_cancelled(self) -> bool:
+        return any(t.is_cancelled() for t in self._tokens)
+
+
+def _wait(future: Future, stop: _Either):  # type: ignore[type-arg]
+    """``future.result()``, checking ``stop`` every ``POLL_S`` while it runs."""
+    while True:
+        try:
+            return future.result(timeout=POLL_S)
+        except TimeoutError:
+            _check(stop)
+
+
 def _gauss_mode(plane: InputPlane, pilot: PilotState) -> Field:
     """HG00 of the basis pilot on the input plane: ``plane`` inside the Rayleigh range, else ``sphere_quad``."""
     x, y = _coords(plane.shape, plane.dx_mm, plane.dy_mm)
@@ -301,21 +328,32 @@ class GsmCache:
         resample = cast(Callable[..., object], _resolve("resample_to_grid"))
         return np.asarray(resample(inten, target, src_dx_mm=f.dx, src_dy_mm=f.dy), dtype=np.float64)
 
-    def _sum(self, s_mm: float) -> tuple[Field, list[WaveWarning]]:
+    def _replay_mode(self, mode: Mode, s_mm: float, stop: _Either) -> tuple[Field, list[WaveWarning]]:
+        """One mode at ``s_mm`` by replay (a pool task; ``replay_warnings`` are the calling thread's, v1.11)."""
+        _check(stop)
+        f = self.base.replay(self._mode_field(mode), s_mm)  # type: ignore[attr-defined]
+        return f, self.base.replay_warnings()  # type: ignore[attr-defined]
+
+    def _sum(self, s_mm: float, cancel: CancelToken | None = None) -> tuple[Field, list[WaveWarning]]:
         with self._lock:
             hit = self._lru.get(s_mm)
             if hit is not None:
                 self._lru.move_to_end(s_mm)
                 return hit
-            _check(self._cancel)
-            f0 = self.base.at(s_mm)
-            total = self.modes[0].weight * np.abs(f0.u.astype(np.complex128)) ** 2
-            replay_warnings: list[WaveWarning] = []
-            for mode in self.modes[1:]:
-                _check(self._cancel)
-                f = self.base.replay(self._mode_field(mode), s_mm)  # type: ignore[attr-defined]
-                replay_warnings.extend(self.base.replay_warnings())  # type: ignore[attr-defined]
-                total += mode.weight * self._intensity(f, f0)
+            stop = _Either(self._cancel, cancel)
+            _check(stop)
+            f0 = self.base.at(s_mm)  # first: every replay reads it as its landing grid (LRU)
+            tasks = [_POOL.submit(self._replay_mode, mode, s_mm, stop) for mode in self.modes[1:]]
+            try:
+                total = self.modes[0].weight * np.abs(f0.u.astype(np.complex128)) ** 2
+                replay_warnings: list[WaveWarning] = []
+                for mode, task in zip(self.modes[1:], tasks, strict=True):  # summed in mode order (bit-identical)
+                    f, warnings = _wait(task, stop)
+                    replay_warnings.extend(warnings)
+                    total += mode.weight * self._intensity(f, f0)
+            finally:
+                for task in tasks:
+                    task.cancel()
             out = dataclasses.replace(
                 f0, u=np.sqrt(total).astype(FIELD_DTYPE), representation="plane", ref_Q=None, ref_R=None
             )
@@ -325,12 +363,14 @@ class GsmCache:
                 self._lru.popitem(last=False)
             return out, warnings
 
-    def at(self, s_mm: float) -> Field:
-        return self._sum(s_mm)[0]
+    def at(self, s_mm: float, *, cancel: CancelToken | None = None) -> Field:
+        """The mode sum at ``s_mm``; ``cancel`` (keyword extension, I5 re-review N2) is this query's own token,
+        checked with the build's before every mode (``CancelledError``; the LRU keeps nothing of it)."""
+        return self._sum(s_mm, cancel)[0]
 
-    def warnings_at(self, s_mm: float) -> list[WaveWarning]:
+    def warnings_at(self, s_mm: float, *, cancel: CancelToken | None = None) -> list[WaveWarning]:
         merged = list(self.base.warnings_at(s_mm))
-        for w in [*self._sum(s_mm)[1], *self.build_notes]:
+        for w in [*self._sum(s_mm, cancel)[1], *self.build_notes]:
             if w not in merged:
                 merged.append(w)
         return merged

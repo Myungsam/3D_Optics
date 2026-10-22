@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import threading
+import time
 from concurrent.futures import CancelledError
 
 import numpy as np
@@ -60,10 +62,13 @@ class FakeCache:
     def __init__(self, field: Field, plane: InputPlane, na: float, preview: bool) -> None:
         self.field, self.plane, self.na, self.is_preview = field, plane, na, preview
         self.replays = 0
+        self._lock = threading.Lock()
+        self._local = threading.local()  # replay_warnings per calling thread (contract v1.11), as the real cache
 
     def replay(self, field_in: Field, out_s_mm: float) -> Field:
-        self.replays += 1
-        self.last_warnings = FakePipeline.replay_warn(field_in)
+        with self._lock:
+            self.replays += 1
+        self._local.warnings = FakePipeline.replay_warn(field_in)
         return self._image(field_in, out_s_mm)
 
     def _image(self, field_in: Field, out_s_mm: float) -> Field:
@@ -95,7 +100,7 @@ class FakeCache:
         )
 
     def replay_warnings(self) -> list:
-        return list(self.last_warnings)
+        return list(self._local.warnings)
 
     def at(self, s_mm: float) -> Field:
         return self._image(self.field, s_mm)
@@ -554,7 +559,11 @@ def test_cancel_is_checked_per_batch():
     token.flag = True
     with pytest.raises(CancelledError):
         next(it)
-    assert FakePipeline.caches[-1].replays == imager.BATCH_POINTS - 1  # first batch, on-axis point via at()
+    done = FakePipeline.caches[-1].replays
+    # the first batch (on-axis point via at()) plus at most the one batch the pool had queued ahead
+    assert imager.BATCH_POINTS - 1 <= done <= 2 * imager.BATCH_POINTS - 1
+    time.sleep(10 * imager.POLL_S)
+    assert FakePipeline.caches[-1].replays == done  # nothing runs after the cancel
 
 
 def test_cancel_before_start_raises_on_the_first_pull():
@@ -992,7 +1001,8 @@ def test_cancel_reaches_own_builds_and_2d_fourier4f_batches(monkeypatch):
             n_points=3,
         )
     )
-    assert len(seen) == 1 + 1 + 2 and all(c is token for c in seen)  # preview, reference, two own builds
+    assert len(seen) == 1 + 1 + 2  # preview, reference, two own builds
+    assert all(c is seen[0] for c in seen) and seen[0]._cancel is token  # the job's token wraps the caller's
     # a 2D (not y-invariant) mask goes to fourier4f in small batches so cancel is seen often
     F4_CALLS.clear()
     t = _grating().t * (1 + 0.05 * np.cos(2 * np.pi * 10 / L * ((np.arange(N) - N // 2) * L / N))[:, None])
@@ -1313,3 +1323,83 @@ def test_real_pipeline_image_at_a_non_native_output_pitch_matches_fourier4f(monk
     img = run(False)  # wave pipeline build
     assert native and not math.isclose(native[-1], grid.dx_mm, rel_tol=1e-6)  # precondition: pitches differ
     assert np.linalg.norm(img - ref) / np.linalg.norm(ref) <= 0.01
+
+
+# --- W6 perf: replays on a pool --------------------------------------------------------------------------
+
+
+def _mixed_warnings(field_in):
+    """Per-point replay warnings: a new kind on the most tilted points (own builds), known kinds elsewhere."""
+    u = np.asarray(field_in.u)
+    tilt = float(np.abs(np.angle(u[0, 1] * np.conj(u[0, 0]))))
+    return [("nyquist", "replay 입력 기울기")] if tilt > 0.6 else [("energy_loss", f"replay {tilt:.3f}")]
+
+
+def test_pooled_replays_equal_the_serial_order(monkeypatch):
+    # W6 (prof-mask G): points are replayed on REPLAY_THREADS threads but summed, noted and counted in point
+    # order, so one thread or three give the same image bits, the same warnings and the same own builds
+    FakePipeline.na = RHO / F
+    FakePipeline.replay_warn = staticmethod(_mixed_warnings)
+    source = _kohler(emitter=1.2, fwhm=0.02, n_samples=3)
+
+    def run():
+        accs = _drain(
+            imager.image_mask(
+                _system_4f(), FakeGlass(), source, _grating(periodic=False), 3 * F, _grid(), None, n_points=60
+            )
+        )
+        return accs[-1]
+
+    pooled = run()
+    monkeypatch.setattr(imager, "REPLAY_THREADS", 1)
+    serial = run()
+    np.testing.assert_array_equal(pooled.image(), serial.image())
+    assert pooled.warnings == serial.warnings and pooled.n_own_builds == serial.n_own_builds > 0
+
+
+def test_cancel_ends_the_job_while_replays_are_still_in_flight(monkeypatch):
+    # mask cancel latency: the iterator does not wait for running replays, and nothing new starts after it
+    FakePipeline.na = RHO / F
+    gate = threading.Event()
+    free = imager.BATCH_POINTS - 1  # the first batch's replays run; every later one blocks on the gate
+    started, finished = [], []
+    image = FakeCache._image
+
+    def slow(self, field_in, out_s_mm):
+        if self.is_preview or field_in is self.field:  # previews and the builds' own at()
+            return image(self, field_in, out_s_mm)
+        started.append(1)
+        if len(started) > free:
+            assert gate.wait(10.0)
+        finished.append(1)
+        return image(self, field_in, out_s_mm)
+
+    def until(predicate):
+        for _ in range(500):
+            if predicate():
+                return True
+            threading.Event().wait(0.01)
+        return False
+
+    monkeypatch.setattr(FakeCache, "_image", slow)
+    token = Token()
+    it = imager.image_mask(
+        _system_4f(), FakeGlass(), _kohler(emitter=1.2), _grating(periodic=False), 3 * F, _grid(), token
+    )
+    assert next(it).is_preview
+    assert next(it).n_done == imager.BATCH_POINTS
+    assert until(lambda: len(started) == free + imager.REPLAY_THREADS)  # every pool thread blocked in a replay
+    token.flag = True
+    with pytest.raises(CancelledError):
+        next(it)
+    assert len(finished) == free  # returned while the blocked replays were still running
+    gate.set()
+    assert until(lambda: len(finished) == free + imager.REPLAY_THREADS)
+    assert len(started) == free + imager.REPLAY_THREADS  # the queued points never started
+
+
+def test_tilt_is_the_two_dimensional_exponential():
+    x = (np.arange(64) - 32)[None, :] * 0.03
+    y = (np.arange(48) - 24)[:, None] * 0.02
+    nu = np.array([3.7, -1.9])
+    np.testing.assert_allclose(imager._tilt(nu, x, y), np.exp(-2j * math.pi * (nu[0] * x + nu[1] * y)), rtol=1e-13)

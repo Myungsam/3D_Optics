@@ -13,6 +13,7 @@ import dataclasses
 import functools
 import importlib
 import math
+import threading
 from collections import deque
 from concurrent.futures import CancelledError
 
@@ -21,7 +22,7 @@ import pytest
 from scipy.signal import fftconvolve
 
 from optray.contracts.engine_api import ENTRYPOINTS
-from optray.contracts.optics_types import IDENTITY_FRAME
+from optray.contracts.optics_types import IDENTITY_FRAME, Frame
 from optray.contracts.source_imaging_types import LedSource, PointSource, Spectrum
 from optray.contracts.wave_types import (
     FIELD_DTYPE,
@@ -138,12 +139,11 @@ class _FakePipeline:
 def _run(
     system, led, s_mm, grid, patches=(3, 3), *, pitch=None, fy=None, preview=False, cancel=None, real=False, noisy=False
 ):
+    glass = default_glass_provider()  # the fakes ignore it; the preview tier's paraxial J reads it
     if real:
         factory = WavePipeline
-        glass = default_glass_provider()
     else:
         factory = functools.partial(_FakePipeline, pitch=pitch, fy=fy, noisy=noisy)
-        glass = None
     return mod._led_iter(
         system, glass, led, s_mm, grid, patches, cancel, preview=preview, factory=factory, resample=resample_to_grid
     )
@@ -433,14 +433,21 @@ class _MapCache:
 
     is_preview = False
 
-    def __init__(self, m, plane, w=0.05):
-        self.m, self.plane, self.w = np.asarray(m, dtype=float), plane, w
+    def __init__(self, m, plane, w=0.05, input_field=None):
+        self.m, self.plane, self.w, self.input_field = np.asarray(m, dtype=float), plane, w, input_field
+        self.replays = 0
+        self._lock = threading.Lock()
 
-    def replay(self, field_in, out_s_mm):
+    def _spot(self, field_in, out_s_mm):
         cx, cy = self.m @ np.asarray(centroid(field_in))
         n, d = self.plane.shape[0], self.plane.dx_mm
         u = np.sqrt(_gauss(n, d, self.w, cx, cy)).astype(FIELD_DTYPE)
         return Field(u, d, d, field_in.wl0_um, 1.0, out_s_mm, "plane", None, None, IDENTITY_FRAME)
+
+    def replay(self, field_in, out_s_mm):
+        with self._lock:
+            self.replays += 1
+        return self._spot(field_in, out_s_mm)
 
     def replay_warnings(self):
         return []
@@ -448,8 +455,9 @@ class _MapCache:
     def warnings_at(self, s_mm):
         return []
 
-    def at(self, s_mm):
-        raise AssertionError
+    def at(self, s_mm):  # the build's own section: the replay of its input field
+        assert self.input_field is not None
+        return self._spot(self.input_field, s_mm)
 
     def medium_mask(self, s_mm):
         raise AssertionError
@@ -462,14 +470,21 @@ class _MapCache:
 
 
 class _MapPipeline:
-    def __init__(self, system, glass, source, grid, surface_model="ray", *, input_field=None, m):
-        self.m = m
+    """Builds ``cache_cls`` caches of the map ``m`` (a matrix, or a function of λ for lateral colour)."""
+
+    caches: list[_MapCache] = []
+
+    def __init__(self, system, glass, source, grid, surface_model="ray", *, input_field=None, m, cache_cls=None):
+        self.m = m(source.wl_um) if callable(m) else m
+        self.input_field, self.cache_cls = input_field, cache_cls or _MapCache
 
     def input_plane(self, preview=False):
         return _plane(d=0.01, n=256)
 
     def build_cache(self, cancel=None, preview=False):
-        return _MapCache(self.m, self.input_plane())
+        cache = self.cache_cls(self.m, self.input_plane(), input_field=self.input_field[0])
+        _MapPipeline.caches.append(cache)
+        return cache
 
 
 _SHEAR = [[1.0, 0.8], [0.0, 1.0]]  # non-symmetric: J and its transpose differ
@@ -694,13 +709,10 @@ def test_build_and_replay_warnings_are_surfaced_once_per_tier():
         )
     )
     preview, full = accs[0], accs[-1]
-    assert preview.warnings == [
-        ("energy_loss", "build"),
-        ("nyquist", "replay 1"),
-        ("nyquist", "replay 2"),
-        ("nyquist", "replay 3"),
-    ]
-    assert full.warnings[0] == ("energy_loss", "build") and len(full.warnings) == len(set(full.warnings)) == 4
+    # preview: cache.at(s) + paraxial J, no replay (prof-led C2); full: the on-axis patch is at(s) (the fake's at
+    # counts as its replay 1), its two J replays add theirs
+    assert preview.warnings == [("energy_loss", "build")]
+    assert full.warnings == [("energy_loss", "build"), ("nyquist", "replay 2"), ("nyquist", "replay 3")]
     quiet = list(_run(_def_system(), _def_led(), 40.0, _def_grid(n=64, preview_n=32), (1, 1), pitch=0.1))
     assert quiet[-1].warnings == []
 
@@ -767,3 +779,260 @@ def test_entrypoints_resolve_to_this_module():
     for key, fn in (("led_section", mod.led_section), ("led_section_iter", led_section_iter)):
         module, attr = ENTRYPOINTS[key].split(":")
         assert getattr(importlib.import_module(module), attr) is fn
+
+
+# --- W6 perf: point field, paraxial J, pool, chromatic J, cancel, window -----------------------------
+
+
+def _point_field_reference(plane, led, wl_um, xy_mm, na=None):
+    """The wave-5 ``point_field`` ((ny, nx, 3) geometry, complex ``exp``), kept as the oracle of the rewrite."""
+    ny, nx = plane.shape
+    x = (np.arange(nx) - nx // 2) * plane.dx_mm
+    y = (np.arange(ny) - ny // 2) * plane.dy_mm
+    m = np.asarray(plane.frame.matrix, dtype=np.float64)
+    p = m[:3, 3] + x[None, :, None] * m[:3, 0] + y[:, None, None] * m[:3, 1]
+    ez, origin = m[:3, 2], m[:3, 3]
+    r0 = float(np.linalg.norm(origin - np.array([0.0, 0.0, -led.distance_mm])))
+    centre = origin - r0 * ez
+    point = np.array([xy_mm[0], xy_mm[1], -led.distance_mm])
+    d = p - point
+    rho = np.linalg.norm(d, axis=-1)
+    rho_c = np.linalg.norm(p - centre, axis=-1)
+    ahead = d[..., 2] > 0.0
+    dz = np.where(ahead, d[..., 2], 1.0)
+    weight = mod.emission_weight(led, d[..., 0] / dz, d[..., 1] / dz)
+    amp = np.where(ahead, np.sqrt(weight * np.clip((d @ ez) / rho, 0.0, None)) * (r0 / rho), 0.0)
+    if na is not None:
+        a = r0 * math.tan(math.asin(min(na, 1.0 - 1e-12)))
+        t = (np.hypot(x[None, :], y[:, None]) - a) / (CONE_TAPER * a)
+        amp = amp * np.where(t <= 0.0, 1.0, 0.5 * (1.0 + np.cos(np.pi * np.clip(t, 0.0, 1.0))))
+    diff = ((2.0 * p - point - centre) @ (centre - point)) / (rho + rho_c)
+    k0 = 2.0 * math.pi / (wl_um * 1e-3)
+    inten = amp * amp
+    w2 = 2.0 * float((inten * (x[None, :] ** 2 + y[:, None] ** 2)).sum()) / float(inten.sum())
+    return (amp * np.exp(-1j * k0 * plane.n * diff)).astype(FIELD_DTYPE), w2
+
+
+def test_point_field_matches_the_wave5_formula():
+    # W6 perf: separable geometry and cos/sin instead of (ny, nx, 3) arrays and a complex exp; the same field
+    # to complex64 rounding (rel L2 1e-7), the same pilot width to 1e-12
+    c, sn = math.cos(0.1), math.sin(0.1)  # a tilted, shifted plane exercises every frame column
+    frame = Frame(((c, 0.0, sn, 0.3), (0.0, 1.0, 0.0, -0.2), (-sn, 0.0, c, 5.0), (0.0, 0.0, 0.0, 1.0)))
+    plane = InputPlane(5.0, frame, 1.0, 0.02, 0.03, (96, 128))
+    for led, xy, na in ((_def_led(), (0.3, -0.2), 0.1), (_coh_led(0.2), (-0.05, 0.08), None)):
+        field, pilot = point_field(plane, led, led.spectrum.center_um, xy, na=na)
+        u_ref, w2_ref = _point_field_reference(plane, led, led.spectrum.center_um, xy, na=na)
+        a, b = field.u.astype(np.complex128), u_ref.astype(np.complex128)
+        assert np.linalg.norm(a - b) / np.linalg.norm(b) < 1e-7
+        w2 = -(led.spectrum.center_um * 1e-3) / (math.pi * np.linalg.inv(pilot.Q)[0, 0].imag)
+        assert w2 == pytest.approx(w2_ref, rel=1e-12)
+
+
+def test_paraxial_j_is_the_chief_ray_through_the_stop():
+    # the defocus set-up (stop at the lens): J = A − B·A_L/B_L = A_eff, at defocused planes and at the stop
+    glass = default_glass_provider()
+    for z in (_DEF_Z, 40.0, 300.0):
+        j = mod.paraxial_j(_def_system(), glass, _def_led(), 0.53, z)
+        np.testing.assert_allclose(j, np.diag([_def_abcd(z)[1]] * 2), rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(mod.paraxial_j(_def_system(), glass, _def_led(), 0.53, 0.0), 0.0, atol=1e-12)
+    # before the lens: the chief ray from x_e through the stop centre, 1 − (L − 20)/L at s = −20
+    j = mod.paraxial_j(_def_system(), glass, _def_led(), 0.53, -20.0)
+    np.testing.assert_allclose(np.diag(j), [1.0 - 40.0 / 60.0] * 2, rtol=1e-12)
+
+
+def test_paraxial_j_of_a_gaussian_pattern_without_stop_is_a():
+    # no clipping stop: a Gaussian pattern's mean ray stays parallel to the axis, J = A = 1 − z/f behind 2f
+    glass = default_glass_provider()
+    for z in (_COH_D, 150.0):
+        j = mod.paraxial_j(_coh_system(), glass, _coh_led(0.2), _COH_WL, z)
+        np.testing.assert_allclose(j, np.diag([1.0 - z / _COH_F] * 2), rtol=1e-12, atol=1e-12)
+
+
+def test_paraxial_j_matches_the_measured_j_on_the_fake_lens():
+    # the preview's J (paraxial) against the full tier's (finite-difference replays): one model, two routes
+    glass = default_glass_provider()
+    measured = _j(_def_system(), _def_led(), _DEF_Z, _DEF_PITCH, _DEF_N, centre=(1 / 3, 0.0))
+    np.testing.assert_allclose(mod.paraxial_j(_def_system(), glass, _def_led(), 0.53, _DEF_Z), measured, atol=0.02)
+
+
+def test_paraxial_j_declines_mirrors_and_planes_past_the_image():
+    glass = default_glass_provider()
+    mirror = build_system(
+        [make_surface(0, thickness=60.0), make_surface(1, thickness=-50.0, is_mirror=True), make_surface(2)],
+        wavelengths_um=(0.53,),
+    )
+    assert mod.paraxial_j(mirror, glass, _def_led(), 0.53, 10.0) is None
+    assert mod.paraxial_j(_def_system(), glass, _def_led(), 0.53, 300.0 + 1.0) is None
+
+
+def test_preview_tier_is_at_plus_the_paraxial_j():
+    # prof-led C2: the preview image is the build's own at(s) convolved with the paraxial-J kernel, no replay
+    led = _def_led()
+    grid = _def_grid(n=128, preview_n=64)
+    _FakePipeline.built.clear()
+    accs = _run(_def_system(), led, _DEF_Z, grid, (1, 1), preview=True, pitch=0.05)
+    preview = next(accs)
+    accs.close()
+    pipe = _FakePipeline.built[-1]
+    cache = pipe.build_cache(preview=True)
+    field = cache.at(_DEF_Z)
+    j = mod.paraxial_j(_def_system(), default_glass_provider(), led, 0.53, _DEF_Z)
+    image = mod._patch_image(field, j, led.emitter_mm, grid, "preview", resample_to_grid)[0]
+    assert preview.is_preview
+    np.testing.assert_allclose(preview.image(), image, rtol=1e-12, atol=0)
+
+
+def _map_run(m, led, grid, patches=(3, 3), *, cache_cls=None, cancel=None):
+    factory = functools.partial(_MapPipeline, m=m, cache_cls=cache_cls)
+    return mod._led_iter(
+        _coh_system(), None, led, 1.0, grid, patches, cancel, preview=False, factory=factory, resample=resample_to_grid
+    )
+
+
+def _chromatic(wl):
+    return np.diag([-(1.0 + 20.0 * (wl - 0.53))] * 2)  # J −0.6 / −1 / −1.4 at 0.51 / 0.53 / 0.55 µm
+
+
+def _colour_led():
+    return dataclasses.replace(_coh_led(0.4), spectrum=Spectrum(0.53, 0.02, 3))
+
+
+_MAP_GRID = GridSpec(n=256, dx_mm=0.01, dy_mm=0.01, auto_promote=False)
+
+
+def test_full_tier_measures_j_once_per_patch_at_the_centre_wavelength():
+    # 3 λ × 3×3 patches: centre λ 2 (reference J, its field from at()) + 8×3; every other λ 2 + 8×1 replays
+    _MapPipeline.caches.clear()
+    deque(_map_run(_chromatic, _colour_led(), _MAP_GRID), maxlen=1)
+    assert [c.replays for c in _MapPipeline.caches] == [2 + 8 * 3, 2 + 8, 2 + 8]
+
+
+def test_lateral_colour_reaches_every_patch_through_the_reference_patch():
+    # J_p(λ) = J_p(λ_c) + J_ref(λ) − J_ref(λ_c) equals the per-λ J of a map whose J is the same for all patches
+    led = _colour_led()
+    (acc,) = deque(_map_run(_chromatic, led, _MAP_GRID), maxlen=1)
+    wls, wts = mod.sample_spectrum(led.spectrum)
+    plane = _plane(d=0.01, n=256)
+    size = mod.patch_size_mm(led, (3, 3))
+    na = cone_na(_coh_system(), led)
+
+    def reference(j_of):
+        total = np.zeros((256, 256))
+        for wl, w in zip(wls, wts, strict=True):
+            cache = _MapCache(_chromatic(wl), plane)
+            for patch in mod.make_patches(led, (3, 3)):
+                field = cache.replay(point_field(plane, led, wl, patch.center_mm, na=na)[0], 1.0)
+                total += (
+                    w * patch.weight * mod._patch_image(field, j_of(wl), size, _MAP_GRID, "full", resample_to_grid)[0]
+                )
+        return total
+
+    assert _rel_l2(acc.image(), reference(_chromatic)) < 1e-6
+    assert _rel_l2(acc.image(), reference(lambda wl: _chromatic(0.53))) > 1e-2  # the colour term matters here
+
+
+def test_pool_result_equals_the_serial_order(monkeypatch):
+    # results are added in the serial (λ, patch) order: one thread or three give the same bits
+    (pooled,) = deque(_map_run(_chromatic, _colour_led(), _MAP_GRID), maxlen=1)
+    monkeypatch.setattr(mod, "LED_POOL_THREADS", 1)
+    (serial,) = deque(_map_run(_chromatic, _colour_led(), _MAP_GRID), maxlen=1)
+    np.testing.assert_array_equal(pooled.image(), serial.image())
+    assert pooled.warnings == serial.warnings
+
+
+class _GateCache(_MapCache):
+    """Replays after the first ``FREE`` block on ``gate``: slow replays in flight when the cancel comes."""
+
+    FREE = 2
+    gate = threading.Event()
+    finished = 0
+
+    def replay(self, field_in, out_s_mm):
+        with self._lock:
+            self.replays += 1
+            blocked = self.replays > self.FREE
+        if blocked:
+            assert _GateCache.gate.wait(10.0)
+        out = self._spot(field_in, out_s_mm)
+        with self._lock:
+            _GateCache.finished += 1
+        return out
+
+
+def _until(predicate, tries=500):
+    for _ in range(tries):
+        if predicate():
+            return True
+        threading.Event().wait(0.01)
+    return False
+
+
+_GATE_GRID = GridSpec(n=64, dx_mm=0.04, dy_mm=0.04, auto_promote=False)
+
+
+def test_cancel_ends_the_iterator_while_replays_are_still_in_flight():
+    # LED cancel latency (I5 R3a carry-over): the iterator does not wait for running replays, and nothing new
+    # starts once the token is set
+    _GateCache.gate.clear()
+    _GateCache.finished = 0
+    _MapPipeline.caches.clear()
+    token = _Token()
+    it = _map_run(np.eye(2), _coh_led(0.4), _GATE_GRID, cache_cls=_GateCache, cancel=token)
+    assert next(it).n_done == 1  # the reference patch: at() + its two free J replays
+    cache = _MapPipeline.caches[-1]
+    assert _until(lambda: cache.replays == 2 + mod.LED_POOL_THREADS)  # every pool thread blocked in a replay
+    token.cancelled = True
+    with pytest.raises(CancelledError):
+        next(it)
+    assert _GateCache.finished == 2  # returned with every patch replay still running
+    _GateCache.gate.set()
+    assert _until(lambda: _GateCache.finished == 2 + mod.LED_POOL_THREADS)
+    assert cache.replays == 2 + mod.LED_POOL_THREADS  # the queued patches never started
+
+
+def test_closing_the_iterator_stops_its_pool():
+    _GateCache.gate.clear()
+    _GateCache.finished = 0
+    _MapPipeline.caches.clear()
+    it = _map_run(np.eye(2), _coh_led(0.4), _GATE_GRID, cache_cls=_GateCache)
+    next(it)
+    cache = _MapPipeline.caches[-1]
+    assert _until(lambda: cache.replays == 2 + mod.LED_POOL_THREADS)
+    it.close()
+    _GateCache.gate.set()
+    assert _until(lambda: _GateCache.finished == cache.replays)
+    assert cache.replays == 2 + mod.LED_POOL_THREADS  # the in-flight ones only
+
+
+def test_window_without_pitch_holds_the_mapped_emitter_and_the_point_image():
+    # prof-led side finding 1: a 1 mm emitter imaged at |J| = 1 needs a window > 1 mm; the first field's own
+    # window (64 × 0.01 = 0.64 mm) would cut the edge patches and spill the kernel
+    led = dataclasses.replace(_coh_led(0.0), emitter_mm=(1.0, 1.0))
+    grid = GridSpec(n=64, preview_n=64, auto_promote=False)
+    factory = functools.partial(_MapPipeline, m=-np.eye(2))
+    it = mod._led_iter(
+        _coh_system(), None, led, 1.0, grid, (3, 3), None, preview=False, factory=factory, resample=resample_to_grid
+    )
+    final = list(it)[-1]
+    d4s = 2.0 * 0.05  # the fake's spot exp(−2r²/w²), w = 0.05: σ = w/2, D4σ = 2w
+    assert final.dx_mm * 64 == pytest.approx(mod.WINDOW_MARGIN * (1.0 + d4s), rel=1e-3)
+    assert not any("커널" in text for _, text in final.warnings)
+    spot = math.pi * 0.05**2 / 2.0  # the power of every patch's spot (unit amplitude): the section's power
+    assert final.image().sum() * final.dx_mm * final.dy_mm == pytest.approx(spot, rel=0.01)  # edge patches kept
+    cut = GridSpec(n=64, dx_mm=0.01, dy_mm=0.01, auto_promote=False)  # the first field's own window
+    it = mod._led_iter(
+        _coh_system(), None, led, 1.0, cut, (3, 3), None, preview=False, factory=factory, resample=resample_to_grid
+    )
+    assert list(it)[-1].image().sum() * 0.01 * 0.01 < 0.8 * spot  # what that window would have cut
+
+
+def test_kernel_spill_is_noted_once_per_tier():
+    # I5 R1 LOW: every patch of every λ spills on this grid; one note for the tier
+    grid = GridSpec(n=64, dx_mm=0.05, dy_mm=0.05, auto_promote=False)
+    led = dataclasses.replace(_coh_led(0.0), emitter_mm=(12.0, 12.0), spectrum=Spectrum(_COH_WL, 0.02, 3))
+    factory = functools.partial(_MapPipeline, m=[[-5 / 3, 0.0], [0.0, -5 / 3]])
+    it = mod._led_iter(
+        _coh_system(), None, led, 1.0, grid, (3, 3), None, preview=False, factory=factory, resample=resample_to_grid
+    )
+    warnings = list(it)[-1].warnings
+    assert sum("커널" in text for _, text in warnings) == 1, warnings
