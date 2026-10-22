@@ -1119,24 +1119,34 @@ def test_progressive_and_gsm_entrypoints_resolve_lazily_inside_the_job(fake, mon
         s.close()
 
 
-def test_progressive_starts_reject_nan_and_clamp_s(w5_sess, prog):
+def test_led_section_rejects_nan_and_clamps_s_like_section_at(w5_sess, prog):
     w5_sess.set_source(_led())
-    mask = Mask(t=np.ones((8, 8)), dx_mm=0.01, dy_mm=0.01)
     with pytest.raises(ValueError, match="NaN"):
         w5_sess.start_led_section(math.nan, _Sink())
-    with pytest.raises(ValueError, match="NaN"):
-        w5_sess.start_mask_imaging(mask, math.nan, _Sink())
     lo, hi = w5_sess.s_range()
-    for start, s_req in ((w5_sess.start_led_section, hi + 50.0), (w5_sess.start_mask_imaging, lo - 50.0)):
+    for s_req, s_used in ((hi + 50.0, hi), (lo - 50.0, lo)):
         sink = _Sink()
-        if start == w5_sess.start_led_section:
-            start(s_req, sink)
-        else:
-            start(mask, s_req, sink)
+        w5_sess.start_led_section(s_req, sink)
         assert sink.done.wait(WAIT_S)
-        assert prog.calls[-1][3 if prog.calls[-1][0] == "led" else 4] == (hi if s_req > hi else lo)
-        assert ("s_clamped", S_CLAMPED_WARNING) in sink.last().warnings
+        assert prog.calls[-1][3] == s_used
         assert all(("s_clamped", S_CLAMPED_WARNING) in u.warnings for u in sink.updates)  # from the first on
+
+
+def test_mask_image_plane_is_not_clamped_to_the_side_view_range(w5_sess, prog):
+    """The image of a finite-conjugate mask lies past the ZMX's last surface (s_range ends there), so the
+    observation plane goes to the imager unchanged (the cache extrapolates along the last free segment);
+    only a non-finite plane is rejected."""
+    w5_sess.set_source(_laser())
+    mask = Mask(t=np.ones((8, 8)), dx_mm=0.01, dy_mm=0.01)
+    for bad in (math.nan, math.inf):
+        with pytest.raises(ValueError, match="finite"):
+            w5_sess.start_mask_imaging(mask, bad, _Sink())
+    hi = w5_sess.s_range()[1]
+    sink = _Sink()
+    w5_sess.start_mask_imaging(mask, hi + 80.0, sink)
+    assert sink.done.wait(WAIT_S)
+    assert prog.calls[-1][4] == hi + 80.0
+    assert not any(code == "s_clamped" for u in sink.updates for code, _ in u.warnings)
 
 
 def test_lru_hits_are_copies_sharing_the_read_only_arrays(lens_sess, fake):
