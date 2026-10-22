@@ -1375,6 +1375,25 @@ def test_caustic_past_an_la1131_focus_in_both_tiers(la1131, glass, la1131_w5):
     assert any(code == "energy_loss" for code, _ in warned), warned
 
 
+def test_caustic_grid_keeps_its_oversample_when_that_window_does_not_fold(la1131, glass):
+    """I5 V3d F1: N14 dropped the caustic oversample to 1 whenever the grid was capped. At the full-tier cap that was
+    a bad trade for a bare (aperture-free) LA1131 at w 16: its 1.5 window folds nothing (fold estimate 0), but the
+    coarser pitch put the radius at +39..+49 % against the fan (49.54 / 51.64 / 55 / 56.64 mm: +39.0 / +49.2 / +42.2 /
+    +40.8 %). The oversample now drops only when the 1.5 window would fold more than ENERGY_LOSS_WARN_REL; here it
+    stays, back to the R3d radii (+8.6 / +2.3 / +4.3 / +4.5 %, with its large power loss warned)."""
+    from tests.unit.wave.test_pipeline_replay_oracle import _ray_fan_radii
+
+    bare = build_system([dataclasses.replace(s, apertures=()) for s in la1131.surfaces], wavelengths_um=(WL_UM,))
+    cache = pl.WavePipeline(
+        bare, glass, LaserSource(WL_UM, (16.0, 16.0), 0.0, (1.0, 1.0)), GridSpec(), "ray"
+    ).build_cache()
+    planes = (49.54, 51.64, 55.0, 56.64)
+    for s, (fx, _) in zip(planes, _ray_fan_radii(bare, glass, 16.0, 2, planes), strict=True):
+        err = second_moment_radius(cache.at(s))[0] / fx - 1.0
+        assert 0.0 <= err <= 0.10, (s, err)
+    assert any(code == "energy_loss" for code, _ in cache.warnings_at(56.64))
+
+
 def _caustic_pupil_notes(warnings):
     return [text for code, text in warnings if code == "nyquist" and text.startswith("[debye_caustic")]
 

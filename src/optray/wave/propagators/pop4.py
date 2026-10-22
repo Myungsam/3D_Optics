@@ -423,9 +423,12 @@ def _caustic_grid(field: Field, n_max: int) -> tuple[tuple[int, int], float, flo
 
     When ``N_wanted`` exceeds ``n_max`` (R3d N14, rca-asm53 F1: a capped N at the fine pitch left a window that could
     not hold the caustic; the periodic Debye DFT folded the outside light in with the power kept, and the next ASM leg
-    cropped it, P 0.80 and radius −24 % on the LA1131 w = 5 preview) the pitch first drops the oversample to 1
-    (λ_m/(2·NA)), then N is capped, which lowers the margin. ``fold`` is then the input power whose residual slope
-    lands outside the window (:func:`_caustic_fold`), 0 when not capped."""
+    cropped it, P 0.80 and radius −24 % on the LA1131 w = 5 preview), N is capped at the oversample-1.5 pitch when that
+    window folds at most ``ENERGY_LOSS_WARN_REL`` of the light; otherwise the pitch drops the oversample to 1
+    (λ_m/(2·NA)) first, then N is capped, which lowers the margin. Dropping it always was a bad trade at the full-tier
+    cap (I5 V3d F1: a bare LA1131 at w 16 went from +2..9 % to +39..49 % radius, κ 1.5e-5 aliased 0.9 % into a far
+    halo, both with a 1.5 window that folds nothing). ``fold`` is the input's angular-spectrum power that lands outside
+    the window (:func:`_caustic_fold`), 0 when not capped."""
     radius = abs(float(field.ref_R[0]))
     wl_m = field.wl0_mm / field.n
     na = pupil_na(field)
@@ -441,6 +444,9 @@ def _caustic_grid(field: Field, n_max: int) -> tuple[tuple[int, int], float, flo
     wanted += wanted % 2
     if wanted <= cap:
         return (wanted, wanted), dxo, dxo, wanted, 0.0
+    fold = _caustic_fold(field, radius, 0.5 * cap * dxo)
+    if fold <= ENERGY_LOSS_WARN_REL:  # the capped window at this pitch still holds the caustic (I5 V3d F1)
+        return (cap, cap), dxo, dxo, wanted, fold
     dxo = wl_m / (2.0 * na)  # oversample 1: the pupil fills the direction-cosine grid
     n = max(2 * math.ceil(CAUSTIC_MARGIN * wl_m * band * radius / dxo), max(u.shape))
     n = min(n + n % 2, cap)

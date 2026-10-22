@@ -994,6 +994,19 @@ def test_capped_caustic_grid_warns_with_the_wanted_n():
     assert not _caustic_cap_notes(pop(field, pilot, 50.0, AIR))
 
 
+def test_capped_caustic_grid_without_a_fold_keeps_its_far_field_clean():
+    """I5 V3d F1: κ = 1.5e-5 wants N ≈ 3550; capped at 2048 its oversample-1.5 window folds nothing, so the grid keeps
+    that oversample (only a folding 1.5 window drops it). With the drop, 0.9 % of the power aliased into a far halo
+    5 mm past the centre (encircled energy within 0.8 mm 0.991 against 1.000)."""
+    field, pilot = _aberrated_exit(kappa=1.5e-5)
+    f = Pop4(grid=GridSpec(n_max=2048), theta_max_rad=0.29, debye_rad=0.0)(field, pilot, 50.0, AIR).field
+    inten = np.abs(f.u.astype(np.complex128)) ** 2
+    x, y = np.meshgrid(
+        (np.arange(f.u.shape[1]) - f.u.shape[1] // 2) * f.dx, (np.arange(f.u.shape[0]) - f.u.shape[0] // 2) * f.dy
+    )
+    assert inten[np.hypot(x, y) <= 0.8].sum() / inten.sum() >= 0.999
+
+
 @pytest.mark.parametrize("defect", ["astigmatic", "plane"])
 def test_bound_caustic_debye_leg_rejects_a_field_it_cannot_map(defect):
     """R3d N13: the caustic Debye leg maps its input by the input's own ref_R[0]; a direct Pop4(plan=...) call with an
