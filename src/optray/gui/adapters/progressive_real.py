@@ -10,6 +10,8 @@ job's cancel token, so the producer can also stop inside a batch.
 - One terminal update: the scheduler sends it. Returning normally gives ``done`` (progress 1, the
   last image), cancelling gives ``done`` + ``cancelled``, and an exception from the iterator
   propagates so the scheduler sends the ``failed`` update. The job never sends a terminal itself.
+- Warnings: an accumulator's optional ``warnings`` attribute is forwarded (de-duplicated) to ``ctx.report``;
+  the scheduler carries them onto every later update, the terminal one included.
 - ``ctx.checkpoint()`` runs before every batch is pulled, so cancel is seen within one batch.
 """
 
@@ -77,6 +79,7 @@ def progressive_job(
                     dx_mm=upd.dx_mm,
                     dy_mm=upd.dy_mm,
                     is_preview=upd.is_preview,
+                    warnings=tuple(dict.fromkeys(getattr(acc, "warnings", ()))),
                 )
         finally:
             close = getattr(it, "close", None)
