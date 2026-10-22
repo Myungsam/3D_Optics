@@ -12,7 +12,6 @@ from optray.contracts.wave_types import Field, Medium, PilotState, Propagator, p
 from optray.wave.pilot import segment_route, waist_plane_s_mm
 from optray.wave.propagators.fresnel2 import (
     NOISE_FLOOR_REL,
-    WAIST_TAIL_REL,
     TwoStepFresnel,
     band_half_width_px,
     fresnel2,
@@ -324,7 +323,7 @@ def _intensity_l2(f, ref, dref):
 def test_hard_edged_disc_through_real_waist_matches_bl_asm(ds):
     """A clipped beam crossing a real waist: the pilot-scaled waist window (±97 µm) cut the Airy rings
     (P 0.91, L2 0.28–0.30); the band-limited waist grid holds the step-1 spectrum (fresnel2-rca root
-    cause). The far window edge still trips the step-2 Nyquist check, which stays reported."""
+    cause) up to WAIST_TAIL_REL."""
     full, pilot = _disc()
     f_in = _field(full, DISC_DX, 0.0, pilot)
     res = fresnel2(f_in, pilot, ds, Medium(1.0, None))
@@ -333,7 +332,64 @@ def test_hard_edged_disc_through_real_waist_matches_bl_asm(ds):
     assert _power(res.extras["waist"]) == pytest.approx(p_in, rel=DISC_TOL_P)
     assert _power(res.field) == pytest.approx(p_in, rel=DISC_TOL_P)
     assert _intensity_l2(res.field, _bl_asm_intensity(full, DISC_DX, ds), DISC_DX / 2) <= DISC_TOL_L2
-    assert "nyquist" in [code for code, _ in res.warnings]
+
+
+HG_N, HG_F, HG_W1 = 128, 100.0, 0.33  # ±3 w window (as pop4 sizes a TEM00) converging to a waist at 100 mm
+HG_W0 = WL_MM * HG_F / (math.pi * HG_W1)
+
+
+def _hg_on_tem00_window(m):
+    """HG_m0 of the TEM00 pilot beam on the TEM00's ±3 w window: for m ≥ 2 the window truncates it,
+    so its spectrum keeps edge tails (1e-6..1e-3 of its power) beyond the pilot-scaled waist band."""
+    from numpy.polynomial.hermite import hermval
+
+    dx = 6 * HG_W1 / HG_N
+    x, _ = _grid(HG_N, dx)
+    w_s = HG_W0 * math.hypot(1.0, HG_F / _zr(HG_W0))
+    coef = np.zeros(m + 1)
+    coef[m] = 1.0
+    full = _gauss(HG_N, dx, -HG_F, -HG_F, HG_W0) * hermval(math.sqrt(2.0) * x / w_s, coef)
+    pilot = _pilot(0.0, HG_F, HG_W0)
+    return full, dx, pilot, _field(full, dx, 0.0, pilot)
+
+
+@pytest.mark.parametrize("m", [2, 3, 5])
+def test_truncated_mode_keeps_near_pilot_waist_grid(m):
+    """I5 R3c F2: window-truncation tails are not band. With a 1e-8 tail the waist pitch went to the
+    DFT cap (HG30/HG50: 11× the pilot pitch, Nyquist 8.3 from the window edge, HG50 L2 0.045); at
+    WAIST_TAIL_REL the pitch stays within 2× of the pilot rule, with no warning and BL-ASM accuracy."""
+    full, dx, pilot, f_in = _hg_on_tem00_window(m)
+    res = fresnel2(f_in, pilot, 150.0, Medium(1.0, None))
+    (pilot_w, _), _ = _legacy_grids(pilot, 0.0, 150.0, dx, dx)
+    assert res.extras["waist"].dx <= 2.0 * pilot_w
+    assert res.warnings == ()
+    assert _power(res.field) == pytest.approx(_power(f_in), rel=DISC_TOL_P)
+    assert _intensity_l2(res.field, _bl_asm_intensity(full, dx, 150.0), dx / 2) <= DISC_TOL_L2
+
+
+def test_recorded_grids_bind_a_replay_to_the_build_grid():
+    """Replay binding (I5 R3c F1): the realised waist/output pitches of one call, passed back as
+    ``dx_waist_mm``/``dy_waist_mm``/``dx_out_mm``/``dy_out_mm``, put an input of another band on the
+    same grids, whatever its own band would choose."""
+    _, _, pilot, build_in = _hg_on_tem00_window(0)
+    build = fresnel2(build_in, pilot, 150.0, Medium(1.0, None))
+    w, out = build.extras["waist"], build.field
+    bound = TwoStepFresnel(dx_waist_mm=w.dx, dy_waist_mm=w.dy, dx_out_mm=out.dx, dy_out_mm=out.dy)
+    for replay_in in (_disc_like(build_in), _hg_on_tem00_window(5)[3]):
+        res = bound(replay_in, pilot, 150.0, Medium(1.0, None))
+        assert (res.extras["waist"].dx, res.extras["waist"].dy) == (w.dx, w.dy)
+        assert (res.field.dx, res.field.dy) == (out.dx, out.dy)
+        assert fresnel2(replay_in, pilot, 150.0, Medium(1.0, None)).extras["waist"].dx != w.dx
+
+
+def _disc_like(f):
+    """``f`` clipped to a hard disc of 1/3 its window half-width (≈ 1 w: a wide-band replay input)."""
+    x, y = _grid(f.u.shape[0], f.dx, f.dy)
+    r = (f.u.shape[0] // 2) * f.dx / 3
+    return Field(
+        (np.asarray(f.u) * (np.hypot(x, y) <= r)).astype(np.complex64), f.dx, f.dy, f.wl0_um, f.n, f.s_mm,
+        f.representation, f.ref_Q, f.ref_R, f.frame,
+    )
 
 
 def _legacy_grids(pilot, s1, ds, dx, dy):
@@ -386,26 +442,29 @@ def test_grids_skip_steps_and_honour_waist_override():
     assert dx2 == pytest.approx(WL_MM * 300.0 / (DISC_N * dxw)) and dy2 == dx2
 
 
+BAND_REL = 1e-8  # a tail well under a 5e-11 floor's share, so only the floor rule keeps the band narrow
+
+
 def test_band_half_width_subtracts_a_round_off_floor():
     """A Gaussian spectrum (σ = 4 px, 1e-8 tail at ±16 px) over a flat floor at 5e-11 of the peak: the
-    floor alone holds > WAIST_TAIL_REL of the power (it would set the band near N/2) but sits below
+    floor alone holds > BAND_REL of the power (it would set the band near N/2) but sits below
     NOISE_FLOOR_REL·max, so it is subtracted and the band is the Gaussian's."""
     n, sig, floor = 4096, 4.0, 5e-11
     k = np.arange(n) - n // 2
     gauss = np.exp(-0.5 * (k / sig) ** 2)
     noise = math.sqrt(floor) * np.exp(2j * math.pi * np.random.default_rng(5).random(n))
-    assert floor * n / float((gauss**2).sum()) > WAIST_TAIL_REL
+    assert floor * n / float((gauss**2).sum()) > BAND_REL
     u = np.fft.fftshift(np.fft.ifft(np.fft.ifftshift(gauss + noise)))[None, :]
-    assert band_half_width_px(u, 1, WAIST_TAIL_REL) <= 18
-    assert band_half_width_px(u.astype(np.complex64), 1, WAIST_TAIL_REL) <= 18
+    assert band_half_width_px(u, 1, BAND_REL) <= 18
+    assert band_half_width_px(u.astype(np.complex64), 1, BAND_REL) <= 18
 
 
 def test_band_half_width_keeps_a_full_band():
     """White noise fills the band: its floor is the signal, nothing is subtracted (band ≈ N/2)."""
     rng = np.random.default_rng(3)
     u = rng.standard_normal((256, 256)) + 1j * rng.standard_normal((256, 256))
-    assert band_half_width_px(u, 1, WAIST_TAIL_REL) >= 127 and band_half_width_px(u, 0, WAIST_TAIL_REL) >= 127
-    assert band_half_width_px(np.zeros((1, 64)) + 1.0, 1, WAIST_TAIL_REL) == 1  # DC only: at least 1 px
+    assert band_half_width_px(u, 1, BAND_REL) >= 127 and band_half_width_px(u, 0, BAND_REL) >= 127
+    assert band_half_width_px(np.zeros((1, 64)) + 1.0, 1, BAND_REL) == 1  # DC only: at least 1 px
     assert NOISE_FLOOR_REL == 1e-8
 
 

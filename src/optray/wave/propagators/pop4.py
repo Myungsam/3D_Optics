@@ -735,9 +735,11 @@ class Pop4:
     """W5 P3b D3: a bound concentric → ASM hand-off ``(s_cut, padded shape)`` (:meth:`handoff_plan` of a build
     call), used as it is instead of planning from the call's own field, so a replay keeps the build's cut and grid."""
     plan: tuple[tuple[str, float, float, int, tuple[tuple[int, int], float, float] | None], ...] | None = None
-    """rca-mask C2 / R3b M1: a bound leg plan ``(kind, s_from, s_to, pad, window)`` (the decisions a build call made,
-    recorded with ``record``; ``window`` = an ASM leg's input ``(shape, dx, dy)`` after its window fit), run as it is
-    instead of deciding from the call's own field, so a replay keeps the build's legs, Fresnel pads and ASM windows."""
+    """rca-mask C2 / R3b M1 / R3c F1: a bound leg plan ``(kind, s_from, s_to, pad, window)`` (the decisions a build
+    call made, recorded with ``record``; ``window`` = an ASM leg's input ``(shape, dx, dy)`` after its window fit, a
+    fresnel2 leg's realised ``(dx_waist, dy_waist, dx_out, dy_out)``, a caustic Debye leg's focal grid), run as it is:
+    no leg, alias or pad decision and no grid recompute (prof-mask fix A), so a replay keeps the build's legs, pads
+    and grids."""
     record: list | None = dataclasses.field(default=None, compare=False)
     """When a list, each leg's decision ``(kind, s_from, s_to, pad, window)`` is appended (the build's plan)."""
 
@@ -824,17 +826,22 @@ class Pop4:
         extras: dict[str, Field] = {}
         nyquist = 0.0
         cur_pilot = pilot
-        legs = self._legs(route, cur, pilot)
-        if self.grid.auto_promote:
-            plan = self.handoff if self.handoff is not None else _concentric_handoff(cur, pilot, legs, self.grid.n_max)
-            if plan[1] is not None:
+        if self.plan is None:
+            legs = self._legs(route, cur, pilot)
+            handoff = self.handoff
+            if self.grid.auto_promote and handoff is None:
+                handoff = _concentric_handoff(cur, pilot, legs, self.grid.n_max)
+        else:  # a bound plan runs as recorded: no leg, alias or pad decision (prof-mask fix A)
+            legs, handoff = [], self.handoff
+        if self.grid.auto_promote and handoff is not None:
+            if handoff[1] is not None:
                 before = cur.u.shape
-                cur = _pad_at_least(cur, plan[1])
+                cur = _pad_at_least(cur, handoff[1])
                 if cur.u.shape != before:
                     grown = f"N {before[1]}×{before[0]} → {cur.u.shape[1]}×{cur.u.shape[0]}"
                     text = f"격자 조정: 동심 → ASM 전환 전 창 확대 ({grown})"
                     warnings.append(("grid_promoted", text))
-            legs = _hand_off(legs, plan[0])
+            legs = _hand_off(legs, handoff[0])
         seq = [(k, a, b, pad, None) for k, a, b in legs] if self.plan is None else list(self.plan)
         for kind, a, b, leg_pad, window in seq:
             d = b - a
@@ -865,13 +872,30 @@ class Pop4:
                 f_in = cur if cur.representation in ("plane", "sphere_exact") else _to_plane(cur)
             else:
                 f_in = _to_debye(cur, cur_pilot)
-            if self.record is not None:
-                self.record.append((kind, a, b, leg_pad, window))
             if kind == "debye_caustic":
                 res = _caustic_debye(f_in, cur_pilot, d, medium, window)
+            elif kind == "fresnel2" and window is not None:  # the build's waist and output grids (R3c F1)
+                dxw, dyw, dx2, dy2 = window
+                d1 = waist_plane_s_mm(cur_pilot) - a
+                own = fresnel2_grids(f_in, cur_pilot, d1, d - d1)[0] if abs(d1) > STEP_SKIP_MM else (dxw, dyw)
+                if own[0] > dxw * (1.0 + 1e-9) or own[1] > dyw * (1.0 + 1e-9):  # input band wider than the build's
+                    wider = f"간격 {own[0]:.3g} > {dxw:.3g} mm"
+                    text = f"replay: 입력 대역이 고정 fresnel2 waist 창보다 넓음 ({wider}) → 자체 격자"
+                    warnings.append(("nyquist", f"[fresnel2 {a:.6g}→{b:.6g} mm] {text}"))
+                    res = TwoStepFresnel()(f_in, cur_pilot, d, medium)
+                else:
+                    res = TwoStepFresnel(dx_waist_mm=dxw, dy_waist_mm=dyw, dx_out_mm=dx2, dy_out_mm=dy2)(
+                        f_in, cur_pilot, d, medium
+                    )
             else:
                 prop = Fresnel1(pad=leg_pad) if kind == "fresnel" and leg_pad != pad else props[kind]
                 res = prop(f_in, cur_pilot, d, medium)
+            if kind == "fresnel2":
+                waist_field = res.extras.get("waist")
+                if waist_field is not None:
+                    window = (waist_field.dx, waist_field.dy, res.field.dx, res.field.dy)
+            if self.record is not None:
+                self.record.append((kind, a, b, leg_pad, window))
             tag = f"[{kind} {a:.6g}→{b:.6g} mm] "
             warnings.extend((code, tag + text) for code, text in res.warnings if code not in DROPPED_LEG_WARNINGS)
             nyquist = max(nyquist, res.diagnostics.get("nyquist_ratio", 0.0))
