@@ -12,7 +12,8 @@ Default grids (:func:`fresnel2_grids`, per axis, ``λ_m = λ0/n``, ``N`` samples
 
 - waist ``dx_w = min(max(dx·w_m/w_1, 2·λ_m·|d1|·B/N), λ_m·|d1|/(N·dx))``. Step 1 maps the spatial
   frequency ``f`` of its pre-chirped input to the waist position ``λ_m·d1·f``; ``B`` is the half-band
-  holding all but ``BAND_TAIL_REL`` of that input's power, so the waist window ``N·dx_w`` holds the
+  holding all but ``WAIST_TAIL_REL`` of that input's power (above its round-off floor,
+  :func:`band_half_width_px`), so the waist window ``N·dx_w`` holds the
   field's spectrum (a hard-edged beam's Airy rings, not only the pilot waist). The cap is the step-1
   DFT period (every angle the input grid holds).
 - output ``dx_2 = min(dx·w_2/w_1, λ_m·|d2|/(N·dx_w))``: the step-2 window never exceeds its DFT period.
@@ -60,7 +61,11 @@ from optray.wave.pilot import fresnel_eps_rad, waist_plane_s_mm
 from optray.wave.propagators._common import check_inputs, make_result
 
 STEP_SKIP_MM = 1e-6  # a step shorter than this is the identity (plane already at the waist)
-BAND_TAIL_REL = 1e-8  # step-1 spectral power the waist window may drop per axis (= pop4.BAND_TAIL_REL)
+# Step-1 spectral power the waist window may drop per axis. Deliberately tighter than pop4's window
+# loss budget (WINDOW_TAIL_REL): here the band only sets the waist pitch (N is fixed, so holding the
+# whole spectrum costs nothing), while a cut at the waist removes the far rings for every later plane.
+WAIST_TAIL_REL = 1e-8
+NOISE_FLOOR_REL = 1e-8  # an outer-marginal median at most this × its peak is round-off (1e-15..1e-12), subtracted first
 
 
 def scaled_dft(f: NDArray, alpha: float, m: int, axis: int, workers: int | None = None) -> NDArray[np.complex128]:
@@ -120,11 +125,36 @@ def _tail_half_width_px(marginal: NDArray[np.float64], rel: float) -> int:
     """Smallest k such that the marginal power outside pixels ``c − k .. c + k`` is ≤ rel·total."""
     n = marginal.size
     c = n // 2
-    cs = np.concatenate(([0.0], np.cumsum(marginal)))
+    cs = np.concatenate(([0.0], np.cumsum(marginal, dtype=np.float64)))  # float32 sums lose a 1e-8 tail
     total = cs[-1]
     k = np.arange(max(c, n - 1 - c) + 1)
     outside = cs[np.clip(c - k, 0, n)] + (total - cs[np.clip(c + k + 1, 0, n)])
     return int(np.argmax(outside <= rel * total))
+
+
+def _power_spectrum(u: NDArray, workers: int | None = None) -> NDArray[np.float64]:
+    """Centred ``|FFT|²`` in float64 from a complex128 FFT (c64 round-off would set the band floor)."""
+    a = sfft.ifftshift(np.asarray(u).astype(np.complex128))
+    return np.abs(sfft.fftshift(sfft.fft2(a, workers=workers))) ** 2
+
+
+def _marginal_band_px(marginal: NDArray[np.float64], rel: float) -> int:
+    """Noise-aware half-band of one spectral marginal: when the median of the outer ``n//8`` bins on
+    each side is ≤ ``NOISE_FLOOR_REL``·max (a round-off floor, not signal), twice it is subtracted
+    before :func:`_tail_half_width_px`; a field that fills the band keeps its marginal. At least 1 px."""
+    m = np.asarray(marginal, np.float64)
+    edge = m.size // 8
+    if edge > 0:
+        floor = float(np.median(np.concatenate((m[:edge], m[-edge:]))))
+        if floor <= NOISE_FLOOR_REL * float(m.max()):
+            m = np.clip(m - 2.0 * floor, 0.0, None)
+    return max(_tail_half_width_px(m, rel), 1)
+
+
+def band_half_width_px(u: NDArray, axis: int, rel: float, workers: int | None = None) -> int:
+    """Spectral half-band (pixels from the centred DC bin) of ``u`` along array ``axis`` (1 = x, 0 = y)
+    holding all but ``rel`` of the power above the round-off floor (:func:`_marginal_band_px`)."""
+    return _marginal_band_px(_power_spectrum(u, workers).sum(axis=1 - axis), rel)
 
 
 def fresnel2_grids(
@@ -156,9 +186,9 @@ def fresnel2_grids(
             x, y = _coords(field.u.shape, field.dx, field.dy)
             c1 = np.linalg.inv(field.ref_Q).real if field.representation == "sphere_quad" else np.zeros((2, 2))
             g = np.asarray(field.u, np.complex128) * np.exp(-0.5j * k0 * (_quad(c1, x, y) + (n / d1) * (x * x + y * y)))
-            spec = np.abs(sfft.fftshift(sfft.fft2(g, workers=workers))) ** 2  # step-1 input spectrum
-            for i, axis in enumerate((0, 1)):  # marginal along x sums over rows, along y over columns
-                band_px = _tail_half_width_px(spec.sum(axis=axis), BAND_TAIL_REL) + 1
+            spec = _power_spectrum(g, workers)  # step-1 pre-chirped input
+            for i, axis in enumerate((1, 0)):  # x, y
+                band_px = _marginal_band_px(spec.sum(axis=1 - axis), WAIST_TAIL_REL) + 1  # + the last bin's edge
                 band[i] = band_px / (sizes[i] * pitch[i])  # cycles/mm
         waist = tuple(
             given if given is not None else min(

@@ -10,7 +10,15 @@ import pytest
 from optray.contracts.optics_types import IDENTITY_FRAME, Frame
 from optray.contracts.wave_types import Field, Medium, PilotState, Propagator, pilot_from_waist
 from optray.wave.pilot import segment_route, waist_plane_s_mm
-from optray.wave.propagators.fresnel2 import BAND_TAIL_REL, TwoStepFresnel, fresnel2, fresnel2_grids, scaled_dft
+from optray.wave.propagators.fresnel2 import (
+    NOISE_FLOOR_REL,
+    WAIST_TAIL_REL,
+    TwoStepFresnel,
+    band_half_width_px,
+    fresnel2,
+    fresnel2_grids,
+    scaled_dft,
+)
 
 AC_CONSTANTS = Path(__file__).resolve().parents[2] / "data" / "ac_constants.toml"
 AC10 = tomllib.loads(AC_CONSTANTS.read_text(encoding="utf-8"))["ac10"]
@@ -378,10 +386,27 @@ def test_grids_skip_steps_and_honour_waist_override():
     assert dx2 == pytest.approx(WL_MM * 300.0 / (DISC_N * dxw)) and dy2 == dx2
 
 
-def test_band_tail_matches_pop4():
-    from optray.wave.propagators import pop4
+def test_band_half_width_subtracts_a_round_off_floor():
+    """A Gaussian spectrum (σ = 4 px, 1e-8 tail at ±16 px) over a flat floor at 5e-11 of the peak: the
+    floor alone holds > WAIST_TAIL_REL of the power (it would set the band near N/2) but sits below
+    NOISE_FLOOR_REL·max, so it is subtracted and the band is the Gaussian's."""
+    n, sig, floor = 4096, 4.0, 5e-11
+    k = np.arange(n) - n // 2
+    gauss = np.exp(-0.5 * (k / sig) ** 2)
+    noise = math.sqrt(floor) * np.exp(2j * math.pi * np.random.default_rng(5).random(n))
+    assert floor * n / float((gauss**2).sum()) > WAIST_TAIL_REL
+    u = np.fft.fftshift(np.fft.ifft(np.fft.ifftshift(gauss + noise)))[None, :]
+    assert band_half_width_px(u, 1, WAIST_TAIL_REL) <= 18
+    assert band_half_width_px(u.astype(np.complex64), 1, WAIST_TAIL_REL) <= 18
 
-    assert BAND_TAIL_REL == pop4.BAND_TAIL_REL
+
+def test_band_half_width_keeps_a_full_band():
+    """White noise fills the band: its floor is the signal, nothing is subtracted (band ≈ N/2)."""
+    rng = np.random.default_rng(3)
+    u = rng.standard_normal((256, 256)) + 1j * rng.standard_normal((256, 256))
+    assert band_half_width_px(u, 1, WAIST_TAIL_REL) >= 127 and band_half_width_px(u, 0, WAIST_TAIL_REL) >= 127
+    assert band_half_width_px(np.zeros((1, 64)) + 1.0, 1, WAIST_TAIL_REL) == 1  # DC only: at least 1 px
+    assert NOISE_FLOOR_REL == 1e-8
 
 
 # --- D18 sign convention ------------------------------------------------------------------------
