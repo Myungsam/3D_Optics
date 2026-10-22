@@ -518,7 +518,7 @@ class ReplayableFieldCache(FieldCache, Protocol):
     def replay(self, field_in: Field, out_s_mm: float) -> Field: ...
 
     def replay_warnings(self) -> list[WaveWarning]:
-        """Warnings of the most recent ``replay`` call."""
+        """Warnings of the most recent ``replay`` call made by the calling thread."""
         ...
 
 
