@@ -3,6 +3,7 @@
 import dataclasses
 import math
 import sys
+import tomllib
 import types
 from concurrent.futures import CancelledError
 from pathlib import Path
@@ -829,6 +830,13 @@ def _plane_coords(plane):
     return (np.arange(nx) - nx // 2)[None, :] * plane.dx_mm, (np.arange(ny) - ny // 2)[:, None] * plane.dy_mm
 
 
+def _rotated_frame(frame):
+    """``frame`` with its transverse axes turned by 90° about local z (another basis for the same plane)."""
+    m = np.asarray(frame.matrix).copy()
+    m[:3, 0], m[:3, 1] = m[:3, 1].copy(), -m[:3, 0]
+    return Frame(tuple(tuple(float(v) for v in r) for r in m))
+
+
 def _disc_input(plane, a, wl_um=WL_UM):
     """The plane-wave source field rebuilt from the public plane query (anti-aliased disc, waist pilot)."""
     u = pl._disc(a, plane.shape, plane.dx_mm, plane.dy_mm)
@@ -939,7 +947,7 @@ def test_hg01_input_focuses_through_a_paraxial_lens_as_the_analytic_mode(glass):
     assert _power(focus) == pytest.approx(_power(field), rel=POWER_TOL_REL)
 
 
-@pytest.mark.parametrize("defect", ["shape", "pitch", "s", "frame", "wavelength", "pilot", "tier"])
+@pytest.mark.parametrize("defect", ["shape", "pitch", "s", "frame", "wavelength", "pilot", "pilot_frame", "tier"])
 def test_input_field_off_the_plane_is_rejected(la1131, glass, defect):
     source = PlaneWaveSource(WL_UM, 8.0)
     plane = pl.WavePipeline(la1131, glass, source, GRID).input_plane()
@@ -951,6 +959,7 @@ def test_input_field_off_the_plane_is_rejected(la1131, glass, defect):
         "frame": (dataclasses.replace(field, frame=field.frame.translated_along_z(1.0)), pilot),
         "wavelength": (dataclasses.replace(field, wl0_um=0.5), dataclasses.replace(pilot, wl0_um=0.5)),
         "pilot": (field, dataclasses.replace(pilot, s_mm=pilot.s_mm + 1.0)),
+        "pilot_frame": (field, dataclasses.replace(pilot, frame=_rotated_frame(pilot.frame))),  # R3b LOW 9
         "tier": (field, pilot),  # built for the full tier, used for the preview
     }[defect]
     with pytest.raises(ValueError, match="input_field"):
@@ -1144,6 +1153,53 @@ def test_replay_of_a_routed_build_equals_at(la1131, glass):
         np.testing.assert_array_equal(cache.replay(given[0], s).u, cache.at(s).u)
 
 
+def _measured_step_notes(warnings):
+    return [text for code, text in warnings if code == "nyquist" and "잔여 위상 계단" in text]
+
+
+def test_routed_residual_is_measured_on_lit_pixels(la1131, glass):
+    """I5 R3b LOW 8: the routed element's fitted-sphere Nyquist ratio is predicted by the build's rays, which do not see
+    an input phase the pilot does not carry. A symmetric phase grating on the input (no mean tilt, so no input-tilt
+    note) steps the element output's residual (LA1131 w = 3 mm): the largest wrapped step over lit pixels
+    (|u| ≥ 0.1·max) above 3π/4 warns nyquist, in the replay to the element output and in the build of that input.
+    Both sides of the limit: grating amplitude 4 (2.67 rad/px) warns; amplitude 2 (1.76 rad/px, above the π/2
+    design margin but below 3π/4) and the plain input (0.84 rad/px) stay silent."""
+    source, grid = _laser(3.0), GridSpec(n=256, preview_n=128, n_max=1024)
+    plane = pl.WavePipeline(la1131, glass, source, grid).input_plane()
+    given = _tem00_input(plane, 3.0, 0.0)
+    cache = _cache(la1131, glass, source, grid=grid, input_field=given)
+    step = next(p for p in cache.chain if isinstance(p, pl._OpStep))
+    assert step.post is not None  # routed
+    assert not any(code == "nyquist" for code, _ in cache.warnings_at(step.end_label))
+    x, _ = _plane_coords(plane)
+    for m, warns in ((0.0, False), (2.0, False), (4.0, True)):
+        grating = dataclasses.replace(
+            given[0], u=(given[0].u * np.exp(1j * m * np.cos(2.0 * math.pi * x))).astype(np.complex64)
+        )
+        cache.replay(grating, step.end_label)
+        assert bool(_measured_step_notes(cache.replay_warnings())) == warns, (m, cache.replay_warnings())
+    built = _cache(la1131, glass, source, grid=grid, input_field=(grating, given[1]))
+    assert _measured_step_notes(built.warnings_at(step.end_label))
+
+
+def test_measured_residual_step_is_silent_on_hard_edged_ac_builds(la1131, glass):
+    """I5 R3b LOW 8: the routed element outputs of AC-16 (the corner point hx −10, hy +10: 1.63 rad/px over
+    |u|² ≥ 1e-2·peak) and AC-10's clipped hybrid build (built to the π/2 margin, 1.57 rad/px) carry no measured-step
+    note. Their steps above π/2 sit on the hard edge's dim rim (|u|² 1e-3..1.2e-2 of peak, 3e-5..3e-3 of the power),
+    which the 0.1·max lit rule leaves out."""
+    from tests.ac.test_ac10_energy import CLIPPED_W_MM
+    from tests.ac.test_ac10_energy import _build_cache as _ac10_cache
+    from tests.ac.test_ac16_distortion import C as AC16
+    from tests.ac.test_ac16_distortion import _load_system, _point_source
+
+    system = _load_system()
+    ac16 = pl.WavePipeline(system, glass, _point_source(system, -10.0, 10.0), GridSpec(n=AC16["n"], pad=2), "ray")
+    cache = ac16.build_cache()
+    assert not _measured_step_notes(cache.warnings_at(cache.s_range()[1]))
+    ac10 = _ac10_cache(la1131, CLIPPED_W_MM, "hybrid")
+    assert not _measured_step_notes(ac10.warnings_at(ac10.s_range()[1]))
+
+
 def _defocus_oracle(wl_um, a, r_conv, d, dx, n):
     """Exact ASM of a uniform disc of radius ``a`` converging to ``r_conv`` (exp(+i·k·r²/(2·r_conv)), D18) over
     ``d``: the intensity on an n×n grid of pitch dx (pad 2)."""
@@ -1201,26 +1257,159 @@ def test_segment_binds_the_build_hand_off_plan(la1131, glass):
     assert seg.prop.handoff == unbound.handoff_plan(*seg.start, seg.length)
 
 
-def test_replay_through_a_padded_hand_off_lands_on_the_build_grid(glass):
-    """I5 V3b LOW: behaviourally, a replay through a segment whose hand-off plan pads the input (landscape.zmx point
-    source: cut at s ≈ 102, input 128² → 166²) lands on at(s)'s grid: the untilted replay equals at(s), and an input
-    whose own plan would differ (a disc of half the radius: another band, another cut and padding) still lands on the
-    build's grid, because the replay takes the bound plan."""
-    system = _load("landscape")
-    cache = _cache(system, glass, PointSource(0.5876, (0.0, 0.0), 100.0, 0.045))
+def test_replay_through_a_padded_hand_off_lands_on_the_build_grid(la1131, glass):
+    """I5 V3b LOW: behaviourally, a replay through a segment whose hand-off plan pads the input (LA1131, w = 3 mm
+    laser: the BFL leg pads 128² → 158²; since R3b LOW 5's plane-field bound the landscape.zmx point source of the
+    first version no longer pads) lands on at(s)'s grid: the untilted replay equals at(s), and an input whose own plan
+    would differ (a disc of half the radius: another band, another padding) still lands on the build's grid, because
+    the replay takes the bound plan."""
+    source = _laser(3.0)
+    plane = pl.WavePipeline(la1131, glass, source, GRID).input_plane()
+    x, y = _plane_coords(plane)
+    pilot = pilot_from_waist((3.0, 3.0), (0.0, 0.0), plane.s_mm, 1.0, WL_UM, plane.frame)
+    u = np.exp(-0.5j * pilot.k0_per_mm * (x * x + y * y) / complex(pilot.Q[0, 0])).astype(np.complex64)
+    field = Field(u, plane.dx_mm, plane.dy_mm, WL_UM, 1.0, plane.s_mm, "plane", None, None, plane.frame)
+    cache = _cache(la1131, glass, source, input_field=(field, pilot))
     segs = [p for p in cache.chain if isinstance(p, pl._Segment) and not p.analytic and p.length > 0.0]
     plans = [dataclasses.replace(p.prop, handoff=None).handoff_plan(*p.start, p.length) for p in segs]
-    cut, pad = next(plan for plan in plans if plan and plan[1])  # the build's own plan pads
+    seg = next(p for p, plan in zip(segs, plans, strict=True) if plan and plan[1])  # the build's own plan pads
     own = cache.chain[0].start[0]
-    x, y = _plane_coords(pl._plane_of(own))
     half = 0.5 * pl._support_half_widths(own)[0]
     small = dataclasses.replace(own, u=(own.u * (np.hypot(x, y) <= half)).astype(np.complex64))
-    for s in (cut + 2.0, cache.s_range()[1]):
+    for s in (0.5 * (seg.lo + seg.hi), cache.s_range()[1]):
         a, b = cache.at(s), cache.replay(own, s)
         assert (b.u.shape, b.dx, b.dy) == (a.u.shape, a.dx, a.dy), s
         np.testing.assert_allclose(b.u, a.u, rtol=0.0, atol=1e-6 * float(np.abs(a.u).max()))
         other = cache.replay(small, s)
         assert (other.u.shape, other.dx, other.dy) == (a.u.shape, a.dx, a.dy), s
+
+
+def test_a_window_crop_is_one_loss_per_segment():
+    """I5 R3d N10 (with the oracle red test): a bound ASM window crop inside a replayed segment (pop4's PowerLoss) is
+    part of the loss the segment reports against the build, so the segment gives one power note; a second segment
+    that loses again still gives its own (R3c F4: one physical loss, one power warning, not one per replay)."""
+    from optray.wave.propagators.pop4 import PowerLoss
+
+    def plane(power):
+        return types.SimpleNamespace(u=np.full((1, 1), math.sqrt(power)), dx=1.0, dy=1.0)
+
+    crop = PowerLoss("nyquist", "[asm 0→1 mm] replay: 고정 ASM 창 밖 전력 0.03", 0.97)
+    notes: list = []
+    for _ in range(2):  # two segments, each cropping 3 % where the build kept everything
+        res = types.SimpleNamespace(field=plane(0.97), warnings=(crop, ("grid_promoted", "격자 조정")))
+        pl._pop_notes(res, plane(1.0), plane(1.0), plane(1.0), notes)
+    power = [n for n in notes if n[0] in ("nyquist", "energy_loss")]
+    assert len(power) == 2 and crop not in notes, notes
+    assert [n for n in notes if n[0] == "grid_promoted"] == [("grid_promoted", "격자 조정")] * 2
+
+
+def test_fresnel2_own_grid_replay_needs_no_own_build(monkeypatch):
+    """R3d N1: a replay input whose band is wider than the build's fresnel2 waist window runs on its own fresnel2 grid
+    (R3c F1). That is a grid adaptation, finer than the build's, not a sampling failure: the fallback and the pitch
+    notes it causes downstream (a later bound ASM window, the target plane) are grid_promoted, so the imager (any
+    replay nyquist of a kind the build lacks means "broke the frozen grids") keeps the replay. AC-14's paraxial 2f-2f
+    sent 9 of 24 Abbe points to own builds; now none, and the image stays within 0.5 % rel L2 of the all-own-build
+    image."""
+    from optray.imaging import imager
+    from tests.ac.test_ac14_2f2f import C as AC14
+    from tests.ac.test_ac14_2f2f import _f_mask, _led_over_mask, _paraxial_2f2f
+
+    system, mask = _paraxial_2f2f(), _f_mask(AC14["mask_size_mm"])
+    grid = GridSpec(n=256, auto_promote=False, dx_mm=mask.dx_mm, dy_mm=mask.dy_mm)
+
+    def run():
+        last = None
+        for acc in imager.image_mask(
+            system, default_glass_provider(), _led_over_mask(-AC14["mask_s_mm"]), mask, AC14["image_s_mm"], grid, None
+        ):
+            last = acc
+        return last
+
+    acc = run()
+    assert acc.n_own_builds == 0
+    image = np.asarray(acc.image(), np.float64)
+    monkeypatch.setattr(pl.PipelineCache, "replay_warnings", lambda self: [("nyquist", "R3d N1 test: own build")])
+    ref = run()
+    assert ref.n_own_builds > 0
+    ref_image = np.asarray(ref.image(), np.float64)
+    assert np.linalg.norm(image - ref_image) / np.linalg.norm(ref_image) < 0.005
+
+
+# --- R3d N14 (rca-asm53 F1): the caustic grid at the cap --------------------------------------------------------------
+
+AC08_TOL_REL = tomllib.loads((DATA.parent / "ac_constants.toml").read_text(encoding="utf-8"))["ac08"]["tol_rel"]
+
+
+@pytest.fixture(scope="module")
+def la1131_w5(la1131, glass):
+    """LA1131 at w = 5 mm (the plan's P3 acceptance beam; its caustic grid wants N ≈ 1522) in both tiers of GridSpec():
+    the session's preview (preview N 256, cap n = 512) and the full tier (cap n_max 2048)."""
+    pipe = pl.WavePipeline(la1131, glass, LaserSource(WL_UM, (5.0, 5.0), 0.0, (1.0, 1.0)), GridSpec(), "ray")
+    return pipe.build_cache(preview=True), pipe.build_cache()
+
+
+def test_caustic_past_an_la1131_focus_in_both_tiers(la1131, glass, la1131_w5):
+    """I5 R3d N14 (rca-asm53 F1). Red evidence: the capped caustic grid kept its λ/(3·NA) pitch, so the preview's 512 px
+    focal window could not hold the caustic; the Debye DFT folded the outside light in and the next ASM leg cropped it
+    (preview P 0.801, radius −24 % against the ray fan at 56.64 mm). At the cap the pitch now drops the oversample to 1
+    before N is capped. Same field, both tiers, 56.64 mm:
+    - full tier (n_max 2048): P ≥ 0.99, radius within [ac08].tol_rel of the fan;
+    - preview (cap 512, lead decision: no full-tier cap for the preview): P ≥ 0.98 and radius within 6 % (measured
+      0.9865, −5.1 %; the later legs at N 512 limit it), and it must say so: the concentric leg's nyquist and the
+      cumulative energy_loss. A silent preview with that error fails."""
+    from tests.unit.wave.test_pipeline_replay_oracle import _ray_fan_radii
+
+    s = 56.64
+    ((fx, fy),) = _ray_fan_radii(la1131, glass, 5.0, 2, [s])
+    preview, full = la1131_w5
+    field = full.at(s)
+    assert _power(field) / full._power >= 0.99
+    rx, ry = second_moment_radius(field)
+    assert rx == pytest.approx(fx, rel=AC08_TOL_REL) and ry == pytest.approx(fy, rel=AC08_TOL_REL), (rx, fx)
+    field = preview.at(s)
+    assert _power(field) / preview._power >= 0.98
+    rx, ry = second_moment_radius(field)
+    assert rx == pytest.approx(fx, rel=0.06) and ry == pytest.approx(fy, rel=0.06), (rx, fx)
+    warned = preview.warnings_at(s)
+    assert any(code == "nyquist" and text.startswith("[concentric") for code, text in warned), warned
+    assert any(code == "energy_loss" for code, _ in warned), warned
+
+
+def _caustic_pupil_notes(warnings):
+    return [text for code, text in warnings if code == "nyquist" and text.startswith("[debye_caustic")]
+
+
+def test_caustic_debye_pupil_is_judged_on_lit_pixels_at_its_pad(la1131, glass, la1131_w5):
+    """I5 R3d N2: DebyeFocus judged every caustic pupil against π/2 over |P| > 1e-4·max, where the pad-1 pupil's
+    sign-flipping rim read 2.00 on every leg and every plane after it (LA1131 w 5, full tier). The leg now uses the
+    shared lit-pixel step (|P| ≥ 0.1·max) against 3π/4 (a wrapped step reads at most π, the pad-1 alias limit). Both
+    sides: the full tier (pupil steps ≈ 1.3–1.5 rad) is silent; at n_max 512 the lens-exit field and so the pupil
+    are under-sampled (3.14 rad/px) and the leg warns."""
+    full = la1131_w5[1]
+    for s in (51.81, 56.64):  # the BFL and past it
+        assert not _caustic_pupil_notes(full.warnings_at(s)), full.warnings_at(s)
+    capped = _cache(la1131, glass, _laser(5.0))  # GRID: n_max 512
+    assert any("동공 위상 계단" in text for text in _caustic_pupil_notes(capped.warnings_at(56.64)))
+
+
+def test_capped_caustic_grid_keeps_the_caustic_or_warns_at_the_caustic_leg(la1131_w5):
+    """I5 R3d N14 (rca-asm53 red test 2): pop4 at n_max 512 on the preview's lens-exit field either matches the
+    uncapped run (n_max 2048: P and radius) past the focus, or the caustic leg itself says that light falls outside its
+    focal window (a power warning prefixed [debye_caustic): no silent fold that only the next ASM leg reveals."""
+    seg = [p for p in la1131_w5[0].chain if isinstance(p, pl._Segment)][-1]
+    (f0, p0), s = seg.start, 51.64
+    capped, full = (
+        dataclasses.replace(seg.prop, grid=GridSpec(n=128, preview_n=64, n_max=n), handoff=None)(
+            f0, p0, s - f0.s_mm, seg.medium
+        )
+        for n in (512, 2048)
+    )
+    p_capped, p_full = (_power(r.field) / _power(f0) for r in (capped, full))
+    matches = p_capped >= p_full - pl.ENERGY_LOSS_WARN_REL and second_moment_radius(capped.field)[0] == pytest.approx(
+        second_moment_radius(full.field)[0], rel=AC08_TOL_REL
+    )
+    folded = [t for c, t in capped.warnings if c == "energy_loss" and t.startswith("[debye_caustic")]
+    assert matches or folded, (p_capped, p_full, capped.warnings)
 
 
 # --- rca-mask C1/C2: hard asymmetric mask through a PARAXIAL 4f (i5-r2 H2) -----------------------------------
@@ -1385,3 +1574,40 @@ def test_band_rays_count_a_miss_as_clipping_and_sample_the_corners(glass, monkey
     missed[2, 0] = np.nan  # one band ray misses surface 2 (the stop)
     build.env_band = (dataclasses.replace(res, pos=missed), start)
     assert build._band_clips(2)
+
+
+def test_replay_warnings_belong_to_the_calling_thread(glass):
+    """I5 R3b LOW 10: two threads replaying on one cache each read the warnings of their own last replay (a tilted
+    input that warns, an untilted one that does not), not whichever replay finished last."""
+    import threading
+
+    laser, tem00 = _paraxial_laser(glass)
+    tilted = _tilted(tem00, 0.3 * WL_UM * 1e-3 / tem00.dx)  # warns the input-tilt nyquist
+    barrier = threading.Barrier(2)
+    seen = {}
+
+    def run(name, field):
+        laser.replay(field, -5.0)
+        barrier.wait()  # both replays done before either reads
+        seen[name] = laser.replay_warnings()
+
+    threads = [threading.Thread(target=run, args=a) for a in (("tilted", tilted), ("plain", tem00))]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+    assert any("기울기" in text for _, text in seen["tilted"])
+    assert not any("기울기" in text for _, text in seen["plain"])
+
+
+def test_ray_cosines_of_a_sphere_are_its_exact_normals_off_the_axes():
+    """I5 R3b LOW 11: the sphere_exact normals at a diagonal point are x/√(x² + y² + R²) (the exact normal,
+    pilot_m2.sphere_cosines), not the per-axis x/√(x² + R²) (1.4 mrad off at NA 0.2 on the diagonal); they feed the
+    routing fan and the envelope rays."""
+    x, y = np.array([7.0]), np.array([7.0])
+    u = np.ones((4, 4), np.complex64)
+    pilot = pilot_from_waist((1.0, 1.0), (-50.0, -50.0), 0.0, 1.0, WL_UM, IDENTITY_FRAME)
+    exact = Field(u, 1.0, 1.0, WL_UM, 1.0, 0.0, "sphere_exact", None, (-45.0, -45.0), IDENTITY_FRAME)
+    a, b = pl._ray_cosines(exact, pilot, x, y)
+    r = math.sqrt(7.0**2 + 7.0**2 + 45.0**2)
+    np.testing.assert_allclose([a[0], b[0]], [-7.0 / r, -7.0 / r], rtol=1e-12)

@@ -76,7 +76,7 @@ Input field (contract v1.9 C1)
 the chief ray, the frame and the s range. :meth:`WavePipeline.input_plane` (per tier) returns that plane
 (``s_mm``, ``frame``, ``n``, pitch and shape): the laser or plane-wave source plane s0, or a point source's
 first-operator input tangent plane. The build checks the field against it (shape, pitch, s, frame, n, λ, and
-the pilot's s, n, λ) and raises ``ValueError`` when it is off. The rest of the build is unchanged and reads
+the pilot's s, n, λ and frame) and raises ``ValueError`` when it is off. The rest of the build is unchanged and reads
 only the field and its pilot (envelope rays, window, routes), so the source-built field passed back gives the
 same cache bit for bit. Two differences: a laser's gap to the first operator is a pop4 segment (the analytic
 TEM00 leg holds for TEM00 only), and for a point source the s range starts on the input plane (there is no
@@ -119,7 +119,8 @@ grids only while the input's own band fits them (fresnel2's band rule); a wider 
 runs on its own grids, since the frozen waist window would truncate its focus (a TEM00 of half the build's width
 read 2.7 % wide past the focus, silently; R3c F1). Other legs that land on another grid are put back on the build's
 grid where the pitch matches (power-checked) and reported where it does not.
-``replay_warnings()`` holds the calls' own warnings plus ``nyquist`` when the input's mean tilt steps the phase
+``replay_warnings()`` (per calling thread: the warnings of that thread's last replay) holds the calls' own warnings
+plus ``nyquist`` when the input's mean tilt steps the phase
 by more than ``NYQUIST_GRADIENT_LIMIT`` per pixel, when a free segment keeps less power than the build's own
 call (the tilted beam left a frozen window, e.g. the fresnel2 focus grid that follows the on-axis spot), or
 when putting a field back on the build's grid or cropping it to an operator's input window drops power; and
@@ -240,9 +241,17 @@ from optray.trace.aiming import aim_chief_ray
 from optray.trace.tracer import trace
 from optray.wave.pilot import is_in, near_caustic_warning, segment_route, waist_plane_s_mm
 from optray.wave.pilot import propagate as propagate_pilot
-from optray.wave.pilot_m2 import M2_ROUTE_MIN, RouteFit, fit_route, nyquist_ratio
+from optray.wave.pilot_m2 import M2_ROUTE_MIN, RouteFit, fit_route, nyquist_ratio, sphere_cosines
 from optray.wave.propagators.fresnel2 import band_half_width_px
-from optray.wave.propagators.pop4 import BAND_TAIL_REL, SUPPORT_REL_AMPLITUDE, debye_estimate_rad, theta_max_rad
+from optray.wave.propagators.pop4 import (
+    BAND_TAIL_REL,
+    MEASURED_STEP_LIMIT,
+    SUPPORT_REL_AMPLITUDE,
+    PowerLoss,
+    debye_estimate_rad,
+    lit_phase_step,
+    theta_max_rad,
+)
 
 __all__ = ["PipelineCache", "WavePipeline"]
 
@@ -396,13 +405,12 @@ def _axes(frame: Frame) -> tuple[F64, F64, F64, F64]:
 
 
 def _ray_cosines(field: Field, pilot: PilotState, x: F64, y: F64) -> tuple[F64, F64]:
-    """Direction cosines along the frame x/y of the wavefront normals at plane points (x, y): the exact
-    sphere of a ``sphere_exact`` field (per axis), else ``Re(Q⁻¹)·r/n`` of ``ref_Q`` or the pilot."""
-    if field.representation == "sphere_exact":
-        out = []
-        for c, r in zip((x, y), field.ref_R, strict=True):
-            out.append(np.zeros_like(c) if math.isinf(r) else math.copysign(1.0, r) * c / np.sqrt(c * c + r * r))
-        return out[0], out[1]
+    """Direction cosines along the frame x/y of the wavefront normals at plane points (x, y): the exact (anamorphic)
+    sphere of a ``sphere_exact`` field, else ``Re(Q⁻¹)·r/n`` of ``ref_Q`` or the pilot."""
+    if field.representation == "sphere_exact":  # the exact anamorphic normals (R3b LOW 11)
+        curv = tuple(0.0 if math.isinf(r) else 1.0 / r for r in field.ref_R)
+        a, b = sphere_cosines(np.asarray(x, np.float64), np.asarray(y, np.float64), curv)  # type: ignore[arg-type]
+        return a, b
     q = field.ref_Q if field.representation == "sphere_quad" else pilot.Q
     c = np.linalg.inv(np.asarray(q)).real / field.n
     return c[0, 0] * x + c[0, 1] * y, c[1, 0] * x + c[1, 1] * y
@@ -528,7 +536,7 @@ class _OpStep:
         if p_in > 0.0 and 1.0 - _power(field) / p_in > ENERGY_LOSS_WARN_REL:
             kept = _power(field) / p_in
             text = f"replay s = {field.s_mm:.6g} mm: 연산자 입력 창 밖 전력 {1.0 - kept:.3g}"
-            notes.append(_Loss("nyquist", text, kept))  # type: ignore[union-attr]
+            notes.append(PowerLoss("nyquist", text, kept))  # type: ignore[union-attr]
         for _ in range(self.n_up):
             field = _upsample2(field)
         if self.refine is not None and self.refine != self.shape:
@@ -587,7 +595,7 @@ class PipelineCache:
         self.chain: tuple[_Segment | _OpStep, ...] = ()  # the frozen build, source to image (replay)
         self._lru: OrderedDict[float, tuple[Field, PilotState, tuple[WaveWarning, ...]]] = OrderedDict()
         self._lock = threading.Lock()
-        self._replay_warnings: list[WaveWarning] = []
+        self._replay_local = threading.local()  # per thread: the warnings of its last replay (R3b LOW 10)
 
     def s_range(self) -> tuple[float, float]:
         return self._range
@@ -740,6 +748,8 @@ class PipelineCache:
             res = step.call(prepared, step.pilot)
             notes.extend(w for w in res.warnings if step.post is None or w[0] != "nyquist")
             field = replace(step.finish(res.field), s_mm=step.end_label)
+            if step.post is not None:
+                _residual_note(field, notes)
         assert out is not None  # every s has a piece of the chain (the backward point leg is excluded above)
         out = _onto(out, ref, notes, f"s = {s:.6g} mm")
         p_in = _power(field_in)
@@ -750,13 +760,13 @@ class PipelineCache:
             if ratio < build - ENERGY_LOSS_WARN_REL:
                 text = f"replay s = {s:.6g} mm: 누적 전력 손실 P_out/P_in {ratio:.4f} (빌드 {build:.4f})"
                 notes.append(("energy_loss", text))
-        with self._lock:
-            self._replay_warnings = list(dict.fromkeys(notes))
+        self._replay_local.warnings = list(dict.fromkeys(notes))
         return out
 
     def replay_warnings(self) -> list[WaveWarning]:
-        with self._lock:
-            return list(self._replay_warnings)
+        """The warnings of the CALLING THREAD's most recent :meth:`replay` on this cache (contract v1.9 C2: "the most
+        recent replay"; kept per thread, so two threads replaying on one cache never read each other's; R3b LOW 10)."""
+        return list(getattr(self._replay_local, "warnings", ()))
 
     @staticmethod
     def _replay_segment(seg: _Segment, field: Field, notes: list[WaveWarning]) -> tuple[Field, PropResult | None]:
@@ -797,31 +807,21 @@ class PipelineCache:
 def _onto(field: Field, ref: Field, notes: list[WaveWarning], where: str) -> Field:
     """``field`` on the build's grid ``ref`` of the same plane: as it is when it matches, centred zero-padding or
     cropping at the same pitch (``nyquist`` when the crop drops more than ``ENERGY_LOSS_WARN_REL``), else kept on
-    its own grid with a ``nyquist`` note."""
+    its own grid: ``grid_promoted`` when that grid is finer (contract C3: consumers resample; R3d N1), ``nyquist``
+    when it is coarser."""
     if field.u.shape == ref.u.shape and field.dx == ref.dx and field.dy == ref.dy:
         return field
     if not (math.isclose(field.dx, ref.dx, rel_tol=1e-12) and math.isclose(field.dy, ref.dy, rel_tol=1e-12)):
-        notes.append(("nyquist", f"replay {where}: 격자 간격 {field.dx:.3g} mm가 빌드 {ref.dx:.3g} mm와 다름"))
+        finer = field.dx <= ref.dx and field.dy <= ref.dy  # a replay's own finer grid (R3d N1): consumers resample
+        code = "grid_promoted" if finer else "nyquist"
+        notes.append((code, f"replay {where}: 격자 간격 {field.dx:.3g} mm가 빌드 {ref.dx:.3g} mm와 다름"))
         return field
     p = _power(field)
     out = replace(_pad_to(field, ref.u.shape), dx=ref.dx, dy=ref.dy)
     if p > 0.0 and 1.0 - _power(out) / p > ENERGY_LOSS_WARN_REL:
         kept = _power(out) / p
-        notes.append(_Loss("nyquist", f"replay {where}: 고정 창 밖 전력 {1.0 - kept:.3g}", kept))
+        notes.append(PowerLoss("nyquist", f"replay {where}: 고정 창 밖 전력 {1.0 - kept:.3g}", kept))
     return out
-
-
-class _Loss(tuple):
-    """A replay power warning ``(code, text)`` (a plain ``WaveWarning`` to every consumer) that also carries the
-    fraction of the power it reports as kept, so the end-of-replay check knows which loss is already reported
-    (I5 R3c F4: one physical loss, one power warning)."""
-
-    kept: float
-
-    def __new__(cls, code: str, text: str, kept: float) -> _Loss:
-        note = super().__new__(cls, (code, text))
-        note.kept = kept
-        return note
 
 
 def _unwarned_ratio(f_in: Field, f_out: Field, warnings: tuple[WaveWarning, ...]) -> float:
@@ -836,16 +836,28 @@ def _unwarned_ratio(f_in: Field, f_out: Field, warnings: tuple[WaveWarning, ...]
 def _pop_notes(res: PropResult, f_in: Field, ref_in: Field, ref_out: Field, notes: list[WaveWarning]) -> None:
     """A replayed free segment's warnings, and ``nyquist`` when it keeps less power than the build's own call
     (``ref_in`` to ``ref_out``) by more than ``ENERGY_LOSS_WARN_REL``: the input left the frozen window. That note
-    then stands for the call's own ``energy_loss`` lines (one physical loss, one power warning; R3c F4)."""
+    then stands for the call's own power lines, ``energy_loss`` and the :class:`PowerLoss` of a bound window crop
+    (one physical loss, one power warning; R3c F4, R3d N10)."""
     p_in, p_ref = _power(f_in), _power(ref_in)
     ratio = _power(res.field) / p_in if p_in > 0.0 else 1.0
     build = _power(ref_out) / p_ref if p_ref > 0.0 else 1.0
     if ratio < build - ENERGY_LOSS_WARN_REL:
-        notes.extend(w for w in res.warnings if w[0] != "energy_loss")
+        notes.extend(w for w in res.warnings if w[0] != "energy_loss" and not isinstance(w, PowerLoss))
         text = f"replay: 고정 격자 창 밖으로 전력 손실 (P_out/P_in {ratio:.4f}, 빌드 {build:.4f})"
-        notes.append(_Loss("nyquist", text, ratio / build))
+        notes.append(PowerLoss("nyquist", text, ratio / build))
     else:
         notes.extend(res.warnings)
+
+
+def _residual_note(field: Field, notes: list[WaveWarning]) -> None:
+    """``nyquist`` when a replayed routed element's output, on the build's fitted sphere, steps its phase by more than
+    ``MEASURED_STEP_LIMIT`` per pixel over lit pixels (I5 R3b LOW 8, :func:`lit_phase_step`): the build's
+    ray-predicted ratio holds for the build's pilot only, not for an input whose phase it does not predict (tilts,
+    masks)."""
+    step = lit_phase_step(field.u)
+    if step > MEASURED_STEP_LIMIT:
+        text = f"replay s = {field.s_mm:.6g} mm: 맞춤 구면 기준 잔여 위상 계단 측정 {step:.2f} rad/px > 3π/4"
+        notes.append(("nyquist", text))
 
 
 def _tilt_note(field: Field, notes: list[WaveWarning]) -> None:
@@ -1182,10 +1194,14 @@ class _Build:
         post = _fitted_reference(fit)
         out = _rereference(res.field, post)
         final = nyquist_ratio(fit, field.k0_per_mm, max(field.dx, field.dy))
+        measured = lit_phase_step(out.u)  # R3b LOW 8: the rays miss tilts and masks
         warnings = tuple(w for w in res.warnings if w[0] != "nyquist")
-        if final > 1.0:
+        if final > 1.0 or measured > MEASURED_STEP_LIMIT:
             grid_note = f"격자 N {field.u.shape[1]}, 상한 {self.cap}"
-            text = f"면 {op.first}..{op.end}: 맞춤 구면 기준 잔여 위상 Nyquist 비 {final:.2f} ({grid_note})"
+            text = (
+                f"면 {op.first}..{op.end}: 맞춤 구면 기준 잔여 위상 Nyquist 비 {final:.2f}, "
+                f"잔여 위상 계단 측정 {measured:.2f} rad/px ({grid_note})"
+            )
             warnings = (*warnings, ("nyquist", text))
         res = PropResult(
             out, res.pilot, res.extras, {**res.diagnostics, "nyquist_ratio": final}, warnings, res.pop_case
@@ -1512,6 +1528,9 @@ class _Build:
         bad = _off_plane(field, _plane_of(built), self.wl)
         if abs(pilot.s_mm - field.s_mm) > S_TOL_MM or pilot.n != field.n or pilot.wl0_um != field.wl0_um:
             bad.append("pilot s_mm/n/wl0_um")
+        frame_err = np.max(np.abs(np.asarray(pilot.frame.matrix) - np.asarray(built.frame.matrix)))
+        if not frame_err <= FRAME_MATCH_TOL:  # a Q in another basis would route in the wrong axes (R3b LOW 9)
+            bad.append("pilot frame")
         if bad:
             tier = "preview" if self.preview else "full"
             raise ValueError(f"input_field does not lie on the {tier}-tier input plane ({', '.join(bad)} differ)")

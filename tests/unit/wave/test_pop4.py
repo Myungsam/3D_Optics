@@ -40,6 +40,7 @@ from optray.wave.propagators.pop4 import (
     MAX_PITCH_COARSEN,
     Pop4,
     _beam_radii,
+    _caustic_grid,
     _decimate,
     _fit_window,
     _tail_half_width_px,
@@ -941,3 +942,100 @@ def test_caustic_debye_leg_keeps_the_power_and_binds_its_grid():
     bound = dataclasses.replace(pop, plan=tuple(record))
     a, b = bound(field, pilot, 50.0, AIR), bound(tilted, pilot, 50.0, AIR)
     assert (b.field.u.shape, b.field.dx) == (a.field.u.shape, a.field.dx) == (res.field.u.shape, res.field.dx)
+
+
+def _caustic_cap_notes(res):
+    return [text for code, text in res.warnings if code in ("nyquist", "energy_loss") and "caustic 창 제한" in text]
+
+
+def test_caustic_gate_measures_the_full_leg_span():
+    """R3d N12: the D5 gate measures e/NA over the leg's full physical span, not over the span up to the D3 cut, which
+    the grid cap moves: at n_max = the input N (1024) the cut came earlier, e/NA fell under 1e-2 and D3 ran
+    (radius 3.22 mm vs 0.38 mm 5 mm past the centre, with only nyquist notes). The capped call keeps D5 and lands
+    within 2 % of the n_max = 2048 radius, or says its caustic grid is capped (N3)."""
+    field, pilot = _aberrated_exit()
+    capped, full = (Pop4(grid=GridSpec(n_max=n), theta_max_rad=0.29, debye_rad=0.0) for n in (1024, 2048))
+    _, _, route, cur = capped._route(field, pilot, 50.0)
+    assert capped._legs(route, cur, pilot)[0][0] == "debye_caustic"
+    a, b = capped(field, pilot, 50.0, AIR), full(field, pilot, 50.0, AIR)
+    ra, rb = second_moment_radius(a.field)[0], second_moment_radius(b.field)[0]
+    assert ra == pytest.approx(rb, rel=0.02) or _caustic_cap_notes(a), (ra, rb, a.warnings)
+
+
+def test_capped_caustic_focus_matches_the_uncapped_one():
+    """rca-asm53 secondary finding (fixed by R3d N12): the κ = 5e-6 exit at n_max 1024 cut its concentric leg early,
+    fell back to D3 and focused to r 1.185 mm against 0.0655 mm, silently. At the reference centre (ds 45) the capped
+    call now matches the n_max 2048 focus within [ac08].tol_rel, or warns."""
+    field, pilot = _aberrated_exit()
+    capped, full = (
+        Pop4(grid=GridSpec(n_max=n), theta_max_rad=0.29, debye_rad=0.0)(field, pilot, 45.0, AIR) for n in (1024, 2048)
+    )
+    ra, rb = second_moment_radius(capped.field)[0], second_moment_radius(full.field)[0]
+    assert ra == pytest.approx(rb, rel=TOL_RADIUS) or _caustic_cap_notes(capped), (ra, rb, capped.warnings)
+
+
+def test_capped_caustic_grid_warns_with_the_wanted_n():
+    """R3d N3: the caustic grid capped at n_max (κ = 2e-5 wants N ≈ 4300; here capped at 1024) aliases the caustic
+    (−20 % radius 5 mm past the centre at the default cap): the leg says so (nyquist, the wanted and the used N). An
+    uncapped leg (the LA1131-like exit, κ = 5e-6, wants ≈ 1190 at n_max 2048) has no such note."""
+    field, pilot = _aberrated_exit(kappa=2e-5)
+    pop = Pop4(grid=GridSpec(n_max=1024), theta_max_rad=0.29, debye_rad=0.0)
+    notes = _caustic_cap_notes(pop(field, pilot, 50.0, AIR))
+    assert len(notes) == 1 and "1024" in notes[0], notes
+    field, pilot = _aberrated_exit()
+    pop = Pop4(grid=GridSpec(n_max=2048), theta_max_rad=0.29, debye_rad=0.0)
+    assert not _caustic_cap_notes(pop(field, pilot, 50.0, AIR))
+
+
+@pytest.mark.parametrize("defect", ["astigmatic", "plane"])
+def test_bound_caustic_debye_leg_rejects_a_field_it_cannot_map(defect):
+    """R3d N13: the caustic Debye leg maps its input by the input's own ref_R[0]; a direct Pop4(plan=...) call with an
+    astigmatic sphere or a plane field would be mapped wrongly, so it raises."""
+    field, pilot = _aberrated_exit(n=256, d=0.08)
+    plan = (("debye_caustic", 0.0, 45.0, 2, _caustic_grid(field, 2048)),)
+    bad = (
+        dataclasses.replace(field, ref_R=(-45.0, -47.0))
+        if defect == "astigmatic"
+        else dataclasses.replace(field, representation="plane", ref_R=None)
+    )
+    with pytest.raises(ValueError, match="caustic"):
+        Pop4(grid=GridSpec(n_max=2048), theta_max_rad=0.29, debye_rad=0.0, plan=plan)(bad, pilot, 45.0, AIR)
+
+
+# --- I5 R3b LOW 5: the hand-off's sampling bound at the cut --------------------------------------------------
+
+
+def _cut_plane_step(field, pilot, plan):
+    """Largest wrapped phase step (rad/px) of the plane field at the hand-off cut, over |u| ≥ 1e-2·max."""
+    from optray.wave.propagators.pop4 import _pad_at_least, _to_plane
+
+    s_cut, shape = plan[0], plan[1]
+    f = _pad_at_least(field, shape) if shape is not None else field
+    plane = _to_plane(concentric(f, pilot, s_cut - field.s_mm, AIR).field)
+    u = np.asarray(plane.u, np.complex128)
+    lit = np.abs(u) >= 1e-2 * np.abs(u).max()
+    step = 0.0
+    for axis in (0, 1):
+        pair = np.delete(lit, 0, axis=axis) & np.delete(lit, -1, axis=axis)
+        d = np.abs(np.angle(np.delete(u, 0, axis=axis) * np.conj(np.delete(u, -1, axis=axis))))
+        step = max(step, float(d[pair].max()))
+    return step
+
+
+def test_hand_off_cut_keeps_the_plane_field_within_half_nyquist():
+    """R3b LOW 5: in the scaled frame the residual keeps its band B, so at the cut the plane field steps
+    d·(h·R/(λ_m·R1²) + B)·2π per pixel: R_max = (1/(4d) − B)·λ_m·R1²/h keeps it ≤ π/2. The old bound scaled B by R/|R1|
+    and cut where the plane field stepped 2.34 rad/px (caustic disc, N 1024)."""
+    field, pilot = _caustic_disc(1024)
+    plan = _CAUSTIC_POP4.handoff_plan(field, pilot, 92.2)
+    assert plan is not None and plan[0] is not None
+    assert _cut_plane_step(field, pilot, plan) <= 0.5 * math.pi * 1.05
+
+
+def test_capped_hand_off_padding_warns():
+    """R3b LOW 5: when the padding the cut needs is capped at n_max (here the input's own N), the plane field at the cut
+    is under-sampled and the call says so (nyquist), where it was silent."""
+    field, pilot = _caustic_disc(1024)
+    capped = dataclasses.replace(_CAUSTIC_POP4, grid=GridSpec(n_max=1024))
+    res = capped(field, pilot, 92.2, AIR)
+    assert any(code == "nyquist" and "전환" in text for code, text in res.warnings), res.warnings

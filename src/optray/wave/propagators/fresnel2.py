@@ -68,12 +68,14 @@ from optray.wave.pilot import fresnel_eps_rad, waist_plane_s_mm
 from optray.wave.propagators._common import check_inputs, make_result
 
 STEP_SKIP_MM = 1e-6  # a step shorter than this is the identity (plane already at the waist)
-# Step-1 spectral power the pilot-scaled waist window may drop per axis before the band widens it.
-# Not pop4's window budget (WINDOW_TAIL_REL = 1e-6): an input pop4 windowed at that budget keeps
-# truncation tails of 1e-6..1e-4 in its spectrum (an HG_m≤3 on a TEM00's ±3 w window), and counting
-# them as band pushed the waist to the DFT cap with a window-edge Nyquist of 8–19 (I5 R3c F2). 1e-3
-# is the budget pop4 already applies to the same pre-chirped band (FRESNEL_PAD_TAIL_REL); a clipped
-# beam whose rings carry more (a hard disc: 6 % outside the pilot band) still widens to them.
+# Step-1 spectral power the pilot-scaled waist window may drop per axis before the band widens it. It is
+# cut away at the waist for every later plane, so each fresnel2 leg may lose up to about this much, silently
+# (a hard disc: 0.18 % at the waist, 0.38 % at the output); only the build-side ledger sums a chain of such
+# legs. The trade (I5 R3c F2, R3d N8): pop4's window budget (WINDOW_TAIL_REL = 1e-6) or 1e-8 counted the
+# truncation tails pop4 leaves in a windowed input's spectrum (1e-6..1e-4, an HG_m≤3 on a TEM00's ±3 w window)
+# as band and pushed the waist to the DFT cap: L2 0.0175 against band-limited ASM and a window-edge Nyquist of
+# 8–19. 1e-3 gives L2 0.0017 (HG50 0.045 → 0.016); 1e-2 loses 1.4 % (energy_loss). A clipped beam whose rings
+# carry more (a hard disc: 6 % outside the pilot band) still widens to them.
 WAIST_TAIL_REL = 1e-3
 NOISE_FLOOR_REL = 1e-8  # an outer-marginal median at most this × its peak is round-off (1e-15..1e-12), subtracted first
 

@@ -117,7 +117,7 @@ from optray.wave.pilot import (
 from optray.wave.propagators._common import PLANE_MATCH_TOL_MM, check_inputs, make_result
 from optray.wave.propagators.asm import AngularSpectrum
 from optray.wave.propagators.concentric import ConcentricTransfer
-from optray.wave.propagators.debye import REF_R_ISOTROPY_TOL, DebyeFocus, energy_jacobian, pupil_na
+from optray.wave.propagators.debye import REF_R_ISOTROPY_TOL, DebyeFocus, _defocused, energy_jacobian, pupil_na
 from optray.wave.propagators.fresnel1 import Fresnel1
 from optray.wave.propagators.fresnel1 import _support_box as _fresnel_support_box
 from optray.wave.propagators.fresnel2 import TwoStepFresnel, band_half_width_px, fresnel2_grids
@@ -136,12 +136,38 @@ CAUSTIC_LIT_REL = 0.1
 CAUSTIC_MARGIN = 2.5  # D5 grid: the focal window holds ± this × λ_m·B·|R|
 CAUSTIC_OVERSAMPLE = 1.5  # D5 grid: focal pitch λ_m/(2·this·NA)
 CAUSTIC_UPSAMPLE = 2  # D5: the residual is FFT-upsampled this × before the pupil interpolation (cubic lost 0.5 %)
+MEASURED_STEP_LIMIT = 0.75 * math.pi  # rad/px: a measured wrapped phase step above this is aliasing (lit_phase_step)
 HANDOFF_TAIL_REL = 1e-3  # residual spectral power a concentric leg may push out of its scaled window, per axis (D3)
 SPECTRUM_OVERSAMPLE = 2.0  # a coarsened ASM pitch still samples the field's band twice over Nyquist
 MAX_PITCH_COARSEN = 16  # an ASM window adaptation never makes the pitch more than 16x coarser (I2 R3 L2)
 STEP_SKIP_MM = 1e-9  # a Debye centre this close to the leg end is not followed by an ASM leg
 INPUT_REPRESENTATIONS: tuple[Representation, ...] = ("plane", "sphere_quad", "sphere_exact")
 DROPPED_LEG_WARNINGS = ("pop_case_mismatch", "fresnel_invalid")
+
+
+def lit_phase_step(u: NDArray) -> float:
+    """Largest wrapped phase step (rad per pixel) between x or y neighbours that are both lit (|u| ≥
+    ``CAUSTIC_LIT_REL``·max), in one vectorised pass: the measured counterpart of a predicted Nyquist ratio (I5 R3b
+    LOW 8, R3d N2), judged against ``MEASURED_STEP_LIMIT``.
+
+    - A wrapped step reads at most π, so the limit must sit below π to see aliasing at all; 3π/4 sits between the π/2
+      design margin and the π alias limit (a pad-1 caustic pupil aliases at π).
+    - The dim rim below 0.1·max (a hard edge's ringing and sign flips, which read π) carries 3e-5..3e-3 of the power
+      (AC-16, AC-10 element outputs): ringing, not aliasing, so it is not read."""
+    a = np.asarray(u)
+    inten = a.real * a.real + a.imag * a.imag
+    peak = float(inten.max(initial=0.0))
+    if peak <= 0.0:
+        return 0.0
+    lit = inten >= CAUSTIC_LIT_REL * CAUSTIC_LIT_REL * peak
+    worst = 0.0
+    for pair, nxt, cur in (
+        (lit[:, 1:] & lit[:, :-1], a[:, 1:], a[:, :-1]),
+        (lit[1:] & lit[:-1], a[1:], a[:-1]),
+    ):
+        if pair.any():
+            worst = max(worst, float(np.abs(np.angle(nxt[pair] * np.conj(cur[pair]))).max()))
+    return worst
 
 
 def _coords(shape: tuple[int, ...], dx: float, dy: float) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
@@ -300,18 +326,20 @@ def _one_side_sphere(field: Field, pilot: PilotState) -> Field | None:
 
 def _concentric_handoff(
     field: Field, pilot: PilotState, legs: list[tuple[str, float, float]], n_max: int
-) -> tuple[float | None, tuple[int, int] | None]:
+) -> tuple[float | None, tuple[int, int] | None, bool]:
     """Cut and padding of an inbound first concentric leg (W5 P3b, arch-caustic D3; module docstring).
 
     The leg shrinks its window with |R| while the residual's spread does not: per inbound axis the residual half-band
     ``B`` (all but ``HANDOFF_TAIL_REL`` of the marginal spectral power) moves by ``λ_m·B·Δs·|R1|/|R2|`` in the scaled
     frame, so the leg holds it while ``|R| ≥ R_min = λ_m·B·R1² / (H − h + λ_m·B·|R1|)`` (``H`` the half-window,
-    ``h`` the residual's ``WINDOW_TAIL_REL`` half-width). The plane field at the cut (pitch ``d·R/|R1|``) keeps its
-    edge frequency within π/2 per pixel while ``|R| ≤ R_max = |R1| / (4·d·(h/(|R1|·λ_m) + B))``; when
-    ``R_min > R_max`` the input is zero-padded (same pitch, up to ``n_max``) to the ``H`` that gives
-    ``R_min = R_max``. Returns ``(s_cut, (ny, nx))``, each None when not needed."""
+    ``h`` the residual's ``WINDOW_TAIL_REL`` half-width). In the scaled frame the residual keeps its band ``B``
+    (cycles/mm at the input pitch ``d``), so at the cut the plane field steps ``2π·d·(h·R/(λ_m·R1²) + B)`` per pixel:
+    within π/2 while ``|R| ≤ R_max = (1/(4d) − B)·λ_m·R1²/h`` (I5 R3b LOW 5: the bound scaled ``B`` by R/|R1| and cut
+    where the plane field stepped 2.34 rad/px). When ``R_min > R_max`` the input is zero-padded (same pitch, up to
+    ``n_max``) to the ``H`` that gives ``R_min = R_max``. Returns ``(s_cut, (ny, nx), capped)``: the cut and the
+    padded shape (None when not needed) and whether the padding was capped short of that (the call warns)."""
     if not legs or legs[0][0] != "concentric":
-        return None, None
+        return None, None, False
     _, a, b = legs[0]
     if field.representation == "sphere_exact":
         radii = (float(field.ref_R[0]), float(field.ref_R[1]))
@@ -322,17 +350,17 @@ def _concentric_handoff(
         phase = sphere_exact_phase(x, y, radii, field.k0_per_mm, field.n)
         res = np.asarray(field.u, np.complex128) * np.exp(-1j * phase)
     else:
-        return None, None
+        return None, None, False
     d = b - a
     if not all(math.isfinite(r) and r != 0.0 for r in radii):
-        return None, None
+        return None, None, False
     if not any(r * (r + d) > 0.0 and abs(r + d) < abs(r) for r in radii):
-        return None, None
+        return None, None, False
     wl_m = field.wl0_mm / field.n
     spec = np.fft.fftshift(np.abs(np.fft.fft2(np.fft.ifftshift(res))) ** 2)
     inten = np.abs(res) ** 2
     shape = list(res.shape)
-    s_cut = None
+    s_cut, capped = None, False
     for axis, i, pitch in ((1, 0, field.dx), (0, 1, field.dy)):
         r1 = radii[i]
         r2 = r1 + d
@@ -343,7 +371,8 @@ def _concentric_handoff(
         h = _tail_half_width_px(inten.sum(axis=1 - axis), WINDOW_TAIL_REL) * pitch
         spread = wl_m * band
         big_h = (n_ax // 2) * pitch
-        r_max = abs(r1) / (4.0 * pitch * (h / (abs(r1) * wl_m) + band))
+        margin = 0.25 / pitch - band  # the edge-frequency budget the R-dependent term may still use
+        r_max = margin * wl_m * r1 * r1 / h if margin > 0.0 and h > 0.0 else 0.0
         r_min = spread * r1 * r1 / max(big_h - h + spread * abs(r1), 1e-30)
         if r_min > r_max and r_min > abs(r2):
             h_need = h + spread * r1 * r1 / max(r_max, abs(r2)) - spread * abs(r1)
@@ -352,12 +381,13 @@ def _concentric_handoff(
                 shape[axis] = n_need
                 big_h = (n_need // 2) * pitch
                 r_min = spread * r1 * r1 / max(big_h - h + spread * abs(r1), 1e-30)
+            capped = capped or (r_min > r_max * (1.0 + 1e-9) and r_min > abs(r2))
         if r_min > abs(r2):
             s_i = (a - r1) - math.copysign(r_min, d)  # |R(s_i)| = R_min on the approach side of the centre
             s_i = min(max(s_i, a), b) if d > 0 else max(min(s_i, a), b)
             s_cut = s_i if s_cut is None else (min(s_cut, s_i) if d > 0 else max(s_cut, s_i))
     padded = (shape[0], shape[1]) if tuple(shape) != res.shape else None
-    return s_cut, padded
+    return s_cut, padded, capped and s_cut is not None
 
 
 def _caustic_coupling(field: Field, r: float, d: float) -> tuple[float, float]:
@@ -386,10 +416,16 @@ def _caustic_coupling(field: Field, r: float, d: float) -> tuple[float, float]:
     return dq * (1.0 - gamma**3) * abs(d) / max(abs(r + d), 1e-30), na
 
 
-def _caustic_grid(field: Field, n_max: int) -> tuple[tuple[int, int], float, float]:
-    """The caustic Debye focal grid ``((N, N), dx_out, dx_out)`` (D5): pitch ``λ_m/(2·CAUSTIC_OVERSAMPLE·NA)``, window
-    ``± CAUSTIC_MARGIN·λ_m·B·|R|`` (``B`` the residual half-band at ``HANDOFF_TAIL_REL``, the residual's caustic), at
-    least the input's N, at most ``n_max``. The route Debye (AC-9) keeps its Airy grid."""
+def _caustic_grid(field: Field, n_max: int) -> tuple[tuple[int, int], float, float, int, float]:
+    """The caustic Debye focal grid ``((N, N), dx_out, dx_out, N_wanted, fold)`` (D5): pitch
+    ``λ_m/(2·CAUSTIC_OVERSAMPLE·NA)``, window ``± CAUSTIC_MARGIN·λ_m·B·|R|`` (``B`` the residual half-band at
+    ``HANDOFF_TAIL_REL``, the residual's caustic), at least the input's N. The route Debye (AC-9) keeps its Airy grid.
+
+    When ``N_wanted`` exceeds ``n_max`` (R3d N14, rca-asm53 F1: a capped N at the fine pitch left a window that could
+    not hold the caustic; the periodic Debye DFT folded the outside light in with the power kept, and the next ASM leg
+    cropped it, P 0.80 and radius −24 % on the LA1131 w = 5 preview) the pitch first drops the oversample to 1
+    (λ_m/(2·NA)), then N is capped, which lowers the margin. ``fold`` is then the input power whose residual slope
+    lands outside the window (:func:`_caustic_fold`), 0 when not capped."""
     radius = abs(float(field.ref_R[0]))
     wl_m = field.wl0_mm / field.n
     na = pupil_na(field)
@@ -399,17 +435,48 @@ def _caustic_grid(field: Field, n_max: int) -> tuple[tuple[int, int], float, flo
         _tail_half_width_px(spec.sum(axis=1 - axis), HANDOFF_TAIL_REL) / (u.shape[axis] * d)
         for axis, d in ((1, field.dx), (0, field.dy))
     )
+    cap = max(n_max, max(u.shape))
     dxo = wl_m / (2.0 * CAUSTIC_OVERSAMPLE * na)
+    wanted = max(2 * math.ceil(CAUSTIC_MARGIN * wl_m * band * radius / dxo), max(u.shape))
+    wanted += wanted % 2
+    if wanted <= cap:
+        return (wanted, wanted), dxo, dxo, wanted, 0.0
+    dxo = wl_m / (2.0 * na)  # oversample 1: the pupil fills the direction-cosine grid
     n = max(2 * math.ceil(CAUSTIC_MARGIN * wl_m * band * radius / dxo), max(u.shape))
-    n = min(n + n % 2, max(n_max, max(u.shape)))
-    return (n, n), dxo, dxo
+    n = min(n + n % 2, cap)
+    return (n, n), dxo, dxo, wanted, _caustic_fold(field, radius, 0.5 * n * dxo)
+
+
+def _caustic_fold(field: Field, radius: float, half: float) -> float:
+    """Fraction of ``field``'s residual power whose angular spectrum lands outside ``±half`` (per axis) at the reference
+    centre, ``|R|`` away (frequency ``f`` lands at ``λ_m·f·|R|``, as the window's band ``B`` does): the light a periodic
+    focal window of that half-width folds back in (R3d N14). Taken from the input, because the DFT keeps the folded
+    power."""
+    u = np.asarray(field.u, np.complex128)
+    spec = np.abs(np.fft.fft2(u)) ** 2
+    total = float(spec.sum())
+    if total <= 0.0:
+        return 0.0
+    f_cut = half / (field.wl0_mm / field.n * radius)
+    fx = np.abs(np.fft.fftfreq(u.shape[1], field.dx))[None, :]
+    fy = np.abs(np.fft.fftfreq(u.shape[0], field.dy))[:, None]
+    return float(spec[(fx > f_cut) | (fy > f_cut)].sum()) / total
 
 
 def _caustic_debye(field: Field, pilot: PilotState, ds: float, medium: Medium, grid) -> PropResult:
     """The caustic Debye leg on ``grid`` (D5): the input centred onto N and FFT-upsampled ``CAUSTIC_UPSAMPLE``×, its
     pupil P(α, β) (D9: the residual at x = R·α/γ times |R|/γ²) taken by cubic spline (``ndimage.map_coordinates``,
-    far cheaper than a cubic grid interpolator), then Debye to the reference centre on the bound focal pitch."""
-    (n, _), dxo, _ = grid
+    far cheaper than a cubic grid interpolator), then Debye to the reference centre on the bound focal pitch. The input
+    must be a stigmatic ``sphere_exact`` field (its own ``ref_R`` maps the pupil; R3d N13). A capped grid whose window
+    folds more than ``ENERGY_LOSS_WARN_REL`` of the light warns ``energy_loss`` with the wanted and the used N and the
+    folded fraction (R3d N3/N14: one power warning at the leg that folds, recorded in the grid so a replay says it
+    too)."""
+    if field.representation != "sphere_exact" or field.ref_R is None or _single_radius(field.ref_R) is None:
+        raise ValueError(
+            f"pop4: a caustic Debye leg needs a stigmatic sphere_exact field, got {field.representation!r} "
+            f"(ref_R {field.ref_R})"
+        )
+    (n, _), dxo, _, wanted, fold = grid
     u = np.asarray(field.u)
     for axis in (0, 1):
         if u.shape[axis] != n:
@@ -439,7 +506,19 @@ def _caustic_debye(field: Field, pilot: PilotState, ds: float, medium: Medium, g
     res = DebyeFocus(pad=1)(pupil, pilot, ds, medium)
     p_in = _power(field)
     ratio = _power(res.field) / p_in if p_in > 0.0 else 1.0
-    return dataclasses.replace(res, diagnostics={**res.diagnostics, "energy_ratio": ratio})
+    # R3d N2: DebyeFocus judges a pupil against π/2 over |P| > 1e-4·max, where a pad-1 caustic pupil's sign-flipping rim
+    # read 2.00 on every leg; the leg is judged by the shared lit-pixel step against MEASURED_STEP_LIMIT instead
+    step = lit_phase_step(_defocused(pupil, ds + radius))
+    warnings = tuple(w for w in res.warnings if w[0] != "nyquist")
+    if fold > ENERGY_LOSS_WARN_REL:
+        text = (
+            f"caustic 창 제한: 필요 N {wanted} > 사용 N {n} (상한), 초점 창 밖 빛 {fold:.3g}이 접혀 다음 구간에서 잘림"
+        )
+        warnings = (*warnings, ("energy_loss", text))
+    elif step > MEASURED_STEP_LIMIT:  # the fold note already stands for an over-steep pupil (one cause, one warning)
+        warnings = (*warnings, ("nyquist", f"Debye 동공 위상 계단 측정 {step:.2f} rad/px > 3π/4 (pad 1, 초점 창 접힘)"))
+    diagnostics = {**res.diagnostics, "energy_ratio": ratio, "nyquist_ratio": step / MEASURED_STEP_LIMIT}
+    return dataclasses.replace(res, diagnostics=diagnostics, warnings=warnings)
 
 
 def _hand_off(legs: list[tuple[str, float, float]], s_cut: float | None) -> list[tuple[str, float, float]]:
@@ -564,13 +643,27 @@ def _centred_resize(u: NDArray, n_new: int, axis: int) -> NDArray:
     return out
 
 
+class PowerLoss(tuple):
+    """A power warning ``(code, text)`` (a plain ``WaveWarning`` to every consumer) that also carries the fraction of
+    the power it reports as kept, so a caller that reports the same loss in a sum knows it is already reported
+    (I5 R3c F4, R3d N10: one physical loss, one power warning)."""
+
+    kept: float
+
+    def __new__(cls, code: str, text: str, kept: float) -> PowerLoss:
+        note = super().__new__(cls, (code, text))
+        note.kept = kept
+        return note
+
+
 def _onto_window(
     field: Field, window: tuple[tuple[int, int], float, float], warnings: list[WaveWarning], tag: str
 ) -> Field:
     """``field`` on a bound ASM window ``(shape, dx, dy)`` (I5 R3b M1): per axis the build's integer pitch factor
     (band-limited, :func:`_decimate`) and its sample count (centred zero-padding or cropping). A crop that drops more
-    than ``ENERGY_LOSS_WARN_REL`` of the power warns a power ``nyquist``; a pitch the field cannot reach by an integer
-    factor keeps the field's own and warns ``nyquist``."""
+    than ``ENERGY_LOSS_WARN_REL`` of the power warns a power ``nyquist`` (:class:`PowerLoss`); a pitch the field
+    cannot reach by an integer factor keeps the field's own: ``grid_promoted`` when it is finer than the build's (a
+    replay on its own fresnel2 grid, R3d N1), ``nyquist`` when it is coarser."""
     shape, dx_w, dy_w = window
     u = np.asarray(field.u)
     pitch = [field.dx, field.dy]
@@ -580,11 +673,13 @@ def _onto_window(
         if r >= 1 and math.isclose(r * pitch[i], target, rel_tol=1e-9):
             u = _decimate(u, r, shape[axis], axis) if r > 1 else _centred_resize(u, shape[axis], axis)
             pitch[i] = target
-        else:
-            warnings.append(("nyquist", f"{tag} replay: 격자 간격 {pitch[i]:.3g} mm가 빌드 창 {target:.3g} mm와 다름"))
+        else:  # finer than the build's: a grid adaptation (R3d N1); coarser: under-sampled against it
+            code = "grid_promoted" if pitch[i] < target else "nyquist"
+            warnings.append((code, f"{tag} replay: 격자 간격 {pitch[i]:.3g} mm가 빌드 창 {target:.3g} mm와 다름"))
     out = dataclasses.replace(field, u=np.asarray(u, FIELD_DTYPE), dx=pitch[0], dy=pitch[1])
     if p_in > 0.0 and 1.0 - _power(out) / p_in > ENERGY_LOSS_WARN_REL:
-        warnings.append(("nyquist", f"{tag} replay: 고정 ASM 창 밖 전력 {1.0 - _power(out) / p_in:.3g}"))
+        kept = _power(out) / p_in
+        warnings.append(PowerLoss("nyquist", f"{tag} replay: 고정 ASM 창 밖 전력 {1.0 - kept:.3g}", kept))
     return out
 
 
@@ -731,13 +826,14 @@ class Pop4:
     grid: GridSpec = dataclasses.field(default_factory=GridSpec)
     theta_max_rad: float | None = None
     debye_rad: float | None = None
-    handoff: tuple[float | None, tuple[int, int] | None] | None = None
+    handoff: tuple[float | None, tuple[int, int] | None, bool] | None = None
     """W5 P3b D3: a bound concentric → ASM hand-off ``(s_cut, padded shape)`` (:meth:`handoff_plan` of a build
     call), used as it is instead of planning from the call's own field, so a replay keeps the build's cut and grid."""
-    plan: tuple[tuple[str, float, float, int, tuple[tuple[int, int], float, float] | None], ...] | None = None
+    plan: tuple[tuple[str, float, float, int, tuple | None], ...] | None = None
     """rca-mask C2 / R3b M1 / R3c F1: a bound leg plan ``(kind, s_from, s_to, pad, window)`` (the decisions a build
     call made, recorded with ``record``; ``window`` = an ASM leg's input ``(shape, dx, dy)`` after its window fit, a
-    fresnel2 leg's realised ``(dx_waist, dy_waist, dx_out, dy_out)``, a caustic Debye leg's focal grid), run as it is:
+    fresnel2 leg's realised ``(dx_waist, dy_waist, dx_out, dy_out)``, a caustic Debye leg's focal grid
+    ``(shape, dx_out, dy_out, N_wanted)``), run as it is:
     no leg, alias or pad decision and no grid recompute (prof-mask fix A), so a replay keeps the build's legs, pads
     and grids."""
     record: list | None = dataclasses.field(default=None, compare=False)
@@ -753,7 +849,7 @@ class Pop4:
 
     def handoff_plan(
         self, field: Field, pilot: PilotState, ds: float
-    ) -> tuple[float | None, tuple[int, int] | None] | None:
+    ) -> tuple[float | None, tuple[int, int] | None, bool] | None:
         """The concentric → ASM hand-off this call would make (``_concentric_handoff``); None with ``auto_promote``
         off (the hand-off is a window adaptation; AC-18 keeps the route's legs) or nothing to route."""
         if ds == 0.0 or not self.grid.auto_promote or field.representation not in INPUT_REPRESENTATIONS:
@@ -781,7 +877,10 @@ class Pop4:
         that reaches the caustic (ASM follows, or the D3 hand-off would cut it) runs as a caustic Debye leg to the
         reference centre, then ASM, when its angle error (:func:`_caustic_coupling`) exceeds ``CAUSTIC_GATE_REL``·NA.
         A residual slope the concentric scaled frame moves too little (LA1131 at w = 5 mm: δ_q 5.5 mrad, e/NA 4e-2)
-        otherwise shrinks the beam past the focus (−17 % radius at the BFL); a hard disc (δ_q 0) keeps D3."""
+        otherwise shrinks the beam past the focus (−17 % radius at the BFL); a hard disc (δ_q 0) keeps D3. ``e`` is
+        taken over the leg's full span: the D3 cut moves with the grid cap, and a cap may shorten the numerical leg but
+        never switch the caustic physics off (R3d N12: n_max 1024 cut early, e/NA fell under the gate, D3 gave an ×8
+        radius 5 mm past the centre)."""
         if not (
             self.grid.auto_promote and legs and legs[0][0] == "concentric" and field.representation == "sphere_exact"
         ):
@@ -790,11 +889,11 @@ class Pop4:
         _, a, b = legs[0]
         if r is None or not (r * (r + (b - a)) > 0.0 and abs(r + (b - a)) < abs(r)):
             return legs  # not inbound on a stigmatic sphere
-        s_cut, _ = _concentric_handoff(field, pilot, legs, self.grid.n_max)
+        s_cut = _concentric_handoff(field, pilot, legs, self.grid.n_max)[0]
         into_caustic = len(legs) >= 2 and legs[1][0] == "asm"
         if s_cut is None and not into_caustic:
             return legs  # a plane before the caustic: the concentric leg alone reaches it
-        e, na = _caustic_coupling(field, r, (s_cut if s_cut is not None else b) - a)
+        e, na = _caustic_coupling(field, r, b - a)  # the full leg: the grid cap moves s_cut, not the physics (N12)
         if not e > CAUSTIC_GATE_REL * na:
             return legs
         centre = a - r
@@ -825,6 +924,7 @@ class Pop4:
         warnings: list[WaveWarning] = list(route.warnings)
         extras: dict[str, Field] = {}
         nyquist = 0.0
+        folded = False  # the last leg was a caustic Debye leg that warned its fold (the next ASM crop is that loss)
         cur_pilot = pilot
         if self.plan is None:
             legs = self._legs(route, cur, pilot)
@@ -842,6 +942,9 @@ class Pop4:
                     text = f"격자 조정: 동심 → ASM 전환 전 창 확대 ({grown})"
                     warnings.append(("grid_promoted", text))
             legs = _hand_off(legs, handoff[0])
+            if len(handoff) > 2 and handoff[2] and handoff[0] is not None:
+                text = "동심 → ASM 전환: 창 확대가 상한 N에 막혀 전환 평면의 평면 필드가 π/2/px를 넘음"
+                warnings.append(("nyquist", text))
         seq = [(k, a, b, pad, None) for k, a, b in legs] if self.plan is None else list(self.plan)
         for kind, a, b, leg_pad, window in seq:
             d = b - a
@@ -878,10 +981,14 @@ class Pop4:
                 dxw, dyw, dx2, dy2 = window
                 d1 = waist_plane_s_mm(cur_pilot) - a
                 own = fresnel2_grids(f_in, cur_pilot, d1, d - d1)[0] if abs(d1) > STEP_SKIP_MM else (dxw, dyw)
-                if own[0] > dxw * (1.0 + 1e-9) or own[1] > dyw * (1.0 + 1e-9):  # input band wider than the build's
-                    wider = f"간격 {own[0]:.3g} > {dxw:.3g} mm"
-                    text = f"replay: 입력 대역이 고정 fresnel2 waist 창보다 넓음 ({wider}) → 자체 격자"
-                    warnings.append(("nyquist", f"[fresnel2 {a:.6g}→{b:.6g} mm] {text}"))
+                wider = [
+                    f"{ax} 간격 {o:.3g} > {w:.3g} mm"
+                    for ax, o, w in (("x", own[0], dxw), ("y", own[1], dyw))
+                    if o > w * (1.0 + 1e-9)
+                ]
+                if wider:  # input band wider than the build's: its own (finer-output) grids, a grid adaptation (R3d N1)
+                    text = f"replay: 입력 대역이 고정 fresnel2 waist 창보다 넓음 ({', '.join(wider)}) → 자체 격자"
+                    warnings.append(("grid_promoted", f"[fresnel2 {a:.6g}→{b:.6g} mm] {text}"))
                     res = TwoStepFresnel()(f_in, cur_pilot, d, medium)
                 else:
                     res = TwoStepFresnel(dx_waist_mm=dxw, dy_waist_mm=dyw, dx_out_mm=dx2, dy_out_mm=dy2)(
@@ -897,7 +1004,9 @@ class Pop4:
             if self.record is not None:
                 self.record.append((kind, a, b, leg_pad, window))
             tag = f"[{kind} {a:.6g}→{b:.6g} mm] "
-            warnings.extend((code, tag + text) for code, text in res.warnings if code not in DROPPED_LEG_WARNINGS)
+            dropped = DROPPED_LEG_WARNINGS + (("energy_loss",) if folded and kind == "asm" else ())
+            warnings.extend((code, tag + text) for code, text in res.warnings if code not in dropped)
+            folded = kind == "debye_caustic" and any(code == "energy_loss" for code, _ in res.warnings)
             nyquist = max(nyquist, res.diagnostics.get("nyquist_ratio", 0.0))
             cur, cur_pilot = res.field, res.pilot
             if abs(cur.s_mm - route.waist_s_mm) <= PLANE_MATCH_TOL_MM:
