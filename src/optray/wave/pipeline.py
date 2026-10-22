@@ -642,13 +642,18 @@ class _Interior:
             _keep(self.queried, (i, d), frozen, self.lock)
         return out, (*res.warnings, *_hop_warnings(out))
 
-    def replay(self, s: float, field: Field, pilot: PilotState, ref: Field, notes: list[WaveWarning]) -> Field:
-        """A replay's operator input ``field`` (the build's input pilot) to plane ``s`` on the frozen path: the entry
-        operator (its kept map), then the hop with the build query's route and plan; ``ref`` = ``at(s)``."""
-        i, d = self.gap(s)
-        op, built, hop = self.entry(i)
-        res = op(field, pilot)
+    def replay_entry(self, i: int, field: Field, pilot: PilotState, notes: list[WaveWarning]) -> PropResult:
+        """A replay's operator input ``field`` (the build's input pilot) to gap ``i``'s entry plane: the entry
+        operator's kept map, no trace."""
+        res = self.entry(i)[0](field, pilot)
         notes.extend(res.warnings)
+        return res
+
+    def replay_hop(self, s: float, res: PropResult, ref: Field, notes: list[WaveWarning]) -> Field:
+        """A replayed entry ``res`` to plane ``s``: the hop on the route and plan of the ``at()`` call for that plane
+        (frozen); ``ref`` = ``at(s)``."""
+        i, d = self.gap(s)
+        _, built, hop = self.entry(i)
         if abs(d) <= S_TOL_MM:
             return res.field
         with self.lock:
@@ -769,9 +774,9 @@ class PipelineCache:
         return self._range
 
     def at(self, s_mm: float, *, cancel: CancelToken | None = None) -> Field:
-        """The field at ``s_mm`` (module docstring, "Field cache"); one transform per query, so ``cancel`` (contract
-        v1.12) is checked once, before a plane that is not in the LRU is computed."""
-        return self._query(s_mm, cancel)[0]
+        """The field at ``s_mm`` (module docstring, "Field cache"). One transform per query: the per-query ``cancel``
+        (contract v1.12) is accepted and ignored."""
+        return self._query(s_mm)[0]
 
     def pilot_at(self, s_mm: float) -> PilotState:
         return self._query(s_mm)[1]
@@ -779,7 +784,7 @@ class PipelineCache:
     def warnings_at(self, s_mm: float, *, cancel: CancelToken | None = None) -> list[WaveWarning]:
         """Operator and propagator warnings that apply to the section at ``s_mm``: those accumulated from the
         source up to that plane (operators passed, grid adaptations, the free-segment call that reaches it)."""
-        return list(dict.fromkeys(self._query(s_mm, cancel)[2]))
+        return list(dict.fromkeys(self._query(s_mm)[2]))  # ``cancel`` ignored, as in at()
 
     def ideal_at(self, s_mm: float) -> NDArray[np.float64]:
         field, pilot, _ = self._query(s_mm)
@@ -823,9 +828,7 @@ class PipelineCache:
         lo, hi = self._range
         return lo if abs(s_mm - lo) <= S_TOL_MM else hi if abs(s_mm - hi) <= S_TOL_MM else float(s_mm)
 
-    def _query(
-        self, s_mm: float, cancel: CancelToken | None = None
-    ) -> tuple[Field, PilotState, tuple[WaveWarning, ...]]:
+    def _query(self, s_mm: float) -> tuple[Field, PilotState, tuple[WaveWarning, ...]]:
         s = self._snap(s_mm)
         key = s
         with self._lock:
@@ -833,8 +836,6 @@ class PipelineCache:
             if hit is not None:
                 self._lru.move_to_end(key)
                 return hit
-        if cancel is not None and cancel.is_cancelled():
-            raise CancelledError(f"section at s = {s} mm cancelled")
         field, pilot, warnings = self._evaluate(s)
         here = tuple(w for label, w in self.located if label <= s + S_TOL_MM)
         value = (field, pilot, (*here, *warnings))
@@ -891,8 +892,15 @@ class PipelineCache:
 
     # --- replay (contract v1.9 C2) ------------------------------------------------------------------
 
-    def replay(self, field_in: Field, out_s_mm: float) -> Field:
-        """``field_in`` (on :attr:`plane`) through the frozen build to ``out_s_mm`` (module docstring, "Replay")."""
+    def replay(self, field_in: Field, out_s_mm: float, *, memo: dict | None = None) -> Field:
+        """``field_in`` (on :attr:`plane`) through the frozen build to ``out_s_mm`` (module docstring, "Replay").
+
+        ``memo`` (keyword extension, not in ``ReplayableFieldCache``): a caller-owned dict for one input field, used by
+        one thread. A replay keeps there the field entering each chain step up to its target, the target segment's
+        waist anchor and an interior target's entry-plane field, each with the warnings up to it; a later replay of
+        the same ``field_in`` object, to any ``out_s_mm``, resumes from the last kept state before its target (GSM:
+        one memo per mode). Field and :meth:`replay_warnings` equal a plain replay's bit for bit. A memo filled by
+        another cache raises ``ValueError``; another ``field_in`` object clears it."""
         s = self._snap(out_s_mm)
         if self.plane is None or not self.chain:
             raise ValueError("replay: this cache has no frozen build")
@@ -903,29 +911,55 @@ class PipelineCache:
             raise ValueError(f"replay: field_in does not lie on the input plane ({', '.join(bad)} differ)")
         if s < self.plane.s_mm - S_TOL_MM and self.floor_s_mm is not None:
             raise ValueError(f"replay: s = {s} mm lies before the input plane at s = {self.plane.s_mm} mm")
-        notes: list[WaveWarning] = []
-        _tilt_note(field_in, notes)
+        if memo is not None:
+            if memo.get("cache", self) is not self:
+                raise ValueError("replay: the memo was filled by another cache")
+            if memo.get("input") is not field_in:
+                memo.clear()
+                memo["cache"], memo["input"] = self, field_in
         ref = self.at(s)  # the build's section: the grid the replay lands on (LRU-cached for repeated s)
         target, at_end = self._piece(s)
-        field = field_in
+        stop = next(  # every s has a piece of the chain (the backward point leg is excluded above)
+            j for j, st in enumerate(self.chain) if st is target or (isinstance(st, _OpStep) and st.interior is target)
+        )
+        first = max((j for j in range(stop + 1) if memo is not None and ("in", j) in memo), default=None)
+        if memo is None or first is None:
+            notes: list[WaveWarning] = []
+            _tilt_note(field_in, notes)
+            field, first = field_in, 0
+        else:
+            field, kept = memo[("in", first)]
+            notes = list(kept)
         out: Field | None = None
-        for step in self.chain:
+        for j in range(first, stop + 1):
+            step = self.chain[j]
+            if memo is not None:
+                memo.setdefault(("in", j), (field, tuple(notes)))
             if isinstance(step, _Segment):
                 if step is target:
-                    out = self._replay_in_segment(step, field, s, at_end, ref, notes)
+                    out = self._replay_in_segment(step, field, s, at_end, ref, notes, memo, j)
                     break
                 field = self._replay_segment(step, field, notes)[0]
                 continue
-            prepared = step.prepare(field, notes)
             if step.interior is not None and step.interior is target:
-                out = replace(target.replay(s, prepared, step.pilot, ref, notes), s_mm=s)  # type: ignore[union-attr]
+                inner = step.interior
+                key = ("entry", j, inner.gap(s)[0])
+                if memo is not None and key in memo:
+                    entry, kept = memo[key]
+                    notes[:] = kept
+                else:
+                    entry = inner.replay_entry(key[2], step.prepare(field, notes), step.pilot, notes)
+                    if memo is not None:
+                        memo[key] = (entry, tuple(notes))
+                out = replace(inner.replay_hop(s, entry, ref, notes), s_mm=s)
                 break
+            prepared = step.prepare(field, notes)
             res = step.call(prepared, step.pilot)
             notes.extend(w for w in res.warnings if step.post is None or w[0] != "nyquist")
             field = replace(step.finish(res.field), s_mm=step.end_label)
             if step.post is not None:
                 _residual_note(field, notes)
-        assert out is not None  # every s has a piece of the chain (the backward point leg is excluded above)
+        assert out is not None
         out = _onto(out, ref, notes, f"s = {s:.6g} mm")
         p_in = _power(field_in)
         if p_in > 0.0 and self._power > 0.0:  # cumulative (I5 R3b M4): small per-step losses add up silently
@@ -954,9 +988,18 @@ class PipelineCache:
         return replace(res.field, s_mm=seg.hi), res
 
     def _replay_in_segment(
-        self, seg: _Segment, field: Field, s: float, at_end: bool, ref: Field, notes: list[WaveWarning]
+        self,
+        seg: _Segment,
+        field: Field,
+        s: float,
+        at_end: bool,
+        ref: Field,
+        notes: list[WaveWarning],
+        memo: dict | None = None,
+        j: int = 0,
     ) -> Field:
-        """The plane ``s`` inside ``seg`` from the anchor ``at`` uses (segment start or pilot-waist field)."""
+        """The plane ``s`` inside ``seg`` (chain step ``j``) from the anchor ``at`` uses (segment start or pilot-waist
+        field); a replayed waist anchor is kept in ``memo``."""
         if at_end:
             return replace(self._replay_segment(seg, field, notes)[0], s_mm=s)
         f = _onto(field, seg.start[0], notes, f"s = {seg.lo:.6g} mm")
@@ -965,12 +1008,17 @@ class PipelineCache:
             return replace(f, s_mm=s)
         anchor, f_anchor = seg.start, f
         if seg.waist_anchor(d):
-            if seg.waist_call_d is None:  # the anchor is the waist extra of the whole-segment call
+            if memo is not None and ("waist", j) in memo:
+                f_anchor, kept = memo[("waist", j)]
+                notes[:] = kept
+            elif seg.waist_call_d is None:  # the anchor is the waist extra of the whole-segment call
                 f_anchor = self._replay_segment(seg, field, notes)[1].extras["waist"]  # type: ignore[union-attr]
             else:
                 res = seg.frozen(seg.start, seg.waist_call_d)(f, seg.start[1], seg.waist_call_d, seg.medium)
                 _pop_notes(res, f, seg.start[0], seg.waist[0], notes)
                 f_anchor = res.field
+            if memo is not None:
+                memo.setdefault(("waist", j), (f_anchor, tuple(notes)))
             anchor, d = seg.waist, d - seg.waist_d
         else:
             d -= seg.origin_d

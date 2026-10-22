@@ -404,18 +404,89 @@ class _Token:
         return self.cancelled
 
 
-def test_a_cancelled_query_token_stops_a_new_plane_and_serves_a_kept_one(la1131, glass):
-    """v1.12 ``at``/``warnings_at(s, cancel=...)``: one transform per query, so a set token raises CancelledError
-    before a plane outside the LRU is computed (nothing stored); a plane already kept is served."""
-    from concurrent.futures import CancelledError
-
-    cache = pl.WavePipeline(la1131, glass, LaserSource(WL_UM, (1.0, 1.0), -10.0, (1.0, 1.0)), GRID).build_cache(
+def test_a_set_query_token_is_ignored_by_the_one_transform_cache(la1131, glass):
+    """v1.12 ``at``/``warnings_at(s, cancel=...)``: one transform per query, so the token is accepted and ignored: a
+    set token gives the same field and warnings, on a new plane and on a kept one."""
+    plain = pl.WavePipeline(la1131, glass, LaserSource(WL_UM, (1.0, 1.0), -10.0, (1.0, 1.0)), GRID).build_cache(
         preview=True
     )
-    kept = cache.at(30.0, cancel=_Token(False))
-    assert cache.at(30.0, cancel=_Token(True)) is kept
-    assert cache.warnings_at(30.0, cancel=_Token(True)) == cache.warnings_at(30.0)
-    for query in (cache.at, cache.warnings_at):
-        with pytest.raises(CancelledError):
-            query(2.67, cancel=_Token(True))
-    assert 2.67 not in cache._lru
+    other = pl.WavePipeline(la1131, glass, LaserSource(WL_UM, (1.0, 1.0), -10.0, (1.0, 1.0)), GRID).build_cache(
+        preview=True
+    )
+    for s in (-5.0, 2.67, 30.0, 30.0):
+        np.testing.assert_array_equal(other.at(s, cancel=_Token(True)).u, plain.at(s).u)
+        assert other.warnings_at(s, cancel=_Token(True)) == plain.warnings_at(s)
+
+
+# --- replay memo (keyword extension for GsmCache, perf-sources) --------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def memo_cases(glass, la1131):
+    """(cache, own input, planes): LA1131 a2 element (object side, glass, image side, past focus), the routed LA1131
+    w = 5 build whose image-side segment runs a caustic Debye leg, and an f = 100 PARAXIAL focus (waist anchor)."""
+    laser = LaserSource(WL_UM, (1.0, 1.0), -10.0, (1.0, 1.0))
+    cases = [(*_c1(la1131, glass, laser), (-5.0, 0.0, 1.0, 2.67, 4.0, 5.34, 30.0, 46.0, 60.0))]
+    source, grid = LaserSource(WL_UM, (5.0, 5.0), 0.0, (1.0, 1.0)), GridSpec(n=256, preview_n=128, n_max=1024)
+    plane = pl.WavePipeline(la1131, glass, source, grid).input_plane(preview=True)
+    given = _tem00_input(plane, 5.0, 0.0)
+    routed = pl.WavePipeline(la1131, glass, source, grid, input_field=given).build_cache(preview=True)
+    assert [leg[0] for leg in routed.chain[-1].frozen(routed.chain[-1].start, routed.chain[-1].length).plan][:1] == [
+        "debye_caustic"
+    ]
+    cases.append((routed, given[0], (2.67, 30.0, 45.0, 51.0, 5.34)))
+    cases.append((*_c1(_paraxial(100.0, 150.0), glass, laser), (50.0, 99.0, 100.0, 120.0, 150.0, -5.0)))
+    return cases
+
+
+def test_memo_replays_equal_plain_replays_bit_for_bit(memo_cases):
+    """One memo per input field: replays to planes in any order (object side, glass, image side, a caustic Debye leg,
+    a waist anchor) give the plain replay's field and warnings bit for bit."""
+    for cache, own, planes in memo_cases:
+        for field in (own, _tilted(own, 2e-5)):
+            memo = {}
+            for s in (*planes, *reversed(planes)):
+                got = cache.replay(field, s, memo=memo)
+                warned = cache.replay_warnings()
+                want = cache.replay(field, s)
+                np.testing.assert_array_equal(got.u, want.u, err_msg=f"s = {s}")
+                assert (got.dx, got.dy, got.s_mm, got.frame) == (want.dx, want.dy, want.s_mm, want.frame)
+                assert warned == cache.replay_warnings(), s
+
+
+def test_memo_resumes_at_the_target_piece(memo_cases, monkeypatch):
+    """After a memo replay, a replay of the same field to another plane runs only the target piece: no source-segment
+    call, no element map application, the interior entry reused."""
+    cache, own, _ = memo_cases[0]
+    field, memo = _tilted(own, 2e-5), {}
+    cache.replay(field, 30.0, memo=memo)
+    cache.replay(field, 2.67, memo=memo)
+    pops, maps = [], []
+    real_pop, real_apply = Pop4.__call__, inverse_aim.InverseAimOperator._apply
+
+    def count_pop(self, *args, **kw):
+        pops.append(1)
+        return real_pop(self, *args, **kw)
+
+    def count_apply(self, *args, **kw):
+        maps.append(1)
+        return real_apply(self, *args, **kw)
+
+    monkeypatch.setattr(Pop4, "__call__", count_pop)
+    monkeypatch.setattr(inverse_aim.InverseAimOperator, "_apply", count_apply)
+    for s in (cache.at(46.0), cache.at(4.0)):  # the at() queries first, so only the replay is counted
+        pops.clear()
+        maps.clear()
+        cache.replay(field, s.s_mm, memo=memo)
+        assert (len(pops), len(maps)) == (1, 0), (s.s_mm, pops, maps)
+
+
+def test_memo_of_another_cache_raises_and_another_field_resets_it(memo_cases):
+    (cache, own, _), (other, other_own, _) = memo_cases[2], memo_cases[0]
+    memo = {}
+    cache.replay(own, 120.0, memo=memo)
+    with pytest.raises(ValueError, match="another cache"):
+        other.replay(other_own, 30.0, memo=memo)
+    tilted = _tilted(own, 2e-5)
+    np.testing.assert_array_equal(cache.replay(tilted, 120.0, memo=memo).u, cache.replay(tilted, 120.0).u)
+    assert memo["input"] is tilted
