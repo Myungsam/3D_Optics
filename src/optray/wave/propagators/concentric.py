@@ -51,7 +51,6 @@ from scipy import ndimage
 from optray.contracts.optics_types import Frame
 from optray.contracts.wave_types import (
     FIELD_DTYPE,
-    NYQUIST_GRADIENT_LIMIT,
     Field,
     Medium,
     OutRoute,
@@ -62,7 +61,7 @@ from optray.contracts.wave_types import (
 from optray.wave.pilot import fresnel_eps_rad
 from optray.wave.propagators._common import check_inputs, make_result
 
-SUPPORT_REL_INTENSITY = 1e-4  # θ_max and the Nyquist watch ignore pixels below this × peak
+SUPPORT_REL_INTENSITY = 1e-4  # θ_max ignores pixels below this × peak (the Nyquist watch reads lit pixels, N15)
 RADIUS_ISOTROPY_REL = 1e-12  # |R_u − R_v| below this × |R| skips the principal-axis rotation
 RESAMPLE_ORDER = 3  # spline order for the principal-axis resampling of a rotated plane input
 
@@ -129,21 +128,6 @@ def _residual_asm(res, du, dv, wl_m_mm, zu, zv, pad, limit, workers):
         lu = lv = math.inf
     out = sfft.ifft2(spec * h, overwrite_x=True, workers=workers)
     return out[y0 : y0 + ny, x0 : x0 + nx], lu, lv
-
-
-def _nyquist_step(res) -> float:
-    """Largest neighbour phase step (rad/pixel) of the residual over its support."""
-    inten = np.abs(res) ** 2
-    peak = float(inten.max())
-    if peak <= 0.0:
-        return 0.0
-    keep = inten > SUPPORT_REL_INTENSITY * peak
-    steps = [0.0]
-    pairs = ((res[1:], res[:-1], keep[1:] & keep[:-1]), (res[:, 1:], res[:, :-1], keep[:, 1:] & keep[:, :-1]))
-    for a, b, both in pairs:
-        if both.any():
-            steps.append(float(np.abs(np.angle(a * np.conj(b)))[both].max()))
-    return max(steps)
 
 
 def _sin_theta_max(res, du, dv, ref_R) -> float:
@@ -265,15 +249,19 @@ class ConcentricTransfer:
         p_out = float(np.vdot(out, out).real) * dx2 * dy2
         energy_ratio = p_out / p_in if p_in > 0.0 else 1.0
         sin_theta = _sin_theta_max(res, du, dv, r1)
-        nyquist_ratio = max(_nyquist_step(res), _nyquist_step(out)) / NYQUIST_GRADIENT_LIMIT
+        # I5 R3d N15: the shared lit-pixel step (|u| ≥ 0.1·max) against 3π/4; over |u|² > 1e-4·peak a sign-flipping
+        # rim read π (LA1131 w 5 past the focus: 3.00 rad, lit 1.10). pop4 imports this module, so import here.
+        from optray.wave.propagators.pop4 import MEASURED_STEP_LIMIT, lit_phase_step
+
+        nyquist_ratio = max(lit_phase_step(res), lit_phase_step(out)) / MEASURED_STEP_LIMIT
 
         warnings: list[WaveWarning] = []
         if nyquist_ratio > 1.0:
             warnings.append(
                 (
                     "nyquist",
-                    f"동심 전달 잔여 위상 Nyquist 위반: 화소당 최대 {nyquist_ratio * NYQUIST_GRADIENT_LIMIT:.2f} rad "
-                    "> π/2 (소자 단위 a2 대체 필요)",
+                    f"동심 전달 잔여 위상 Nyquist 위반: 화소당 최대 {nyquist_ratio * MEASURED_STEP_LIMIT:.2f} rad "
+                    "> 3π/4 (소자 단위 a2 대체 필요)",
                 )
             )
 

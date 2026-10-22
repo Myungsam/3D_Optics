@@ -1392,6 +1392,17 @@ def test_caustic_debye_pupil_is_judged_on_lit_pixels_at_its_pad(la1131, glass, l
     assert any("동공 위상 계단" in text for text in _caustic_pupil_notes(capped.warnings_at(56.64)))
 
 
+def test_concentric_residual_is_judged_on_lit_pixels_past_an_la1131_focus(la1131_w5):
+    """I5 R3d N15: past the LA1131 w 5 caustic (full tier) the concentric leg from 51.04 mm warned "동심 전달 잔여 위상
+    Nyquist 위반 3.00 rad" on every later plane: its watch read the residual over |u|² > 1e-4·peak, where a sign-flipping
+    rim reads π. Over lit pixels (|u| ≥ 0.1·max) that residual steps 1.10 rad/px, its output 0.94: within the shared
+    3π/4 limit, so the default P3 beam is silent there (test_concentric pins an aliasing residual that still warns)."""
+    full = la1131_w5[1]
+    for s in (51.81, 56.64):
+        notes = [t for c, t in full.warnings_at(s) if c == "nyquist" and t.startswith("[concentric")]
+        assert not notes, notes
+
+
 def test_capped_caustic_grid_keeps_the_caustic_or_warns_at_the_caustic_leg(la1131_w5):
     """I5 R3d N14 (rca-asm53 red test 2): pop4 at n_max 512 on the preview's lens-exit field either matches the
     uncapped run (n_max 2048: P and radius) past the focus, or the caustic leg itself says that light falls outside its

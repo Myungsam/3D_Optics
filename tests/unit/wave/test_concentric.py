@@ -394,7 +394,9 @@ def test_d18_converging_lens_focuses_at_plus_f():
 
 
 def test_d18_wrong_sign_lens_trips_nyquist_watch():
-    """exp(−i·k0·r²/(2f)) is a diverging lens: against the converging pilot the residual aliases."""
+    """exp(−i·k0·r²/(2f)) is a diverging lens: against the converging pilot the residual aliases. It steps π per pixel
+    over lit pixels (|u| ≥ 0.1·max), above the shared 3π/4 limit, so the watch still fires there (I5 R3d N15 twin of
+    the LA1131 w 5 case whose lit residual steps 1.10 rad and stays silent)."""
     f, pilot, _ = _lens_input(-1)
     res = concentric(f, pilot, 50.0, Medium(1.0, None))
     assert res.diagnostics["nyquist_ratio"] > 1.0
