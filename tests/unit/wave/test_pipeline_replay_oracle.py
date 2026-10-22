@@ -531,3 +531,28 @@ def test_cumulative_check_reports_sub_threshold_losses_that_add_up(glass, s):
     assert ratio < build - TOL_POWER  # premise: the replay loses more than the threshold beyond the build
     cumulative = [text for code, text in cache.replay_warnings() if code == "energy_loss" and "누적 전력 손실" in text]
     assert len(cumulative) == 1, cache.replay_warnings()
+
+
+# --- build side: sub-threshold segment losses that add up in at(s) ---------------------------------------------------
+
+
+def test_build_section_keeps_the_source_power_or_warns_after_sub_threshold_losses(glass):
+    """Red (build-side M4, found by this lane): a 2 mm plane-wave disc (window ±1.25 mm) through two f = 1e4 PARAXIAL
+    lenses at s = 0 and s = 100; nothing clips. Each 100 mm segment loses ~ 0.65 % of the disc's edge diffraction past
+    its window (under ENERGY_LOSS_WARN_REL, so no energy reroute and no warning), and at(100) keeps 0.9869 of the source
+    power with no energy_loss in warnings_at(100). The section must keep 1 − ENERGY_LOSS_WARN_REL (= [ac10].
+    tol_rel_power, the contract's warning threshold) of the source power or carry a power warning."""
+    system = build_system(
+        [
+            make_surface(0, thickness=math.inf),
+            paraxial_surface(1, WALK_SYSTEM_F_MM, 100.0),
+            paraxial_surface(2, WALK_SYSTEM_F_MM, 400.0),
+            make_surface(3),
+        ],
+        wavelengths_um=(WL_UM,),
+    )
+    cache = _cache(system, glass, PlaneWaveSource(WL_UM, 2.0))
+    assert cache.plane.s_mm == -100.0
+    kept = _power(cache.at(100.0)) / cache._power
+    warned = [w for w in cache.warnings_at(100.0) if w[0] == "energy_loss" or _is_loss_nyquist(*w)]
+    assert kept >= 1.0 - TOL_POWER or warned, (kept, cache.warnings_at(100.0))
