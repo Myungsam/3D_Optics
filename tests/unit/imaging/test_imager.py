@@ -13,6 +13,7 @@ in-test fakes that implement the v1.9 Protocols:
 from __future__ import annotations
 
 import dataclasses
+import gc
 import math
 import threading
 import time
@@ -203,6 +204,12 @@ def fakes(monkeypatch):
     monkeypatch.setattr(imager, "_pipeline_factory", lambda: FakePipeline)
     monkeypatch.setattr(imager, "_resample", lambda: fake_resample)
     monkeypatch.setattr(imager, "_fourier4f", lambda: fake_fourier4f)
+    yield
+    # no replay pool outlives its test: a dropped iterator is closed when collected, and its pool then stops
+    gc.collect()
+    for t in [t for t in threading.enumerate() if t.name.startswith("abbe")]:
+        t.join(10.0)
+        assert not t.is_alive(), f"replay pool thread {t.name} still running after the test"
 
 
 # --- systems, sources, masks -----------------------------------------------------------------------------
@@ -1362,9 +1369,10 @@ def test_cancel_ends_the_job_while_replays_are_still_in_flight(monkeypatch):
     free = imager.BATCH_POINTS - 1  # the first batch's replays run; every later one blocks on the gate
     started, finished = [], []
     image = FakeCache._image
+    ours = FakePipeline.caches  # this test's caches (the fixture gives every test a new list)
 
     def slow(self, field_in, out_s_mm):
-        if self.is_preview or field_in is self.field:  # previews and the builds' own at()
+        if self.is_preview or field_in is self.field or self not in ours:  # previews, builds' own at(), other tests
             return image(self, field_in, out_s_mm)
         started.append(1)
         if len(started) > free:
