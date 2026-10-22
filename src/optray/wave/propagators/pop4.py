@@ -116,7 +116,7 @@ from optray.wave.propagators.asm import AngularSpectrum
 from optray.wave.propagators.concentric import ConcentricTransfer
 from optray.wave.propagators.debye import REF_R_ISOTROPY_TOL, DebyeFocus
 from optray.wave.propagators.fresnel1 import Fresnel1
-from optray.wave.propagators.fresnel2 import TwoStepFresnel
+from optray.wave.propagators.fresnel2 import TwoStepFresnel, band_half_width_px, fresnel2_grids
 
 SUPPORT_REL_AMPLITUDE = 1e-4  # |u| above this fraction of max|u| is field support (θ_max, Debye a)
 WINDOW_TAIL_REL = 1e-6  # marginal power allowed outside an ASM or Fresnel output window, per axis
@@ -125,8 +125,6 @@ WINDOW_TAIL_REL = 1e-6  # marginal power allowed outside an ASM or Fresnel outpu
 BAND_TAIL_REL = WINDOW_TAIL_REL  # spectral power outside the half-band B a coarsened pitch keeps (W5 P3b D1: what
 # the window itself may drop; 1e-8 put a hard-edged spectrum's tail at the grid edge and blocked any coarsening)
 HANDOFF_TAIL_REL = 1e-3  # residual spectral power a concentric leg may push out of its scaled window, per axis (D3)
-NOISE_FLOOR_REL = 1e-8  # a marginal-spectrum floor at most this fraction of its peak is round-off, not band
-NOISE_FLOOR_EDGE = 8  # the floor is the median of the outer n // NOISE_FLOOR_EDGE bins on each side
 SPECTRUM_OVERSAMPLE = 2.0  # a coarsened ASM pitch still samples the field's band twice over Nyquist
 MAX_PITCH_COARSEN = 16  # an ASM window adaptation never makes the pitch more than 16x coarser (I2 R3 L2)
 STEP_SKIP_MM = 1e-9  # a Debye centre this close to the leg end is not followed by an ASM leg
@@ -457,21 +455,6 @@ def _tail_half_width_px(marginal: NDArray[np.float64], rel: float) -> int:
     return int(np.argmax(outside <= rel * total))
 
 
-def band_half_width_px(u: NDArray, axis: int, rel: float = BAND_TAIL_REL) -> int:
-    """Half-band (spectral pixels about the centre, ≥ 1) of ``u`` along array ``axis`` holding all but ``rel`` of the
-    power, noise-aware (W5 P3b, rule shared with fresnel2): the |FFT|² is taken in float64 from a complex128 FFT,
-    and a white floor of the marginal (the median of its outer ``n // NOISE_FLOOR_EDGE`` bins on each side, when it
-    is at most ``NOISE_FLOOR_REL`` of the marginal peak) is subtracted twice over before the tail is measured, so
-    complex64 round-off in the field cannot widen the band."""
-    spec = np.abs(np.fft.fftshift(np.fft.fft2(np.fft.ifftshift(np.asarray(u, np.complex128))))) ** 2
-    m = spec.sum(axis=1 - axis)
-    k = max(m.size // NOISE_FLOOR_EDGE, 1)
-    floor = float(np.median(np.concatenate((m[:k], m[-k:]))))
-    if floor <= NOISE_FLOOR_REL * float(m.max(initial=0.0)):
-        m = np.clip(m - 2.0 * floor, 0.0, None)
-    return max(_tail_half_width_px(m, rel), 1)
-
-
 def _centred_resize(u: NDArray, n_new: int, axis: int) -> NDArray:
     """Zero-pad or crop ``u`` along ``axis`` to ``n_new`` samples, keeping the centre pixel ``n//2``."""
     n = u.shape[axis]
@@ -511,7 +494,8 @@ def _fit_window(field: Field, pilot: PilotState, ds: float, n_max: int) -> tuple
     window's own loss budget, so aliasing that tail costs no more than the window edge may) and
     ``MAX_PITCH_COARSEN``. When even that does not fit, the window is capped at ``n_max``
     (the warning says "창 제한") and the segment's energy check reports the loss. The bands are
-    :func:`band_half_width_px` (float64, noise-aware): the float32 marginal it replaced could not resolve
+    ``fresnel2.band_half_width_px`` (float64, noise-aware; shared with fresnel2's grids): the float32 marginal
+    it replaced could not resolve
     a 1e-8 tail (float32 eps 1.2e-7) and read 35 px for a 45 px band (perf-fft repro).
     """
     inten = np.abs(field.u).astype(np.float64) ** 2
@@ -531,7 +515,7 @@ def _fit_window(field: Field, pilot: PilotState, ds: float, n_max: int) -> tuple
             continue
         r = 1
         if 2 * math.ceil(need_px) + 2 > n_max:
-            band_px = band_half_width_px(field.u, axis)
+            band_px = band_half_width_px(field.u, axis, BAND_TAIL_REL)
             r_band = int(n_ax / (2.0 * band_px * SPECTRUM_OVERSAMPLE))
             r_fit = math.ceil(2.0 * need_px / max(n_max - 4, 1))  # 2·⌈need/r⌉ + 2 ≤ n_max
             r_nyquist = int(n_ax / (2.0 * band_px))
@@ -579,21 +563,15 @@ def fresnel_cuts_beam(field: Field, pilot: PilotState, d: float, pad: int) -> bo
 
 
 def _two_step_aliases(field: Field, pilot: PilotState, d1: float, d2: float) -> bool:
-    """True when a :class:`TwoStepFresnel` step's output window (on fresnel2's beam-following grids,
-    ``d_m = d·w_m/w_a``, ``d_b = d·w_b/w_a``) would be longer than its DFT period ``λ_m·|d_k|/d_in``."""
-    q_a = np.asarray(pilot.Q)
-    eye = np.eye(2) / pilot.n
-    w_a = _beam_radii(q_a, pilot.wl0_mm)
-    w_m = _beam_radii(q_a + d1 * eye, pilot.wl0_mm)
-    w_b = _beam_radii(q_a + (d1 + d2) * eye, pilot.wl0_mm)
+    """True when a :class:`TwoStepFresnel` step's output window, on fresnel2's default grids
+    (``fresnel2.fresnel2_grids``: band-limited waist pitch, output capped at its period), would be longer than its
+    DFT period ``λ_m·|d_k|/d_in`` (W5 P3b c: the same grids TwoStepFresnel runs on)."""
+    (dxw, dyw), (dx2, dy2) = fresnel2_grids(field, pilot, d1, d2)
     wl_m = pilot.wl0_mm / pilot.n
     ny, nx = field.u.shape
-    for i, (n_ax, p_a) in enumerate(((nx, field.dx), (ny, field.dy))):
-        if not all(math.isfinite(w[i]) for w in (w_a, w_m, w_b)):
-            continue
-        p_m, p_b = p_a * w_m[i] / w_a[i], p_a * w_b[i] / w_a[i]
+    for n_ax, p_a, p_m, p_b in ((nx, field.dx, dxw, dx2), (ny, field.dy, dyw, dy2)):
         for dk, p_in, p_out in ((d1, p_a, p_m), (d2, p_m, p_b)):
-            if dk != 0.0 and n_ax * p_out > wl_m * abs(dk) / p_in:
+            if dk != 0.0 and n_ax * p_out > wl_m * abs(dk) / p_in * (1.0 + 1e-12):
                 return True
     return False
 

@@ -35,6 +35,7 @@ from optray.wave.pilot import segment_route
 from optray.wave.propagators.asm import asm
 from optray.wave.propagators.concentric import concentric
 from optray.wave.propagators.debye import AIRY_R1_COEF, debye, subtract_reference_sphere
+from optray.wave.propagators.fresnel2 import band_half_width_px
 from optray.wave.propagators.pop4 import (
     MAX_PITCH_COARSEN,
     Pop4,
@@ -43,7 +44,6 @@ from optray.wave.propagators.pop4 import (
     _fit_window,
     _tail_half_width_px,
     _to_plane,
-    band_half_width_px,
     debye_estimate_rad,
     fresnel_cuts_beam,
     pop4,
