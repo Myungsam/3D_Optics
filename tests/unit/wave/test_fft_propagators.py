@@ -126,3 +126,75 @@ def test_concentric_quadrant_kernel_equals_the_full_grid_formula(shape, limit):
     args = (shape, 0.004, 0.003, 0.5e-3, 37.0, -12.0, limit)
     q, _, _ = residual_kernel(*args)
     np.testing.assert_array_equal(wfft.unfold_quadrant(q, shape), _full_residual_kernel(*args))
+
+
+# --- Debye pupil resampling: cached linear map (W6 perf-fft, replay cost) -------------------------------------------
+
+
+def _rgi_to_pupil_dc(field, d_alpha, d_beta):
+    """Pre-W6 ``to_pupil_dc`` (RegularGridInterpolator, linear), the bit-for-bit reference of the cached map."""
+    from scipy.interpolate import RegularGridInterpolator
+
+    from optray.wave.propagators.debye import energy_jacobian
+
+    r = float(field.ref_R[0])
+    ny, nx = field.u.shape
+    yc, xc = (np.arange(ny) - ny // 2) * field.dy, (np.arange(nx) - nx // 2) * field.dx
+    a2, b2 = np.meshgrid((np.arange(nx) - nx // 2) * d_alpha, (np.arange(ny) - ny // 2) * d_beta)
+    g2 = 1.0 - a2**2 - b2**2
+    inside = g2 > 0.0
+    scale = math.copysign(abs(r), r) / np.sqrt(np.where(inside, g2, 1.0))
+    pts = np.stack((b2 * scale, a2 * scale), axis=-1)
+    interp = RegularGridInterpolator((yc, xc), np.asarray(field.u), method="linear", bounds_error=False, fill_value=0.0)
+    p = interp(pts) * np.sqrt(energy_jacobian(a2, b2, r))
+    p[~inside] = 0.0
+    return p.astype(FIELD_DTYPE)
+
+
+@pytest.mark.parametrize(
+    ("z0", "n", "d", "shape_xy", "na_fill"),
+    [(-50.0, 128, 0.04, None, 0.9), (30.0, 96, 0.05, (96, 80), 0.9), (-20.0, 64, 0.1, (64, 77), 1.4)],
+    ids=["converging", "diverging-rect", "beyond-window"],
+)
+def test_cached_pupil_map_equals_the_regular_grid_interpolator_bit_for_bit(z0, n, d, shape_xy, na_fill):
+    from optray.wave.propagators.debye import to_pupil_dc
+
+    f, _ = _beam(z0, 0.05, n, d, rep="sphere_exact")
+    if shape_xy is not None:  # non-square grid, dy ≠ dx
+        rng = np.random.default_rng(4)
+        u = (rng.standard_normal(shape_xy) + 1j * rng.standard_normal(shape_xy)).astype(FIELD_DTYPE)
+        f = Field(u, d, 0.8 * d, WL_UM, 1.0, 0.0, "sphere_exact", None, f.ref_R, IDENTITY_FRAME)
+    ny, nx = f.u.shape
+    half = (nx // 2) * f.dx  # na_fill > 1 asks for points beyond the window (fill 0) and outside γ² > 0
+    da = na_fill * half / math.hypot(half, abs(z0)) / (nx // 2)
+    db = na_fill * half / math.hypot(half, abs(z0)) / (ny // 2)
+    wfft.kernel_cache.clear()
+    first = to_pupil_dc(f, da, db)
+    again = to_pupil_dc(f, da, db)
+    np.testing.assert_array_equal(first.u, _rgi_to_pupil_dc(f, da, db))
+    np.testing.assert_array_equal(again.u, first.u)
+    assert (first.dx, first.dy, first.representation) == (da, db, "pupil_dc")
+
+
+def test_pupil_map_is_cached_per_grid_and_radius():
+    from optray.wave.propagators.debye import to_pupil_dc
+
+    f, _ = _beam(-50.0, 0.05, 64, 0.04, rep="sphere_exact")
+    wfft.kernel_cache.clear()
+    to_pupil_dc(f, 0.004, 0.004)
+    assert wfft.kernel_cache.info()[:2] == (0, 1)
+    to_pupil_dc(f, 0.004, 0.004)
+    assert wfft.kernel_cache.info()[:2] == (1, 1)
+    to_pupil_dc(f, 0.0041, 0.004)
+    g = Field(f.u, f.dx, f.dy, WL_UM, 1.0, 0.0, "sphere_exact", None, (-49.0, -49.0), IDENTITY_FRAME)
+    to_pupil_dc(g, 0.004, 0.004)
+    assert wfft.kernel_cache.info()[:2] == (1, 3)
+
+
+def test_non_linear_pupil_methods_keep_the_interpolator():
+    from optray.wave.propagators.debye import to_pupil_dc
+
+    f, _ = _beam(-50.0, 0.05, 64, 0.04, rep="sphere_exact")
+    wfft.kernel_cache.clear()
+    p = to_pupil_dc(f, 0.004, 0.004, method="cubic")
+    assert p.representation == "pupil_dc" and wfft.kernel_cache.info().misses == 0
