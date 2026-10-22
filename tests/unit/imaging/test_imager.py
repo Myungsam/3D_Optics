@@ -1113,3 +1113,98 @@ def test_kind_ignores_every_measured_value_but_keeps_surface_ids():
         )
     )
     assert accs[-1].n_own_builds == 0
+
+
+# --- rca-mask C3: coherent fields are resampled band-limited, then squared ----------------------------------
+
+
+def _analytic_field(x: np.ndarray, y: np.ndarray, nux: float, nuy: float) -> np.ndarray:
+    """A smooth band-limited coherent field (band nux, nuy) whose intensity has twice that band."""
+    return (
+        (1.0 + 0.5 * np.cos(2 * np.pi * nux * x))
+        * (1.0 + 0.4 * np.cos(2 * np.pi * nuy * y + 0.3))
+        * np.exp(0.5j * np.cos(2 * np.pi * 0.25 * nux * x))
+    )
+
+
+def test_field_intensity_on_a_non_commensurate_grid_matches_the_analytic_intensity():
+    """Oracle: |u|² of the analytic field evaluated at the output pixel centres (I5 rca-mask C3)."""
+    n_in, d_in, n_out, d_out = 256, 0.01953, 240, 0.020
+    nux, nuy = 11.0, 7.0  # field band ≈ 19 lp/mm < both Nyquists (25.6, 25); intensity reaches ≈ 38
+    ax_in = (np.arange(n_in) - n_in // 2) * d_in
+    u = _analytic_field(ax_in[None, :], ax_in[:, None], nux, nuy) * np.exp(
+        -(((ax_in[None, :] ** 2 + ax_in[:, None] ** 2) / 1.6**2) ** 4)
+    )
+    field = Field(u.astype(np.complex64), d_in, d_in, WL, 1.0, 300.0, "plane", None, None, IDENTITY_FRAME)
+    img = imager._field_intensity(field, n_out, d_out, d_out)
+    ax = (np.arange(n_out) - n_out // 2) * d_out
+    want = (
+        np.abs(
+            _analytic_field(ax[None, :], ax[:, None], nux, nuy)
+            * np.exp(-(((ax[None, :] ** 2 + ax[:, None] ** 2) / 1.6**2) ** 4))
+        )
+        ** 2
+    )
+    core = slice(30, -30)  # away from the window edge (finite sinc support)
+    err = np.linalg.norm(img[core, core] - want[core, core]) / np.linalg.norm(want[core, core])
+    assert err <= 0.005
+    # the area-resampled intensity of the same field (the old path) misses the oracle
+    old = fake_area_resample(np.abs(u) ** 2, d_in, n_out, d_out)
+    assert np.linalg.norm(old[core, core] - want[core, core]) / np.linalg.norm(want[core, core]) > 0.02
+
+
+def fake_area_resample(img: np.ndarray, d_in: float, n_out: int, d_out: float) -> np.ndarray:
+    """Area-overlap (box) intensity resampling, chief at the centre pixel: the kernel C3 replaces."""
+
+    def op(n_o, n_i):
+        e_out = (np.arange(n_o + 1) - n_o // 2 - 0.5) * d_out
+        e_in = (np.arange(n_i + 1) - n_i // 2 - 0.5) * d_in
+        lo = np.maximum(e_out[:-1, None], e_in[None, :-1])
+        hi = np.minimum(e_out[1:, None], e_in[None, 1:])
+        return np.clip(hi - lo, 0.0, None) / d_out
+
+    a = op(n_out, img.shape[0])
+    return a @ img @ a.T
+
+
+def test_equal_pitch_field_resampling_is_an_exact_crop_or_pad():
+    rng = np.random.default_rng(3)
+    u = (rng.normal(size=(64, 64)) + 1j * rng.normal(size=(64, 64))).astype(np.complex64)
+    field = Field(u, 0.01, 0.01, WL, 1.0, 0.0, "plane", None, None, IDENTITY_FRAME)
+    np.testing.assert_allclose(
+        imager._field_intensity(field, 64, 0.01, 0.01), np.abs(u.astype(np.complex128)) ** 2, rtol=1e-6
+    )
+    big = imager._field_intensity(field, 80, 0.01, 0.01)
+    np.testing.assert_allclose(big[8:72, 8:72], np.abs(u.astype(np.complex128)) ** 2, rtol=1e-6)
+    assert np.all(big[:8] == 0) and np.all(big[:, :8] == 0)
+
+
+def _taper(ax: np.ndarray) -> np.ndarray:
+    """Smooth super-Gaussian window (radius 0.9 mm) so the window edge adds no band."""
+    return np.exp(-(((ax[None, :] ** 2 + ax[:, None] ** 2) / 0.9**2) ** 4))
+
+
+def test_replay_path_squares_the_band_limited_field_on_the_output_grid(monkeypatch):
+    """Through image_mask: the (fake) pipeline lands every point's field at 19.53 µm; the image on the 20 µm
+    GridSpec must be the analytic |u|² there, not an area-resampled intensity."""
+    d_in, d_out, n = 0.01953, 0.020, 128
+    nux, nuy = 11.0, 7.0
+
+    def analytic(field_in, out_s_mm):
+        ax = (np.arange(n) - n // 2) * d_in
+        u = _analytic_field(ax[None, :], ax[:, None], nux, nuy) * _taper(ax)
+        return Field(u.astype(np.complex64), d_in, d_in, WL, 1.0, out_s_mm, "plane", None, None, IDENTITY_FRAME)
+
+    monkeypatch.setattr(FakeCache, "_image", lambda self, field_in, out_s_mm: analytic(field_in, out_s_mm))
+    grid = GridSpec(n=n, preview_n=n // 2, n_max=n, auto_promote=False, dx_mm=d_out, dy_mm=d_out)
+    mask = _grating(n=n, periodic=False)
+    accs = _drain(imager.image_mask(_system_4f(), FakeGlass(), _kohler(emitter=0.3), mask, 3 * F, grid, None))
+    img = accs[-1].image()
+    ax = (np.arange(n) - n // 2) * d_out
+    want = np.abs(_analytic_field(ax[None, :], ax[:, None], nux, nuy) * _taper(ax)) ** 2
+    core = slice(16, -16)
+    assert np.linalg.norm(img[core, core] - want[core, core]) / np.linalg.norm(want[core, core]) <= 0.005
+    assert accs[-1].dx_mm == d_out and img.shape == (n, n)
+    prev = accs[0]  # the preview: n/2 pixels at 2·d_out (band-limited to its own Nyquist)
+    assert prev.is_preview and prev.image().shape == (n // 2, n // 2) and prev.dx_mm == pytest.approx(2 * d_out)
+    assert np.all(np.isfinite(prev.image())) and prev.image().min() >= 0.0
