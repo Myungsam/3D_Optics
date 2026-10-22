@@ -2,7 +2,8 @@
 
 ``poll()`` only reads ``session.cache_status()`` (a cheap getter), so the owner can call it from a GUI
 timer without ever blocking the GUI thread. Progress updates arrive from worker threads through
-``report_progress``, which queues them onto the GUI thread. Cancel calls ``session.cancel(generation)``.
+``report_progress``, which queues them onto the GUI thread. Cancel calls
+``session.cancel(generation, kind)`` (v1.12: a bare ``cancel(gen)`` skips the laser build).
 """
 
 from __future__ import annotations
@@ -105,17 +106,18 @@ class StatusPanel(QtWidgets.QWidget):
 
     # -- cancel ----------------------------------------------------------------------
     def cancel(self) -> None:
-        """``session.cancel(gen)`` for the running job, else for the building cache generation."""
+        """``cancel(job.generation, job.kind)`` for the running job, else ``cancel(gen, "cache")`` for the
+        generation of the cache status shown."""
         session = self._session
         if session is None:
             return
         if self._job is not None:
-            gen = self._job.generation
+            gen, kind = self._job.generation, self._job.kind
         elif self._cache is not None and self._cache.state in _BUSY_STATES:
-            gen = self._cache.generation
+            gen, kind = self._cache.generation, "cache"
         else:
             return
-        session.cancel(gen)
+        session.cancel(gen, kind)
 
     @property
     def can_cancel(self) -> bool:
