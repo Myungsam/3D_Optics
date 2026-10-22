@@ -416,11 +416,16 @@ def _caustic_coupling(field: Field, r: float, d: float) -> tuple[float, float]:
     return dq * (1.0 - gamma**3) * abs(d) / max(abs(r + d), 1e-30), na
 
 
-def _caustic_grid(field: Field, n_max: int) -> tuple[tuple[int, int], float, float, int]:
-    """The caustic Debye focal grid ``((N, N), dx_out, dx_out, N_wanted)`` (D5): pitch
+def _caustic_grid(field: Field, n_max: int) -> tuple[tuple[int, int], float, float, int, float]:
+    """The caustic Debye focal grid ``((N, N), dx_out, dx_out, N_wanted, fold)`` (D5): pitch
     ``λ_m/(2·CAUSTIC_OVERSAMPLE·NA)``, window ``± CAUSTIC_MARGIN·λ_m·B·|R|`` (``B`` the residual half-band at
-    ``HANDOFF_TAIL_REL``, the residual's caustic), at least the input's N, at most ``n_max``; ``N_wanted`` is the N
-    before that cap (the leg warns when it is capped, R3d N3). The route Debye (AC-9) keeps its Airy grid."""
+    ``HANDOFF_TAIL_REL``, the residual's caustic), at least the input's N. The route Debye (AC-9) keeps its Airy grid.
+
+    When ``N_wanted`` exceeds ``n_max`` (R3d N14, rca-asm53 F1: a capped N at the fine pitch left a window that could
+    not hold the caustic; the periodic Debye DFT folded the outside light in with the power kept, and the next ASM leg
+    cropped it, P 0.80 and radius −24 % on the LA1131 w = 5 preview) the pitch first drops the oversample to 1
+    (λ_m/(2·NA)), then N is capped, which lowers the margin. ``fold`` is then the input power whose residual slope
+    lands outside the window (:func:`_caustic_fold`), 0 when not capped."""
     radius = abs(float(field.ref_R[0]))
     wl_m = field.wl0_mm / field.n
     na = pupil_na(field)
@@ -430,25 +435,48 @@ def _caustic_grid(field: Field, n_max: int) -> tuple[tuple[int, int], float, flo
         _tail_half_width_px(spec.sum(axis=1 - axis), HANDOFF_TAIL_REL) / (u.shape[axis] * d)
         for axis, d in ((1, field.dx), (0, field.dy))
     )
+    cap = max(n_max, max(u.shape))
     dxo = wl_m / (2.0 * CAUSTIC_OVERSAMPLE * na)
     wanted = max(2 * math.ceil(CAUSTIC_MARGIN * wl_m * band * radius / dxo), max(u.shape))
     wanted += wanted % 2
-    n = min(wanted, max(n_max, max(u.shape)))
-    return (n, n), dxo, dxo, wanted
+    if wanted <= cap:
+        return (wanted, wanted), dxo, dxo, wanted, 0.0
+    dxo = wl_m / (2.0 * na)  # oversample 1: the pupil fills the direction-cosine grid
+    n = max(2 * math.ceil(CAUSTIC_MARGIN * wl_m * band * radius / dxo), max(u.shape))
+    n = min(n + n % 2, cap)
+    return (n, n), dxo, dxo, wanted, _caustic_fold(field, radius, 0.5 * n * dxo)
+
+
+def _caustic_fold(field: Field, radius: float, half: float) -> float:
+    """Fraction of ``field``'s residual power whose angular spectrum lands outside ``±half`` (per axis) at the reference
+    centre, ``|R|`` away (frequency ``f`` lands at ``λ_m·f·|R|``, as the window's band ``B`` does): the light a periodic
+    focal window of that half-width folds back in (R3d N14). Taken from the input, because the DFT keeps the folded
+    power."""
+    u = np.asarray(field.u, np.complex128)
+    spec = np.abs(np.fft.fft2(u)) ** 2
+    total = float(spec.sum())
+    if total <= 0.0:
+        return 0.0
+    f_cut = half / (field.wl0_mm / field.n * radius)
+    fx = np.abs(np.fft.fftfreq(u.shape[1], field.dx))[None, :]
+    fy = np.abs(np.fft.fftfreq(u.shape[0], field.dy))[:, None]
+    return float(spec[(fx > f_cut) | (fy > f_cut)].sum()) / total
 
 
 def _caustic_debye(field: Field, pilot: PilotState, ds: float, medium: Medium, grid) -> PropResult:
     """The caustic Debye leg on ``grid`` (D5): the input centred onto N and FFT-upsampled ``CAUSTIC_UPSAMPLE``×, its
     pupil P(α, β) (D9: the residual at x = R·α/γ times |R|/γ²) taken by cubic spline (``ndimage.map_coordinates``,
     far cheaper than a cubic grid interpolator), then Debye to the reference centre on the bound focal pitch. The input
-    must be a stigmatic ``sphere_exact`` field (its own ``ref_R`` maps the pupil; R3d N13); a grid capped short of its
-    wanted N warns ``nyquist`` (R3d N3: the focal window then aliases the caustic)."""
+    must be a stigmatic ``sphere_exact`` field (its own ``ref_R`` maps the pupil; R3d N13). A capped grid whose window
+    folds more than ``ENERGY_LOSS_WARN_REL`` of the light warns ``energy_loss`` with the wanted and the used N and the
+    folded fraction (R3d N3/N14: one power warning at the leg that folds, recorded in the grid so a replay says it
+    too)."""
     if field.representation != "sphere_exact" or field.ref_R is None or _single_radius(field.ref_R) is None:
         raise ValueError(
             f"pop4: a caustic Debye leg needs a stigmatic sphere_exact field, got {field.representation!r} "
             f"(ref_R {field.ref_R})"
         )
-    (n, _), dxo, _, wanted = grid
+    (n, _), dxo, _, wanted, fold = grid
     u = np.asarray(field.u)
     for axis in (0, 1):
         if u.shape[axis] != n:
@@ -479,8 +507,11 @@ def _caustic_debye(field: Field, pilot: PilotState, ds: float, medium: Medium, g
     p_in = _power(field)
     ratio = _power(res.field) / p_in if p_in > 0.0 else 1.0
     warnings = res.warnings
-    if wanted > n:
-        warnings = (*warnings, ("nyquist", f"caustic 창 제한: 필요 N {wanted} > 사용 N {n} (상한), 초점 창이 접힘"))
+    if fold > ENERGY_LOSS_WARN_REL:
+        text = (
+            f"caustic 창 제한: 필요 N {wanted} > 사용 N {n} (상한), 초점 창 밖 빛 {fold:.3g}이 접혀 다음 구간에서 잘림"
+        )
+        warnings = (*warnings, ("energy_loss", text))
     return dataclasses.replace(res, diagnostics={**res.diagnostics, "energy_ratio": ratio}, warnings=warnings)
 
 
@@ -887,6 +918,7 @@ class Pop4:
         warnings: list[WaveWarning] = list(route.warnings)
         extras: dict[str, Field] = {}
         nyquist = 0.0
+        folded = False  # the last leg was a caustic Debye leg that warned its fold (the next ASM crop is that loss)
         cur_pilot = pilot
         if self.plan is None:
             legs = self._legs(route, cur, pilot)
@@ -966,7 +998,9 @@ class Pop4:
             if self.record is not None:
                 self.record.append((kind, a, b, leg_pad, window))
             tag = f"[{kind} {a:.6g}→{b:.6g} mm] "
-            warnings.extend((code, tag + text) for code, text in res.warnings if code not in DROPPED_LEG_WARNINGS)
+            dropped = DROPPED_LEG_WARNINGS + (("energy_loss",) if folded and kind == "asm" else ())
+            warnings.extend((code, tag + text) for code, text in res.warnings if code not in dropped)
+            folded = kind == "debye_caustic" and any(code == "energy_loss" for code, _ in res.warnings)
             nyquist = max(nyquist, res.diagnostics.get("nyquist_ratio", 0.0))
             cur, cur_pilot = res.field, res.pilot
             if abs(cur.s_mm - route.waist_s_mm) <= PLANE_MATCH_TOL_MM:

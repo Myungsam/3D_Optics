@@ -945,7 +945,7 @@ def test_caustic_debye_leg_keeps_the_power_and_binds_its_grid():
 
 
 def _caustic_cap_notes(res):
-    return [text for code, text in res.warnings if code == "nyquist" and "caustic 창 제한" in text]
+    return [text for code, text in res.warnings if code in ("nyquist", "energy_loss") and "caustic 창 제한" in text]
 
 
 def test_caustic_gate_measures_the_full_leg_span():
@@ -960,6 +960,18 @@ def test_caustic_gate_measures_the_full_leg_span():
     a, b = capped(field, pilot, 50.0, AIR), full(field, pilot, 50.0, AIR)
     ra, rb = second_moment_radius(a.field)[0], second_moment_radius(b.field)[0]
     assert ra == pytest.approx(rb, rel=0.02) or _caustic_cap_notes(a), (ra, rb, a.warnings)
+
+
+def test_capped_caustic_focus_matches_the_uncapped_one():
+    """rca-asm53 secondary finding (fixed by R3d N12): the κ = 5e-6 exit at n_max 1024 cut its concentric leg early,
+    fell back to D3 and focused to r 1.185 mm against 0.0655 mm, silently. At the reference centre (ds 45) the capped
+    call now matches the n_max 2048 focus within [ac08].tol_rel, or warns."""
+    field, pilot = _aberrated_exit()
+    capped, full = (
+        Pop4(grid=GridSpec(n_max=n), theta_max_rad=0.29, debye_rad=0.0)(field, pilot, 45.0, AIR) for n in (1024, 2048)
+    )
+    ra, rb = second_moment_radius(capped.field)[0], second_moment_radius(full.field)[0]
+    assert ra == pytest.approx(rb, rel=TOL_RADIUS) or _caustic_cap_notes(capped), (ra, rb, capped.warnings)
 
 
 def test_capped_caustic_grid_warns_with_the_wanted_n():

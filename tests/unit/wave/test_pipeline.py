@@ -3,6 +3,7 @@
 import dataclasses
 import math
 import sys
+import tomllib
 import types
 from concurrent.futures import CancelledError
 from pathlib import Path
@@ -1332,6 +1333,66 @@ def test_fresnel2_own_grid_replay_needs_no_own_build(monkeypatch):
     assert ref.n_own_builds > 0
     ref_image = np.asarray(ref.image(), np.float64)
     assert np.linalg.norm(image - ref_image) / np.linalg.norm(ref_image) < 0.005
+
+
+# --- R3d N14 (rca-asm53 F1): the caustic grid at the cap --------------------------------------------------------------
+
+AC08_TOL_REL = tomllib.loads((DATA.parent / "ac_constants.toml").read_text(encoding="utf-8"))["ac08"]["tol_rel"]
+
+
+@pytest.fixture(scope="module")
+def la1131_w5(la1131, glass):
+    """LA1131 at w = 5 mm (the plan's P3 acceptance beam; its caustic grid wants N ≈ 1522) in both tiers of GridSpec():
+    the session's preview (preview N 256, cap n = 512) and the full tier (cap n_max 2048)."""
+    pipe = pl.WavePipeline(la1131, glass, LaserSource(WL_UM, (5.0, 5.0), 0.0, (1.0, 1.0)), GridSpec(), "ray")
+    return pipe.build_cache(preview=True), pipe.build_cache()
+
+
+def test_caustic_past_an_la1131_focus_in_both_tiers(la1131, glass, la1131_w5):
+    """I5 R3d N14 (rca-asm53 F1). Red evidence: the capped caustic grid kept its λ/(3·NA) pitch, so the preview's 512 px
+    focal window could not hold the caustic; the Debye DFT folded the outside light in and the next ASM leg cropped it
+    (preview P 0.801, radius −24 % against the ray fan at 56.64 mm). At the cap the pitch now drops the oversample to 1
+    before N is capped. Same field, both tiers, 56.64 mm:
+    - full tier (n_max 2048): P ≥ 0.99, radius within [ac08].tol_rel of the fan;
+    - preview (cap 512, lead decision: no full-tier cap for the preview): P ≥ 0.98 and radius within 6 % (measured
+      0.9865, −5.1 %; the later legs at N 512 limit it), and it must say so: the concentric leg's nyquist and the
+      cumulative energy_loss. A silent preview with that error fails."""
+    from tests.unit.wave.test_pipeline_replay_oracle import _ray_fan_radii
+
+    s = 56.64
+    ((fx, fy),) = _ray_fan_radii(la1131, glass, 5.0, 2, [s])
+    preview, full = la1131_w5
+    field = full.at(s)
+    assert _power(field) / full._power >= 0.99
+    rx, ry = second_moment_radius(field)
+    assert rx == pytest.approx(fx, rel=AC08_TOL_REL) and ry == pytest.approx(fy, rel=AC08_TOL_REL), (rx, fx)
+    field = preview.at(s)
+    assert _power(field) / preview._power >= 0.98
+    rx, ry = second_moment_radius(field)
+    assert rx == pytest.approx(fx, rel=0.06) and ry == pytest.approx(fy, rel=0.06), (rx, fx)
+    warned = preview.warnings_at(s)
+    assert any(code == "nyquist" and text.startswith("[concentric") for code, text in warned), warned
+    assert any(code == "energy_loss" for code, _ in warned), warned
+
+
+def test_capped_caustic_grid_keeps_the_caustic_or_warns_at_the_caustic_leg(la1131_w5):
+    """I5 R3d N14 (rca-asm53 red test 2): pop4 at n_max 512 on the preview's lens-exit field either matches the
+    uncapped run (n_max 2048: P and radius) past the focus, or the caustic leg itself says that light falls outside its
+    focal window (a power warning prefixed [debye_caustic): no silent fold that only the next ASM leg reveals."""
+    seg = [p for p in la1131_w5[0].chain if isinstance(p, pl._Segment)][-1]
+    (f0, p0), s = seg.start, 51.64
+    capped, full = (
+        dataclasses.replace(seg.prop, grid=GridSpec(n=128, preview_n=64, n_max=n), handoff=None)(
+            f0, p0, s - f0.s_mm, seg.medium
+        )
+        for n in (512, 2048)
+    )
+    p_capped, p_full = (_power(r.field) / _power(f0) for r in (capped, full))
+    matches = p_capped >= p_full - pl.ENERGY_LOSS_WARN_REL and second_moment_radius(capped.field)[0] == pytest.approx(
+        second_moment_radius(full.field)[0], rel=AC08_TOL_REL
+    )
+    folded = [t for c, t in capped.warnings if c == "energy_loss" and t.startswith("[debye_caustic")]
+    assert matches or folded, (p_capped, p_full, capped.warnings)
 
 
 # --- rca-mask C1/C2: hard asymmetric mask through a PARAXIAL 4f (i5-r2 H2) -----------------------------------
