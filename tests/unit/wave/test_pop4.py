@@ -975,13 +975,20 @@ def test_capped_caustic_focus_matches_the_uncapped_one():
 
 
 def test_capped_caustic_grid_warns_with_the_wanted_n():
-    """R3d N3: the caustic grid capped at n_max (κ = 2e-5 wants N ≈ 4300; here capped at 1024) aliases the caustic
-    (−20 % radius 5 mm past the centre at the default cap): the leg says so (nyquist, the wanted and the used N). An
-    uncapped leg (the LA1131-like exit, κ = 5e-6, wants ≈ 1190 at n_max 2048) has no such note."""
+    """R3d N3/N14: a caustic grid capped at n_max whose window folds more than ENERGY_LOSS_WARN_REL of the light
+    (κ = 2e-5 wants N ≈ 4300; here capped at 1024, fold 1.4 %) says so once, at the leg that folds: ONE power warning,
+    the leg's energy_loss "[debye_caustic …] caustic 창 제한" with the wanted and the used N. The following ASM leg's crop
+    and the segment total are that same loss and are not warned again (I5 V3d blocker 2: with the ASM filter off there
+    were three). A capped grid that folds less carries no cap note (V3d F2). An uncapped leg (the LA1131-like exit,
+    κ = 5e-6, wants ≈ 1190 at n_max 2048) has none."""
     field, pilot = _aberrated_exit(kappa=2e-5)
     pop = Pop4(grid=GridSpec(n_max=1024), theta_max_rad=0.29, debye_rad=0.0)
-    notes = _caustic_cap_notes(pop(field, pilot, 50.0, AIR))
-    assert len(notes) == 1 and "1024" in notes[0], notes
+    res = pop(field, pilot, 44.0, AIR)
+    power = [(code, text) for code, text in res.warnings if code == "energy_loss" or "전력" in text]
+    assert len(power) == 1, power
+    code, text = power[0]
+    assert code == "energy_loss" and text.startswith("[debye_caustic") and "caustic 창 제한" in text, power
+    assert "4310" in text and "1024" in text, text
     field, pilot = _aberrated_exit()
     pop = Pop4(grid=GridSpec(n_max=2048), theta_max_rad=0.29, debye_rad=0.0)
     assert not _caustic_cap_notes(pop(field, pilot, 50.0, AIR))
