@@ -89,6 +89,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy import ndimage
 
 from optray.contracts.wave_types import (
     ENERGY_LOSS_WARN_REL,
@@ -115,7 +116,7 @@ from optray.wave.pilot import (
 from optray.wave.propagators._common import PLANE_MATCH_TOL_MM, check_inputs, make_result
 from optray.wave.propagators.asm import AngularSpectrum
 from optray.wave.propagators.concentric import ConcentricTransfer
-from optray.wave.propagators.debye import REF_R_ISOTROPY_TOL, DebyeFocus
+from optray.wave.propagators.debye import REF_R_ISOTROPY_TOL, DebyeFocus, energy_jacobian, pupil_na
 from optray.wave.propagators.fresnel1 import Fresnel1
 from optray.wave.propagators.fresnel1 import _support_box as _fresnel_support_box
 from optray.wave.propagators.fresnel2 import TwoStepFresnel, band_half_width_px, fresnel2_grids
@@ -128,6 +129,12 @@ BAND_TAIL_REL = WINDOW_TAIL_REL  # spectral power outside the half-band B a coar
 # the window itself may drop; 1e-8 put a hard-edged spectrum's tail at the grid edge and blocked any coarsening)
 FRESNEL_PAD_TAIL_REL = 1e-3  # a Fresnel1 leg drops to pad 1 when its pre-chirped band holds more than this past 1/pad
 # (rca-mask C2: 1e-6 also took AC-9's hard-disc Airy focus to pad 1 and broke its focus-pitch tests)
+CAUSTIC_GATE_REL = 1e-2  # D5: an inbound concentric leg goes to the caustic Debye leg when e > this · NA
+CAUSTIC_SLOPE_QUANTILE = 0.999  # D5: δ_q, the power quantile of the residual slope over |u| ≥ CAUSTIC_LIT_REL·max
+CAUSTIC_LIT_REL = 0.1
+CAUSTIC_MARGIN = 2.5  # D5 grid: the focal window holds ± this × λ_m·B·|R|
+CAUSTIC_OVERSAMPLE = 1.5  # D5 grid: focal pitch λ_m/(2·this·NA)
+CAUSTIC_UPSAMPLE = 2  # D5: the residual is FFT-upsampled this × before the pupil interpolation (cubic lost 0.5 %)
 HANDOFF_TAIL_REL = 1e-3  # residual spectral power a concentric leg may push out of its scaled window, per axis (D3)
 SPECTRUM_OVERSAMPLE = 2.0  # a coarsened ASM pitch still samples the field's band twice over Nyquist
 MAX_PITCH_COARSEN = 16  # an ASM window adaptation never makes the pitch more than 16x coarser (I2 R3 L2)
@@ -350,6 +357,88 @@ def _concentric_handoff(
             s_cut = s_i if s_cut is None else (min(s_cut, s_i) if d > 0 else max(s_cut, s_i))
     padded = (shape[0], shape[1]) if tuple(shape) != res.shape else None
     return s_cut, padded
+
+
+def _caustic_coupling(field: Field, r: float, d: float) -> tuple[float, float]:
+    """``(e, NA)`` of an inbound concentric leg over ``d`` on a stigmatic sphere of radius ``r`` (W5 P3, arch-caustic
+    D5): in the scaled frame a residual slope δ moves by δ·z_eff where a ray moves J·δ·z_eff (J = 1/γ³ radially), so
+    the leg's angle error is ``e = δ_q·(1 − γ³)·|d|/|r + d|`` with δ_q the ``CAUSTIC_SLOPE_QUANTILE`` power quantile of
+    the residual slope ``|∇φ_res|/k`` over ``|u| ≥ CAUSTIC_LIT_REL·max`` (neighbour products, central differences)
+    and ``γ = √(1 − NA²)``, NA from the Debye pupil support."""
+    u = np.asarray(field.u, np.complex128)
+    if u.shape[0] < 3 or u.shape[1] < 3:
+        return 0.0, 0.0
+    k = field.k0_per_mm * field.n
+    amp = np.abs(u)
+    gx = np.abs(np.angle(u[:, 2:] * np.conj(u[:, :-2]))) / (2.0 * field.dx)
+    gy = np.abs(np.angle(u[2:, :] * np.conj(u[:-2, :]))) / (2.0 * field.dy)
+    g = np.hypot(gx[1:-1, :], gy[:, 1:-1]) / k
+    core = amp[1:-1, 1:-1]
+    w = (core * core) * (core >= CAUSTIC_LIT_REL * amp.max(initial=0.0))
+    if not w.any():
+        return 0.0, 0.0
+    order = np.argsort(g, axis=None)
+    cw = np.cumsum(w.ravel()[order])
+    dq = float(g.ravel()[order][min(np.searchsorted(cw, CAUSTIC_SLOPE_QUANTILE * cw[-1]), cw.size - 1)])
+    na = pupil_na(field)
+    gamma = math.sqrt(max(1.0 - na * na, 0.0))
+    return dq * (1.0 - gamma**3) * abs(d) / max(abs(r + d), 1e-30), na
+
+
+def _caustic_grid(field: Field, n_max: int) -> tuple[tuple[int, int], float, float]:
+    """The caustic Debye focal grid ``((N, N), dx_out, dx_out)`` (D5): pitch ``λ_m/(2·CAUSTIC_OVERSAMPLE·NA)``, window
+    ``± CAUSTIC_MARGIN·λ_m·B·|R|`` (``B`` the residual half-band at ``HANDOFF_TAIL_REL``, the residual's caustic), at
+    least the input's N, at most ``n_max``. The route Debye (AC-9) keeps its Airy grid."""
+    radius = abs(float(field.ref_R[0]))
+    wl_m = field.wl0_mm / field.n
+    na = pupil_na(field)
+    u = np.asarray(field.u, np.complex128)
+    spec = np.fft.fftshift(np.abs(np.fft.fft2(np.fft.ifftshift(u))) ** 2)
+    band = max(
+        _tail_half_width_px(spec.sum(axis=1 - axis), HANDOFF_TAIL_REL) / (u.shape[axis] * d)
+        for axis, d in ((1, field.dx), (0, field.dy))
+    )
+    dxo = wl_m / (2.0 * CAUSTIC_OVERSAMPLE * na)
+    n = max(2 * math.ceil(CAUSTIC_MARGIN * wl_m * band * radius / dxo), max(u.shape))
+    n = min(n + n % 2, max(n_max, max(u.shape)))
+    return (n, n), dxo, dxo
+
+
+def _caustic_debye(field: Field, pilot: PilotState, ds: float, medium: Medium, grid) -> PropResult:
+    """The caustic Debye leg on ``grid`` (D5): the input centred onto N and FFT-upsampled ``CAUSTIC_UPSAMPLE``×, its
+    pupil P(α, β) (D9: the residual at x = R·α/γ times |R|/γ²) taken by cubic spline (``ndimage.map_coordinates``,
+    far cheaper than a cubic grid interpolator), then Debye to the reference centre on the bound focal pitch."""
+    (n, _), dxo, _ = grid
+    u = np.asarray(field.u)
+    for axis in (0, 1):
+        if u.shape[axis] != n:
+            u = _centred_resize(u, n, axis)
+    up = CAUSTIC_UPSAMPLE
+    spec = np.fft.fftshift(np.fft.fft2(np.fft.ifftshift(np.asarray(u, np.complex128))))
+    big = np.zeros((n * up, n * up), np.complex128)
+    o = (n * up - n) // 2
+    big[o : o + n, o : o + n] = spec
+    v = np.fft.fftshift(np.fft.ifft2(np.fft.ifftshift(big))) * (up * up)
+    dx, dy = field.dx / up, field.dy / up
+    radius = float(field.ref_R[0])
+    wl_m = field.wl0_mm / field.n
+    d_alpha, d_beta = wl_m / (n * dxo), wl_m / (n * dxo)  # pad 1: the focal window n·dxo
+    idx = np.arange(n) - n // 2
+    a2, b2 = np.meshgrid(idx * d_alpha, idx * d_beta)
+    g2 = 1.0 - a2 * a2 - b2 * b2
+    inside = g2 > 0.0
+    gamma = np.sqrt(np.where(inside, g2, 1.0))
+    xs, ys = radius * a2 / gamma, radius * b2 / gamma  # x = sgn(R)·|R|·α/γ
+    coords = [ys / dy + v.shape[0] // 2, xs / dx + v.shape[1] // 2]
+    sample = {"order": 3, "mode": "constant", "cval": 0.0}
+    p = ndimage.map_coordinates(v.real, coords, **sample) + 1j * ndimage.map_coordinates(v.imag, coords, **sample)
+    p = p * np.sqrt(energy_jacobian(a2, b2, radius))
+    p[~inside] = 0.0
+    pupil = dataclasses.replace(field, u=p.astype(FIELD_DTYPE), dx=d_alpha, dy=d_beta, representation="pupil_dc")
+    res = DebyeFocus(pad=1)(pupil, pilot, ds, medium)
+    p_in = _power(field)
+    ratio = _power(res.field) / p_in if p_in > 0.0 else 1.0
+    return dataclasses.replace(res, diagnostics={**res.diagnostics, "energy_ratio": ratio})
 
 
 def _hand_off(legs: list[tuple[str, float, float]], s_cut: float | None) -> list[tuple[str, float, float]]:
@@ -682,7 +771,35 @@ class Pop4:
             centre = a - _debye_radius(field, pilot)
             if (centre - a) * (b - centre) > 0.0 and abs(b - centre) > STEP_SKIP_MM:
                 legs[0:1] = [("debye", a, centre), ("asm", centre, b)]
-        return legs
+        return self._caustic_legs(legs, field, pilot)
+
+    def _caustic_legs(self, legs, field: Field, pilot: PilotState) -> list[tuple[str, float, float]]:
+        """D5 (W5 P3 past focus, arch-caustic): an inbound concentric first leg on a stigmatic ``sphere_exact`` field
+        that reaches the caustic (ASM follows, or the D3 hand-off would cut it) runs as a caustic Debye leg to the
+        reference centre, then ASM, when its angle error (:func:`_caustic_coupling`) exceeds ``CAUSTIC_GATE_REL``·NA.
+        A residual slope the concentric scaled frame moves too little (LA1131 at w = 5 mm: δ_q 5.5 mrad, e/NA 4e-2)
+        otherwise shrinks the beam past the focus (−17 % radius at the BFL); a hard disc (δ_q 0) keeps D3."""
+        if not (
+            self.grid.auto_promote and legs and legs[0][0] == "concentric" and field.representation == "sphere_exact"
+        ):
+            return legs
+        r = _single_radius(field.ref_R)
+        _, a, b = legs[0]
+        if r is None or not (r * (r + (b - a)) > 0.0 and abs(r + (b - a)) < abs(r)):
+            return legs  # not inbound on a stigmatic sphere
+        s_cut, _ = _concentric_handoff(field, pilot, legs, self.grid.n_max)
+        into_caustic = len(legs) >= 2 and legs[1][0] == "asm"
+        if s_cut is None and not into_caustic:
+            return legs  # a plane before the caustic: the concentric leg alone reaches it
+        e, na = _caustic_coupling(field, r, (s_cut if s_cut is not None else b) - a)
+        if not e > CAUSTIC_GATE_REL * na:
+            return legs
+        centre = a - r
+        end, rest = (legs[1][2], legs[2:]) if into_caustic else (b, legs[1:])
+        out = [("debye_caustic", a, centre)]
+        if abs(end - centre) > STEP_SKIP_MM:
+            out.append(("asm", centre, end))
+        return out + rest
 
     def __call__(self, field: Field, pilot: PilotState, ds: float, medium: Medium) -> PropResult:
         if field.representation not in INPUT_REPRESENTATIONS:
@@ -736,6 +853,9 @@ class Pop4:
                     if promoted is not None:
                         warnings.append(promoted)
                 window = (f_in.u.shape, f_in.dx, f_in.dy)
+            elif kind == "debye_caustic":
+                f_in = cur
+                window = window if window is not None else _caustic_grid(cur, self.grid.n_max)
             elif kind in ("fresnel", "fresnel2"):
                 f_in = _to_fresnel(cur, cur_pilot)
             elif kind == "concentric" and route.out_route == "fresnel":  # the one-sided leg (_legs)
@@ -746,8 +866,11 @@ class Pop4:
                 f_in = _to_debye(cur, cur_pilot)
             if self.record is not None:
                 self.record.append((kind, a, b, leg_pad, window))
-            prop = Fresnel1(pad=leg_pad) if kind == "fresnel" and leg_pad != pad else props[kind]
-            res = prop(f_in, cur_pilot, d, medium)
+            if kind == "debye_caustic":
+                res = _caustic_debye(f_in, cur_pilot, d, medium, window)
+            else:
+                prop = Fresnel1(pad=leg_pad) if kind == "fresnel" and leg_pad != pad else props[kind]
+                res = prop(f_in, cur_pilot, d, medium)
             tag = f"[{kind} {a:.6g}→{b:.6g} mm] "
             warnings.extend((code, tag + text) for code, text in res.warnings if code not in DROPPED_LEG_WARNINGS)
             nyquist = max(nyquist, res.diagnostics.get("nyquist_ratio", 0.0))
