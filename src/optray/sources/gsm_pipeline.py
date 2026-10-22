@@ -1,22 +1,33 @@
 """Gaussian-Schell-model wave pipeline (plan M5 laser, A7/R6; ``ENTRYPOINTS["gsm_pipeline"]``, contract v1.9 C6).
 
 ``GsmPipeline`` is a ``WavePipelineFactory``. A partially coherent laser (``LaserSource.m2 != (1, 1)``) is the
-incoherent sum of Hermite-Gaussian modes of width ``w_b = w0/√M²`` (``sources.laser.gsm_modes``).
+incoherent sum of Hermite-Gaussian modes of width ``w_b = w0/√M²`` (``sources.laser``).
 
 - ``M² = (1, 1)`` delegates to ``wave_pipeline`` unchanged.
 - Otherwise the base ``wave_pipeline`` is built once with ``input_field`` (C1) = the HG00 mode on the input plane
-  it reports (``input_plane``), the plane window being sized for the whole M²-embedded beam. Every other mode is
-  the HG00 field times Hermite polynomials, re-powered to the same input power, and goes through the cache's
-  ``replay`` (C2), so all modes share the fundamental's operators, routes and grids.
+  it reports (``input_plane``). Every other mode is the HG00 field times Hermite polynomials, re-powered to the
+  same input power, and goes through the cache's ``replay`` (C2), so all modes share the fundamental's operators,
+  routes and grids. Mode fields are made per query (nothing per mode is kept).
+- Input window (I5 R1 H1): the pipeline sizes the plane from the source's own coherent beam, so the window source
+  is a TEM00 whose radius AT THE INPUT PLANE equals the true GSM radius ``w0·√(1+(M²λz/πw0²)²)`` times
+  ``max(1, √((2K−1)/M²))`` (the widest mode), z = distance from the waist to the plane. The power the window
+  still cuts is measured per mode on the 1-D profiles against the analytic ``2^(m+n) m! n!`` and reported as
+  ``energy_loss`` (``warnings_at``) when it exceeds ``ENERGY_LOSS_WARN_REL``.
+- Mode count: at most 4 modes per axis on the preview tier (16 modes = ``MAX_REALTIME_MODES``) and 32 per axis on
+  the full tier (1024 = ``MAX_GSM_MODES``); the weights ``p_n ∝ β'^n`` are re-solved for the truncated count so
+  the effective M² stays exact. When K modes cannot reach M² (M² > K) the effective M² is lower and an
+  ``energy_loss`` note says so; ``max_modes`` further keeps the heaviest modes (renormalised). ``ideal_at`` always
+  uses the nominal M².
 - ``cache.at(s)`` is the real √I field (``plane`` representation, phase dropped) of ``Σ_m w_m |u_m(s)|²`` on mode
-  0's grid (a mode whose grid differs goes through ``resample_to_grid``, C3). Intensities are added only in the
-  shared axial-chief frame (A5). ``cache.ideal_at(s)`` is the M²-embedded Gaussian: the pilot intensity of the
-  w_b basis beam stretched by √M² per axis about the chief pixel, renormalised to the pilot's power.
-- The preview tier keeps the ``MAX_REALTIME_MODES`` heaviest modes (renormalised).
+  0's grid; a mode that comes back on another grid goes through ``resample_to_grid`` (C3, square grids only).
+  Intensities are added only in the shared axial-chief frame (A5). ``cache.ideal_at(s)`` is the M²-embedded
+  Gaussian: the pilot intensity of the w_b basis beam stretched by √M² per axis about the chief pixel.
 
-Gouy phases of the modes are dropped: modes are summed incoherently, so only ``|u_m|²`` matters. Mode sums are
-evaluated lazily per query (a small LRU keeps the last planes), so the cost of ``at(s)`` is one replay per mode.
-``build_cache`` raises ``concurrent.futures.CancelledError`` when ``cancel`` is set between modes' setup steps.
+Gouy phases of the modes are dropped: modes are summed incoherently, so only ``|u_m|²`` matters. The sum is lazy
+per query (a small LRU keeps the last planes, a lock serialises queries): one replay per mode, so ``at(s)`` takes
+K²−1 replays (about one build call each; the realtime ≤ 16 modes target is a W6 perf item). ``at`` and
+``build_cache`` raise ``concurrent.futures.CancelledError`` when the build's ``cancel`` token is set (``at`` checks
+it once per mode).
 """
 
 from __future__ import annotations
@@ -24,6 +35,7 @@ from __future__ import annotations
 import dataclasses
 import importlib
 import math
+import threading
 from collections import OrderedDict
 from collections.abc import Callable
 from concurrent.futures import CancelledError
@@ -36,8 +48,9 @@ from scipy.special import eval_hermite
 
 from optray.contracts.engine_api import ENTRYPOINTS
 from optray.contracts.glass_types import GlassProvider
-from optray.contracts.source_imaging_types import MAX_REALTIME_MODES, LaserSource, Mode, Source
+from optray.contracts.source_imaging_types import GSM_POWER_CUT, LaserSource, Mode, Source
 from optray.contracts.wave_types import (
+    ENERGY_LOSS_WARN_REL,
     FIELD_DTYPE,
     CancelToken,
     Field,
@@ -51,11 +64,13 @@ from optray.contracts.wave_types import (
     pilot_from_waist,
 )
 from optray.contracts.zmx_types import LensSystem
-from optray.sources.laser import gsm_modes_truncated
+from optray.sources.laser import _axis_mode_count, _axis_weights
 from optray.wave.pilot import is_in
 
 LRU_QUERIES = 8  # mode sums of the last planes
 IDEAL_SPLINE_ORDER = 3
+PREVIEW_MODES_PER_AXIS = 4  # 4 x 4 = MAX_REALTIME_MODES
+FULL_MODES_PER_AXIS = 32  # 32 x 32 = MAX_GSM_MODES
 
 F64 = NDArray[np.float64]
 
@@ -70,15 +85,46 @@ def _coords(shape: tuple[int, int], dx: float, dy: float) -> tuple[F64, F64]:
     return (np.arange(nx) - nx // 2)[None, :] * dx, (np.arange(ny) - ny // 2)[:, None] * dy
 
 
-def _power(u: NDArray[np.complex64], dx: float, dy: float) -> float:
-    return float(np.sum(np.abs(u) ** 2, dtype=np.float64)) * dx * dy
+def _gsm_modes(laser: LaserSource, per_axis_cap: int, max_modes: int | None) -> list[Mode]:
+    """HG modes with at most ``per_axis_cap`` per axis and β' re-solved for that count (descending weight order
+    along each axis, so mode (0, 0) comes first); ``max_modes`` keeps the heaviest and renormalises."""
+    for name, pair in (("M²", laser.m2), ("w0_mm", laser.w0_mm)):
+        if not all(math.isfinite(v) for v in pair):
+            raise ValueError(f"{name} must be finite, got {pair}")
+    if min(laser.m2) < 1.0:
+        raise ValueError(f"M² must be >= 1, got {laser.m2}")
+    if min(laser.w0_mm) <= 0.0:
+        raise ValueError(f"w0_mm must be positive, got {laser.w0_mm}")
+    ks = [min(_axis_mode_count(m2, GSM_POWER_CUT), per_axis_cap) for m2 in laser.m2]
+    px, py = (_axis_weights(m2, k) for m2, k in zip(laser.m2, ks, strict=True))
+    w_b = (laser.w0_mm[0] / math.sqrt(laser.m2[0]), laser.w0_mm[1] / math.sqrt(laser.m2[1]))
+    cand = [(wx * wy, m, n) for m, wx in enumerate(px) for n, wy in enumerate(py)]
+    if max_modes is not None and len(cand) > max_modes:
+        cand = sorted(cand, key=lambda c: -c[0])[:max_modes]  # stable: ties keep (m, n) order
+    total = math.fsum(c[0] for c in cand)
+    return [Mode(m=m, n=n, weight=w / total, w_b_mm=w_b) for w, m, n in cand]
+
+
+def _effective_m2(modes: list[Mode]) -> tuple[float, float]:
+    return (
+        math.fsum(m.weight * (2 * m.m + 1) for m in modes),
+        math.fsum(m.weight * (2 * m.n + 1) for m in modes),
+    )
+
+
+def _window_waist(m2: float, w0: float, k: int, wl_mm: float, z: float) -> float:
+    """TEM00 waist whose radius at distance ``z`` is the true GSM radius times the widest-mode factor."""
+    w_true = w0 * math.sqrt(1.0 + (m2 * wl_mm * z / (math.pi * w0 * w0)) ** 2)
+    r = w_true * max(1.0, math.sqrt((2 * k - 1) / m2))
+    a = wl_mm * z / math.pi  # w(z)² = w² + a²/w²  ->  w⁴ − r² w² + a² = 0, larger root
+    return math.sqrt(0.5 * (r * r + math.sqrt(max(r**4 - 4.0 * a * a, 0.0))))
 
 
 class GsmPipeline:
     """``WavePipelineFactory`` for a partially coherent laser (module docstring).
 
     ``pipeline_factory`` (keyword extension, default ``ENTRYPOINTS["wave_pipeline"]``) builds the base pipeline;
-    ``max_modes`` caps the mode count on every tier (the preview tier is capped at ``MAX_REALTIME_MODES``).
+    ``max_modes`` keeps only that many heaviest modes on every tier.
     """
 
     def __init__(
@@ -97,6 +143,8 @@ class GsmPipeline:
             raise ValueError("GsmPipeline needs a LaserSource")
         if input_field is not None:
             raise ValueError("GsmPipeline builds its own input field (the HG modes)")
+        if max_modes is not None and max_modes < 1:
+            raise ValueError(f"max_modes must be >= 1, got {max_modes}")
         self.system = system
         self.glass = glass
         self.source = source
@@ -111,30 +159,48 @@ class GsmPipeline:
             return factory(self.system, self.glass, source, self.grid, self.surface_model)
         return factory(self.system, self.glass, source, self.grid, self.surface_model, input_field=input_field)
 
+    def _plane(self, win_src: LaserSource, preview: bool) -> InputPlane:
+        return cast(InputPlane, self._make(win_src).input_plane(preview))  # type: ignore[attr-defined]
+
     def build_cache(self, cancel: CancelToken | None = None, preview: bool = False) -> FieldCache:
         src = self.source
         if src.m2 == (1.0, 1.0):
             return self._make(src).build_cache(cancel, preview)  # type: ignore[return-value]
-        cap = MAX_REALTIME_MODES if preview else None
-        if self.max_modes is not None:
-            cap = self.max_modes if cap is None else min(cap, self.max_modes)
-        modes, _ = gsm_modes_truncated(src, max_modes=cap)
-        if cancel is not None and cancel.is_cancelled():
-            raise CancelledError("gsm pipeline build cancelled")
-        # plane window for the whole M²-embedded beam: the true waist widened by √M² per axis
+        modes = _gsm_modes(src, PREVIEW_MODES_PER_AXIS if preview else FULL_MODES_PER_AXIS, self.max_modes)
+        build_notes: list[WaveWarning] = []
+        eff = _effective_m2(modes)
+        if min(e / m for e, m in zip(eff, src.m2, strict=True)) < 1.0 - ENERGY_LOSS_WARN_REL:
+            build_notes.append(
+                ("energy_loss", f"GSM 모드 {len(modes)}개로 절단: 유효 M² ({eff[0]:.3g}, {eff[1]:.3g}) < 지정 {src.m2}")
+            )
+        _check(cancel)
+        # window source: a TEM00 of the true GSM radius at the input plane (two queries: the plane's s first)
+        kx = 1 + max(m.m for m in modes)
+        ky = 1 + max(m.n for m in modes)
+        wl_mm = src.wl_um * 1e-3
+        plane = self._plane(dataclasses.replace(src, m2=(1.0, 1.0)), preview)
+        z = abs(src.waist_s_mm - plane.s_mm)
         win_src = dataclasses.replace(
             src,
-            w0_mm=(src.w0_mm[0] * math.sqrt(src.m2[0]), src.w0_mm[1] * math.sqrt(src.m2[1])),
+            w0_mm=(
+                _window_waist(src.m2[0], src.w0_mm[0], kx, wl_mm, z),
+                _window_waist(src.m2[1], src.w0_mm[1], ky, wl_mm, z),
+            ),
             m2=(1.0, 1.0),
         )
-        plane = cast(InputPlane, self._make(win_src).input_plane(preview))  # type: ignore[attr-defined]
-        w_b = modes[0].w_b_mm
-        pilot = pilot_from_waist(w_b, (src.waist_s_mm, src.waist_s_mm), plane.s_mm, plane.n, src.wl_um, plane.frame)
+        plane = self._plane(win_src, preview)
+        pilot = pilot_from_waist(
+            modes[0].w_b_mm, (src.waist_s_mm, src.waist_s_mm), plane.s_mm, plane.n, src.wl_um, plane.frame
+        )
         field0 = _gauss_mode(plane, pilot)
-        if cancel is not None and cancel.is_cancelled():
-            raise CancelledError("gsm pipeline build cancelled")
+        _check(cancel)
         base = self._make(win_src, (field0, pilot)).build_cache(cancel, preview)
-        return GsmCache(base, modes, field0, pilot, src.m2)  # type: ignore[arg-type]
+        return GsmCache(base, modes, field0, pilot, src.m2, build_notes, cancel)  # type: ignore[arg-type]
+
+
+def _check(cancel: CancelToken | None) -> None:
+    if cancel is not None and cancel.is_cancelled():
+        raise CancelledError("gsm pipeline cancelled")
 
 
 def _gauss_mode(plane: InputPlane, pilot: PilotState) -> Field:
@@ -161,20 +227,6 @@ def _gauss_mode(plane: InputPlane, pilot: PilotState) -> Field:
     )
 
 
-def _mode_field(field0: Field, pilot: PilotState, mode: Mode) -> Field:
-    """HG_mn on the input plane: the HG00 field times ``H_m(√2 x/w_x) H_n(√2 y/w_y)``, re-powered to HG00's power."""
-    if mode.m == 0 and mode.n == 0:
-        return field0
-    b = np.linalg.inv(np.asarray(pilot.Q)).imag
-    wx = math.sqrt(-2.0 / (pilot.k0_per_mm * b[0, 0]))
-    wy = math.sqrt(-2.0 / (pilot.k0_per_mm * b[1, 1]))
-    x, y = _coords(field0.u.shape, field0.dx, field0.dy)
-    poly = eval_hermite(mode.m, math.sqrt(2.0) * x / wx) * eval_hermite(mode.n, math.sqrt(2.0) * y / wy)
-    u = field0.u * poly
-    scale = math.sqrt(_power(field0.u, field0.dx, field0.dy) / _power(u, field0.dx, field0.dy))
-    return dataclasses.replace(field0, u=(u * scale).astype(FIELD_DTYPE))
-
-
 class GsmCache:
     """``FieldCache`` of a GSM build (module docstring); ``base`` is the cache of mode 0."""
 
@@ -185,49 +237,100 @@ class GsmCache:
         field0: Field,
         pilot: PilotState,
         m2: tuple[float, float],
+        build_notes: list[WaveWarning] | None = None,
+        cancel: CancelToken | None = None,
     ) -> None:
         self.base = base
         self.field0, self.pilot0 = field0, pilot
         self.modes = modes
         self.m2 = m2
         self.is_preview = base.is_preview
-        self._fields = [_mode_field(field0, pilot, mode) for mode in modes[1:]]
+        self._cancel = cancel
+        self._lock = threading.RLock()
         self._lru: OrderedDict[float, tuple[Field, list[WaveWarning]]] = OrderedDict()
+        # 1-D Hermite profiles of the input plane: the sampled power of H_m(√2 x/w) g(x) against its analytic value
+        b = np.linalg.inv(np.asarray(pilot.Q)).imag
+        ny, nx = field0.u.shape
+        self._wx = math.sqrt(-2.0 / (pilot.k0_per_mm * b[0, 0]))
+        self._wy = math.sqrt(-2.0 / (pilot.k0_per_mm * b[1, 1]))
+        self._tx = math.sqrt(2.0) * (np.arange(nx) - nx // 2) * field0.dx / self._wx
+        self._ty = math.sqrt(2.0) * (np.arange(ny) - ny // 2) * field0.dy / self._wy
+        gx2 = np.abs(field0.u[ny // 2, :]).astype(np.float64) ** 2
+        gy2 = np.abs(field0.u[:, nx // 2]).astype(np.float64) ** 2
+        self._rx = {m: self._ratio(m, self._tx, gx2) for m in {mode.m for mode in modes}}
+        self._ry = {n: self._ratio(n, self._ty, gy2) for n in {mode.n for mode in modes}}
+        short = math.fsum(
+            mode.weight * (1.0 - self._rx[mode.m] * self._ry[mode.n] / self._analytic(mode)) for mode in modes
+        )
+        self.build_notes = list(build_notes or [])
+        if short > ENERGY_LOSS_WARN_REL:
+            self.build_notes.append(("energy_loss", f"입력면 창이 GSM 모드 전력의 {100 * short:.1f}%를 잘라냄"))
+
+    @staticmethod
+    def _ratio(order: int, t: F64, g2: F64) -> float:
+        """Sampled ∫H_order² g² / ∫g² along one axis (analytic value 2^order · order! when nothing is cut)."""
+        return float(np.sum(eval_hermite(order, t) ** 2 * g2) / np.sum(g2))
+
+    @staticmethod
+    def _analytic(mode: Mode) -> float:
+        return 2.0 ** (mode.m + mode.n) * math.factorial(mode.m) * math.factorial(mode.n)
+
+    def _mode_field(self, mode: Mode) -> Field:
+        """HG_mn on the input plane: HG00 times ``H_m H_n`` (separable), re-powered to HG00's sampled power."""
+        if mode.m == 0 and mode.n == 0:
+            return self.field0
+        poly = eval_hermite(mode.n, self._ty)[:, None] * eval_hermite(mode.m, self._tx)[None, :]
+        scale = 1.0 / math.sqrt(self._rx[mode.m] * self._ry[mode.n])
+        return dataclasses.replace(self.field0, u=(self.field0.u * (poly * scale)).astype(FIELD_DTYPE))
 
     # --- FieldCache -------------------------------------------------------------------------------------
 
+    def _intensity(self, f: Field, ref: Field) -> F64:
+        """|f|² on ``ref``'s grid; another grid goes through ``resample_to_grid`` (C3)."""
+        inten = np.abs(f.u.astype(np.complex128)) ** 2
+        if (
+            f.u.shape == ref.u.shape
+            and math.isclose(f.dx, ref.dx, rel_tol=1e-9)
+            and math.isclose(f.dy, ref.dy, rel_tol=1e-9)
+        ):
+            return inten
+        ny, nx = ref.u.shape
+        if ny != nx:
+            raise ValueError(f"a replayed mode is off mode 0's non-square grid {ref.u.shape}; cannot resample")
+        target = GridSpec(n=nx, preview_n=nx, n_max=nx, dx_mm=ref.dx, dy_mm=ref.dy)
+        resample = cast(Callable[..., object], _resolve("resample_to_grid"))
+        return np.asarray(resample(inten, target, src_dx_mm=f.dx, src_dy_mm=f.dy), dtype=np.float64)
+
     def _sum(self, s_mm: float) -> tuple[Field, list[WaveWarning]]:
-        hit = self._lru.get(s_mm)
-        if hit is not None:
-            self._lru.move_to_end(s_mm)
-            return hit
-        f0 = self.base.at(s_mm)
-        total = self.modes[0].weight * np.abs(f0.u.astype(np.complex128)) ** 2
-        replay_warnings: list[WaveWarning] = []
-        for mode, field_in in zip(self.modes[1:], self._fields, strict=True):
-            f = self.base.replay(field_in, s_mm)  # type: ignore[attr-defined]
-            replay_warnings.extend(self.base.replay_warnings())  # type: ignore[attr-defined]
-            if f.u.shape != f0.u.shape or not (
-                math.isclose(f.dx, f0.dx, rel_tol=1e-9) and math.isclose(f.dy, f0.dy, rel_tol=1e-9)
-            ):
-                raise ValueError(f"replay of mode ({mode.m}, {mode.n}) at s = {s_mm} mm is off mode 0's grid")
-            total += mode.weight * np.abs(f.u.astype(np.complex128)) ** 2
-        out = dataclasses.replace(
-            f0, u=np.sqrt(total).astype(FIELD_DTYPE), representation="plane", ref_Q=None, ref_R=None
-        )
-        seen: set[WaveWarning] = set()
-        warnings = [w for w in replay_warnings if not (w in seen or seen.add(w))]
-        self._lru[s_mm] = (out, warnings)
-        while len(self._lru) > LRU_QUERIES:
-            self._lru.popitem(last=False)
-        return out, warnings
+        with self._lock:
+            hit = self._lru.get(s_mm)
+            if hit is not None:
+                self._lru.move_to_end(s_mm)
+                return hit
+            _check(self._cancel)
+            f0 = self.base.at(s_mm)
+            total = self.modes[0].weight * np.abs(f0.u.astype(np.complex128)) ** 2
+            replay_warnings: list[WaveWarning] = []
+            for mode in self.modes[1:]:
+                _check(self._cancel)
+                f = self.base.replay(self._mode_field(mode), s_mm)  # type: ignore[attr-defined]
+                replay_warnings.extend(self.base.replay_warnings())  # type: ignore[attr-defined]
+                total += mode.weight * self._intensity(f, f0)
+            out = dataclasses.replace(
+                f0, u=np.sqrt(total).astype(FIELD_DTYPE), representation="plane", ref_Q=None, ref_R=None
+            )
+            warnings = list(dict.fromkeys(replay_warnings))
+            self._lru[s_mm] = (out, warnings)
+            while len(self._lru) > LRU_QUERIES:
+                self._lru.popitem(last=False)
+            return out, warnings
 
     def at(self, s_mm: float) -> Field:
         return self._sum(s_mm)[0]
 
     def warnings_at(self, s_mm: float) -> list[WaveWarning]:
         merged = list(self.base.warnings_at(s_mm))
-        for w in self._sum(s_mm)[1]:
+        for w in [*self._sum(s_mm)[1], *self.build_notes]:
             if w not in merged:
                 merged.append(w)
         return merged

@@ -122,7 +122,9 @@ SUPPORT_REL_AMPLITUDE = 1e-4  # |u| above this fraction of max|u| is field suppo
 WINDOW_TAIL_REL = 1e-6  # marginal power allowed outside an ASM or Fresnel output window, per axis
 # (a Gaussian edge at ≈ 2.4 w). 1e-4 put the edge at 1.9 w, |u| 2 % of the peak, and the ringing of
 # that cut tripled the error of the next concentric leg (review I2 R3 M1: 4.6e-4 vs 1.7e-4 waves).
-BAND_TAIL_REL = 1e-8  # spectral power allowed outside the half-band B that a coarsened pitch must keep
+BAND_TAIL_REL = WINDOW_TAIL_REL  # spectral power outside the half-band B a coarsened pitch keeps (W5 P3b D1: what
+# the window itself may drop; 1e-8 put a hard-edged spectrum's tail at the grid edge and blocked any coarsening)
+HANDOFF_TAIL_REL = 1e-3  # residual spectral power a concentric leg may push out of its scaled window, per axis (D3)
 NOISE_FLOOR_REL = 1e-8  # a marginal-spectrum floor at most this fraction of its peak is round-off, not band
 NOISE_FLOOR_EDGE = 8  # the floor is the median of the outer n // NOISE_FLOOR_EDGE bins on each side
 SPECTRUM_OVERSAMPLE = 2.0  # a coarsened ASM pitch still samples the field's band twice over Nyquist
@@ -286,6 +288,91 @@ def _one_side_sphere(field: Field, pilot: PilotState) -> Field | None:
     return _rereference(field, "sphere_exact", ref_r=radii)
 
 
+def _concentric_handoff(
+    field: Field, pilot: PilotState, legs: list[tuple[str, float, float]], n_max: int
+) -> tuple[float | None, tuple[int, int] | None]:
+    """Cut and padding of an inbound concentric leg followed by ASM (W5 P3b, arch-caustic D3; module docstring).
+
+    The leg shrinks its window with |R| while the residual's spread does not: per inbound axis the residual half-band
+    ``B`` (all but ``HANDOFF_TAIL_REL`` of the marginal spectral power) moves by ``λ_m·B·Δs·|R1|/|R2|`` in the scaled
+    frame, so the leg holds it while ``|R| ≥ R_min = λ_m·B·R1² / (H − h + λ_m·B·|R1|)`` (``H`` the half-window,
+    ``h`` the residual's ``WINDOW_TAIL_REL`` half-width). The plane field at the cut (pitch ``d·R/|R1|``) keeps its
+    edge frequency within π/2 per pixel while ``|R| ≤ R_max = |R1| / (4·d·(h/(|R1|·λ_m) + B))``; when
+    ``R_min > R_max`` the input is zero-padded (same pitch, up to ``n_max``) to the ``H`` that gives
+    ``R_min = R_max``. Returns ``(s_cut, (ny, nx))``, each None when not needed."""
+    if len(legs) < 2 or legs[0][0] != "concentric" or legs[1][0] != "asm":
+        return None, None
+    _, a, b = legs[0]
+    if field.representation == "sphere_exact":
+        radii = (float(field.ref_R[0]), float(field.ref_R[1]))
+        res = np.asarray(field.u, np.complex128)
+    elif field.representation == "plane" and pilot.axes_angle_rad == 0.0:
+        radii = (field.s_mm - pilot.s_waist_mm[0], field.s_mm - pilot.s_waist_mm[1])
+        x, y = _coords(field.u.shape, field.dx, field.dy)
+        phase = sphere_exact_phase(x, y, radii, field.k0_per_mm, field.n)
+        res = np.asarray(field.u, np.complex128) * np.exp(-1j * phase)
+    else:
+        return None, None
+    d = b - a
+    if not all(math.isfinite(r) and r != 0.0 for r in radii):
+        return None, None
+    if not any(r * (r + d) > 0.0 and abs(r + d) < abs(r) for r in radii):
+        return None, None
+    wl_m = field.wl0_mm / field.n
+    spec = np.fft.fftshift(np.abs(np.fft.fft2(np.fft.ifftshift(res))) ** 2)
+    inten = np.abs(res) ** 2
+    shape = list(res.shape)
+    s_cut = None
+    for axis, i, pitch in ((1, 0, field.dx), (0, 1, field.dy)):
+        r1 = radii[i]
+        r2 = r1 + d
+        if r1 * r2 <= 0.0 or abs(r2) >= abs(r1):
+            continue  # not inbound on this axis
+        n_ax = res.shape[axis]
+        band = _tail_half_width_px(spec.sum(axis=1 - axis), HANDOFF_TAIL_REL) / (n_ax * pitch)  # cycles/mm
+        h = _tail_half_width_px(inten.sum(axis=1 - axis), WINDOW_TAIL_REL) * pitch
+        spread = wl_m * band
+        big_h = (n_ax // 2) * pitch
+        r_max = abs(r1) / (4.0 * pitch * (h / (abs(r1) * wl_m) + band))
+        r_min = spread * r1 * r1 / max(big_h - h + spread * abs(r1), 1e-30)
+        if r_min > r_max and r_min > abs(r2):
+            h_need = h + spread * r1 * r1 / max(r_max, abs(r2)) - spread * abs(r1)
+            n_need = min(n_max, 2 * math.ceil(h_need / pitch) + 2)
+            if n_need > n_ax:
+                shape[axis] = n_need
+                big_h = (n_need // 2) * pitch
+                r_min = spread * r1 * r1 / max(big_h - h + spread * abs(r1), 1e-30)
+        if r_min > abs(r2):
+            s_i = (a - r1) - math.copysign(r_min, d)  # |R(s_i)| = R_min on the approach side of the centre
+            s_i = min(max(s_i, a), b) if d > 0 else max(min(s_i, a), b)
+            s_cut = s_i if s_cut is None else (min(s_cut, s_i) if d > 0 else max(s_cut, s_i))
+    padded = (shape[0], shape[1]) if tuple(shape) != res.shape else None
+    return s_cut, padded
+
+
+def _hand_off(legs: list[tuple[str, float, float]], s_cut: float | None) -> list[tuple[str, float, float]]:
+    """The legs with the first concentric leg cut at ``s_cut`` and ASM from there (no-op when it is not in it)."""
+    if s_cut is None or not legs or legs[0][0] != "concentric":
+        return legs
+    _, a, b = legs[0]
+    if not min(a, b) - STEP_SKIP_MM <= s_cut <= max(a, b) + STEP_SKIP_MM:
+        return legs
+    if len(legs) >= 2 and legs[1][0] == "asm":
+        tail = [("asm", s_cut, legs[1][2]), *legs[2:]]
+    else:
+        tail = [("asm", s_cut, b), *legs[1:]]
+    return tail if abs(s_cut - a) <= STEP_SKIP_MM else [("concentric", a, s_cut), *tail]
+
+
+def _pad_at_least(field: Field, shape: tuple[int, int]) -> Field:
+    """``field`` zero-padded (centred, same pitch) to at least ``shape`` per axis."""
+    u = np.asarray(field.u)
+    for axis in (0, 1):
+        if shape[axis] > u.shape[axis]:
+            u = _centred_resize(u, shape[axis], axis)
+    return dataclasses.replace(field, u=np.asarray(u, FIELD_DTYPE)) if u.shape != field.u.shape else field
+
+
 def _to_debye(field: Field, pilot: PilotState) -> Field:
     r = _debye_radius(field, pilot)
     if field.representation == "sphere_exact" and field.ref_R == (r, r):
@@ -420,13 +507,12 @@ def _fit_window(field: Field, pilot: PilotState, ds: float, n_max: int) -> tuple
     is coarsened by an integer factor ``r`` with band-limited resampling, then padded. ``r`` is the
     larger of the factor that gives ``1/(2·B·SPECTRUM_OVERSAMPLE)`` (``B`` = half-band holding all but
     ``BAND_TAIL_REL`` of the power) and the smallest factor that fits the window under ``n_max``,
-    but at most ``1/(2·B_w)`` (one sample per Nyquist interval of the half-band ``B_w`` holding all but
-    ``WINDOW_TAIL_REL``, the window's own loss budget: aliasing that tail costs no more than the window
-    edge may) and ``MAX_PITCH_COARSEN``. When even that does not fit, the window is capped at ``n_max``
+    but at most ``1/(2·B)`` (one sample per Nyquist interval; ``BAND_TAIL_REL = WINDOW_TAIL_REL``, the
+    window's own loss budget, so aliasing that tail costs no more than the window edge may) and
+    ``MAX_PITCH_COARSEN``. When even that does not fit, the window is capped at ``n_max``
     (the warning says "창 제한") and the segment's energy check reports the loss. The bands are
     :func:`band_half_width_px` (float64, noise-aware): the float32 marginal it replaced could not resolve
-    a 1e-8 tail (float32 eps 1.2e-7) and read 35 px for a 45 px band (perf-fft repro), which hid that
-    ``1/(2·B)`` was the binding limit.
+    a 1e-8 tail (float32 eps 1.2e-7) and read 35 px for a 45 px band (perf-fft repro).
     """
     inten = np.abs(field.u).astype(np.float64) ** 2
     if not inten.any():
@@ -448,7 +534,7 @@ def _fit_window(field: Field, pilot: PilotState, ds: float, n_max: int) -> tuple
             band_px = band_half_width_px(field.u, axis)
             r_band = int(n_ax / (2.0 * band_px * SPECTRUM_OVERSAMPLE))
             r_fit = math.ceil(2.0 * need_px / max(n_max - 4, 1))  # 2·⌈need/r⌉ + 2 ≤ n_max
-            r_nyquist = int(n_ax / (2.0 * band_half_width_px(field.u, axis, WINDOW_TAIL_REL)))
+            r_nyquist = int(n_ax / (2.0 * band_px))
             r = max(1, min(max(r_band, r_fit), r_nyquist, MAX_PITCH_COARSEN))
         want = 2 * math.ceil(need_px / r) + 2
         n_new = max(n_ax // r, min(n_max, want))
@@ -524,6 +610,27 @@ class Pop4:
     grid: GridSpec = dataclasses.field(default_factory=GridSpec)
     theta_max_rad: float | None = None
     debye_rad: float | None = None
+    handoff: tuple[float | None, tuple[int, int] | None] | None = None
+    """W5 P3b D3: a bound concentric → ASM hand-off ``(s_cut, padded shape)`` (:meth:`handoff_plan` of a build
+    call), used as it is instead of planning from the call's own field, so a replay keeps the build's cut and grid."""
+
+    def _route(self, field: Field, pilot: PilotState, ds: float):
+        theta = self.theta_max_rad if self.theta_max_rad is not None else theta_max_rad(field, pilot, ds)
+        debye_rad = self.debye_rad if self.debye_rad is not None else debye_estimate_rad(field, pilot, ds)
+        route = segment_route(pilot, ds, theta, debye_rad=debye_rad)
+        first = route.steps[0].kind
+        cur = _onto_pilot_sphere(field, pilot, first) if first in ("concentric", "debye") else field
+        return theta, debye_rad, route, cur
+
+    def handoff_plan(
+        self, field: Field, pilot: PilotState, ds: float
+    ) -> tuple[float | None, tuple[int, int] | None] | None:
+        """The concentric → ASM hand-off this call would make (``_concentric_handoff``); None with ``auto_promote``
+        off (the hand-off is a window adaptation; AC-18 keeps the route's legs) or nothing to route."""
+        if ds == 0.0 or not self.grid.auto_promote or field.representation not in INPUT_REPRESENTATIONS:
+            return None
+        _, _, route, cur = self._route(field, pilot, ds)
+        return _concentric_handoff(cur, pilot, self._legs(route, cur, pilot), self.grid.n_max)
 
     def _legs(self, route, field: Field, pilot: PilotState) -> list[tuple[str, float, float]]:
         legs = [(st.kind, st.s_from_mm, st.s_to_mm) for st in route.steps]
@@ -548,9 +655,7 @@ class Pop4:
             same = dataclasses.replace(field)
             return make_result(same, dataclasses.replace(pilot), pilot, ds, {"energy_ratio": 1.0})
 
-        theta = self.theta_max_rad if self.theta_max_rad is not None else theta_max_rad(field, pilot, ds)
-        debye_rad = self.debye_rad if self.debye_rad is not None else debye_estimate_rad(field, pilot, ds)
-        route = segment_route(pilot, ds, theta, debye_rad=debye_rad)
+        theta, debye_rad, route, cur = self._route(field, pilot, ds)
         pad = self.grid.pad
         props = {
             "asm": AngularSpectrum(grid=self.grid),
@@ -563,10 +668,14 @@ class Pop4:
         warnings: list[WaveWarning] = list(route.warnings)
         extras: dict[str, Field] = {}
         nyquist = 0.0
-        first = route.steps[0].kind
-        cur = _onto_pilot_sphere(field, pilot, first) if first in ("concentric", "debye") else field
         cur_pilot = pilot
-        for kind, a, b in self._legs(route, cur, pilot):
+        legs = self._legs(route, cur, pilot)
+        if self.grid.auto_promote:
+            plan = self.handoff if self.handoff is not None else _concentric_handoff(cur, pilot, legs, self.grid.n_max)
+            if plan[1] is not None:
+                cur = _pad_at_least(cur, plan[1])
+            legs = _hand_off(legs, plan[0])
+        for kind, a, b in legs:
             d = b - a
             if d == 0.0:
                 continue

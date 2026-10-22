@@ -91,28 +91,37 @@ class _FakeCache:
 
 
 class _FakePipeline:
-    def __init__(self, laser: LaserSource, window_mm: float, f_mm: float, s_lens: float, input_field) -> None:
+    def __init__(self, laser, window_mm, f_mm, s_lens, input_field, s_in=None, cache_cls=None) -> None:
         self.laser, self.window, self.f, self.s_lens, self.input_field = laser, window_mm, f_mm, s_lens, input_field
+        self.s_in, self.cache_cls = s_in, cache_cls or _FakeCache
 
     def input_plane(self, preview: bool = False) -> InputPlane:
-        d = self.window / N
-        return InputPlane(self.laser.waist_s_mm, IDENTITY_FRAME, 1.0, d, d, (N, N))
+        s_in = self.laser.waist_s_mm if self.s_in is None else self.s_in
+        window = self.window
+        if window is None:  # the real pipeline's rule: half-width 3 w(s_in) of the source's own coherent beam
+            z = s_in - self.laser.waist_s_mm
+            w0 = self.laser.w0_mm[0]
+            window = 6.0 * w0 * math.sqrt(1.0 + (WL * z / (math.pi * w0 * w0)) ** 2)
+        d = window / N
+        return InputPlane(s_in, IDENTITY_FRAME, 1.0, d, d, (N, N))
 
     def build_cache(self, cancel=None, preview=False) -> _FakeCache:
         field, pilot = self.input_field
-        return _FakeCache(self.input_plane(), field, pilot, self.f, self.s_lens)
+        return self.cache_cls(self.input_plane(), field, pilot, self.f, self.s_lens)
 
 
 class _Recorder:
     """Factory that records the constructed pipelines."""
 
-    def __init__(self, window_mm: float, f_mm: float = math.inf, s_lens: float = 0.0) -> None:
-        self.window, self.f, self.s_lens = window_mm, f_mm, s_lens
+    def __init__(
+        self, window_mm: float | None, f_mm: float = math.inf, s_lens: float = 0.0, s_in=None, cache_cls=None
+    ) -> None:
+        self.window, self.f, self.s_lens, self.s_in, self.cache_cls = window_mm, f_mm, s_lens, s_in, cache_cls
         self.sources: list[LaserSource] = []
 
     def __call__(self, system, glass, source, grid, surface_model="ray", *, input_field=None):
         self.sources.append(source)
-        return _FakePipeline(source, self.window, self.f, self.s_lens, input_field)
+        return _FakePipeline(source, self.window, self.f, self.s_lens, input_field, self.s_in, self.cache_cls)
 
 
 def _laser(m2=(1.2, 1.2), w0=0.1, waist=-60.0):
@@ -217,7 +226,9 @@ def test_pipeline_gets_basis_pilot_and_embedded_window_source():
     rec = _Recorder(16.0)
     pipe, cache = _build(laser, rec)
     assert all(s.m2 == (1.0, 1.0) for s in rec.sources)
-    assert rec.sources[-1].w0_mm[0] == pytest.approx(0.3 * math.sqrt(1.2))
+    assert rec.sources[-1].w0_mm[0] == pytest.approx(
+        0.3 * math.sqrt(5.0 / 1.2)
+    )  # true radius x widest-mode factor (K = 3)
     pilot = cache.base.pilot
     assert pilot.zR_mm[0] == pytest.approx(math.pi * (0.3**2 / 1.2) / WL, rel=1e-9)
     assert cache.base.field.representation == "plane"
@@ -321,9 +332,117 @@ def test_real_sum_focus_radius_matches_m2_embedded_abcd_and_conserves_power(la11
         assert w_sum == pytest.approx(w_ideal, rel=0.03)
         assert w_sum / second_moment_radius(cache.base.at(s_q))[0] == pytest.approx(math.sqrt(m2), rel=0.03)
         assert _power(f) == pytest.approx(p_in, rel=0.01)
-    for mode, field_in in zip(cache.modes[1:], cache._fields, strict=True):
+    for mode in cache.modes[1:]:
+        field_in = cache._mode_field(mode)
         out = cache.base.replay(field_in, s)
         assert _power(out) == pytest.approx(p_in, rel=0.01), (mode.m, mode.n)
-        assert cache.warnings_at(s) != cache.base.warnings_at(s)  # replay notes (wider modes) reach the section
-    codes = {code for code, _ in cache.warnings_at(s)}
-    assert codes <= {"nyquist", "energy_loss", "window"}
+    merged = cache.warnings_at(s)
+    assert all(w in merged for w in cache.base.warnings_at(s))  # base warnings kept, replay notes only added
+
+
+# --- I5 R1 fix round -------------------------------------------------------------------------------------
+
+
+def _hg_power_ratio_shortfall(cache) -> float:
+    """1 - weighted mean of (sampled P_mn / P_00) / (2^(m+n) m! n!): the power the input window cuts."""
+    from scipy.special import eval_hermite  # noqa: PLC0415
+
+    f0 = cache.field0
+    ny, nx = f0.u.shape
+    gx, gy = np.abs(f0.u[ny // 2, :]), np.abs(f0.u[:, nx // 2])
+    b = np.linalg.inv(np.asarray(cache.pilot0.Q)).imag
+    wx = math.sqrt(-2.0 / (cache.pilot0.k0_per_mm * b[0, 0]))
+    wy = math.sqrt(-2.0 / (cache.pilot0.k0_per_mm * b[1, 1]))
+    x = (np.arange(nx) - nx // 2) * f0.dx
+    y = (np.arange(ny) - ny // 2) * f0.dy
+    short = 0.0
+    for mode in cache.modes:
+        rx = np.sum(eval_hermite(mode.m, math.sqrt(2) * x / wx) ** 2 * gx**2) / np.sum(gx**2)
+        ry = np.sum(eval_hermite(mode.n, math.sqrt(2) * y / wy) ** 2 * gy**2) / np.sum(gy**2)
+        ana = 2.0 ** (mode.m + mode.n) * math.factorial(mode.m) * math.factorial(mode.n)
+        short += mode.weight * (1.0 - rx * ry / ana)
+    return short
+
+
+def test_window_covers_the_true_gsm_beam_far_from_the_waist():
+    """H1: w0 = 2 um, M² = 3, waist 4 mm before SURF 1 -> input plane 6 mm from the waist (far field)."""
+    laser = LaserSource(WL_UM, (0.002, 0.002), -4.0, (3.0, 3.0))
+    _, cache = _build(laser, _Recorder(None, s_in=-10.0))
+    assert _hg_power_ratio_shortfall(cache) < 0.01
+    assert not [w for w in cache.warnings_at(-5.0) if w[0] == "energy_loss"]
+
+
+def test_window_loss_is_reported_as_energy_loss():
+    laser = _laser(m2=(3.0, 3.0), w0=0.3, waist=0.0)
+    _, cache = _build(laser, _Recorder(0.5))  # a 0.5 mm window cuts the M² = 3 beam
+    assert any(code == "energy_loss" for code, _ in cache.warnings_at(0.0))
+
+
+def test_preview_keeps_m2_exact_with_four_modes_per_axis():
+    """M1: 16 modes, beta' re-solved so the effective M² equals the nominal one (it was 2.47 for M² = 3)."""
+    laser = _laser(m2=(3.0, 3.0), w0=0.3, waist=0.0)
+    pipe = GsmPipeline(object(), object(), laser, GridSpec(), pipeline_factory=_Recorder(16.0))  # type: ignore[arg-type]
+    cache = pipe.build_cache(preview=True)
+    assert len(cache.modes) <= MAX_REALTIME_MODES
+    assert sum(m.weight for m in cache.modes) == pytest.approx(1.0)
+    assert sum(m.weight * (2 * m.m + 1) for m in cache.modes) == pytest.approx(3.0, rel=1e-6)
+    assert sum(m.weight * (2 * m.n + 1) for m in cache.modes) == pytest.approx(3.0, rel=1e-6)
+    assert not [w for w in cache.warnings_at(0.0) if w[0] == "energy_loss"]
+
+
+def test_preview_warns_when_four_modes_cannot_reach_m2():
+    laser = _laser(m2=(5.0, 5.0), w0=0.3, waist=0.0)
+    pipe = GsmPipeline(object(), object(), laser, GridSpec(), pipeline_factory=_Recorder(16.0))  # type: ignore[arg-type]
+    cache = pipe.build_cache(preview=True)
+    assert any(code == "energy_loss" for code, _ in cache.warnings_at(0.0))
+
+
+class _OtherPitchCache(_FakeCache):
+    """replay lands on a grid of twice the pitch (the replay contract allows a different pitch)."""
+
+    def replay(self, field_in: Field, out_s_mm: float) -> Field:
+        f = super().replay(field_in, out_s_mm)
+        return replace(f, u=np.ascontiguousarray(f.u[::2, ::2]), dx=2 * f.dx, dy=2 * f.dy)
+
+
+def test_off_grid_replay_is_resampled_not_raised():
+    """M2: modes 1+ on another grid go through resample_to_grid onto mode 0's grid."""
+    laser = _laser(m2=(1.2, 1.2), w0=0.3, waist=0.0)
+    z = 3.0 * math.pi * 0.09 / (1.2 * WL)
+    w_exp = 0.3 * math.sqrt(1.0 + (1.2 * WL * z / (math.pi * 0.09)) ** 2)
+    _, cache = _build(laser, _Recorder(16.0, cache_cls=_OtherPitchCache))
+    f = cache.at(z)
+    assert f.u.shape == (N, N)
+    assert second_moment_radius(f)[0] == pytest.approx(w_exp, rel=0.03)
+    assert _power(f) == pytest.approx(_power(cache.field0), rel=0.01)
+
+
+@pytest.mark.parametrize("z_zr", [0.0, 3.0])
+def test_m2_three_width_pins_the_hermite_argument(z_zr):
+    """M4: K = 10 per axis; a wrong Hermite width (x1.15) changes the second moment by several percent."""
+    m2, w0 = 3.0, 0.3
+    zr = math.pi * w0**2 / (m2 * WL)
+    z = z_zr * zr
+    w_exp = w0 * math.sqrt(1.0 + (m2 * WL * z / (math.pi * w0**2)) ** 2)
+    _, cache = _build(_laser(m2=(m2, m2), w0=w0, waist=0.0), _Recorder(24.0))
+    wx, wy = second_moment_radius(cache.at(z))
+    assert wx == pytest.approx(w_exp, rel=0.02)
+    assert wy == pytest.approx(w_exp, rel=0.02)
+
+
+class _Token:
+    flag = False
+
+    def is_cancelled(self) -> bool:
+        return self.flag
+
+
+def test_at_is_cancellable_and_large_m2_builds_on_the_full_tier():
+    laser = _laser(m2=(12.0, 12.0), w0=0.3, waist=0.0)  # per-axis cap instead of a ValueError
+    tok = _Token()
+    pipe = GsmPipeline(object(), object(), laser, GridSpec(), pipeline_factory=_Recorder(30.0))  # type: ignore[arg-type]
+    cache = pipe.build_cache(tok)  # type: ignore[arg-type]
+    assert MAX_REALTIME_MODES < len(cache.modes) <= 1024
+    tok.flag = True
+    with pytest.raises(CancelledError):
+        cache.at(1.0)
