@@ -7,6 +7,7 @@ section are pinned here (wave/pipeline.py, "In-glass sections")."""
 import dataclasses
 import math
 import threading
+import time
 import tomllib
 from pathlib import Path
 
@@ -34,6 +35,7 @@ with (DATA / "ac_constants.toml").open("rb") as _fh:
 # diffraction the geometric a2 map leaves out (a2 with rays at every pixel agrees with 128² rays to 1e-8 on LA1131).
 IN_GLASS_BOUND = {"LA1131": (1e-3, 2e-5), "AL100200G": (3e-3, 1e-4), "45-089": (4e-2, 1.2e-2)}
 HOP_POWER_REL = 1e-6  # the hop is free propagation in one medium: it keeps the entry's power
+HOP_GRID_REL = 5e-5  # LA1131 hop at 512² vs 1024² (measured 1.0e-5; its distance to a2 is 4e-4 on both)
 
 
 @pytest.fixture(scope="module")
@@ -490,3 +492,61 @@ def test_memo_of_another_cache_raises_and_another_field_resets_it(memo_cases):
     tilted = _tilted(own, 2e-5)
     np.testing.assert_array_equal(cache.replay(tilted, 120.0, memo=memo).u, cache.replay(tilted, 120.0).u)
     assert memo["input"] is tilted
+
+
+# --- in-glass: lead conditions (W6 B approval) -------------------------------------------------------------------------
+
+
+def test_the_concentric_lit_step_watch_runs_on_an_in_glass_hop(la1131, glass):
+    """N15: an under-sampled in-glass hop (LA1131 filled by w0 = 8 mm on 128², no promotion: residual steps ~π per
+    pixel) warns the concentric leg's lit-pixel nyquist on the section, as on any free segment."""
+    grid = dataclasses.replace(GRID, auto_promote=False)
+    cache = pl.WavePipeline(la1131, glass, LaserSource(WL_UM, (8.0, 8.0), -10.0, (1.0, 1.0)), grid).build_cache()
+    for s in (1.6, 3.2, 5.0):
+        hop = [t for c, t in cache.warnings_at(s) if c == "nyquist" and t.startswith("[concentric")]
+        assert hop and "동심 전달 잔여 위상 Nyquist" in hop[0], (s, cache.warnings_at(s))
+
+
+def test_in_glass_hop_has_converged_on_la1131_so_its_deviation_is_diffraction(la1131, glass):
+    """The AC-18 beam at 512² and 1024²: the hop changes by < HOP_GRID_REL between them, ten times less than its
+    distance to the a2 path, and that distance stays the same on both grids (diffraction, not sampling)."""
+    source = LaserSource(la1131.wavelengths_um[0], (1.0, 1.0), -50.0, (1.0, 1.0))
+    runs = {}
+    for n in (512, 1024):
+        cache = pl.WavePipeline(la1131, glass, source, GridSpec(n=n, n_max=2048, auto_promote=False)).build_cache()
+        runs[n] = (cache, _interior(cache))
+    s = 4.8
+    hop = {n: runs[n][0].at(s) for n in runs}
+    a2 = {n: runs[n][1].build(runs[n][1].a2_s(s))(*runs[n][1].start).field for n in runs}
+
+    def rel(a, b):
+        u = np.asarray(a.u, np.complex128)
+        return np.linalg.norm(_on_grid(a, b) - u) / np.linalg.norm(u)
+
+    grid_change = rel(hop[1024], hop[512])
+    dev = [rel(a2[n], hop[n]) for n in runs]
+    assert grid_change < HOP_GRID_REL and dev[0] > 10 * grid_change
+    assert dev[1] == pytest.approx(dev[0], rel=0.05)
+
+
+def test_a_full_build_makes_its_entry_planes_in_the_background(glass, monkeypatch):
+    """A full-tier build starts one thread per glass gap that makes its entry plane, so the first in-glass section is
+    one hop; a preview build leaves them to the first query; a cancelled build token skips the work."""
+    system = _load("45-089")
+    source = LaserSource(0.5876, (0.5, 0.5), -10.0, (1.0, 1.0))
+    full = pl.WavePipeline(system, glass, source, GRID).build_cache()
+    piece = _interior(full)
+    deadline = time.monotonic() + 60.0
+    while len(piece.entries) < len(piece.gaps) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert sorted(piece.entries) == [0, 1]
+    calls = []
+    monkeypatch.setattr(piece, "build", lambda out_s: calls.append(out_s))
+    full.at(1.0)
+    full.at(2.5)
+    assert calls == []
+    preview = _interior(pl.WavePipeline(system, glass, source, GRID).build_cache(preview=True))
+    time.sleep(0.2)
+    assert preview.entries == {}
+    pl._warm(preview, 0, _Token(True))
+    assert preview.entries == {}
