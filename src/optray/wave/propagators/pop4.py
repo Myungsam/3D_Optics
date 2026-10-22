@@ -22,6 +22,13 @@ Legs
   waist plane (``waist_plane_s_mm``), unless one of its steps would alias (the step's output window
   on fresnel2's beam-following grid is longer than its DFT period ``λ_m·|d|/d_in``); the pair then
   runs as two single legs.
+- One side of the focus (W5 P3): an ``out_out`` pair whose waist plane lies outside the call's span
+  (``(w − a)·(b − w) ≤ 0``, no axis waist inside) runs as one ``concentric`` leg on the exact pilot sphere
+  (:func:`_one_side_sphere`) instead of fresnel2 through the virtual waist, whose pilot-following waist grid cuts a
+  hard-edged beam's Airy rings (a 2 mm stop 300 mm before its focus: P 0.84 and a centre-peaked blob at s = 100,
+  rel. L2 0.52 vs ASM; concentric P 0.998, L2 0.013–0.021). The route stays ``fresnel`` (the RC-1 check). When a
+  ``plane``/``sphere_quad`` field would alias on the exact sphere (a parabolic PARAXIAL wavefront at a high NA) or
+  the pilot is rotated, the pair stays fresnel2.
 - Short Fresnel legs run as ASM (review I2 R3 H1, :func:`fresnel_cuts_beam`). Fresnel1 keeps the centre
   ``1/pad`` of the alias period ``λ_m·|d|/d_i``, so its output half-window is ``λ_m·|d|/(2·pad·d_i)``;
   the beam there needs ``h_i·g_i`` (``h_i`` the input half-width holding all but ``WINDOW_TAIL_REL``
@@ -101,6 +108,7 @@ from optray.wave.pilot import (
     debye_criterion_rad,
     fresnel_eps_rad,
     segment_route,
+    waist_in_span,
     waist_plane_s_mm,
 )
 from optray.wave.propagators._common import PLANE_MATCH_TOL_MM, check_inputs, make_result
@@ -115,6 +123,8 @@ WINDOW_TAIL_REL = 1e-6  # marginal power allowed outside an ASM or Fresnel outpu
 # (a Gaussian edge at ≈ 2.4 w). 1e-4 put the edge at 1.9 w, |u| 2 % of the peak, and the ringing of
 # that cut tripled the error of the next concentric leg (review I2 R3 M1: 4.6e-4 vs 1.7e-4 waves).
 BAND_TAIL_REL = 1e-8  # spectral power allowed outside the half-band B that a coarsened pitch must keep
+NOISE_FLOOR_REL = 1e-8  # a marginal-spectrum floor at most this fraction of its peak is round-off, not band
+NOISE_FLOOR_EDGE = 8  # the floor is the median of the outer n // NOISE_FLOOR_EDGE bins on each side
 SPECTRUM_OVERSAMPLE = 2.0  # a coarsened ASM pitch still samples the field's band twice over Nyquist
 MAX_PITCH_COARSEN = 16  # an ASM window adaptation never makes the pitch more than 16x coarser (I2 R3 L2)
 STEP_SKIP_MM = 1e-9  # a Debye centre this close to the leg end is not followed by an ASM leg
@@ -253,6 +263,29 @@ def _onto_pilot_sphere(field: Field, pilot: PilotState, kind: str) -> Field:
     return _rereference(field, "sphere_exact", ref_r=target)
 
 
+def _one_side_sphere(field: Field, pilot: PilotState) -> Field | None:
+    """The field on the exact pilot sphere (``R_i = s − s_waist_i``) for a one-sided concentric leg, or None when
+    moving a ``plane``/``sphere_quad`` field there would step the residual by more than ``NYQUIST_GRADIENT_LIMIT``
+    per pixel over its support (a parabolic PARAXIAL wavefront at a high NA is not a sphere) or the pilot is rotated
+    (no ``ref_R`` form). A ``sphere_exact`` field keeps its own sphere."""
+    if field.representation == "sphere_exact":
+        return field
+    if pilot.axes_angle_rad != 0.0 or field.representation not in ("plane", "sphere_quad"):
+        return None
+    radii = (field.s_mm - pilot.s_waist_mm[0], field.s_mm - pilot.s_waist_mm[1])
+    if not all(math.isfinite(r) and r != 0.0 for r in radii):
+        return None
+    x, y = _coords(field.u.shape, field.dx, field.dy)
+    k0, n = field.k0_per_mm, field.n
+    dphi = _ref_phase(field.representation, field.ref_Q, None, x, y, k0, n) - sphere_exact_phase(x, y, radii, k0, n)
+    sup = _support_mask(field.u)
+    for axis in (0, 1):
+        pair = np.logical_and(np.delete(sup, 0, axis=axis), np.delete(sup, -1, axis=axis))
+        if pair.any() and float(np.abs(np.diff(dphi, axis=axis))[pair].max()) > NYQUIST_GRADIENT_LIMIT:
+            return None
+    return _rereference(field, "sphere_exact", ref_r=radii)
+
+
 def _to_debye(field: Field, pilot: PilotState) -> Field:
     r = _debye_radius(field, pilot)
     if field.representation == "sphere_exact" and field.ref_R == (r, r):
@@ -330,11 +363,26 @@ def _tail_half_width_px(marginal: NDArray[np.float64], rel: float) -> int:
     """Smallest k such that the marginal power outside pixels ``c − k .. c + k`` is ≤ rel·total."""
     n = marginal.size
     c = n // 2
-    cs = np.concatenate(([0.0], np.cumsum(marginal)))
+    cs = np.concatenate(([0.0], np.cumsum(marginal, dtype=np.float64)))  # float64: a 1e-8 tail is below float32 eps
     total = cs[-1]
     k = np.arange(max(c, n - 1 - c) + 1)
     outside = cs[np.clip(c - k, 0, n)] + (total - cs[np.clip(c + k + 1, 0, n)])
     return int(np.argmax(outside <= rel * total))
+
+
+def band_half_width_px(u: NDArray, axis: int, rel: float = BAND_TAIL_REL) -> int:
+    """Half-band (spectral pixels about the centre, ≥ 1) of ``u`` along array ``axis`` holding all but ``rel`` of the
+    power, noise-aware (W5 P3b, rule shared with fresnel2): the |FFT|² is taken in float64 from a complex128 FFT,
+    and a white floor of the marginal (the median of its outer ``n // NOISE_FLOOR_EDGE`` bins on each side, when it
+    is at most ``NOISE_FLOOR_REL`` of the marginal peak) is subtracted twice over before the tail is measured, so
+    complex64 round-off in the field cannot widen the band."""
+    spec = np.abs(np.fft.fftshift(np.fft.fft2(np.fft.ifftshift(np.asarray(u, np.complex128))))) ** 2
+    m = spec.sum(axis=1 - axis)
+    k = max(m.size // NOISE_FLOOR_EDGE, 1)
+    floor = float(np.median(np.concatenate((m[:k], m[-k:]))))
+    if floor <= NOISE_FLOOR_REL * float(m.max(initial=0.0)):
+        m = np.clip(m - 2.0 * floor, 0.0, None)
+    return max(_tail_half_width_px(m, rel), 1)
 
 
 def _centred_resize(u: NDArray, n_new: int, axis: int) -> NDArray:
@@ -372,9 +420,13 @@ def _fit_window(field: Field, pilot: PilotState, ds: float, n_max: int) -> tuple
     is coarsened by an integer factor ``r`` with band-limited resampling, then padded. ``r`` is the
     larger of the factor that gives ``1/(2·B·SPECTRUM_OVERSAMPLE)`` (``B`` = half-band holding all but
     ``BAND_TAIL_REL`` of the power) and the smallest factor that fits the window under ``n_max``,
-    but at most ``1/(2·B)`` (one sample per Nyquist interval) and ``MAX_PITCH_COARSEN``. When even
-    that does not fit, the window is capped at ``n_max`` (the warning says "창 제한") and the
-    segment's energy check reports the loss.
+    but at most ``1/(2·B_w)`` (one sample per Nyquist interval of the half-band ``B_w`` holding all but
+    ``WINDOW_TAIL_REL``, the window's own loss budget: aliasing that tail costs no more than the window
+    edge may) and ``MAX_PITCH_COARSEN``. When even that does not fit, the window is capped at ``n_max``
+    (the warning says "창 제한") and the segment's energy check reports the loss. The bands are
+    :func:`band_half_width_px` (float64, noise-aware): the float32 marginal it replaced could not resolve
+    a 1e-8 tail (float32 eps 1.2e-7) and read 35 px for a 45 px band (perf-fft repro), which hid that
+    ``1/(2·B)`` was the binding limit.
     """
     inten = np.abs(field.u).astype(np.float64) ** 2
     if not inten.any():
@@ -384,7 +436,6 @@ def _fit_window(field: Field, pilot: PilotState, ds: float, n_max: int) -> tuple
     w_b = _beam_radii(q_a + (ds / pilot.n) * np.eye(2), pilot.wl0_mm)
     u = np.asarray(field.u)
     pitch = [field.dx, field.dy]
-    spec = None
     changed = []
     for axis, i in ((1, 0), (0, 1)):  # array axis, pilot/grid axis (x, y)
         n_ax, d = u.shape[axis], pitch[i]
@@ -394,12 +445,10 @@ def _fit_window(field: Field, pilot: PilotState, ds: float, n_max: int) -> tuple
             continue
         r = 1
         if 2 * math.ceil(need_px) + 2 > n_max:
-            if spec is None:
-                spec = np.abs(np.fft.fftshift(np.fft.fft2(np.fft.ifftshift(field.u)))) ** 2
-            band_px = max(_tail_half_width_px(spec.sum(axis=1 - axis), BAND_TAIL_REL), 1)
+            band_px = band_half_width_px(field.u, axis)
             r_band = int(n_ax / (2.0 * band_px * SPECTRUM_OVERSAMPLE))
             r_fit = math.ceil(2.0 * need_px / max(n_max - 4, 1))  # 2·⌈need/r⌉ + 2 ≤ n_max
-            r_nyquist = int(n_ax / (2.0 * band_px))
+            r_nyquist = int(n_ax / (2.0 * band_half_width_px(field.u, axis, WINDOW_TAIL_REL)))
             r = max(1, min(max(r_band, r_fit), r_nyquist, MAX_PITCH_COARSEN))
         want = 2 * math.ceil(need_px / r) + 2
         n_new = max(n_ax // r, min(n_max, want))
@@ -480,6 +529,9 @@ class Pop4:
         legs = [(st.kind, st.s_from_mm, st.s_to_mm) for st in route.steps]
         if route.out_route == "fresnel" and [k for k, _, _ in legs] == ["fresnel", "fresnel"]:
             (_, a, w), (_, _, b) = legs
+            one_side = (w - a) * (b - w) <= 0.0 and not waist_in_span(pilot, a, b)
+            if one_side and _one_side_sphere(field, pilot) is not None:
+                return [("concentric", a, b)]  # one side of the focus: no detour through the virtual waist
             return legs if _two_step_aliases(field, pilot, w - a, b - w) else [("fresnel2", a, b)]
         if legs[0][0] == "debye":
             _, a, b = legs[0]
@@ -528,6 +580,8 @@ class Pop4:
                         warnings.append(promoted)
             elif kind in ("fresnel", "fresnel2"):
                 f_in = _to_fresnel(cur, cur_pilot)
+            elif kind == "concentric" and route.out_route == "fresnel":  # the one-sided leg (_legs)
+                f_in = _one_side_sphere(cur, cur_pilot)
             elif kind == "concentric":
                 f_in = cur if cur.representation in ("plane", "sphere_exact") else _to_plane(cur)
             else:

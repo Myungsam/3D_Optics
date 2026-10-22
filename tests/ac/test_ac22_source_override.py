@@ -4,6 +4,7 @@ Plan §5 AC-22 (l.808), decision D12, constants in ``tests/data/ac_constants.tom
 Independent oracle: a y-nu paraxial trace of LA1131 written inside this file (N-BK7 Sellmeier
 coefficients are read from ``tests/data/glass_fixture.json``, not from the code under test).
 """
+
 from __future__ import annotations
 
 import importlib
@@ -49,8 +50,19 @@ def _resolve(name: str):
     return getattr(importlib.import_module(mod), attr)
 
 
+_OPEN_SESSIONS: list = []  # each runs real cache builds in the background; closed after every test
+
+
+@pytest.fixture(autouse=True)
+def _close_sessions():
+    yield
+    while _OPEN_SESSIONS:
+        _OPEN_SESSIONS.pop().close()
+
+
 def _open_session():
     session = _resolve("session")()
+    _OPEN_SESSIONS.append(session)
     res = session.open_lens(LA1131)
     assert res.ok, res.message
     return session
