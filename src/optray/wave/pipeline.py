@@ -111,9 +111,14 @@ Replay (contract v1.9 C2, ``ReplayableFieldCache``)
 the frozen build (isoplanatic reuse, plan l.195): every free segment with the build's start window, pilot and
 route (θ_max as bound, the Debye criterion the build's own anchor field gives), every operator with the build's
 input pilot, re-reference, envelope window and Nyquist refinements, and the plane at ``out_s_mm`` from the
-same anchor as :meth:`~PipelineCache.at`. Nothing re-adapts (no reroutes, no window fitting), so the build's
-own input gives ``at(s)`` bit for bit and every replay lands on the grid of ``at(s)`` (a pop4 leg that adapts
-its ASM window differently is put back on the build's grid; a different pitch stays and is reported).
+same anchor as :meth:`~PipelineCache.at`. pop4 runs the build call's recorded leg plan (``Pop4.plan``: leg kinds,
+Fresnel pads, ASM windows, fresnel2 waist/output grids, caustic Debye grids). Nothing re-adapts (no reroutes, no
+window fitting), so the build's own input gives ``at(s)`` bit for bit. Another input lands on ``at(s)``'s grid OR
+warns ``nyquist`` and returns its own pitch (consumers resample, contract C3): a fresnel2 leg keeps the build's
+grids only while the input's own band fits them (fresnel2's band rule); a wider band (a narrower beam, a tilt)
+runs on its own grids, since the frozen waist window would truncate its focus (a TEM00 of half the build's width
+read 2.7 % wide past the focus, silently; R3c F1). Other legs that land on another grid are put back on the build's
+grid where the pitch matches (power-checked) and reported where it does not.
 ``replay_warnings()`` holds the calls' own warnings plus ``nyquist`` when the input's mean tilt steps the phase
 by more than ``NYQUIST_GRADIENT_LIMIT`` per pixel, when a free segment keeps less power than the build's own
 call (the tilted beam left a frozen window, e.g. the fresnel2 focus grid that follows the on-axis spot), or

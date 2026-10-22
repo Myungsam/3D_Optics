@@ -1053,12 +1053,15 @@ def test_tilt_past_the_frozen_grid_warns_nyquist(glass):
 
 def test_tilted_plane_wave_replay_keeps_its_power_through_the_fresnel2_focus(glass):
     """fresnel2-grid (W5 P3b): the plane-wave focus window is now the step-1 DFT period, not the on-axis Airy spot
-    (±14 µm): a 4e-4 tilt that moves the spot 40 µm keeps its power on the frozen grid, with no window warning."""
+    (±14 µm): a 4e-4 tilt that moves the spot 40 µm keeps its power and lands at f·θ, with no power warning (its
+    tilted band is wider than the build's fresnel2 waist window, so the leg takes its own grid with a nyquist note,
+    R3c F1)."""
     cache = _cache(_paraxial(100.0, 150.0), glass, PlaneWaveSource(WL_UM, 10.0))
     own = _disc_input(cache.plane, 5.0)[0]
     focus = cache.replay(_tilted(own, 4e-4), 100.0)
     assert _power(focus) == pytest.approx(_power(cache.at(100.0)), rel=pl.ENERGY_LOSS_WARN_REL)
-    assert not any(code in ("nyquist", "energy_loss") for code, _ in cache.replay_warnings()), cache.replay_warnings()
+    power = [w for w in cache.replay_warnings() if w[0] == "energy_loss" or (w[0] == "nyquist" and "전력" in w[1])]
+    assert not power, cache.replay_warnings()  # the band may take its own fresnel2 grid (a note), power is kept
     assert _centroid(focus)[0] - _centroid(cache.at(100.0))[0] == pytest.approx(100.0 * 4e-4, rel=FOCUS_TOL_REL)
 
 
