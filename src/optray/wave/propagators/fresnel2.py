@@ -43,7 +43,6 @@ from optray.contracts.wave_types import (
     PropResult,
     WaveWarning,
 )
-from optray.wave import fft as wfft
 from optray.wave.pilot import fresnel_eps_rad, waist_plane_s_mm
 from optray.wave.propagators._common import check_inputs, make_result
 
@@ -52,24 +51,9 @@ STEP_SKIP_MM = 1e-6  # a step shorter than this is the identity (plane already a
 
 def scaled_dft(f: NDArray, alpha: float, m: int, axis: int, workers: int | None = None) -> NDArray[np.complex128]:
     """``X[q] = Σ_p f[p]·exp(+2πi·alpha·p·q)`` along ``axis`` with centred indices
-    ``p = j − N//2``, ``q = i − m//2`` (Bluestein: ``pq = (p² + q² − (q − p)²)/2``). The chirps and the
-    transformed kernel are cached in ``wave.fft.kernel_cache`` keyed (n, m, alpha); workers are capped by
-    ``wave.fft.workers``."""
+    ``p = j − N//2``, ``q = i − m//2`` (Bluestein: ``pq = (p² + q² − (q − p)²)/2``)."""
     f = np.moveaxis(np.asarray(f, np.complex128), axis, -1)
     n = f.shape[-1]
-    size = sfft.next_fast_len(n + m - 1)
-    w = wfft.workers(workers)
-    chirp_p, kernel, chirp_q = wfft.kernel_cache.get(
-        ("bluestein", n, m, float(alpha)), lambda: _bluestein(n, m, alpha, size, w)
-    )
-    a = sfft.fft(f * chirp_p, size, axis=-1, workers=w)
-    a *= kernel
-    c = sfft.ifft(a, axis=-1, overwrite_x=True, workers=w)[..., n - 1 : n - 1 + m]
-    return np.moveaxis(c * chirp_q, -1, axis)
-
-
-def _bluestein(n: int, m: int, alpha: float, size: int, workers: int):
-    """(chirp over p, FFT of the conjugate chirp over q − p, chirp over q) of ``scaled_dft``."""
     p = np.arange(n) - n // 2
     q = np.arange(m) - m // 2
     t = np.arange(-(m // 2) - (n - 1 - n // 2), m - m // 2 + n // 2)  # all q − p, length n + m − 1
@@ -77,7 +61,11 @@ def _bluestein(n: int, m: int, alpha: float, size: int, workers: int):
     def chirp(x: NDArray) -> NDArray[np.complex128]:  # exp(iπ·alpha·x²), reduced mod 1 turn
         return np.exp(2j * math.pi * np.mod(0.5 * alpha * x.astype(np.float64) ** 2, 1.0))
 
-    return chirp(p), sfft.fft(np.conj(chirp(t)), size, workers=workers), chirp(q)
+    size = sfft.next_fast_len(n + m - 1)
+    a = sfft.fft(f * chirp(p), size, axis=-1, workers=workers)
+    a *= sfft.fft(np.conj(chirp(t)), size)
+    c = sfft.ifft(a, axis=-1, overwrite_x=True, workers=workers)[..., n - 1 : n - 1 + m]
+    return np.moveaxis(c * chirp(q), -1, axis)
 
 
 def _coords(shape: tuple[int, int], dx: float, dy: float) -> tuple[NDArray, NDArray]:
@@ -115,12 +103,7 @@ def _rms_radius(u: NDArray, dx: float, dy: float) -> float:
 
 
 def _nyquist_ratio(
-    shape_a: tuple[int, int],
-    dxa: float,
-    dya: float,
-    c_eff: NDArray,
-    k0: float,
-    alpha: tuple[float, float],
+    shape_a: tuple[int, int], dxa: float, dya: float, c_eff: NDArray, k0: float, alpha: tuple[float, float],
     shape_b: tuple[int, int],
 ) -> float:
     """Worst of: pre-chirp gradient at the window edge over ``NYQUIST_GRADIENT_LIMIT`` (with the pilot
@@ -159,40 +142,18 @@ class TwoStepFresnel:
                 raise ValueError(f"{name} must be finite and > 0, got {v!r}")
 
     def _step(
-        self,
-        u: NDArray,
-        dxa: float,
-        dya: float,
-        ca: NDArray,
-        d: float,
-        dxb: float,
-        dyb: float,
-        cb: NDArray,
-        n: float,
-        wl0_mm: float,
+        self, u: NDArray, dxa: float, dya: float, ca: NDArray, d: float,
+        dxb: float, dyb: float, cb: NDArray, n: float, wl0_mm: float,
     ) -> NDArray[np.complex128]:
         """One Fresnel step: residual ``u`` against ``ca`` on grid a → residual against ``cb`` on grid b."""
         k0 = 2.0 * math.pi / wl0_mm
-
-        def pre_chirp():
-            x, y = _coords(u.shape, dxa, dya)
-            return np.exp(-0.5j * k0 * (_quad(ca, x, y) + (n / d) * (x * x + y * y)))
-
-        def post_chirp():
-            x, y = _coords(u.shape, dxb, dyb)
-            return np.exp(1j * (-0.5 * k0 * ((n / d) * (x * x + y * y) - _quad(cb, x, y))))
-
-        # Both chirps are kernels of (grid, d, n, λ0, reference): cached in ``wave.fft.kernel_cache``.
-        pre = wfft.kernel_cache.get(
-            wfft.kernel_key("fresnel2_pre", u.shape, dxa, dya, wl0_mm, d, n, *np.ravel(ca).tolist()), pre_chirp
-        )
-        post = wfft.kernel_cache.get(
-            wfft.kernel_key("fresnel2_post", u.shape, dxb, dyb, wl0_mm, d, n, *np.ravel(cb).tolist()), post_chirp
-        )
-        g = u.astype(np.complex128) * pre
+        x, y = _coords(u.shape, dxa, dya)
+        g = u.astype(np.complex128) * np.exp(-0.5j * k0 * (_quad(ca, x, y) + (n / d) * (x * x + y * y)))
         g = scaled_dft(g, dxa * dxb * n / (wl0_mm * d), u.shape[1], axis=1, workers=self.workers)
         g = scaled_dft(g, dya * dyb * n / (wl0_mm * d), u.shape[0], axis=0, workers=self.workers)
-        return (1j * n / (wl0_mm * d)) * dxa * dya * g * post
+        x, y = _coords(u.shape, dxb, dyb)
+        post = -0.5 * k0 * ((n / d) * (x * x + y * y) - _quad(cb, x, y))
+        return (1j * n / (wl0_mm * d)) * dxa * dya * g * np.exp(1j * post)
 
     def __call__(self, field: Field, pilot: PilotState, ds: float, medium: Medium) -> PropResult:
         if field.representation not in ("plane", "sphere_quad"):
@@ -261,28 +222,12 @@ class TwoStepFresnel:
             )
 
         waist = Field(
-            u=u_w.astype(FIELD_DTYPE),
-            dx=dxw,
-            dy=dyw,
-            wl0_um=field.wl0_um,
-            n=n,
-            s_mm=s_m,
-            representation="plane",
-            ref_Q=None,
-            ref_R=None,
-            frame=field.frame.translated_along_z(d1),
+            u=u_w.astype(FIELD_DTYPE), dx=dxw, dy=dyw, wl0_um=field.wl0_um, n=n, s_mm=s_m,
+            representation="plane", ref_Q=None, ref_R=None, frame=field.frame.translated_along_z(d1),
         )
         out = Field(
-            u=u2.astype(FIELD_DTYPE),
-            dx=dx2,
-            dy=dy2,
-            wl0_um=field.wl0_um,
-            n=n,
-            s_mm=s2,
-            representation="sphere_quad",
-            ref_Q=q2,
-            ref_R=None,
-            frame=field.frame.translated_along_z(ds),
+            u=u2.astype(FIELD_DTYPE), dx=dx2, dy=dy2, wl0_um=field.wl0_um, n=n, s_mm=s2,
+            representation="sphere_quad", ref_Q=q2, ref_R=None, frame=field.frame.translated_along_z(ds),
         )
         new_pilot = PilotState(q2, s2, n, pilot.wl0_um, pilot.frame.translated_along_z(ds))
         diagnostics = {

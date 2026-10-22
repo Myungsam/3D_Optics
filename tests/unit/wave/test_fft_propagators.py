@@ -1,5 +1,6 @@
-"""The other propagators on the shared FFT layer (W6 perf-fft): concentric, Debye, Fresnel1, TwoStepFresnel and
-pop4 reuse their kernels from ``wave.fft.kernel_cache`` (bit-identical repeat calls) and cap the FFT workers."""
+"""The other propagators on the shared FFT layer (W6 perf-fft): concentric, Debye and Fresnel1 reuse their kernels
+from ``wave.fft.kernel_cache`` (bit-identical repeat calls) and cap the FFT workers. pop4 and TwoStepFresnel are
+pilot-m2's (P3) until it merges."""
 
 import math
 
@@ -8,13 +9,11 @@ import pytest
 import scipy.fft as sfft
 
 from optray.contracts.optics_types import IDENTITY_FRAME
-from optray.contracts.wave_types import FIELD_DTYPE, Field, Medium, PilotState, pilot_from_waist, sphere_exact_phase
+from optray.contracts.wave_types import FIELD_DTYPE, Field, Medium, pilot_from_waist, sphere_exact_phase
 from optray.wave import fft as wfft
 from optray.wave.propagators.concentric import ConcentricTransfer, concentric, residual_kernel
 from optray.wave.propagators.debye import debye
 from optray.wave.propagators.fresnel1 import Fresnel1
-from optray.wave.propagators.fresnel2 import fresnel2, scaled_dft
-from optray.wave.propagators.pop4 import Pop4
 
 AIR = Medium(1.0, None)
 WL_UM = 0.6328
@@ -40,15 +39,6 @@ def _beam(z0, w0, n, d, rep="plane"):
     return Field(u.astype(FIELD_DTYPE), d, d, WL_UM, 1.0, 0.0, rep, None, ref_r, IDENTITY_FRAME), pilot
 
 
-def _astigmatic(n=128):
-    pilot = PilotState(np.diag([-50 + 2j, -80 + 20j]), 0.0, 1.0, 0.5, IDENTITY_FRAME)
-    d, k0 = 0.02, 2.0 * math.pi / 0.5e-3
-    x, y = _coords(n, d)
-    gx = np.sqrt(2j / (-50 + 2j)) * np.exp(-1j * k0 * x * x / (2 * (-50 + 2j)))
-    gy = np.sqrt(20j / (-80 + 20j)) * np.exp(-1j * k0 * y * y / (2 * (-80 + 20j)))
-    return Field((gx * gy).astype(FIELD_DTYPE), d, d, 0.5, 1.0, 0.0, "plane", None, None, IDENTITY_FRAME), pilot
-
-
 def _case(name):
     if name == "concentric":
         f, p = _beam(-60.0, 0.05, 128, 0.02)
@@ -62,16 +52,10 @@ def _case(name):
     if name == "fresnel1_pad1":
         f, p = _beam(0.0, 0.2, 128, 0.02)
         return Fresnel1(pad=1, output="plane"), f, p, -500.0
-    if name == "fresnel2":
-        f, p = _beam(-400.0, 0.2, 128, 0.02)
-        return fresnel2, f, p, 800.0
-    if name == "pop4_astigmatic":
-        f, p = _astigmatic()
-        return Pop4(theta_max_rad=0.1), f, p, 150.0
     raise KeyError(name)
 
 
-NAMES = ["concentric", "debye", "fresnel1_pad2", "fresnel1_pad1", "fresnel2", "pop4_astigmatic"]
+NAMES = ["concentric", "debye", "fresnel1_pad2", "fresnel1_pad1"]
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -142,16 +126,3 @@ def test_concentric_quadrant_kernel_equals_the_full_grid_formula(shape, limit):
     args = (shape, 0.004, 0.003, 0.5e-3, 37.0, -12.0, limit)
     q, _, _ = residual_kernel(*args)
     np.testing.assert_array_equal(wfft.unfold_quadrant(q, shape), _full_residual_kernel(*args))
-
-
-def test_scaled_dft_reuses_its_chirps():
-    rng = np.random.default_rng(2)
-    f = rng.standard_normal((5, 40)) + 1j * rng.standard_normal((5, 40))
-    wfft.kernel_cache.clear()
-    a = scaled_dft(f, 1.0 / 300.0, 33, axis=1)
-    assert wfft.kernel_cache.info()[:2] == (0, 1)
-    b = scaled_dft(f, 1.0 / 300.0, 33, axis=1)
-    np.testing.assert_array_equal(a, b)
-    scaled_dft(f, 1.0 / 300.0, 34, axis=1)
-    scaled_dft(f, 1.0 / 301.0, 33, axis=1)
-    assert wfft.kernel_cache.info()[:2] == (1, 3)
