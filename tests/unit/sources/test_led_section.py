@@ -1,13 +1,10 @@
 """Unit tests for sources/led_section.py (isoplanatic LED convolution, contract v1.9 C1/C2/C3/C5).
 
-``resample_to_grid`` (C3) and the pipeline's ``input_field``/``input_plane`` (C1) are real; ``replay``
-(C2, lane pilot-m2 P2) is not merged yet. Two stand-ins carry the C2 signature until it is:
-
-- ``_FakePipeline``: an analytic PARAXIAL lens (optional stop at the lens) followed by an angular-spectrum
-  (Fresnel-exact) leg on the input grid, for the bulk of the tests (fast, any anamorphic lens).
-- ``_replay_by_rebuild``: the real ``WavePipeline`` whose ``replay(field, s)`` rebuilds the pipeline with
-  ``input_field=(field, on-axis pilot)`` and returns ``at(s)``; slower, so only the coherent-limit set-up
-  runs on it here. AC-13 is the end-to-end check once P2 lands.
+``resample_to_grid`` (C3) is always the real one. The pipeline is either the real ``WavePipeline``
+(C1 ``input_field``/``input_plane``, C2 ``replay``; the coherent-limit set-up) or ``_FakePipeline``, an
+analytic PARAXIAL lens (optional stop at the lens, optional anamorphic ``fy``) followed by an
+angular-spectrum (Fresnel-exact) leg on the input grid, for the bulk of the tests (fast and exact, so the
+convolution itself is tested independently of the pipeline numerics). AC-13 is the end-to-end check.
 """
 
 from __future__ import annotations
@@ -87,13 +84,13 @@ class _FakeCache:
         )
 
     def replay_warnings(self):
-        return []
+        return [("nyquist", f"replay {self.replays}")] if self.pipe.noisy else []
 
     def at(self, s_mm):
         return self.replay(self.pipe.input_field[0], s_mm)
 
     def warnings_at(self, s_mm):
-        return []
+        return [("energy_loss", "build")] if self.pipe.noisy else []
 
     def medium_mask(self, s_mm):
         return np.ones(self.plane.shape, dtype=bool)
@@ -111,14 +108,16 @@ class _FakePipeline:
 
     built: list[_FakePipeline] = []
 
-    def __init__(self, system, glass, source, grid, surface_model="ray", *, input_field=None, pitch, fy=None):
+    def __init__(
+        self, system, glass, source, grid, surface_model="ray", *, input_field=None, pitch, fy=None, noisy=False
+    ):
         assert isinstance(source, PointSource) and source.xy_mm == (0.0, 0.0)
         lens = system.surfaces[1]
         assert lens.kind == "PARAXIAL"
         self.fx = dict(lens.parm)[PARAXIAL_FOCAL_PARM]
         self.fy = self.fx if fy is None else fy
         self.rim = lens.apertures[0].a if lens.apertures else None
-        self.source, self.grid, self.input_field, self.pitch = source, grid, input_field, pitch
+        self.source, self.grid, self.input_field, self.pitch, self.noisy = source, grid, input_field, pitch, noisy
         _FakePipeline.built.append(self)
 
     def input_plane(self, preview=False):
@@ -134,70 +133,14 @@ class _FakePipeline:
         return _FakeCache(self, plane, preview)
 
 
-class _RebuildCache:
-    """C2 stand-in over a real cache: ``replay`` = a fresh build with ``input_field=(field, pilot)``."""
-
-    def __init__(self, cache, rebuild, preview: bool) -> None:
-        self.cache, self.rebuild, self.is_preview = cache, rebuild, preview
-        self.replays = 0
-
-    def replay(self, field_in: Field, out_s_mm: float) -> Field:
-        self.replays += 1
-        return self.rebuild(field_in).build_cache(None, self.is_preview).at(out_s_mm)
-
-    def replay_warnings(self):
-        return []
-
-    def at(self, s_mm):
-        return self.cache.at(s_mm)
-
-    def warnings_at(self, s_mm):
-        return self.cache.warnings_at(s_mm)
-
-    def medium_mask(self, s_mm):
-        return self.cache.medium_mask(s_mm)
-
-    def ideal_at(self, s_mm):
-        return self.cache.ideal_at(s_mm)
-
-    def s_range(self):
-        return self.cache.s_range()
-
-
-class _RebuildPipeline:
-    def __init__(self, pipe, rebuild) -> None:
-        self.pipe, self.rebuild = pipe, rebuild
-
-    def input_plane(self, preview=False):
-        return self.pipe.input_plane(preview)
-
-    def build_cache(self, cancel=None, preview=False):
-        return _RebuildCache(self.pipe.build_cache(cancel, preview), self.rebuild, preview)
-
-
-def _replay_by_rebuild(factory):
-    """Wrap a real C1 ``WavePipelineFactory`` so its caches replay by rebuilding (until P2)."""
-
-    def make(system, glass, source, grid, surface_model="ray", *, input_field=None):
-        pipe = factory(system, glass, source, grid, surface_model, input_field=input_field)
-        if input_field is None:
-            return pipe
-        pilot = input_field[1]
-
-        def rebuild(field):
-            return factory(system, glass, source, grid, surface_model, input_field=(field, pilot))
-
-        return _RebuildPipeline(pipe, rebuild)
-
-    return make
-
-
-def _run(system, led, s_mm, grid, patches=(3, 3), *, pitch=None, fy=None, preview=False, cancel=None, real=False):
+def _run(
+    system, led, s_mm, grid, patches=(3, 3), *, pitch=None, fy=None, preview=False, cancel=None, real=False, noisy=False
+):
     if real:
-        factory = _replay_by_rebuild(WavePipeline)
+        factory = WavePipeline
         glass = default_glass_provider()
     else:
-        factory = functools.partial(_FakePipeline, pitch=pitch, fy=fy)
+        factory = functools.partial(_FakePipeline, pitch=pitch, fy=fy, noisy=noisy)
         glass = None
     return mod._led_iter(
         system, glass, led, s_mm, grid, patches, cancel, preview=preview, factory=factory, resample=resample_to_grid
@@ -567,6 +510,24 @@ def test_iterator_builds_one_pipeline_cache_per_wavelength_centre_first():
     list(_run(_def_system(), led, 40.0, _def_grid(n=64, preview_n=32), preview=False, pitch=0.1))
     with_field = [p.source.wl_um for p in _FakePipeline.built if p.input_field is not None]
     assert len(with_field) == 3 and with_field[0] == pytest.approx(0.53)
+
+
+def test_build_and_replay_warnings_are_surfaced_once_per_tier():
+    accs = list(
+        _run(
+            _def_system(), _def_led(), 40.0, _def_grid(n=64, preview_n=32), (1, 1), preview=True, pitch=0.1, noisy=True
+        )
+    )
+    preview, full = accs[0], accs[-1]
+    assert preview.warnings == [
+        ("energy_loss", "build"),
+        ("nyquist", "replay 1"),
+        ("nyquist", "replay 2"),
+        ("nyquist", "replay 3"),
+    ]
+    assert full.warnings[0] == ("energy_loss", "build") and len(full.warnings) == len(set(full.warnings)) == 4
+    quiet = list(_run(_def_system(), _def_led(), 40.0, _def_grid(n=64, preview_n=32), (1, 1), pitch=0.1))
+    assert quiet[-1].warnings == []
 
 
 class _Token:
