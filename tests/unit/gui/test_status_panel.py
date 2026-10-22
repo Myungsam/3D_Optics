@@ -15,13 +15,13 @@ class _Session:
     def __init__(self, status: CacheStatus) -> None:
         self.status = status
         self.generation = status.generation
-        self.cancelled: list[int | None] = []
+        self.cancelled: list[tuple[int | None, str | None]] = []
 
     def cache_status(self) -> CacheStatus:
         return self.status
 
-    def cancel(self, generation: int | None = None) -> None:
-        self.cancelled.append(generation)
+    def cancel(self, generation: int | None = None, kind: str | None = None) -> None:
+        self.cancelled.append((generation, kind))
 
 
 def _update(kind="led", gen=3, progress=0.4, n_done=4, n_total=10, done=False, **kw) -> ProgressUpdate:
@@ -73,7 +73,7 @@ def test_cancel_cache_generation_when_no_job(panel):
     s = _Session(CacheStatus(7, "building_preview", "", 0.0))
     panel.set_session(s)
     panel.cancel_button.click()
-    assert s.cancelled == [7]
+    assert s.cancelled == [(7, "cache")]
 
 
 def test_job_progress_then_done(panel):
@@ -84,7 +84,7 @@ def test_job_progress_then_done(panel):
     assert panel.bar.value() == 400
     assert panel.cancel_button.isEnabled()
     panel.cancel_button.click()
-    assert s.cancelled == [3]  # the job's generation, not a cache one
+    assert s.cancelled == [(3, "led")]  # the job's generation and kind, never a bare cancel(gen)
     panel.report_progress(_update(done=True, progress=1.0, n_done=10))
     assert panel.job_label.text() == "LED section done"
     assert not panel.cancel_button.isEnabled()
@@ -131,3 +131,72 @@ def test_poll_survives_engine_error(panel):
     s.cache_status = boom  # type: ignore[method-assign]
     panel.poll()
     assert "unavailable" in panel.cache_label.text()
+
+
+def test_cancel_mask_job_names_its_kind(panel):
+    s = _Session(CacheStatus(4, "building_full", "", 0.1))
+    panel.set_session(s)
+    panel.report_progress(_update(kind="mask", gen=4))
+    panel.cancel()
+    assert s.cancelled == [(4, "mask")]  # a running job wins over a busy cache
+
+
+def test_cancel_uses_generation_of_the_shown_cache_status(panel):
+    s = _Session(CacheStatus(5, "building_preview", "", 0.0))
+    panel.set_session(s)
+    s.generation = 9  # a setter ran after the last poll; the button acts on what the panel shows
+    panel.cancel()
+    assert s.cancelled == [(5, "cache")]
+
+
+# -- against MockSession (supports ``kind``) ------------------------------------------------------
+
+
+def _until(predicate, timeout_s=5.0):
+    import time
+
+    t0 = time.perf_counter()
+    while time.perf_counter() - t0 < timeout_s:
+        if predicate():
+            return True
+        time.sleep(0.005)
+    return predicate()
+
+
+def test_cancel_ends_a_cache_build_and_the_preview_stays_served(panel):
+    from optray.engine.mock import MockSession
+
+    session = MockSession(step_s=0.15)
+    try:
+        session.rebuild_cache()
+        panel.set_session(session)
+        assert _until(lambda: session.cache_status().state in ("preview_ready", "building_full"))
+        panel.poll()
+        assert panel.can_cancel
+        panel.cancel_button.click()
+        assert _until(lambda: session.cache_status().state == "cancelled")
+        res = session.section_at(0.0)  # the published preview is still served
+        assert res.is_preview
+    finally:
+        session.close()
+
+
+def test_led_cancel_does_not_touch_a_mask_job(panel):
+    import numpy as np
+
+    from optray.contracts.source_imaging_types import Mask
+    from optray.engine.mock import MockSession
+
+    session = MockSession(step_s=0.05)
+    led, mask = [], []
+    try:
+        panel.set_session(session)
+        session.start_led_section(0.0, led.append)
+        session.start_mask_imaging(Mask(np.ones((16, 16)), 0.1, 0.1), 0.0, mask.append)
+        panel.report_progress(_update(kind="led", gen=session.generation))
+        panel.cancel_button.click()
+        assert _until(lambda: led and led[-1].done and led[-1].cancelled)
+        assert _until(lambda: mask and mask[-1].done)
+        assert not any(u.cancelled for u in mask)
+    finally:
+        session.close()

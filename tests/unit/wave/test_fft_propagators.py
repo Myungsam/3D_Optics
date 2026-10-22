@@ -14,6 +14,7 @@ from optray.wave import fft as wfft
 from optray.wave.propagators.concentric import ConcentricTransfer, concentric, residual_kernel
 from optray.wave.propagators.debye import debye
 from optray.wave.propagators.fresnel1 import Fresnel1
+from optray.wave.propagators.fresnel2 import TwoStepFresnel, fresnel2, scaled_dft
 
 AIR = Medium(1.0, None)
 WL_UM = 0.6328
@@ -52,10 +53,16 @@ def _case(name):
     if name == "fresnel1_pad1":
         f, p = _beam(0.0, 0.2, 128, 0.02)
         return Fresnel1(pad=1, output="plane"), f, p, -500.0
+    if name == "fresnel2":  # sphere → virtual waist → sphere, default (band-limited) grids
+        f, p = _beam(-400.0, 0.2, 128, 0.02)
+        return fresnel2, f, p, 800.0
+    if name == "fresnel2_bound":  # a frozen plan's grids (pop4 replay)
+        f, p = _beam(-400.0, 0.2, 128, 0.02)
+        return TwoStepFresnel(dx_waist_mm=0.004, dy_waist_mm=0.004, dx_out_mm=0.02, dy_out_mm=0.02), f, p, 800.0
     raise KeyError(name)
 
 
-NAMES = ["concentric", "debye", "fresnel1_pad2", "fresnel1_pad1"]
+NAMES = ["concentric", "debye", "fresnel1_pad2", "fresnel1_pad1", "fresnel2", "fresnel2_bound"]
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -198,3 +205,44 @@ def test_non_linear_pupil_methods_keep_the_interpolator():
     wfft.kernel_cache.clear()
     p = to_pupil_dc(f, 0.004, 0.004, method="cubic")
     assert p.representation == "pupil_dc" and wfft.kernel_cache.info().misses == 0
+
+
+def test_scaled_dft_reuses_its_chirps():
+    rng = np.random.default_rng(2)
+    f = rng.standard_normal((5, 40)) + 1j * rng.standard_normal((5, 40))
+    wfft.kernel_cache.clear()
+    a = scaled_dft(f, 1.0 / 300.0, 33, axis=1)
+    assert wfft.kernel_cache.info()[:2] == (0, 1)
+    b = scaled_dft(f, 1.0 / 300.0, 33, axis=1)
+    np.testing.assert_array_equal(a, b)
+    scaled_dft(f, 1.0 / 300.0, 34, axis=1)
+    scaled_dft(f, 1.0 / 301.0, 33, axis=1)
+    assert wfft.kernel_cache.info()[:2] == (1, 3)
+
+
+def _direct_dft(f, alpha, m):
+    n = f.shape[-1]
+    p = np.arange(n) - n // 2
+    q = np.arange(m) - m // 2
+    return f @ np.exp(2j * math.pi * alpha * np.outer(p, q))
+
+
+@pytest.mark.parametrize(("n", "m", "alpha"), [(40, 33, 1.0 / 300.0), (64, 64, -1.0 / 64.0), (31, 50, 0.013)])
+def test_cached_scaled_dft_still_matches_the_direct_sum(n, m, alpha):
+    rng = np.random.default_rng(5)
+    f = rng.standard_normal((3, n)) + 1j * rng.standard_normal((3, n))
+    want = _direct_dft(f, alpha, m)
+    wfft.kernel_cache.clear()
+    for _ in range(2):  # cold, then from the cache
+        got = scaled_dft(f, alpha, m, axis=1)
+        np.testing.assert_allclose(got, want, rtol=0, atol=1e-10 * np.abs(want).max())
+        np.testing.assert_allclose(scaled_dft(f.T, alpha, m, axis=0), want.T, rtol=0, atol=1e-10 * np.abs(want).max())
+
+
+def test_fresnel2_band_estimate_shares_the_step_one_chirp():
+    """fresnel2_grids pre-chirps the input exactly as step 1 does, so a call builds that chirp once."""
+    f, p = _beam(-400.0, 0.2, 128, 0.02)
+    wfft.kernel_cache.clear()
+    fresnel2(f, p, 800.0, AIR)
+    keys = [k for k in wfft.kernel_cache._entries if k[0] == "fresnel2_pre"]
+    assert len(keys) == 2  # step 1 (shared with the band estimate) and step 2

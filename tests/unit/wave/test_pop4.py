@@ -1064,3 +1064,41 @@ def test_capped_hand_off_padding_warns():
     capped = dataclasses.replace(_CAUSTIC_POP4, grid=GridSpec(n_max=1024))
     res = capped(field, pilot, 92.2, AIR)
     assert any(code == "nyquist" and "전환" in text for code, text in res.warnings), res.warnings
+
+
+# --- W6 perf-fft: lit_phase_step row blocks on threads, same value ----------------------------------------------
+
+
+def _lit_phase_step_reference(u):
+    """The single-pass W5 implementation, the reference of the row-block version."""
+    from optray.wave.propagators.pop4 import CAUSTIC_LIT_REL
+
+    a = np.asarray(u)
+    inten = a.real * a.real + a.imag * a.imag
+    peak = float(inten.max(initial=0.0))
+    if peak <= 0.0:
+        return 0.0
+    lit = inten >= CAUSTIC_LIT_REL * CAUSTIC_LIT_REL * peak
+    worst = 0.0
+    for pair, nxt, cur in ((lit[:, 1:] & lit[:, :-1], a[:, 1:], a[:, :-1]), (lit[1:] & lit[:-1], a[1:], a[:-1])):
+        if pair.any():
+            worst = max(worst, float(np.abs(np.angle(nxt[pair] * np.conj(cur[pair]))).max()))
+    return worst
+
+
+@pytest.mark.parametrize("shape", [(1024, 1024), (515, 300), (2, 700), (700, 2), (1, 9), (9, 1), (1, 1), (0, 4)])
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+def test_lit_phase_step_equals_the_single_pass_value(shape, dtype):
+    from optray.wave.propagators.pop4 import lit_phase_step
+
+    rng = np.random.default_rng(sum(shape))
+    ny, nx = shape
+    y, x = np.mgrid[0:ny, 0:nx]
+    amp = np.exp(-(((x - nx / 2) / max(nx, 1)) ** 2 + ((y - ny / 2) / max(ny, 1)) ** 2) * 6.0)
+    u = (amp * np.exp(1j * (0.004 * (x * x + 0.7 * y * y) + 0.3 * rng.standard_normal(shape)))).astype(dtype)
+    assert lit_phase_step(u) == _lit_phase_step_reference(u)
+    assert lit_phase_step(np.zeros(shape, dtype)) == 0.0
+    if u.size:  # the worst pair on a block edge row (the y pair across two row blocks)
+        v = u.copy()
+        v[ny // 2, :] *= np.exp(2.9j)
+        assert lit_phase_step(v) == _lit_phase_step_reference(v)

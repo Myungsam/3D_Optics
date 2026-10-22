@@ -29,6 +29,10 @@ class FakeLedSession:
         self.starts: list[float] = []
         self.callbacks: list = []
         self.fail_with: Exception | None = None
+        self.cancels: list[tuple[int | None, str | None]] = []
+
+    def cancel(self, generation=None, kind=None) -> None:
+        self.cancels.append((generation, kind))
 
     def s_range(self) -> tuple[float, float]:
         return (-40.0, 60.0)
@@ -269,3 +273,49 @@ def test_mock_session_led_job_reaches_a_full_section(qtbot):
         assert sections[-1].generation == s.generation
     finally:
         s.close()
+
+
+# -- v1.12: the feed stops its own job by (generation, "led"), never a bare cancel(gen) ----------------
+
+
+def test_a_new_job_cancels_the_previous_one_by_kind(qtbot, feed, session):
+    feed.request(1.0)
+    _started(qtbot, session)
+    feed.request(2.0)
+    _started(qtbot, session, 2)
+    assert session.cancels == [(1, "led")]
+
+
+def test_the_first_job_cancels_nothing(qtbot, feed, session):
+    feed.request(1.0)
+    _started(qtbot, session)
+    assert session.cancels == []
+
+
+def test_switching_to_a_laser_source_cancels_the_running_job(qtbot, feed, session):
+    feed.request(1.0)
+    _started(qtbot, session)
+    session.source = LASER
+    feed.request(1.0)
+    qtbot.waitUntil(lambda: session.cancels == [(1, "led")], timeout=_TIMEOUT)
+    feed.request(1.0)  # still a laser: the job is already stopped, no second cancel
+    qtbot.waitUntil(lambda: not feed._timer.isActive(), timeout=_TIMEOUT)
+    assert session.cancels == [(1, "led")]
+
+
+def test_replacing_the_session_cancels_the_job_on_the_old_session(qtbot, feed, session):
+    feed.request(1.0)
+    _started(qtbot, session)
+    feed.set_session(FakeLedSession())
+    assert session.cancels == [(1, "led")]
+
+
+def test_a_session_without_cancel_is_tolerated(qtbot, feed, session):
+    feed.request(1.0)
+    _started(qtbot, session)
+    del FakeLedSession.cancel
+    try:
+        feed.request(2.0)
+        _started(qtbot, session, 2)
+    finally:
+        FakeLedSession.cancel = lambda self, generation=None, kind=None: self.cancels.append((generation, kind))

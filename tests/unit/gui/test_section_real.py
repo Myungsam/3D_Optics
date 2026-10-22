@@ -103,3 +103,41 @@ def test_led_section_result() -> None:
 def test_led_section_requires_image() -> None:
     with pytest.raises(ValueError, match="no image"):
         led_section_result(_update(None), 0.0, IDENTITY_FRAME)
+
+
+class CancellableCache(FakeCache):
+    """A v1.12 cache: ``at`` / ``warnings_at`` take the per-query token."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.tokens: list = []
+
+    def at(self, s_mm: float, *, cancel=None) -> Field:
+        self.tokens.append(("at", cancel))
+        return super().at(s_mm)
+
+    def warnings_at(self, s_mm: float, *, cancel=None) -> list:
+        self.tokens.append(("warnings_at", cancel))
+        return super().warnings_at(s_mm)
+
+
+class _Tok:
+    def is_cancelled(self) -> bool:
+        return False
+
+
+def test_cancel_is_forwarded_to_at_and_warnings_at() -> None:
+    """v1.12 (CCR perf-session 1): the per-query token reaches both multi-transform queries."""
+    cache, tok = CancellableCache(), _Tok()
+    build_section(cache, 5.0, (0.0, 10.0), 1, "auto", cancel=tok)
+    assert sorted(cache.tokens, key=str) == [("at", tok), ("warnings_at", tok)]
+    cache.tokens.clear()
+    build_section(cache, 5.0, (0.0, 10.0), 1, "auto")
+    assert sorted(cache.tokens, key=str) == [("at", None), ("warnings_at", None)]
+
+
+def test_a_cache_without_the_keyword_is_called_as_before() -> None:
+    """A pre-v1.12 cache (no ``cancel`` keyword) still works when a token is given."""
+    cache = FakeCache()
+    r = build_section(cache, 5.0, (0.0, 10.0), 1, "auto", cancel=_Tok())
+    assert cache.calls == [5.0] and r.warnings == (("proxy", "p"),)

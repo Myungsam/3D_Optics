@@ -8,6 +8,10 @@
 - Quadrant kernels: a kernel that depends on f_x², f_y² only is built on FFT bins 0..n//2 per axis
   (``freq_quadrant``) and applied through mirrored views (``apply_quadrant``); bin k ≥ n//2 + 1 takes the value
   of bin n − k, which has the same f² exactly.
+- ``thread_map``: a shared pool of ``MAX_WORKERS`` threads for numpy work split into independent blocks. On this
+  machine ``scipy.fft``'s ``workers`` gives no speedup while Python threads do (numpy and duccfft release the GIL;
+  W6 workers study), so a caller that splits work exactly (a max over row blocks, a batch over a leading axis) gets
+  the same bits faster. A call from inside a pool thread runs serially (no nested waits on the pool).
 - ``to_wrapped`` / ``from_wrapped``: centred array ↔ FFT (wrapped) order with zero padding or cropping, equal to
   ``ifftshift(centred_resize(u))`` and ``centred_resize(fftshift(x))`` without the intermediate copies.
 
@@ -19,7 +23,8 @@ from __future__ import annotations
 
 import threading
 from collections import OrderedDict
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Hashable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from typing import NamedTuple, TypeVar
 
 import numpy as np
@@ -41,6 +46,33 @@ def workers(requested: int | None = None) -> int:
     at most ``MAX_WORKERS``."""
     n = sfft.get_workers() if requested is None else int(requested)
     return max(1, min(n, MAX_WORKERS))
+
+
+_pool: ThreadPoolExecutor | None = None
+_pool_lock = threading.Lock()
+_in_pool = threading.local()
+
+
+def thread_map[X, R](fn: Callable[[X], R], items: Iterable[X]) -> list[R]:
+    """``[fn(x) for x in items]`` on the shared pool of ``MAX_WORKERS`` threads, in order; exceptions propagate.
+    Serial for fewer than two items or when called from a pool thread."""
+    global _pool
+    todo = list(items)
+    if len(todo) < 2 or getattr(_in_pool, "active", False):
+        return [fn(x) for x in todo]
+    with _pool_lock:
+        if _pool is None:
+            _pool = ThreadPoolExecutor(MAX_WORKERS, thread_name_prefix="optray-fft")
+        pool = _pool
+
+    def run(x: X) -> R:
+        _in_pool.active = True
+        try:
+            return fn(x)
+        finally:
+            _in_pool.active = False
+
+    return list(pool.map(run, todo))
 
 
 def fft2(x: np.ndarray, *, overwrite_x: bool = False) -> np.ndarray:
