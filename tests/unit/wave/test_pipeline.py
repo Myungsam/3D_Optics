@@ -1337,3 +1337,21 @@ def test_replay_runs_the_builds_leg_plan(glass, monkeypatch):
     for s in (0.5 * f1, f1, f1 + 2 * f2):
         a, b = cache.at(s), cache.replay(smooth, s)
         assert (b.u.shape, b.dx, b.dy) == (a.u.shape, a.dx, a.dy), s
+
+
+def test_replay_of_a_wider_input_lands_on_the_build_grid(glass):
+    """I5 R3b M1: a replay whose input is wider than the build's (TEM00 w = 0.44 mm on a w = 0.2 mm C1 build, waist
+    200 mm before an f = 100 PARAXIAL lens) runs the build's legs and ASM windows (Pop4.plan): it lands on at(s)'s
+    grid at every plane, where it re-decided them (source ASM window 128 → 130, the focus Fresnel leg as ASM) and
+    came back 9× coarser at the focus with only a pitch note."""
+    system, source = _paraxial(100.0, 150.0), _laser(0.2, -200.0)
+    plane = pl.WavePipeline(system, glass, source, GRID).input_plane()
+    cache = _cache(system, glass, source, input_field=_tem00_input(plane, 0.2, -200.0))
+    wide = _tem00_input(plane, 0.44, -200.0)[0]
+    for s in (-100.0, 0.0, 50.0, 100.0, 150.0):
+        a, b = cache.at(s), cache.replay(wide, s)
+        assert (b.u.shape, b.dx, b.dy) == (a.u.shape, a.dx, a.dy), s
+        warned = cache.replay_warnings()
+        assert not any("다름" in text for _, text in warned), (s, warned)  # no pitch mismatch
+        adapted = {text for code, text in warned if code == "grid_promoted"}
+        assert adapted <= {text for code, text in cache.warnings_at(s) if code == "grid_promoted"}, (s, adapted)
