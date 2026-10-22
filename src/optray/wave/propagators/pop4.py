@@ -29,12 +29,12 @@ Legs
   rel. L2 0.52 vs ASM; concentric P 0.998, L2 0.013–0.021). The route stays ``fresnel`` (the RC-1 check). When a
   ``plane``/``sphere_quad`` field would alias on the exact sphere (a parabolic PARAXIAL wavefront at a high NA) or
   the pilot is rotated, the pair stays fresnel2.
-- Short Fresnel legs run as ASM (review I2 R3 H1, :func:`fresnel_cuts_beam`). Fresnel1 keeps the centre
-  ``1/pad`` of the alias period ``λ_m·|d|/d_i``, so its output half-window is ``λ_m·|d|/(2·pad·d_i)``;
-  the beam there needs ``h_i·g_i`` (``h_i`` the input half-width holding all but ``WINDOW_TAIL_REL``
-  of the marginal power, ``g_i = w_i(s + d)/w_i(s)`` the pilot growth). Below the critical distance
-  ``d_c = max_i 2·pad·d_i·h_i·g_i/λ_m`` the window would cut the beam (a few-µm leg collapsed the grid
-  to 1e-6 mm and kept 33 % of the power), and ASM is exact there.
+- A Fresnel leg runs as ASM only when its own quadratic multiplier aliases (:func:`fresnel_cuts_beam`, > π per pixel
+  over the input support: the few-µm leg of review I2 R3 H1, which collapsed the grid to 1e-6 mm). Otherwise Fresnel1
+  keeps the centre ``1/pad`` of the alias period ``λ_m·|d|/d_i``; the output support is ``λ_m·|d|·B_g`` (``B_g`` the
+  half-band of the pre-chirped input), so the leg runs at pad 1 when ``B_g`` is wider than ``1/pad`` of the grid
+  (:func:`fresnel_leg_pad`, rca-mask C2). A build records its leg decisions (``record``) and binds them (``plan``)
+  so a replay runs the build's legs.
 - ``concentric``: :class:`ConcentricTransfer` (``plane`` or ``sphere_exact`` in).
 - ``debye``: :class:`DebyeFocus` on a stigmatic ``sphere_exact`` field. The Debye leg ends at the
   centre of its reference sphere (the focus; for a ``plane`` / ``sphere_quad`` input the pilot waist
@@ -91,6 +91,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from optray.contracts.wave_types import (
+    ENERGY_LOSS_WARN_REL,
     FIELD_DTYPE,
     NYQUIST_GRADIENT_LIMIT,
     DiagnosticKey,
@@ -116,7 +117,8 @@ from optray.wave.propagators.asm import AngularSpectrum
 from optray.wave.propagators.concentric import ConcentricTransfer
 from optray.wave.propagators.debye import REF_R_ISOTROPY_TOL, DebyeFocus
 from optray.wave.propagators.fresnel1 import Fresnel1
-from optray.wave.propagators.fresnel2 import TwoStepFresnel
+from optray.wave.propagators.fresnel1 import _support_box as _fresnel_support_box
+from optray.wave.propagators.fresnel2 import TwoStepFresnel, band_half_width_px, fresnel2_grids
 
 SUPPORT_REL_AMPLITUDE = 1e-4  # |u| above this fraction of max|u| is field support (θ_max, Debye a)
 WINDOW_TAIL_REL = 1e-6  # marginal power allowed outside an ASM or Fresnel output window, per axis
@@ -124,9 +126,9 @@ WINDOW_TAIL_REL = 1e-6  # marginal power allowed outside an ASM or Fresnel outpu
 # that cut tripled the error of the next concentric leg (review I2 R3 M1: 4.6e-4 vs 1.7e-4 waves).
 BAND_TAIL_REL = WINDOW_TAIL_REL  # spectral power outside the half-band B a coarsened pitch keeps (W5 P3b D1: what
 # the window itself may drop; 1e-8 put a hard-edged spectrum's tail at the grid edge and blocked any coarsening)
+FRESNEL_PAD_TAIL_REL = 1e-3  # a Fresnel1 leg drops to pad 1 when its pre-chirped band holds more than this past 1/pad
+# (rca-mask C2: 1e-6 also took AC-9's hard-disc Airy focus to pad 1 and broke its focus-pitch tests)
 HANDOFF_TAIL_REL = 1e-3  # residual spectral power a concentric leg may push out of its scaled window, per axis (D3)
-NOISE_FLOOR_REL = 1e-8  # a marginal-spectrum floor at most this fraction of its peak is round-off, not band
-NOISE_FLOOR_EDGE = 8  # the floor is the median of the outer n // NOISE_FLOOR_EDGE bins on each side
 SPECTRUM_OVERSAMPLE = 2.0  # a coarsened ASM pitch still samples the field's band twice over Nyquist
 MAX_PITCH_COARSEN = 16  # an ASM window adaptation never makes the pitch more than 16x coarser (I2 R3 L2)
 STEP_SKIP_MM = 1e-9  # a Debye centre this close to the leg end is not followed by an ASM leg
@@ -457,21 +459,6 @@ def _tail_half_width_px(marginal: NDArray[np.float64], rel: float) -> int:
     return int(np.argmax(outside <= rel * total))
 
 
-def band_half_width_px(u: NDArray, axis: int, rel: float = BAND_TAIL_REL) -> int:
-    """Half-band (spectral pixels about the centre, ≥ 1) of ``u`` along array ``axis`` holding all but ``rel`` of the
-    power, noise-aware (W5 P3b, rule shared with fresnel2): the |FFT|² is taken in float64 from a complex128 FFT,
-    and a white floor of the marginal (the median of its outer ``n // NOISE_FLOOR_EDGE`` bins on each side, when it
-    is at most ``NOISE_FLOOR_REL`` of the marginal peak) is subtracted twice over before the tail is measured, so
-    complex64 round-off in the field cannot widen the band."""
-    spec = np.abs(np.fft.fftshift(np.fft.fft2(np.fft.ifftshift(np.asarray(u, np.complex128))))) ** 2
-    m = spec.sum(axis=1 - axis)
-    k = max(m.size // NOISE_FLOOR_EDGE, 1)
-    floor = float(np.median(np.concatenate((m[:k], m[-k:]))))
-    if floor <= NOISE_FLOOR_REL * float(m.max(initial=0.0)):
-        m = np.clip(m - 2.0 * floor, 0.0, None)
-    return max(_tail_half_width_px(m, rel), 1)
-
-
 def _centred_resize(u: NDArray, n_new: int, axis: int) -> NDArray:
     """Zero-pad or crop ``u`` along ``axis`` to ``n_new`` samples, keeping the centre pixel ``n//2``."""
     n = u.shape[axis]
@@ -484,6 +471,30 @@ def _centred_resize(u: NDArray, n_new: int, axis: int) -> NDArray:
     src[axis] = slice(n // 2 - m // 2, n // 2 - m // 2 + m)
     dst[axis] = slice(n_new // 2 - m // 2, n_new // 2 - m // 2 + m)
     out[tuple(dst)] = u[tuple(src)]
+    return out
+
+
+def _onto_window(
+    field: Field, window: tuple[tuple[int, int], float, float], warnings: list[WaveWarning], tag: str
+) -> Field:
+    """``field`` on a bound ASM window ``(shape, dx, dy)`` (I5 R3b M1): per axis the build's integer pitch factor
+    (band-limited, :func:`_decimate`) and its sample count (centred zero-padding or cropping). A crop that drops more
+    than ``ENERGY_LOSS_WARN_REL`` of the power warns a power ``nyquist``; a pitch the field cannot reach by an integer
+    factor keeps the field's own and warns ``nyquist``."""
+    shape, dx_w, dy_w = window
+    u = np.asarray(field.u)
+    pitch = [field.dx, field.dy]
+    p_in = _power(field)
+    for axis, i, target in ((1, 0, dx_w), (0, 1, dy_w)):
+        r = round(target / pitch[i])
+        if r >= 1 and math.isclose(r * pitch[i], target, rel_tol=1e-9):
+            u = _decimate(u, r, shape[axis], axis) if r > 1 else _centred_resize(u, shape[axis], axis)
+            pitch[i] = target
+        else:
+            warnings.append(("nyquist", f"{tag} replay: 격자 간격 {pitch[i]:.3g} mm가 빌드 창 {target:.3g} mm와 다름"))
+    out = dataclasses.replace(field, u=np.asarray(u, FIELD_DTYPE), dx=pitch[0], dy=pitch[1])
+    if p_in > 0.0 and 1.0 - _power(out) / p_in > ENERGY_LOSS_WARN_REL:
+        warnings.append(("nyquist", f"{tag} replay: 고정 ASM 창 밖 전력 {1.0 - _power(out) / p_in:.3g}"))
     return out
 
 
@@ -511,7 +522,8 @@ def _fit_window(field: Field, pilot: PilotState, ds: float, n_max: int) -> tuple
     window's own loss budget, so aliasing that tail costs no more than the window edge may) and
     ``MAX_PITCH_COARSEN``. When even that does not fit, the window is capped at ``n_max``
     (the warning says "창 제한") and the segment's energy check reports the loss. The bands are
-    :func:`band_half_width_px` (float64, noise-aware): the float32 marginal it replaced could not resolve
+    ``fresnel2.band_half_width_px`` (float64, noise-aware; shared with fresnel2's grids): the float32 marginal
+    it replaced could not resolve
     a 1e-8 tail (float32 eps 1.2e-7) and read 35 px for a 45 px band (perf-fft repro).
     """
     inten = np.abs(field.u).astype(np.float64) ** 2
@@ -531,7 +543,7 @@ def _fit_window(field: Field, pilot: PilotState, ds: float, n_max: int) -> tuple
             continue
         r = 1
         if 2 * math.ceil(need_px) + 2 > n_max:
-            band_px = band_half_width_px(field.u, axis)
+            band_px = band_half_width_px(field.u, axis, BAND_TAIL_REL)
             r_band = int(n_ax / (2.0 * band_px * SPECTRUM_OVERSAMPLE))
             r_fit = math.ceil(2.0 * need_px / max(n_max - 4, 1))  # 2·⌈need/r⌉ + 2 ≤ n_max
             r_nyquist = int(n_ax / (2.0 * band_px))
@@ -556,44 +568,63 @@ def _fit_window(field: Field, pilot: PilotState, ds: float, n_max: int) -> tuple
     return new, ("grid_promoted", text)
 
 
-def fresnel_cuts_beam(field: Field, pilot: PilotState, d: float, pad: int) -> bool:
-    """True when a single Fresnel1 step over ``d`` would keep a window too small for the beam.
+def _fresnel_input(field: Field, pilot: PilotState, d: float) -> tuple[Field, NDArray[np.float64], NDArray]:
+    """``(f, a_in, g)`` of a Fresnel1 leg over ``d``: its input ``f`` (``_to_fresnel``), the quadratic multiplier
+    ``a_in = (n/d)·I + Re(ref_Q⁻¹)`` it applies, and the pre-chirped input ``g = f.u·exp(−i·k0/2·rᵀ a_in r)`` whose
+    spectrum the leg maps onto its output plane (output support ``λ_m·|d|·B_g``)."""
+    f = _to_fresnel(field, pilot)
+    a = (pilot.n / d) * np.eye(2)
+    if f.representation == "sphere_quad":
+        c = np.linalg.inv(np.asarray(f.ref_Q, np.complex128)).real
+        a = a + 0.5 * (c + c.T)
+    x, y = _coords(f.u.shape, f.dx, f.dy)
+    g = np.asarray(f.u, np.complex128) * np.exp(
+        -0.5j * f.k0_per_mm * (a[0, 0] * x * x + (a[0, 1] + a[1, 0]) * x * y + a[1, 1] * y * y)
+    )
+    return f, a, g
 
-    The output half-window ``λ_m·|d|/(2·pad·d_i)`` is compared per grid axis with ``h_i·g_i``: the
-    input half-width holding all but ``WINDOW_TAIL_REL`` of the marginal power, times the pilot growth
-    ``w_i(s + d)/w_i(s)``. Equivalently ``|d| < d_c = 2·pad·d_i·h_i·g_i/λ_m`` (review I2 R3 H1).
-    """
-    inten = np.abs(field.u).astype(np.float64) ** 2
-    if d == 0.0 or not inten.any():
+
+def fresnel_cuts_beam(field: Field, pilot: PilotState, d: float, pad: int) -> bool:
+    """True when a single Fresnel1 step over ``d`` cannot sample it: the leg's own quadratic multiplier
+    ``exp(−i·k0/2·rᵀ a_in r)`` steps by more than π per pixel over the input support box (rca-mask C2; the I2 R3 H1
+    short leg: a few-µm leg has a huge ``a_in``). ASM is exact there. ``pad`` is kept for the signature: the window
+    no longer decides, the leg's pad does (:func:`fresnel_leg_pad`). The pilot-growth window rule it replaced sent
+    the m = −1 lens → image leg of a 4f (the beam 2.9 mm wide, its image ±0.45 mm) to a plane ASM that aliased."""
+    if d == 0.0 or not np.abs(field.u).any():
         return False
-    q_a = np.asarray(pilot.Q)
-    w_a = _beam_radii(q_a, pilot.wl0_mm)
-    w_b = _beam_radii(q_a + (d / pilot.n) * np.eye(2), pilot.wl0_mm)
-    wl_m = pilot.wl0_mm / pilot.n
-    for axis, i, step in ((1, 0, field.dx), (0, 1, field.dy)):
-        grow = w_b[i] / w_a[i] if math.isfinite(w_a[i]) and math.isfinite(w_b[i]) else 1.0
-        half = (_tail_half_width_px(inten.sum(axis=1 - axis), WINDOW_TAIL_REL) + 1) * step
-        if wl_m * abs(d) / (2.0 * pad * step) < half * grow:
-            return True
-    return False
+    f, a, _ = _fresnel_input(field, pilot, d)
+    hx, hy = _fresnel_support_box(np.asarray(f.u), f.dx, f.dy)
+    k0 = f.k0_per_mm
+    step = max(k0 * (abs(a[0, 0]) * hx + abs(a[0, 1]) * hy) * f.dx, k0 * (abs(a[1, 0]) * hx + abs(a[1, 1]) * hy) * f.dy)
+    return step > math.pi
+
+
+def fresnel_leg_pad(field: Field, pilot: PilotState, d: float, pad: int) -> int:
+    """The FFT padding of a Fresnel1 leg (rca-mask C2): ``pad`` keeps ``1/pad`` of the alias period ``λ_m·|d|/d_i``,
+    which holds the output support ``λ_m·|d|·B_g`` while the pre-chirped input's half-band ``B_g`` (all but
+    ``FRESNEL_PAD_TAIL_REL`` of its marginal power) is within ``N/(2·pad)`` spectral pixels; otherwise 1 (the whole
+    period). A 4f mask → lens leg at pad 2 kept ±1.25 mm of a ±2.45 mm band and lost 3.5 %."""
+    if pad == 1 or d == 0.0:
+        return pad
+    _, _, g = _fresnel_input(field, pilot, d)
+    spec = np.abs(np.fft.fftshift(np.fft.fft2(np.fft.ifftshift(g)))) ** 2
+    for axis in (1, 0):
+        n_ax = g.shape[axis]
+        if _tail_half_width_px(spec.sum(axis=1 - axis), FRESNEL_PAD_TAIL_REL) + 1 > n_ax / (2 * pad):
+            return 1
+    return pad
 
 
 def _two_step_aliases(field: Field, pilot: PilotState, d1: float, d2: float) -> bool:
-    """True when a :class:`TwoStepFresnel` step's output window (on fresnel2's beam-following grids,
-    ``d_m = d·w_m/w_a``, ``d_b = d·w_b/w_a``) would be longer than its DFT period ``λ_m·|d_k|/d_in``."""
-    q_a = np.asarray(pilot.Q)
-    eye = np.eye(2) / pilot.n
-    w_a = _beam_radii(q_a, pilot.wl0_mm)
-    w_m = _beam_radii(q_a + d1 * eye, pilot.wl0_mm)
-    w_b = _beam_radii(q_a + (d1 + d2) * eye, pilot.wl0_mm)
+    """True when a :class:`TwoStepFresnel` step's output window, on fresnel2's default grids
+    (``fresnel2.fresnel2_grids``: band-limited waist pitch, output capped at its period), would be longer than its
+    DFT period ``λ_m·|d_k|/d_in`` (W5 P3b c: the same grids TwoStepFresnel runs on)."""
+    (dxw, dyw), (dx2, dy2) = fresnel2_grids(field, pilot, d1, d2)
     wl_m = pilot.wl0_mm / pilot.n
     ny, nx = field.u.shape
-    for i, (n_ax, p_a) in enumerate(((nx, field.dx), (ny, field.dy))):
-        if not all(math.isfinite(w[i]) for w in (w_a, w_m, w_b)):
-            continue
-        p_m, p_b = p_a * w_m[i] / w_a[i], p_a * w_b[i] / w_a[i]
+    for n_ax, p_a, p_m, p_b in ((nx, field.dx, dxw, dx2), (ny, field.dy, dyw, dy2)):
         for dk, p_in, p_out in ((d1, p_a, p_m), (d2, p_m, p_b)):
-            if dk != 0.0 and n_ax * p_out > wl_m * abs(dk) / p_in:
+            if dk != 0.0 and n_ax * p_out > wl_m * abs(dk) / p_in * (1.0 + 1e-12):
                 return True
     return False
 
@@ -613,6 +644,12 @@ class Pop4:
     handoff: tuple[float | None, tuple[int, int] | None] | None = None
     """W5 P3b D3: a bound concentric → ASM hand-off ``(s_cut, padded shape)`` (:meth:`handoff_plan` of a build
     call), used as it is instead of planning from the call's own field, so a replay keeps the build's cut and grid."""
+    plan: tuple[tuple[str, float, float, int, tuple[tuple[int, int], float, float] | None], ...] | None = None
+    """rca-mask C2 / R3b M1: a bound leg plan ``(kind, s_from, s_to, pad, window)`` (the decisions a build call made,
+    recorded with ``record``; ``window`` = an ASM leg's input ``(shape, dx, dy)`` after its window fit), run as it is
+    instead of deciding from the call's own field, so a replay keeps the build's legs, Fresnel pads and ASM windows."""
+    record: list | None = dataclasses.field(default=None, compare=False)
+    """When a list, each leg's decision ``(kind, s_from, s_to, pad, window)`` is appended (the build's plan)."""
 
     def _route(self, field: Field, pilot: PilotState, ds: float):
         theta = self.theta_max_rad if self.theta_max_rad is not None else theta_max_rad(field, pilot, ds)
@@ -680,18 +717,25 @@ class Pop4:
                     text = f"격자 조정: 동심 → ASM 전환 전 창 확대 ({grown})"
                     warnings.append(("grid_promoted", text))
             legs = _hand_off(legs, plan[0])
-        for kind, a, b in legs:
+        seq = [(k, a, b, pad, None) for k, a, b in legs] if self.plan is None else list(self.plan)
+        for kind, a, b, leg_pad, window in seq:
             d = b - a
             if d == 0.0:
                 continue
-            if kind == "fresnel" and fresnel_cuts_beam(cur, cur_pilot, d, pad):
-                kind = "asm"
+            if self.plan is None and kind == "fresnel":
+                if fresnel_cuts_beam(cur, cur_pilot, d, pad):
+                    kind = "asm"
+                else:
+                    leg_pad = fresnel_leg_pad(cur, cur_pilot, d, pad)
             if kind == "asm":
                 f_in = _to_plane(cur)
-                if self.grid.auto_promote:
+                if window is not None:  # a bound plan: the build's window, not one fitted to this input (R3b M1)
+                    f_in = _onto_window(f_in, window, warnings, f"[asm {a:.6g}→{b:.6g} mm]")
+                elif self.grid.auto_promote:
                     f_in, promoted = _fit_window(f_in, cur_pilot, d, self.grid.n_max)
                     if promoted is not None:
                         warnings.append(promoted)
+                window = (f_in.u.shape, f_in.dx, f_in.dy)
             elif kind in ("fresnel", "fresnel2"):
                 f_in = _to_fresnel(cur, cur_pilot)
             elif kind == "concentric" and route.out_route == "fresnel":  # the one-sided leg (_legs)
@@ -700,7 +744,10 @@ class Pop4:
                 f_in = cur if cur.representation in ("plane", "sphere_exact") else _to_plane(cur)
             else:
                 f_in = _to_debye(cur, cur_pilot)
-            res = props[kind](f_in, cur_pilot, d, medium)
+            if self.record is not None:
+                self.record.append((kind, a, b, leg_pad, window))
+            prop = Fresnel1(pad=leg_pad) if kind == "fresnel" and leg_pad != pad else props[kind]
+            res = prop(f_in, cur_pilot, d, medium)
             tag = f"[{kind} {a:.6g}→{b:.6g} mm] "
             warnings.extend((code, tag + text) for code, text in res.warnings if code not in DROPPED_LEG_WARNINGS)
             nyquist = max(nyquist, res.diagnostics.get("nyquist_ratio", 0.0))

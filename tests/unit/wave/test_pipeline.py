@@ -1051,6 +1051,17 @@ def test_tilt_past_the_frozen_grid_warns_nyquist(glass):
     assert not any(code == "nyquist" for code, _ in laser.replay_warnings())
 
 
+def test_tilted_plane_wave_replay_keeps_its_power_through_the_fresnel2_focus(glass):
+    """fresnel2-grid (W5 P3b): the plane-wave focus window is now the step-1 DFT period, not the on-axis Airy spot
+    (±14 µm): a 4e-4 tilt that moves the spot 40 µm keeps its power on the frozen grid, with no window warning."""
+    cache = _cache(_paraxial(100.0, 150.0), glass, PlaneWaveSource(WL_UM, 10.0))
+    own = _disc_input(cache.plane, 5.0)[0]
+    focus = cache.replay(_tilted(own, 4e-4), 100.0)
+    assert _power(focus) == pytest.approx(_power(cache.at(100.0)), rel=pl.ENERGY_LOSS_WARN_REL)
+    assert not any(code in ("nyquist", "energy_loss") for code, _ in cache.replay_warnings()), cache.replay_warnings()
+    assert _centroid(focus)[0] - _centroid(cache.at(100.0))[0] == pytest.approx(100.0 * 4e-4, rel=FOCUS_TOL_REL)
+
+
 def test_replay_rejects_what_it_cannot_reproduce(la1131, glass):
     """C2: an analytic TEM00 source leg has no pop4 call to replay (build with input_field instead); a field off
     the input plane is rejected; a point source has no field before its input plane."""
@@ -1205,3 +1216,142 @@ def test_replay_through_a_padded_hand_off_lands_on_the_build_grid(glass):
         np.testing.assert_allclose(b.u, a.u, rtol=0.0, atol=1e-6 * float(np.abs(a.u).max()))
         other = cache.replay(small, s)
         assert (other.u.shape, other.dx, other.dy) == (a.u.shape, a.dx, a.dy), s
+
+
+# --- rca-mask C1/C2: hard asymmetric mask through a PARAXIAL 4f (i5-r2 H2) -----------------------------------
+
+
+def _f_mask_4f(m, n=256, dx=0.01, rho=2.0, wl=0.5):
+    """AC-15-type 4f (f1 = 100, f2 = −m·f1, a STOP r = ρ on the Fourier plane) and the asymmetric hard 'F' mask
+    (a disc plus a bar, off-centre) of rca-mask / i5-r2 H2."""
+    f1 = 100.0
+    f2 = -m * f1
+    stop = make_surface(
+        2, thickness=f2, apertures=(Aperture("circ", 0.0, rho, rho, 0.0, 0.0, False),), semi_diameter=rho, is_stop=True
+    )
+    system = build_system(
+        [
+            make_surface(0, thickness=f1),
+            paraxial_surface(1, f1, f1),
+            stop,
+            paraxial_surface(3, f2, f2),
+            make_surface(4),
+        ],
+        wavelengths_um=(wl,),
+    )
+    ax = (np.arange(n) - n // 2) * dx
+    x, y = np.meshgrid(ax, ax)
+    t = (((x - 0.3) ** 2 + (y + 0.15) ** 2) < 0.12**2) | ((abs(x + 0.2) < 0.05) & (abs(y - 0.25) < 0.2))
+    return system, t.astype(float), f1, f2
+
+
+def _image_mask_caches(monkeypatch, system, glass, t, dx, out_s, n, odx, periodic=False):
+    """Run the real imager (PlaneWaveSource, one Abbe point) and keep the pipeline caches it builds."""
+    from optray.contracts.source_imaging_types import Mask
+    from optray.imaging import imager
+
+    caches = []
+    real = imager._pipeline_factory()
+
+    class Recording:
+        def __init__(self, *args, **kw):
+            self.pipe = real(*args, **kw)
+
+        def __getattr__(self, name):
+            return getattr(self.pipe, name)
+
+        def build_cache(self, *args, **kw):
+            cache = self.pipe.build_cache(*args, **kw)
+            caches.append(cache)
+            return cache
+
+    monkeypatch.setattr(imager, "_pipeline_factory", lambda: Recording)
+    grid = GridSpec(n=n, preview_n=n, n_max=n, auto_promote=False, dx_mm=odx, dy_mm=odx, pad=2)
+    src = PlaneWaveSource(0.5, 4 * n * dx)
+    image_mask = pl._resolve("image_mask")
+    accs = list(image_mask(system, glass, src, Mask(t, dx, dx, periodic=periodic), out_s, grid, None))
+    return accs[-1], caches
+
+
+def _in_stop_power(cache, f1, rho=2.0):
+    """Exact Fourier-plane power of the build's own input inside the stop r = ρ: its DFT spectrum at x = λ·f1·ν."""
+    field = cache.chain[0].start[0]  # the build's input on the mask plane (illumination · t, the imager's grid)
+    full = np.asarray(field.u, np.complex128) * np.exp(
+        1j * pl._ref_phase(field, *pl._coords(field.u.shape, field.dx, field.dy))
+    )
+    n_big = 4 * max(full.shape)
+    spec = np.abs(np.fft.fft2(full, (n_big, n_big))) ** 2
+    fx, fy = np.fft.fftfreq(n_big, field.dx), np.fft.fftfreq(n_big, field.dy)
+    inside = np.hypot(*np.meshgrid(fx, fy)) * field.wl0_mm * f1 <= rho
+    return float(spec[inside].sum() / spec.sum())
+
+
+def test_fourier_stop_clips_a_hard_masks_diffraction(glass, monkeypatch):
+    """rca-mask C1: the r = 2 mm Fourier stop of a 4f clips the F mask's diffraction band (exact in-stop power 0.986),
+    so it is an aperture station. The envelope rays along a flat illumination's normals (0.56 mm at the stop) judged it
+    non-clipping and the station was dropped; the band rays at ±α_B reach 2.5 mm."""
+    system, t, f1, _ = _f_mask_4f(-2)
+    _, caches = _image_mask_caches(monkeypatch, system, glass, t, 0.01, f1 + 2 * 200.0, 256, 0.02)
+    cache = next(c for c in caches if not c.is_preview)
+    assert _in_stop_power(cache, f1) < 0.99  # the stop does clip this mask's diffraction
+    assert any(abs(p.lo - f1) < 1e-9 for p in cache._pieces)  # the stop (s = f1) is a station
+
+
+def test_fourier_stop_power_is_the_exact_in_stop_power(glass, monkeypatch):
+    """rca-mask C1 + C2: after the 4f stop the power is the exact in-stop power of the build's input (0.986); the
+    mask → lens-1 Fresnel1 leg at pad 2 kept half its alias period (2.5 mm) and cut the band (0.9614)."""
+    system, t, f1, _ = _f_mask_4f(-2)
+    _, caches = _image_mask_caches(monkeypatch, system, glass, t, 0.01, f1 + 2 * 200.0, 256, 0.02)
+    cache = next(c for c in caches if not c.is_preview)
+    assert _power(cache.at(f1)) / cache._power == pytest.approx(_in_stop_power(cache, f1), abs=2e-3)
+    assert not any(code == "energy_loss" for code, _ in cache.warnings_at(f1))
+
+
+@pytest.mark.parametrize(("m", "tol"), [(-2, 0.025), (-1, 0.01)], ids=["m-2", "m-1"])
+def test_hard_mask_image_matches_exact_4f(glass, monkeypatch, m, tol):
+    """i5-r2 H2 / rca-mask: the real pipeline's image of the asymmetric hard F mask through the PARAXIAL 4f agrees
+    with fourier4f (exact periodic 4f). Measured with C1 + C2 (pipeline) and C3 (imager's band-limited field
+    resample): rel. L2 0.0163 at m = −2 and 0.0020 at m = −1 (were 0.20 and 0.25); the bounds keep ~50 % and
+    5× margin for numerics (tier grids, FFT round-off), well below the 0.2 a regression gives."""
+    system, t, f1, f2 = _f_mask_4f(m)
+    out_s, odx = f1 + 2.0 * f2, -m * 0.01
+    pipe_acc, _ = _image_mask_caches(monkeypatch, system, glass, t, 0.01, out_s, 256, odx, periodic=False)
+    exact_acc, _ = _image_mask_caches(monkeypatch, system, glass, t, 0.01, out_s, 256, odx, periodic=True)
+    a, b = exact_acc.image(), pipe_acc.image()
+    assert np.linalg.norm(b - a) / np.linalg.norm(a) <= tol
+    assert not any(code == "energy_loss" for code, _ in getattr(pipe_acc, "warnings", []))
+
+
+def test_replay_runs_the_builds_leg_plan(glass, monkeypatch):
+    """rca-mask C2 / R3b M1: a replay runs the legs and Fresnel pads the build call made from its own anchor field
+    (Pop4.plan, recorded per anchor and ds): a smooth Gaussian replayed on the F-mask build (whose broadband
+    mask → lens leg runs at pad 1) lands on at(s)'s grid, although its own band would pick pad 2."""
+    system, t, f1, f2 = _f_mask_4f(-2)
+    _, caches = _image_mask_caches(monkeypatch, system, glass, t, 0.01, f1 + 2 * f2, 256, 0.02)
+    cache = next(c for c in caches if not c.is_preview)
+    first = cache.chain[0]
+    assert any(leg[3] == 1 for leg in first.frozen(first.start, first.length).plan)  # the build's leg runs at pad 1
+    own = first.start[0]
+    x, y = _plane_coords(pl._plane_of(own))
+    smooth = dataclasses.replace(own, u=np.exp(-(x * x + y * y) / 0.3**2).astype(np.complex64))
+    for s in (0.5 * f1, f1, f1 + 2 * f2):
+        a, b = cache.at(s), cache.replay(smooth, s)
+        assert (b.u.shape, b.dx, b.dy) == (a.u.shape, a.dx, a.dy), s
+
+
+def test_replay_of_a_wider_input_lands_on_the_build_grid(glass):
+    """I5 R3b M1: a replay whose input is wider than the build's (TEM00 w = 0.44 mm on a w = 0.2 mm C1 build, waist
+    200 mm before an f = 100 PARAXIAL lens) runs the build's legs and ASM windows (Pop4.plan): it lands on at(s)'s
+    grid at every plane, where it re-decided them (source ASM window 128 → 130, the focus Fresnel leg as ASM) and
+    came back 9× coarser at the focus with only a pitch note."""
+    system, source = _paraxial(100.0, 150.0), _laser(0.2, -200.0)
+    plane = pl.WavePipeline(system, glass, source, GRID).input_plane()
+    cache = _cache(system, glass, source, input_field=_tem00_input(plane, 0.2, -200.0))
+    wide = _tem00_input(plane, 0.44, -200.0)[0]
+    for s in (-100.0, 0.0, 50.0, 100.0, 150.0):
+        a, b = cache.at(s), cache.replay(wide, s)
+        assert (b.u.shape, b.dx, b.dy) == (a.u.shape, a.dx, a.dy), s
+        warned = cache.replay_warnings()
+        assert not any("다름" in text for _, text in warned), (s, warned)  # no pitch mismatch
+        adapted = {text for code, text in warned if code == "grid_promoted"}
+        assert adapted <= {text for code, text in cache.warnings_at(s) if code == "grid_promoted"}, (s, adapted)

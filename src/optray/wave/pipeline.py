@@ -117,9 +117,11 @@ its ASM window differently is put back on the build's grid; a different pitch st
 ``replay_warnings()`` holds the calls' own warnings plus ``nyquist`` when the input's mean tilt steps the phase
 by more than ``NYQUIST_GRADIENT_LIMIT`` per pixel, when a free segment keeps less power than the build's own
 call (the tilted beam left a frozen window, e.g. the fresnel2 focus grid that follows the on-axis spot), or
-when putting a field back on the build's grid drops power. A laser cache whose source leg is the analytic
-TEM00 has no pop4 call to replay (``ValueError``: build it with ``input_field``); a point source has no field
-before its input plane.
+when putting a field back on the build's grid or cropping it to an operator's input window drops power; and
+``energy_loss`` when the whole replay keeps less power than the build's own path to that plane by more than
+``ENERGY_LOSS_WARN_REL`` (per-step losses below it add up: an HG60 replay on a TEM00 build kept 0.973 silently).
+A laser cache whose source leg is the analytic TEM00 has no pop4 call to replay (``ValueError``: build it with
+``input_field``); a point source has no field before its input plane.
 
 Window and grid
 ---------------
@@ -225,7 +227,8 @@ from optray.trace.tracer import trace
 from optray.wave.pilot import is_in, near_caustic_warning, segment_route, waist_plane_s_mm
 from optray.wave.pilot import propagate as propagate_pilot
 from optray.wave.pilot_m2 import M2_ROUTE_MIN, RouteFit, fit_route, nyquist_ratio
-from optray.wave.propagators.pop4 import SUPPORT_REL_AMPLITUDE, debye_estimate_rad, theta_max_rad
+from optray.wave.propagators.fresnel2 import band_half_width_px
+from optray.wave.propagators.pop4 import BAND_TAIL_REL, SUPPORT_REL_AMPLITUDE, debye_estimate_rad, theta_max_rad
 
 __all__ = ["PipelineCache", "WavePipeline"]
 
@@ -415,6 +418,9 @@ class _Segment:
     analytic: bool = False  # the TEM00 source leg (no pop4 call to replay)
     ideal: PilotState | None = None  # paraxial pilot at ``start`` when a routing pilot walks the field (ideal_at)
     waist_call_d: float | None = None  # the waist anchor came from its own call over this path (None: segment extras)
+    plans: dict = dataclasses.field(
+        default_factory=dict
+    )  # replay: the build anchor's leg plan per (anchor, ds) (frozen)
 
     def path(self, s: float) -> float:
         return 0.0 if self.hi <= self.lo else (s - self.lo) * self.length / (self.hi - self.lo)
@@ -432,12 +438,23 @@ class _Segment:
 
     def frozen(self, anchor: tuple[Field, PilotState], ds: float) -> Callable[..., PropResult]:
         """``prop`` with the route frozen to the build's field for a call of ``ds`` from ``anchor``: θ_max is bound
-        already, and the Debye criterion is the one pop4 estimates from the build's anchor field (0 when it gives
-        none, the same route), so another input on the same plane takes the same legs."""
-        if getattr(self.prop, "debye_rad", 0.0) is not None:
-            return self.prop
-        est = debye_estimate_rad(anchor[0], anchor[1], ds)
-        return replace(self.prop, debye_rad=0.0 if est is None else est)  # type: ignore[type-var]
+        already, the Debye criterion is the one pop4 estimates from the build's anchor field (0 when it gives none,
+        the same route), and the leg plan (kinds, cuts, Fresnel pads: ``Pop4.plan``) is the one the call on the
+        build's anchor field makes (recorded once per anchor and ``ds``), so another input on the same plane takes
+        the same legs and grids (rca-mask C2)."""
+        prop = self.prop
+        if getattr(prop, "debye_rad", 0.0) is None:
+            est = debye_estimate_rad(anchor[0], anchor[1], ds)
+            prop = replace(prop, debye_rad=0.0 if est is None else est)  # type: ignore[type-var]
+        if getattr(prop, "plan", 0) is None:
+            key = (id(anchor[0]), ds)
+            plan = self.plans.get(key)
+            if plan is None:
+                record: list = []
+                replace(prop, record=record)(anchor[0], anchor[1], ds, self.medium)  # type: ignore[type-var]
+                plan = self.plans[key] = tuple(record)
+            prop = replace(prop, plan=plan)  # type: ignore[type-var]
+        return prop
 
 
 @dataclass(eq=False)
@@ -471,10 +488,16 @@ class _OpStep:
     refine: tuple[int, int] | None = None  # routed element: the one band-limited refinement of its input
     post: tuple[Representation, tuple[float, float] | None] | None = None  # routed element: the fitted reference
 
-    def prepare(self, field: Field) -> Field:
+    def prepare(self, field: Field, notes: list[WaveWarning] | None = None) -> Field:
+        """The operator input as the build prepared it; a replay field cropped to the build's window by more than
+        ``ENERGY_LOSS_WARN_REL`` of its power adds a power ``nyquist`` to ``notes`` (I5 R3b M4)."""
         if self.ref_q is not None:
             field = _as_sphere_quad(field, self.ref_q)
+        p_in = _power(field) if notes is not None and field.u.shape != self.shape else 0.0
         field = _pad_to(field, self.shape)
+        if p_in > 0.0 and 1.0 - _power(field) / p_in > ENERGY_LOSS_WARN_REL:
+            text = f"replay s = {field.s_mm:.6g} mm: 연산자 입력 창 밖 전력 {1.0 - _power(field) / p_in:.3g}"
+            notes.append(("nyquist", text))  # type: ignore[union-attr]
         for _ in range(self.n_up):
             field = _upsample2(field)
         if self.refine is not None and self.refine != self.shape:
@@ -672,7 +695,7 @@ class PipelineCache:
                     break
                 field = self._replay_segment(step, field, notes)[0]
                 continue
-            prepared = step.prepare(field)
+            prepared = step.prepare(field, notes)
             if step.interior is not None and step.interior is target:
                 res = target.build(target.a2_s(s))(prepared, step.pilot)  # type: ignore[union-attr]
                 notes.extend(res.warnings)
@@ -683,6 +706,12 @@ class PipelineCache:
             field = replace(step.finish(res.field), s_mm=step.end_label)
         assert out is not None  # every s has a piece of the chain (the backward point leg is excluded above)
         out = _onto(out, ref, notes, f"s = {s:.6g} mm")
+        p_in = _power(field_in)
+        if p_in > 0.0 and self._power > 0.0:  # cumulative (I5 R3b M4): small per-step losses add up silently
+            ratio, build = _power(out) / p_in, _power(ref) / self._power
+            if ratio < build - ENERGY_LOSS_WARN_REL:
+                text = f"replay s = {s:.6g} mm: 누적 전력 손실 P_out/P_in {ratio:.4f} (빌드 {build:.4f})"
+                notes.append(("energy_loss", text))
         with self._lock:
             self._replay_warnings = list(dict.fromkeys(notes))
         return out
@@ -1199,7 +1228,60 @@ class _Build:
         pts = self.chief.pos[k, 0] + (rad * hx * np.cos(ang))[:, None] * ex + (rad * hy * np.sin(ang))[:, None] * ey
         m = self.frames[k]
         loc = (pts - m[:3, 3]) @ m[:3, :2]
+        if not bool(np.all(aperture_pass(self.surfaces[k], loc[:, 0], loc[:, 1]))):
+            return True
+        return self._band_clips(k)
+
+    def _band_clips(self, k: int) -> bool:
+        """True when a band ray (:meth:`_source_band`) lands on surface k outside its aperture (rca-mask C1)."""
+        if self.env_band is None:
+            return False
+        res, start = self.env_band
+        row = k - start + 1  # the ray positions on surface k
+        if not 0 < row < res.pos.shape[0]:
+            return False
+        pts = res.pos[row]
+        ok = np.all(np.isfinite(pts), axis=1)
+        m = self.frames[k]
+        loc = (pts[ok] - m[:3, 3]) @ m[:3, :2]
         return not bool(np.all(aperture_pass(self.surfaces[k], loc[:, 0], loc[:, 1])))
+
+    def _source_band(self, field: Field, pilot: PilotState, start: int) -> None:
+        """rca-mask C1: an ``input_field`` (a mask) diffracts into its band, which the envelope rays along the reference
+        normals do not see (a flat illumination's normals meet the 4f stop at its centre: 0.56 mm against r = 2 mm, so
+        the stop was skipped). Band rays start at the support points (fractions 0, ½, 1 × ``ENVELOPE_DIRECTIONS``
+        azimuths) with their direction cosines offset by ±α_B in 8 compass directions, α_B = λ_m·B per axis (``B``
+        the half-band holding all but ``BAND_TAIL_REL``); traced once without apertures, they are read only by
+        :meth:`_clips`, never by the window sizing."""
+        self.env_band = None
+        if self.pipe.input_field is None:
+            return
+        wl_m = field.wl0_mm / field.n
+        alpha = [
+            wl_m * (band_half_width_px(field.u, axis, BAND_TAIL_REL) + 0.5) / (field.u.shape[axis] * d)
+            for axis, d in ((1, field.dx), (0, field.dy))
+        ]
+        hx, hy = _support_half_widths(field)
+        ang = 2.0 * math.pi * np.arange(ENVELOPE_DIRECTIONS) / ENVELOPE_DIRECTIONS
+        fracs = (0.0, *ENVELOPE_FRACTIONS)
+        frac = np.repeat(np.asarray(fracs), ENVELOPE_DIRECTIONS)
+        x0 = frac * hx * np.tile(np.cos(ang), len(fracs))
+        y0 = frac * hy * np.tile(np.sin(ang), len(fracs))
+        a0, b0 = _ray_cosines(field, pilot, x0, y0)
+        xs, ys, aa, bb = [], [], [], []
+        for sa, sb in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+            diag = math.sqrt(2.0) if sa and sb else 1.0
+            xs.append(x0)
+            ys.append(y0)
+            aa.append(a0 + sa * alpha[0] / diag)
+            bb.append(b0 + sb * alpha[1] / diag)
+        x, y, a, b = (np.concatenate(v) for v in (xs, ys, aa, bb))
+        g = np.sqrt(np.clip(1.0 - a * a - b * b, 0.0, None))
+        ex, ey, ez, o = _axes(field.frame)
+        pos = o + x[:, None] * ex + y[:, None] * ey
+        dirs = a[:, None] * ex + b[:, None] * ey + g[:, None] * ez
+        res = trace(self.free, RayBundle(pos, dirs, self.wl, surface_index=start), self.pipe.glass, start_surface=start)
+        self.env_band = (res, start)
 
     def _source_envelope(self, field: Field, pilot: PilotState) -> None:
         """Rays from the source support edge along the wavefront normals, traced once through the system without
@@ -1228,6 +1310,7 @@ class _Build:
                 inside = np.isfinite(loc[:, 0]) & (np.hypot(loc[:, 0], loc[:, 1]) <= _radius(self.surfaces[k]))
             alive.append(alive[-1] & inside)
         self.env = (res, start, alive)
+        self._source_band(field, pilot, start)
 
     def _unclipped_support(self, k: int, field: Field, pilot: PilotState) -> tuple[float, float]:
         """Support half-widths along the field axes on surface k's input plane with no aperture anywhere: the

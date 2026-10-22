@@ -100,8 +100,16 @@ masked field is carried there by ``propagator.asm`` (forward or backward) in the
   of a kind the build itself does not carry at ``out_s_mm`` (numbers ignored) means the tilted point broke
   the frozen grids. That point then gets a build of its own (exact, one build more). A ``nyquist`` note is
   added and ``MaskImageAccumulator.n_own_builds`` counts these points.
-- Each batch sum is moved onto the output ``GridSpec`` by ``ENTRYPOINTS["resample_to_grid"]`` (C3).
-  When ``grid.dx_mm`` is None, the output pitch is the native pitch of the first full-tier result.
+- Output grid rule (I5 rca-mask C3). A coherent image's intensity has twice its field's band, so it is
+  under-sampled at the field's own pitch, and area-resampling it to another pitch blurs it (rel. L2 0.084 at
+  19.53 → 20 µm). On the build/replay path every point's complex FIELD is therefore resampled band-limited
+  onto the output ``GridSpec`` (:func:`_field_intensity`, separable). For a finer target this is sinc
+  interpolation at the native pitch. For a coarser one it is the anti-aliased decimation
+  ``(d_in/d_out)·sinc((x_out − x_in)/d_out)``. An equal pitch is an exact crop/pad. Only then is it squared
+  and summed. The Fourier-4f path returns an incoherent intensity sum only, with no field, so it alone uses
+  ``ENTRYPOINTS["resample_to_grid"]`` (C3, area kernel). That resample is exact when the image pitch
+  ``|m|·d`` equals the output pitch, as in AC-15. When ``grid.dx_mm`` is None, the output pitch is the
+  native pitch of the first full-tier result.
 
 Fourier-4f dispatch (AC-15 path, ``imaging.fourier4f.fourier4f_image``)
 -----------------------------------------------------------------------
@@ -144,6 +152,7 @@ Output and progress
 
 from __future__ import annotations
 
+import functools
 import importlib
 import math
 import re
@@ -605,8 +614,44 @@ class MaskImageAccumulator(IntensityAccumulator):
         self.warnings.extend(new)
 
 
+@functools.lru_cache(maxsize=16)
+def _band_operator(n_out: int, n_in: int, d_out: float, d_in: float) -> F64:
+    """(n_out, n_in) band-limited resampling matrix between centred grids (chief at ``n // 2``): sinc at the
+    input pitch for a finer or equal target (exact crop/pad when equal), anti-aliased decimation
+    ``(d_in/d_out)·sinc((x_out − x_in)/d_out)`` for a coarser one."""
+    x_out = (np.arange(n_out) - n_out // 2) * d_out
+    x_in = (np.arange(n_in) - n_in // 2) * d_in
+    if math.isclose(d_out, d_in, rel_tol=1e-9):
+        op = (np.rint(x_out[:, None] / d_in) == np.rint(x_in[None, :] / d_in)).astype(np.float64)
+    elif d_out < d_in:
+        op = np.sinc((x_out[:, None] - x_in[None, :]) / d_in)
+    else:
+        op = (d_in / d_out) * np.sinc((x_out[:, None] - x_in[None, :]) / d_out)
+    op.flags.writeable = False
+    return op
+
+
+def _field_intensity(field: Field, n: int, dx: float, dy: float) -> F64:
+    """|u|² of ``field`` after band-limited resampling of the complex envelope onto the centred ``n × n``
+    grid of pitch (dx, dy) (module docstring, "Output grid rule"). The reference phase is unit-modulus, so the
+    envelope's intensity is the field's."""
+    if field.representation == "pupil_dc":
+        raise ValueError("image_mask: the pipeline returned a pupil_dc field at the image plane")
+    u = np.asarray(field.u, dtype=np.complex128)
+    ny, nx = u.shape
+    if math.isclose(dx, field.dx, rel_tol=1e-9) and math.isclose(dy, field.dy, rel_tol=1e-9):
+        v = np.zeros((n, n), np.complex128)  # equal pitch: exact centred crop/pad, no matmul
+        oy, ox = n // 2 - ny // 2, n // 2 - nx // 2
+        y0, x0, y1, x1 = max(oy, 0), max(ox, 0), min(oy + ny, n), min(ox + nx, n)
+        v[y0:y1, x0:x1] = u[y0 - oy : y1 - oy, x0 - ox : x1 - ox]
+    else:
+        v = _band_operator(n, ny, dy, field.dy) @ u @ _band_operator(n, nx, dx, field.dx).T
+    return v.real**2 + v.imag**2
+
+
 class _Output:
-    """Resamples native intensities onto the output ``GridSpec`` and feeds the accumulators."""
+    """Puts point images on the output ``GridSpec`` and feeds the accumulators: fields band-limited
+    (:meth:`field_image`), 4f intensities through ``resample_to_grid`` (:meth:`add`)."""
 
     def __init__(self, grid: GridSpec, n_total: int) -> None:
         self.grid = grid
@@ -626,6 +671,43 @@ class _Output:
         acc.add(np.asarray(_resample()(img, g, tier="preview", src_dx_mm=dx, src_dy_mm=dy), dtype=np.float64))
         return acc
 
+    def field_image(self, field: Field, preview: bool) -> F64:
+        """``field`` as an intensity on the output grid of its tier (fixes the full pitch on first use)."""
+        g = self.grid
+        if g.dx_mm is None or g.dy_mm is None:
+            if preview:
+                return _field_intensity(field, g.preview_n, field.dx, field.dy)
+            self.grid = g = replace(g, dx_mm=field.dx, dy_mm=field.dy)
+        if preview:
+            s = g.n / g.preview_n
+            return _field_intensity(field, g.preview_n, g.dx_mm * s, g.dy_mm * s)  # type: ignore[operator]
+        return _field_intensity(field, g.n, g.dx_mm, g.dy_mm)  # type: ignore[arg-type]
+
+    def preview_image(
+        self, img: F64, pitch: tuple[float, float], warnings: Iterable[WaveWarning]
+    ) -> MaskImageAccumulator:
+        """A preview accumulator holding ``img``, already on the preview grid."""
+        acc = MaskImageAccumulator(1, *pitch, is_preview=True)
+        acc.note(warnings)
+        acc.add(img)
+        return acc
+
+    def preview_pitch(self, field: Field) -> tuple[float, float]:
+        g = self.grid
+        if g.dx_mm is None or g.dy_mm is None:
+            return field.dx, field.dy
+        return g.dx_mm * g.n / g.preview_n, g.dy_mm * g.n / g.preview_n
+
+    def add_on_grid(self, img_mean: F64, weight: float, count: int) -> MaskImageAccumulator:
+        """Add the weighted mean ``img_mean`` (already on the output grid) of ``count`` points of ``weight``."""
+        if self.acc is None:
+            self.acc = MaskImageAccumulator(self.n_total, self.grid.dx_mm, self.grid.dy_mm)  # type: ignore[arg-type]
+            self.acc.note(self.pending)
+        self.acc.n_own_builds = self.own_builds
+        self.acc.add(img_mean, weight)
+        self.acc.n_done += count - 1  # one add per batch, n_done counts points
+        return self.acc
+
     def note(self, warnings: Iterable[WaveWarning]) -> None:
         if self.acc is None:
             self.pending.extend(warnings)
@@ -633,17 +715,12 @@ class _Output:
             self.acc.note(warnings)
 
     def add(self, img_mean: F64, dx: float, dy: float, weight: float, count: int) -> MaskImageAccumulator:
-        """Add the weighted mean ``img_mean`` of ``count`` points of total ``weight``."""
+        """Add the weighted mean INTENSITY ``img_mean`` (native pitch dx, dy) of ``count`` points of total
+        ``weight``, area-resampled (the 4f path: no field exists)."""
         if self.grid.dx_mm is None or self.grid.dy_mm is None:
             self.grid = replace(self.grid, dx_mm=dx, dy_mm=dy)
         img = _resample()(img_mean, self.grid, tier="full", src_dx_mm=dx, src_dy_mm=dy)
-        if self.acc is None:
-            self.acc = MaskImageAccumulator(self.n_total, self.grid.dx_mm, self.grid.dy_mm)
-            self.acc.note(self.pending)
-        self.acc.n_own_builds = self.own_builds
-        self.acc.add(np.asarray(img, dtype=np.float64), weight)
-        self.acc.n_done += count - 1  # one add per batch, n_done counts points
-        return self.acc
+        return self.add_on_grid(np.asarray(img, dtype=np.float64), weight, count)
 
 
 def _check(cancel: CancelToken | None) -> None:
@@ -878,12 +955,6 @@ def _build_input(
     return cache
 
 
-def _intensity(field: Field) -> tuple[F64, float, float]:
-    if field.representation == "pupil_dc":
-        raise ValueError("image_mask: the pipeline returned a pupil_dc field at the image plane")
-    return np.abs(np.asarray(field.u, dtype=np.complex128)) ** 2, field.dx, field.dy
-
-
 def _image_replay(
     system: LensSystem,
     glass: object,
@@ -904,31 +975,29 @@ def _image_replay(
         pv = points[preview_wl]
         first = AbbePoints(pv.wl_um, pv.nu[:1], pv.weight[:1])
         cache, _ = _build(system, glass, source, mask, t, s_mask, pv.wl_um, grid, True, cancel, first)
-        yield out.preview(*_intensity(cache.at(out_s_mm)), cache.warnings_at(out_s_mm))
+        f0 = cache.at(out_s_mm)
+        yield out.preview_image(out.field_image(f0, True), out.preview_pitch(f0), cache.warnings_at(out_s_mm))
     for p in [points[preview_wl], *points[:preview_wl], *points[preview_wl + 1 :]]:
         _check(cancel)
         cache, tier = _build(system, glass, source, mask, t, s_mask, p.wl_um, grid, False, cancel, p)
         build_warnings = cache.warnings_at(out_s_mm)
         out.note(build_warnings)
-        reference = _intensity(cache.at(out_s_mm))  # the reference input is the λ's first point itself
+        f0 = cache.at(out_s_mm)  # the reference input is the λ's first point itself
         if shared:
-            yield out.preview(*reference, build_warnings)
+            yield out.preview_image(out.field_image(f0, True), out.preview_pitch(f0), build_warnings)
             shared = False
+        reference = out.field_image(f0, False)
         for a in range(0, len(p.weight), BATCH_POINTS):
             _check(cancel)
-            groups: dict[tuple[tuple[int, ...], float, float], list] = {}  # native grid -> [Σ w·I, Σ w, count]
+            img_sum, w_sum, count = 0.0, 0.0, 0
             for i in range(a, min(a + BATCH_POINTS, len(p.weight))):
                 if i == 0:
-                    img, dx, dy = reference
+                    img = reference
                 else:
-                    img, dx, dy = _replay_point(
-                        system, glass, cache, tier, p.nu[i], out_s_mm, build_warnings, out, cancel
-                    )
-                g = groups.setdefault((img.shape, dx, dy), [0.0, 0.0, 0])
-                g[0], g[1], g[2] = g[0] + p.weight[i] * img, g[1] + float(p.weight[i]), g[2] + 1
-            for (_, dx, dy), (img_sum, w_sum, count) in groups.items():
-                acc = out.add(img_sum / w_sum if w_sum > 0.0 else img_sum, dx, dy, w_sum, count)
-            yield acc
+                    field = _replay_point(system, glass, cache, tier, p.nu[i], out_s_mm, build_warnings, out, cancel)
+                    img = out.field_image(field, False)
+                img_sum, w_sum, count = img_sum + p.weight[i] * img, w_sum + float(p.weight[i]), count + 1
+            yield out.add_on_grid(img_sum / w_sum if w_sum > 0.0 else img_sum, w_sum, count)  # type: ignore[arg-type]
 
 
 def _replay_point(
@@ -941,21 +1010,21 @@ def _replay_point(
     build_warnings: list[WaveWarning],
     out: _Output,
     cancel: CancelToken | None,
-) -> tuple[F64, float, float]:
-    """One tilted Abbe point by replay. A ``nyquist`` warning of a kind (:func:`_kind`) the build itself does
-    not carry at ``out_s_mm`` means the point broke the frozen grids. It then gets a build of its own (exact
-    for that point, one build more)."""
+) -> Field:
+    """One tilted Abbe point by replay: its field at ``out_s_mm``. A ``nyquist`` warning of a kind
+    (:func:`_kind`) the build itself does not carry at ``out_s_mm`` means the point broke the frozen grids. It
+    then gets a build of its own (exact for that point, one build more)."""
     u = _point_input(tier, nu)
-    img = _intensity(cache.replay(_input(tier, u)[0], out_s_mm))
+    field = cache.replay(_input(tier, u)[0], out_s_mm)
     warnings = cache.replay_warnings()
     known = {_kind(w) for w in build_warnings}
     if not any(w[0] == "nyquist" and _kind(w) not in known for w in warnings):
         out.note(warnings)
-        return img
+        return field
     own = _build_input(system, glass, tier, u, False, cancel)
     out.own_builds += 1
     out.note([("nyquist", "Abbe 점이 replay 고정 격자를 벗어남 → 그 점만 단독 빌드"), *own.warnings_at(out_s_mm)])
-    return _intensity(own.at(out_s_mm))
+    return own.at(out_s_mm)
 
 
 # --- entry point ----------------------------------------------------------------------------------------
