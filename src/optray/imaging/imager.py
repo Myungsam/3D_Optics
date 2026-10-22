@@ -152,10 +152,11 @@ Output and progress
 
 from __future__ import annotations
 
-import functools
 import importlib
 import math
 import re
+import threading
+from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import CancelledError
 from dataclasses import dataclass, replace
@@ -212,6 +213,7 @@ FOURIER4F_BATCH_POINTS_2D = 64  # the same for a 2D mask, so cancel is checked e
 FOURIER4F_GEOM_TOL = 1e-9  # relative to f1 + f2
 ILLUMINATION_FLAT_TOL = 1e-3  # |u/u(0) − 1| over the mask window for the 4f dispatch
 _RIM_TOL = 1e-12  # lattice points on the emitter rim are inside
+BAND_CACHE_MAX_BYTES = 96 * 2**20  # band-operator LRU cap (two 2048² operators plus small ones)
 FPS_MAX_POINTS = 1024  # farthest-point subsets up to this size, van der Corput prefix above
 _NUMBER = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 _SURFACE_ID = re.compile(r"((?:면|surface|Surface|surfaces) )(\d+(?:\.\.\d+)?)")
@@ -614,11 +616,44 @@ class MaskImageAccumulator(IntensityAccumulator):
         self.warnings.extend(new)
 
 
-@functools.lru_cache(maxsize=16)
+_BAND_CACHE: OrderedDict[tuple[int, int, float, float], F64] = OrderedDict()
+_BAND_CACHE_LOCK = threading.Lock()
+
+
+def _band_cache_bytes() -> int:
+    with _BAND_CACHE_LOCK:
+        return sum(op.nbytes for op in _BAND_CACHE.values())
+
+
+def _band_cache_clear() -> None:
+    with _BAND_CACHE_LOCK:
+        _BAND_CACHE.clear()
+
+
 def _band_operator(n_out: int, n_in: int, d_out: float, d_in: float) -> F64:
     """(n_out, n_in) band-limited resampling matrix between centred grids (chief at ``n // 2``): sinc at the
     input pitch for a finer or equal target (exact crop/pad when equal), anti-aliased decimation
-    ``(d_in/d_out)·sinc((x_out − x_in)/d_out)`` for a coarser one."""
+    ``(d_in/d_out)·sinc((x_out − x_in)/d_out)`` for a coarser one.
+
+    Cached in an LRU bounded by ``BAND_CACHE_MAX_BYTES`` (I5 R3c F8: a 2048² operator is 33.5 MB, and own
+    builds bring new pitches); an operator larger than the cap is not cached. Thread-safe (background lanes)."""
+    key = (n_out, n_in, d_out, d_in)
+    with _BAND_CACHE_LOCK:
+        op = _BAND_CACHE.get(key)
+        if op is not None:
+            _BAND_CACHE.move_to_end(key)
+            return op
+    op = _make_band_operator(n_out, n_in, d_out, d_in)
+    if op.nbytes <= BAND_CACHE_MAX_BYTES:
+        with _BAND_CACHE_LOCK:
+            _BAND_CACHE[key] = op
+            total = sum(o.nbytes for o in _BAND_CACHE.values())
+            while total > BAND_CACHE_MAX_BYTES:
+                total -= _BAND_CACHE.popitem(last=False)[1].nbytes
+    return op
+
+
+def _make_band_operator(n_out: int, n_in: int, d_out: float, d_in: float) -> F64:
     x_out = (np.arange(n_out) - n_out // 2) * d_out
     x_in = (np.arange(n_in) - n_in // 2) * d_in
     if math.isclose(d_out, d_in, rel_tol=1e-9):
@@ -645,7 +680,8 @@ def _field_intensity(field: Field, n: int, dx: float, dy: float) -> F64:
         y0, x0, y1, x1 = max(oy, 0), max(ox, 0), min(oy + ny, n), min(ox + nx, n)
         v[y0:y1, x0:x1] = u[y0 - oy : y1 - oy, x0 - ox : x1 - ox]
     else:
-        v = _band_operator(n, ny, dy, field.dy) @ u @ _band_operator(n, nx, dx, field.dx).T
+        oy, ox = _band_operator(n, ny, dy, field.dy), _band_operator(n, nx, dx, field.dx).T
+        v = (oy @ u.real @ ox) + 1j * (oy @ u.imag @ ox)  # real matmuls: no complex upcast of the operators
     return v.real**2 + v.imag**2
 
 

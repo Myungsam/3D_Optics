@@ -54,9 +54,11 @@ State rules:
   cancels only the previous LED job and a new mask job only the previous mask job (scheduler same-kind
   supersession), and a setter cancels both (older generation). Starts are submitted under the submit
   lock: a start whose generation was overtaken meanwhile submits nothing and gets one cancelled terminal
-  update, so it can never supersede the newer job. ``s`` follows the ``section_at`` rule: NaN is a
-  ``ValueError``, an s outside ``s_range()`` is clamped and every update carries ``s_clamped``. Mask
-  imaging of a laser with M² ≠ (1, 1) carries ``M2_NOT_MODELLED_WARNING`` (the imager's illumination is
+  update, so it can never supersede the newer job. The LED ``s`` follows the ``section_at`` rule: NaN is
+  a ``ValueError``, an s outside ``s_range()`` is clamped and every update carries ``s_clamped``. The
+  mask ``out_s_mm`` must be finite and is passed unchanged: the image of a finite-conjugate mask may lie
+  past the last surface, where ``s_range()`` ends (the cache extrapolates along the last free
+  segment). Mask imaging of a laser with M² ≠ (1, 1) carries ``M2_NOT_MODELLED_WARNING`` (the imager's illumination is
   coherent).
 - ``cancel(generation)`` cancels that generation's background work only (LED and mask jobs), never its
   laser cache build; ``cancel(None)`` cancels everything, the build included.
@@ -141,11 +143,8 @@ SECTION_LRU = 8
 """Section results kept per generation (two panels on one cursor, plus their polls)."""
 NO_LENS = "no lens: call open_lens or set_system first"
 LED_SECTION_NEEDS_LED = "an LED section needs an LED source (set_source(LedSource))"
-M2_NOT_MODELLED_WARNING: WaveWarning = (  # type: ignore[assignment]  # code pending (CCR engine-session 3)
-    "m2_not_modelled",
-    "M² 미적용: 마스크 결상은 결맞음 조명(M² = 1)으로 계산",
-)
-"""Mask imaging of a laser with M² ≠ (1, 1); WarningCode requested in ccr/engine-session.md (I5 R3a L5)."""
+M2_NOT_MODELLED_WARNING: WaveWarning = ("m2_not_modelled", "M² 미적용: 마스크 결상은 결맞음 조명(M² = 1)으로 계산")
+"""Mask imaging of a laser with M² ≠ (1, 1) (WarningCode v1.11, I5 R3a L5)."""
 _BACKGROUND_KINDS: tuple[ProgressKind, ...] = ("led", "mask")
 
 _TERMINAL: tuple[CacheState, ...] = ("failed", "cancelled")
@@ -587,16 +586,21 @@ class Session:
 
     # -- progressive jobs (W5) --------------------------------------------------------------------
 
-    def _progressive_inputs(self, s_mm: float) -> tuple[LensSystem, Source, GridSpec, Generation, float, bool]:
-        """(system copy, source, grid, generation, s clamped to s_range(), clamped?); NaN s is a ValueError."""
+    def _progressive_inputs(
+        self, s_mm: float, *, clamp: bool = True
+    ) -> tuple[LensSystem, Source, GridSpec, Generation, float, bool]:
+        """(system copy, source, grid, generation, s, clamped?). ``clamp``: the section rule (NaN is a
+        ValueError, s clamped to s_range()); otherwise s must be finite and is passed unchanged."""
         s_req = float(s_mm)
+        if not clamp and not math.isfinite(s_req):
+            raise ValueError(f"the image plane s must be finite, got {s_req}")
         if math.isnan(s_req):
             raise ValueError("s_mm is NaN")
         with self._cond:
             system, source, grid, gen = self._system_locked(), self._source, self._grid, self._gen
             lo, hi = self._s_range_locked()
         assert source is not None
-        s = min(max(s_req, lo), hi)
+        s = min(max(s_req, lo), hi) if clamp else s_req
         return system, source, grid, gen, s, s != s_req
 
     def start_led_section(self, s_mm: float, on_progress: ProgressCallback) -> Generation:
@@ -620,14 +624,15 @@ class Session:
         *,
         n_points: int = ABBE_POINTS_DEFAULT,
     ) -> Generation:
-        system, source, grid, gen, s, clamped = self._progressive_inputs(out_s_mm)
+        # the image of a finite-conjugate mask may lie past the last surface (s_range() ends there): no clamp
+        system, source, grid, gen, s, _ = self._progressive_inputs(out_s_mm, clamp=False)
         glass, fn = self._glass_provider(), self._image_mask
 
         def make_iter(token: CancelToken) -> Iterable[ProgressiveAccumulator]:
             image = fn if fn is not None else _resolve("image_mask")
             return image(system, glass, source, mask, s, grid, token, n_points=n_points)
 
-        warnings: tuple[WaveWarning, ...] = (("s_clamped", S_CLAMPED_WARNING),) if clamped else ()
+        warnings: tuple[WaveWarning, ...] = ()
         if isinstance(source, LaserSource) and tuple(source.m2) != (1.0, 1.0):
             warnings += (M2_NOT_MODELLED_WARNING,)
         return self._start_progressive("mask", gen, make_iter, on_progress, warnings)

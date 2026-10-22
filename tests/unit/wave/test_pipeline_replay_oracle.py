@@ -488,3 +488,71 @@ def test_one_physical_replay_loss_is_reported_once(glass, name):
     ratio, warned = _lossy(cache, field_in, cache.replay(field_in, s))
     assert ratio < 1.0 - TOL_POWER  # premise: the loss is above the warning threshold
     assert len(warned) == 1, warned
+
+
+# --- V3c: the cumulative check on a natural replay whose every step stays under the threshold ------------------------
+
+RELAY_W, RELAY_L = 0.3, 60.0  # C1 TEM00 (w 0.3 mm, waist on the input plane s = −60) through three f = 1e5 lenses
+SPOT_PX, SPOT_POWER = 1.5, 0.03  # a 21 µm spot carrying 3 % of the replay's power, diffracting at ~ 10 mrad
+
+
+def _relay_build(glass):
+    surfaces = [make_surface(0, thickness=math.inf)]
+    surfaces += [paraxial_surface(k, 1e5, RELAY_L) for k in (1, 2, 3)]
+    system = build_system([*surfaces, make_surface(4)], wavelengths_um=(WL_UM,))
+    source = LaserSource(WL_UM, (RELAY_W, RELAY_W), -RELAY_L, (1.0, 1.0))
+    plane = pl.WavePipeline(system, glass, source, GRID, "ray").input_plane()
+    tem00 = _tem00_input(plane, RELAY_W, -RELAY_L)
+    return _cache(system, glass, source, input_field=tem00), plane, tem00[0]
+
+
+def _with_spot(plane, tem00):
+    """The TEM00 plus a centred Gaussian spot (1/e radius SPOT_PX pixels) holding SPOT_POWER of the sum."""
+    x, y = grid_coords(plane.shape, plane.dx_mm, plane.dy_mm)
+    w = SPOT_PX * plane.dx_mm
+    spot = np.exp(-(x * x + y * y) / (w * w))
+    p_tem, p_spot = float((np.abs(tem00.u) ** 2).sum()), float((spot**2).sum())
+    amp = math.sqrt(SPOT_POWER / (1.0 - SPOT_POWER) * p_tem / p_spot)
+    return _plane_field(plane, tem00.u + amp * spot)
+
+
+@pytest.mark.parametrize("s", [2.0 * RELAY_L, 3.0 * RELAY_L - 1.0])
+def test_cumulative_check_reports_sub_threshold_losses_that_add_up(glass, s):
+    """I5 V3c (the gate item; R3b M4): a lossless C1 TEM00 build (P(at(s)) = P(source) on every plane) through three
+    weak lenses, its frozen ASM windows ±0.9 mm, replayed with the same beam plus a 21 µm spot that diffracts out of
+    them a little in every segment: 0.63 %, 0.82 % and 0.51 % in the segments s = 0…60, 60…120, 120…180 (each under
+    ENERGY_LOSS_WARN_REL, so no leg, segment, window or crop note fires), 1.4 % by s = 120 and 1.9 % by s = 179. Only
+    the end-of-replay accounting sees that: the replay carries the cumulative energy_loss ("누적 전력 손실"). The
+    losses are below the threshold one by one, so the note stays after F4's "only what is not already reported"."""
+    cache, plane, tem00 = _relay_build(glass)
+    field_in = _with_spot(plane, tem00)
+    ratio, _ = _lossy(cache, field_in, cache.replay(field_in, s))
+    build = _power(cache.at(s)) / cache._power
+    assert ratio < build - TOL_POWER  # premise: the replay loses more than the threshold beyond the build
+    cumulative = [text for code, text in cache.replay_warnings() if code == "energy_loss" and "누적 전력 손실" in text]
+    assert len(cumulative) == 1, cache.replay_warnings()
+
+
+# --- build side: sub-threshold segment losses that add up in at(s) ---------------------------------------------------
+
+
+def test_build_section_keeps_the_source_power_or_warns_after_sub_threshold_losses(glass):
+    """Red (build-side M4, found by this lane): a 2 mm plane-wave disc (window ±1.25 mm) through two f = 1e4 PARAXIAL
+    lenses at s = 0 and s = 100; nothing clips. Each 100 mm segment loses ~ 0.65 % of the disc's edge diffraction past
+    its window (under ENERGY_LOSS_WARN_REL, so no energy reroute and no warning), and at(100) keeps 0.9869 of the source
+    power with no energy_loss in warnings_at(100). The section must keep 1 − ENERGY_LOSS_WARN_REL (= [ac10].
+    tol_rel_power, the contract's warning threshold) of the source power or carry a power warning."""
+    system = build_system(
+        [
+            make_surface(0, thickness=math.inf),
+            paraxial_surface(1, WALK_SYSTEM_F_MM, 100.0),
+            paraxial_surface(2, WALK_SYSTEM_F_MM, 400.0),
+            make_surface(3),
+        ],
+        wavelengths_um=(WL_UM,),
+    )
+    cache = _cache(system, glass, PlaneWaveSource(WL_UM, 2.0))
+    assert cache.plane.s_mm == -100.0
+    kept = _power(cache.at(100.0)) / cache._power
+    warned = [w for w in cache.warnings_at(100.0) if w[0] == "energy_loss" or _is_loss_nyquist(*w)]
+    assert kept >= 1.0 - TOL_POWER or warned, (kept, cache.warnings_at(100.0))

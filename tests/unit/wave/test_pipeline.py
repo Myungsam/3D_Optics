@@ -1053,12 +1053,15 @@ def test_tilt_past_the_frozen_grid_warns_nyquist(glass):
 
 def test_tilted_plane_wave_replay_keeps_its_power_through_the_fresnel2_focus(glass):
     """fresnel2-grid (W5 P3b): the plane-wave focus window is now the step-1 DFT period, not the on-axis Airy spot
-    (±14 µm): a 4e-4 tilt that moves the spot 40 µm keeps its power on the frozen grid, with no window warning."""
+    (±14 µm): a 4e-4 tilt that moves the spot 40 µm keeps its power and lands at f·θ, with no power warning (its
+    tilted band is wider than the build's fresnel2 waist window, so the leg takes its own grid with a nyquist note,
+    R3c F1)."""
     cache = _cache(_paraxial(100.0, 150.0), glass, PlaneWaveSource(WL_UM, 10.0))
     own = _disc_input(cache.plane, 5.0)[0]
     focus = cache.replay(_tilted(own, 4e-4), 100.0)
     assert _power(focus) == pytest.approx(_power(cache.at(100.0)), rel=pl.ENERGY_LOSS_WARN_REL)
-    assert not any(code in ("nyquist", "energy_loss") for code, _ in cache.replay_warnings()), cache.replay_warnings()
+    power = [w for w in cache.replay_warnings() if w[0] == "energy_loss" or (w[0] == "nyquist" and "전력" in w[1])]
+    assert not power, cache.replay_warnings()  # the band may take its own fresnel2 grid (a note), power is kept
     assert _centroid(focus)[0] - _centroid(cache.at(100.0))[0] == pytest.approx(100.0 * 4e-4, rel=FOCUS_TOL_REL)
 
 
@@ -1357,3 +1360,28 @@ def test_replay_of_a_wider_input_lands_on_the_build_grid(glass):
         assert not any("다름" in text for _, text in warned), (s, warned)  # no pitch mismatch
         adapted = {text for code, text in warned if code == "grid_promoted"}
         assert adapted <= {text for code, text in cache.warnings_at(s) if code == "grid_promoted"}, (s, adapted)
+
+
+def test_band_rays_count_a_miss_as_clipping_and_sample_the_corners(glass, monkeypatch):
+    """I5 R3c F7: (a) a band ray that misses an aperture surface (non-finite on it) counts as clipping, not as a pass;
+    (b) the band rays also start on the support's bounding-box corners and leave with the full corner offsets
+    (±α_x, ±α_y), not only the inscribed ellipse and the band disc (the square-mask corner case)."""
+    system, t, f1, _ = _f_mask_4f(-2)
+    _, caches = _image_mask_caches(monkeypatch, system, glass, t, 0.01, f1 + 400.0, 256, 0.02)
+    cache = next(c for c in caches if not c.is_preview)
+    field, pilot = cache.chain[0].start
+    pipe = pl.WavePipeline(system, glass, PlaneWaveSource(0.5, 10.24), GridSpec(n=256), input_field=(field, pilot))
+    build = pl._Build(pipe, None, False)
+    build._prepare()
+    build._source_band(field, pilot, 1)
+    res, start = build.env_band
+    p0, d0 = res.pos[0], res.dir[0]
+    hx, hy = pl._support_half_widths(field)
+    assert np.any(np.isclose(np.abs(p0[:, 0]), hx) & np.isclose(np.abs(p0[:, 1]), hy))  # bounding-box corners
+    ax = np.max(np.abs(d0[:, 0]))
+    corner = np.isclose(np.abs(d0[:, 0]), ax) & np.isclose(np.abs(d0[:, 1]), np.max(np.abs(d0[:, 1])))
+    assert corner.any()  # full (±α_x, ±α_y) offsets
+    missed = res.pos.copy()
+    missed[2, 0] = np.nan  # one band ray misses surface 2 (the stop)
+    build.env_band = (dataclasses.replace(res, pos=missed), start)
+    assert build._band_clips(2)

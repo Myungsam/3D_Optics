@@ -111,9 +111,14 @@ Replay (contract v1.9 C2, ``ReplayableFieldCache``)
 the frozen build (isoplanatic reuse, plan l.195): every free segment with the build's start window, pilot and
 route (θ_max as bound, the Debye criterion the build's own anchor field gives), every operator with the build's
 input pilot, re-reference, envelope window and Nyquist refinements, and the plane at ``out_s_mm`` from the
-same anchor as :meth:`~PipelineCache.at`. Nothing re-adapts (no reroutes, no window fitting), so the build's
-own input gives ``at(s)`` bit for bit and every replay lands on the grid of ``at(s)`` (a pop4 leg that adapts
-its ASM window differently is put back on the build's grid; a different pitch stays and is reported).
+same anchor as :meth:`~PipelineCache.at`. pop4 runs the build call's recorded leg plan (``Pop4.plan``: leg kinds,
+Fresnel pads, ASM windows, fresnel2 waist/output grids, caustic Debye grids). Nothing re-adapts (no reroutes, no
+window fitting), so the build's own input gives ``at(s)`` bit for bit. Another input lands on ``at(s)``'s grid OR
+warns ``nyquist`` and returns its own pitch (consumers resample, contract C3): a fresnel2 leg keeps the build's
+grids only while the input's own band fits them (fresnel2's band rule); a wider band (a narrower beam, a tilt)
+runs on its own grids, since the frozen waist window would truncate its focus (a TEM00 of half the build's width
+read 2.7 % wide past the focus, silently; R3c F1). Other legs that land on another grid are put back on the build's
+grid where the pitch matches (power-checked) and reported where it does not.
 ``replay_warnings()`` holds the calls' own warnings plus ``nyquist`` when the input's mean tilt steps the phase
 by more than ``NYQUIST_GRADIENT_LIMIT`` per pixel, when a free segment keeps less power than the build's own
 call (the tilted beam left a frozen window, e.g. the fresnel2 focus grid that follows the on-axis spot), or
@@ -176,6 +181,15 @@ grid adaptations of its piece, and the call that produces the section (the eleme
 plane, or the pop4 call from the anchor, plus the call that made the waist anchor when it is used). A
 warning from a later part of the same segment (e.g. a Debye leg past the plane) is not included.
 ``at(s)`` always returns a spatial field (never ``pupil_dc``).
+
+Power ledger (I5 R3c F4, build side): every free segment and every operator whose span has no explicit aperture
+multiplies its unwarned power ratio into a numeric-loss ledger (a step that warned ``energy_loss`` already reported
+its loss and counts as 1). A segment section whose ledger × the loss within its segment falls below
+``1 − ENERGY_LOSS_WARN_REL`` with no ``energy_loss`` among its warnings gets ``energy_loss`` "누적 전력 손실":
+sub-threshold losses (0.65 % per 100 mm of a disc's edge diffraction past its window) add up instead of staying
+silent. Physical clipping (D20 apertures) never enters it. Known gap: an operator WITH apertures in its span does
+not expose its numeric share (a2's map ratio is internal; diagnostics keys are a contract Literal), so its step is
+left out of the ledger; element interior sections are not checked.
 
 Cancel: :meth:`WavePipeline.build_cache` checks the token between operators and segments and raises
 ``concurrent.futures.CancelledError``.
@@ -418,9 +432,8 @@ class _Segment:
     analytic: bool = False  # the TEM00 source leg (no pop4 call to replay)
     ideal: PilotState | None = None  # paraxial pilot at ``start`` when a routing pilot walks the field (ideal_at)
     waist_call_d: float | None = None  # the waist anchor came from its own call over this path (None: segment extras)
-    plans: dict = dataclasses.field(
-        default_factory=dict
-    )  # replay: the build anchor's leg plan per (anchor, ds) (frozen)
+    plans: dict = dataclasses.field(default_factory=dict)  # replay: the build anchor's leg plan per (anchor, ds)
+    kept_before: float = 1.0  # build: the numeric power ledger at ``start`` (R3c F4, ``_unwarned_ratio``)
 
     def path(self, s: float) -> float:
         return 0.0 if self.hi <= self.lo else (s - self.lo) * self.length / (self.hi - self.lo)
@@ -513,8 +526,9 @@ class _OpStep:
         p_in = _power(field) if notes is not None and field.u.shape != self.shape else 0.0
         field = _pad_to(field, self.shape)
         if p_in > 0.0 and 1.0 - _power(field) / p_in > ENERGY_LOSS_WARN_REL:
-            text = f"replay s = {field.s_mm:.6g} mm: 연산자 입력 창 밖 전력 {1.0 - _power(field) / p_in:.3g}"
-            notes.append(("nyquist", text))  # type: ignore[union-attr]
+            kept = _power(field) / p_in
+            text = f"replay s = {field.s_mm:.6g} mm: 연산자 입력 창 밖 전력 {1.0 - kept:.3g}"
+            notes.append(_Loss("nyquist", text, kept))  # type: ignore[union-attr]
         for _ in range(self.n_up):
             field = _upsample2(field)
         if self.refine is not None and self.refine != self.shape:
@@ -683,6 +697,11 @@ class PipelineCache:
                 field, pilot = _relabel(res.field, res.pilot, s)
                 warnings = (*piece.prior, *local, *res.warnings)
         ideal = piece.ideal_at(d, s, pilot.frame)  # ideal_at and pilot_at stay paraxial under a routing pilot
+        p_start = _power(piece.start[0])
+        total = piece.kept_before * (_power(field) / p_start if p_start > 0.0 else 1.0)
+        if total < 1.0 - ENERGY_LOSS_WARN_REL and not any(code == "energy_loss" for code, _ in warnings):
+            text = f"누적 전력 손실: 소스부터 수치 손실 누계 P {total:.4f} (조리개 제외, 단계마다 허용 이하)"
+            warnings = (*warnings, ("energy_loss", text))  # build side (R3c F4): sub-threshold losses add up
         return field, pilot if ideal is None else ideal, warnings
 
     # --- replay (contract v1.9 C2) ------------------------------------------------------------------
@@ -726,6 +745,8 @@ class PipelineCache:
         p_in = _power(field_in)
         if p_in > 0.0 and self._power > 0.0:  # cumulative (I5 R3b M4): small per-step losses add up silently
             ratio, build = _power(out) / p_in, _power(ref) / self._power
+            for note in notes:  # losses already reported explain part of it (R3c F4)
+                build *= getattr(note, "kept", 1.0)
             if ratio < build - ENERGY_LOSS_WARN_REL:
                 text = f"replay s = {s:.6g} mm: 누적 전력 손실 P_out/P_in {ratio:.4f} (빌드 {build:.4f})"
                 notes.append(("energy_loss", text))
@@ -785,20 +806,46 @@ def _onto(field: Field, ref: Field, notes: list[WaveWarning], where: str) -> Fie
     p = _power(field)
     out = replace(_pad_to(field, ref.u.shape), dx=ref.dx, dy=ref.dy)
     if p > 0.0 and 1.0 - _power(out) / p > ENERGY_LOSS_WARN_REL:
-        notes.append(("nyquist", f"replay {where}: 고정 창 밖 전력 {1.0 - _power(out) / p:.3g}"))
+        kept = _power(out) / p
+        notes.append(_Loss("nyquist", f"replay {where}: 고정 창 밖 전력 {1.0 - kept:.3g}", kept))
     return out
 
 
+class _Loss(tuple):
+    """A replay power warning ``(code, text)`` (a plain ``WaveWarning`` to every consumer) that also carries the
+    fraction of the power it reports as kept, so the end-of-replay check knows which loss is already reported
+    (I5 R3c F4: one physical loss, one power warning)."""
+
+    kept: float
+
+    def __new__(cls, code: str, text: str, kept: float) -> _Loss:
+        note = super().__new__(cls, (code, text))
+        note.kept = kept
+        return note
+
+
+def _unwarned_ratio(f_in: Field, f_out: Field, warnings: tuple[WaveWarning, ...]) -> float:
+    """``P(f_out)/P(f_in)`` of a build step for the numeric-loss ledger, 1 when the step already warned
+    ``energy_loss`` (that loss is reported; R3c F4: one physical loss, one power warning)."""
+    if any(code == "energy_loss" for code, _ in warnings):
+        return 1.0
+    p_in = _power(f_in)
+    return _power(f_out) / p_in if p_in > 0.0 else 1.0
+
+
 def _pop_notes(res: PropResult, f_in: Field, ref_in: Field, ref_out: Field, notes: list[WaveWarning]) -> None:
-    """A replayed free segment's warnings, plus ``nyquist`` when it keeps less power than the build's own call
-    (``ref_in`` to ``ref_out``) by more than ``ENERGY_LOSS_WARN_REL``: the input left the frozen window."""
-    notes.extend(res.warnings)
+    """A replayed free segment's warnings, and ``nyquist`` when it keeps less power than the build's own call
+    (``ref_in`` to ``ref_out``) by more than ``ENERGY_LOSS_WARN_REL``: the input left the frozen window. That note
+    then stands for the call's own ``energy_loss`` lines (one physical loss, one power warning; R3c F4)."""
     p_in, p_ref = _power(f_in), _power(ref_in)
-    if p_in <= 0.0 or p_ref <= 0.0:
-        return
-    ratio, build = _power(res.field) / p_in, _power(ref_out) / p_ref
+    ratio = _power(res.field) / p_in if p_in > 0.0 else 1.0
+    build = _power(ref_out) / p_ref if p_ref > 0.0 else 1.0
     if ratio < build - ENERGY_LOSS_WARN_REL:
-        notes.append(("nyquist", f"replay: 고정 격자 창 밖으로 전력 손실 (P_out/P_in {ratio:.4f}, 빌드 {build:.4f})"))
+        notes.extend(w for w in res.warnings if w[0] != "energy_loss")
+        text = f"replay: 고정 격자 창 밖으로 전력 손실 (P_out/P_in {ratio:.4f}, 빌드 {build:.4f})"
+        notes.append(_Loss("nyquist", text, ratio / build))
+    else:
+        notes.extend(res.warnings)
 
 
 def _tilt_note(field: Field, notes: list[WaveWarning]) -> None:
@@ -1258,18 +1305,20 @@ class _Build:
         if not 0 < row < res.pos.shape[0]:
             return False
         pts = res.pos[row]
-        ok = np.all(np.isfinite(pts), axis=1)
+        if not np.all(np.isfinite(pts)):
+            return True  # a band ray that misses the surface is not known to pass its aperture (R3c F7)
         m = self.frames[k]
-        loc = (pts[ok] - m[:3, 3]) @ m[:3, :2]
+        loc = (pts - m[:3, 3]) @ m[:3, :2]
         return not bool(np.all(aperture_pass(self.surfaces[k], loc[:, 0], loc[:, 1])))
 
     def _source_band(self, field: Field, pilot: PilotState, start: int) -> None:
         """rca-mask C1: an ``input_field`` (a mask) diffracts into its band, which the envelope rays along the reference
         normals do not see (a flat illumination's normals meet the 4f stop at its centre: 0.56 mm against r = 2 mm, so
         the stop was skipped). Band rays start at the support points (fractions 0, ½, 1 × ``ENVELOPE_DIRECTIONS``
-        azimuths) with their direction cosines offset by ±α_B in 8 compass directions, α_B = λ_m·B per axis (``B``
-        the half-band holding all but ``BAND_TAIL_REL``); traced once without apertures, they are read only by
-        :meth:`_clips`, never by the window sizing."""
+        azimuths, and the support's bounding-box corners) with their direction cosines offset by ±α_B in 8 compass
+        directions and to the 4 band-rectangle corners (±α_x, ±α_y), α_B = λ_m·B per axis (``B`` the half-band
+        holding all but ``BAND_TAIL_REL``); traced once without apertures, they are read only by :meth:`_clips`
+        (a ray that misses a surface counts as clipping there), never by the window sizing."""
         self.env_band = None
         if self.pipe.input_field is None:
             return
@@ -1284,10 +1333,13 @@ class _Build:
         frac = np.repeat(np.asarray(fracs), ENVELOPE_DIRECTIONS)
         x0 = frac * hx * np.tile(np.cos(ang), len(fracs))
         y0 = frac * hy * np.tile(np.sin(ang), len(fracs))
+        x0 = np.concatenate((x0, hx * np.array([1.0, -1.0, 1.0, -1.0])))  # the support's bounding-box corners
+        y0 = np.concatenate((y0, hy * np.array([1.0, 1.0, -1.0, -1.0])))
         a0, b0 = _ray_cosines(field, pilot, x0, y0)
         xs, ys, aa, bb = [], [], [], []
-        for sa, sb in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)):
-            diag = math.sqrt(2.0) if sa and sb else 1.0
+        offsets = ((1, 0, 1.0), (-1, 0, 1.0), (0, 1, 1.0), (0, -1, 1.0))
+        offsets += tuple((sa, sb, diag) for sa in (1, -1) for sb in (1, -1) for diag in (math.sqrt(2.0), 1.0))
+        for sa, sb, diag in offsets:  # the band disc's compass points and the band rectangle's corners (R3c F7)
             xs.append(x0)
             ys.append(y0)
             aa.append(a0 + sa * alpha[0] / diag)
@@ -1489,6 +1541,7 @@ class _Build:
         self._source_envelope(field, pilot)
         p0 = _power(field)
         cur, ideal, m2 = (field, pilot), pilot, 1.0  # (field, routing pilot), paraxial pilot, embedded M²
+        kept = 1.0  # numeric-loss ledger (free segments, aperture-free operators), unwarned losses only (R3c F4)
         cur_label, cur_station = field.s_mm, 0 if not isinstance(self.pipe.source, PointSource) else self.first_station
         bind: dict[str, float | None] = {"theta_max_rad": None, "debye_rad": None}
         analytic = self._gauss_prop if isinstance(self.pipe.source, LaserSource) and not given else None
@@ -1501,6 +1554,7 @@ class _Build:
             seg = self._gap(cur, cur_label, cur_station, op.first, bind, analytic, ideal, m2)
             analytic = None
             pieces.append(seg)
+            seg.kept_before, kept = kept, kept * _unwarned_ratio(seg.start[0], seg.end[0], seg.end_warnings)
             f_in, r_in = seg.end
             p_in = seg.ideal_end()
             seed = (lambda i: mats[i - start_surface]) if self._seed_ok(f_in, op.first) else None
@@ -1511,6 +1565,8 @@ class _Build:
                 step.interior = self._interior(op, (used, p_in), seed, tuple(self.warnings))
                 pieces.append(step.interior)
             self.warnings.extend(res.warnings)
+            if not any(self.surfaces[k].apertures for k in range(op.first, op.end + 1)):  # numeric only (D20)
+                kept *= _unwarned_ratio(used, res.field, res.warnings)
             if op.end != op.first:
                 self._near_caustic(op, p_in, mats)
             label = self.labels[op.end]
@@ -1535,6 +1591,7 @@ class _Build:
                 bind = {"theta_max_rad": None, "debye_rad": None}
         self._check_cancel()
         pieces.append(self._gap(cur, cur_label, cur_station, self.last, bind, analytic, ideal, m2))
+        pieces[-1].kept_before = kept
         chain.append(pieces[-1])
         point = isinstance(self.pipe.source, PointSource)
         if point and given:

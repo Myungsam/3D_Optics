@@ -19,8 +19,15 @@ Default grids (:func:`fresnel2_grids`, per axis, ``λ_m = λ0/n``, ``N`` samples
 - output ``dx_2 = min(dx·w_2/w_1, λ_m·|d2|/(N·dx_w))``: the step-2 window never exceeds its DFT period.
 - A skipped step keeps its grid (``d1 = 0``: the input grid; ``d2 = 0``: the waist grid).
 
-For a Gaussian on a window of at least ±2.9 w (the 1e-8 tail) both reduce to the pilot-scaled
+For a Gaussian on a window of at least ±1.7 w (its 1e-3 tail), and for any field whose step-1
+spectrum the pilot-scaled waist band holds to ``WAIST_TAIL_REL``, both reduce to the pilot-scaled
 grids ``dx·w_m/w_1``, ``dx·w_2/w_1`` (same pixels per beam radius as the input).
+
+Replay binding: a caller that must land another input on the grids of an earlier call (pop4's
+frozen plan) passes that call's realised pitches, ``extras["waist"].dx/.dy`` and ``field.dx/.dy``,
+as ``TwoStepFresnel(dx_waist_mm=, dy_waist_mm=, dx_out_mm=, dy_out_mm=)``; the band rule is then
+not evaluated. A skipped step ignores its override (``d1 = 0``: the input grid; ``d2 = 0``: the
+waist grid), which the recorded values of the same span already equal.
 
 Conventions (``contracts.wave_types``, D18 revision 2):
 
@@ -61,10 +68,13 @@ from optray.wave.pilot import fresnel_eps_rad, waist_plane_s_mm
 from optray.wave.propagators._common import check_inputs, make_result
 
 STEP_SKIP_MM = 1e-6  # a step shorter than this is the identity (plane already at the waist)
-# Step-1 spectral power the waist window may drop per axis. Deliberately tighter than pop4's window
-# loss budget (WINDOW_TAIL_REL): here the band only sets the waist pitch (N is fixed, so holding the
-# whole spectrum costs nothing), while a cut at the waist removes the far rings for every later plane.
-WAIST_TAIL_REL = 1e-8
+# Step-1 spectral power the pilot-scaled waist window may drop per axis before the band widens it.
+# Not pop4's window budget (WINDOW_TAIL_REL = 1e-6): an input pop4 windowed at that budget keeps
+# truncation tails of 1e-6..1e-4 in its spectrum (an HG_m≤3 on a TEM00's ±3 w window), and counting
+# them as band pushed the waist to the DFT cap with a window-edge Nyquist of 8–19 (I5 R3c F2). 1e-3
+# is the budget pop4 already applies to the same pre-chirped band (FRESNEL_PAD_TAIL_REL); a clipped
+# beam whose rings carry more (a hard disc: 6 % outside the pilot band) still widens to them.
+WAIST_TAIL_REL = 1e-3
 NOISE_FLOOR_REL = 1e-8  # an outer-marginal median at most this × its peak is round-off (1e-15..1e-12), subtracted first
 
 
