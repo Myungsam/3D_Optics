@@ -75,7 +75,9 @@ State rules:
   supersession), and a setter cancels both (older generation). Starts are submitted under the submit
   lock: a start whose generation was overtaken meanwhile submits nothing and gets one cancelled terminal
   update, so it can never supersede the newer job. The LED ``s`` follows the ``section_at`` rule: NaN is
-  a ``ValueError``, an s outside ``s_range()`` is clamped and every update carries ``s_clamped``. The
+  a ``ValueError``, an s outside ``s_range()`` is clamped and every update carries ``s_clamped``; so does an
+  s between the emitter and the LED cache floor (the input plane of led_section's point-source pipeline,
+  computed once per generation on the job thread), which is clamped onto that floor (I6 R2 M3). The
   mask ``out_s_mm`` must be finite and is passed unchanged: the image of a finite-conjugate mask may lie
   past the last surface, where ``s_range()`` ends (the cache extrapolates along the last free
   segment). Mask imaging of a laser with M² ≠ (1, 1) carries ``M2_NOT_MODELLED_WARNING`` (the imager's illumination is
@@ -462,6 +464,7 @@ class Session:
         self._cache_tokens: list[_TierToken] = []  # build tokens of _preview / _full (set when they are dropped)
         self._queries: dict[Token, Generation] = {}  # in-flight section_at tokens
         self._preimport_thread: threading.Thread | None = None
+        self._led_floors: dict[Generation, float | None] = {}  # LED cache floor of the current generation
         self._sections: OrderedDict[tuple[Generation, int, float], SectionResult] = OrderedDict()
         self._closed = False
         self._submit_lock = threading.RLock()
@@ -804,14 +807,53 @@ class Session:
         system, led, grid, gen, s, clamped = self._progressive_inputs(s_mm)
         if not isinstance(led, LedSource):
             raise ValueError(LED_SECTION_NEEDS_LED)
-        glass, fn = self._glass_provider(), self._led_section_iter
+        glass, fn, factory = self._glass_provider(), self._led_section_iter, self._pipeline_factory
+        ref = weakref.ref(self)
+        s_used = [s]
+
+        def floor_clamp() -> tuple[WaveWarning, ...]:
+            """On the job thread: s below the LED cache floor is clamped onto it (I6 R2 M3)."""
+            sess = ref()
+            floor = sess._led_floor(gen, system, glass, led, grid, factory) if sess is not None else None
+            if floor is None or s_used[0] >= floor:
+                return ()
+            s_used[0] = floor
+            return () if clamped else (("s_clamped", S_CLAMPED_WARNING),)
 
         def make_iter(token: CancelToken) -> Iterable[ProgressiveAccumulator]:
             led_iter = fn if fn is not None else _resolve("led_section_iter")
-            return led_iter(system, glass, led, s, grid, LED_PATCHES_DEFAULT, cancel=token)
+            return led_iter(system, glass, led, s_used[0], grid, LED_PATCHES_DEFAULT, cancel=token)
 
         warnings = (("s_clamped", S_CLAMPED_WARNING),) if clamped else ()
-        return self._start_progressive("led", gen, make_iter, on_progress, warnings)
+        return self._start_progressive("led", gen, make_iter, on_progress, warnings, floor_clamp)
+
+    def _led_floor(
+        self,
+        gen: Generation,
+        system: LensSystem,
+        glass: GlassProvider,
+        led: LedSource,
+        grid: GridSpec,
+        factory: WavePipelineFactory | None,
+    ) -> float | None:
+        """s of the LED cache floor of generation ``gen`` (computed once per generation, on a job thread): the input
+        plane of the on-axis point-source pipeline that ``led_section`` builds, behind which its cache has no field.
+        None when the pipeline has no ``input_plane`` (an injected fake)."""
+        with self._cond:
+            if gen in self._led_floors:
+                return self._led_floors[gen]
+        try:
+            make = factory if factory is not None else _resolve("wave_pipeline")
+            cone_na = importlib.import_module(ENTRYPOINTS["led_section_iter"].split(":")[0]).cone_na
+            point = PointSource(led.spectrum.center_um, (0.0, 0.0), led.distance_mm, cone_na(system, led))
+            plane = getattr(make(system, glass, point, grid), "input_plane", None)
+            floor = None if plane is None else float(plane(True).s_mm)
+        except Exception:  # noqa: BLE001 - no floor: the LED iterator reports its own error for this system
+            floor = None
+        with self._cond:
+            if gen == self._gen:
+                self._led_floors = {gen: floor}
+        return floor
 
     def start_mask_imaging(
         self,
@@ -841,16 +883,19 @@ class Session:
         make_iter: Callable[[CancelToken], Iterable[ProgressiveAccumulator]],
         on_progress: ProgressCallback,
         warnings: tuple[WaveWarning, ...] = (),
+        prepare: Callable[[], tuple[WaveWarning, ...]] | None = None,
     ) -> Generation:
         """Submit a background job of ``gen`` under the submit lock (same-kind supersession, generations in
         order). A start whose generation is already overtaken submits nothing and gets one cancelled
         terminal update. A bump between that check and the submit (the setter's supersede may run first)
-        is caught by the check after it. ``warnings`` ride on every update of the job."""
+        is caught by the check after it. ``warnings``, and those ``prepare`` returns (run on the job thread
+        before the iterator is made), ride on every update of the job."""
         job = progressive_job(make_iter)
 
         def fn(ctx: JobContext) -> None:
-            if warnings:
-                ctx.report(0.0, warnings=warnings)
+            all_warnings = warnings + (prepare() if prepare is not None else ())
+            if all_warnings:
+                ctx.report(0.0, warnings=all_warnings)
             job(ctx)
 
         with self._submit_lock:  # re-entrant: a sink may start a job from a terminal delivered in here

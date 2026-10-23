@@ -1769,3 +1769,22 @@ def test_a_section_query_runs_within_the_interactive_budget_minus_its_helpers(le
     assert seen == [LANE_THREAD_BUDGET["interactive"] - SECTION_HELPER_THREADS] == [2]
     assert wave_fft.fft_threads() == wave_fft.FFT_THREADS_DEFAULT  # the scope ends with the query
 
+
+def test_an_led_s_in_front_of_the_led_cache_floor_is_clamped_onto_it_with_s_clamped(prog):
+    """I6 R2 M3: s_range() starts at the emitter, but an LED section exists only from led_section's input plane on
+    (the first operator; s = 0 for the thin lens at SURF 1). An s in between is clamped onto that floor with the
+    s_clamped warning, as the laser path clamps, instead of failing; an s past the floor is passed unchanged."""
+    s = Session(led_section_iter=prog.led, image_mask=prog.mask)  # the real wave pipeline gives the floor
+    try:
+        s.set_system(_thin_lens())
+        s.set_source(_led(distance=80.0))
+        assert s.s_range()[0] == -80.0
+        for s_req, s_used, warned in ((-40.0, 0.0, True), (-80.0, 0.0, True), (25.0, 25.0, False)):
+            sink = _Sink()
+            s.start_led_section(s_req, sink)
+            assert sink.done.wait(WAIT_S)
+            assert prog.calls[-1][3] == pytest.approx(s_used, abs=1e-9)
+            assert all((("s_clamped", S_CLAMPED_WARNING) in u.warnings) == warned for u in sink.updates)
+            assert not sink.last().failed
+    finally:
+        s.close()
