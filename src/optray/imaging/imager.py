@@ -573,15 +573,15 @@ def _mask_on_grid(mask: Mask, t: NDArray, shape: tuple[int, ...], dx: float, dy:
         return out
     src = np.asarray(t, dtype=np.complex128)
     size = (max(1, round(dy / mask.dy_mm)), max(1, round(dx / mask.dx_mm)))
-    parts = [src.real, src.imag]
+    parts = [src.real, src.imag] if np.iscomplexobj(t) else [src.real]  # a real mask has no imaginary part to map
     if size != (1, 1):  # coarser target: box anti-alias first
         parts = [ndimage.uniform_filter(p, size, mode="constant") for p in parts]
     # an even box is centred half a pixel before its index (scipy origin 0): sample half a pixel later
     shift = [0.5 if s % 2 == 0 else 0.0 for s in size]
     x, y = _coords(shape, dx, dy)
     coords = np.stack(np.broadcast_arrays(y / mask.dy_mm + nym // 2 + shift[0], x / mask.dx_mm + nxm // 2 + shift[1]))
-    re, im = (ndimage.map_coordinates(p, coords, order=1, mode="constant", cval=0.0) for p in parts)
-    return re + 1j * im
+    mapped = [ndimage.map_coordinates(p, coords, order=1, mode="constant", cval=0.0) for p in parts]
+    return mapped[0] + 1j * mapped[1] if len(mapped) == 2 else mapped[0].astype(np.complex128)
 
 
 def _reverse_about_centre(img: F64) -> F64:
