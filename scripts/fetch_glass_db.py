@@ -51,9 +51,7 @@ def is_valid_cache(target: Path) -> bool:
     if data.get("commit") != COMMIT:
         return False
     db = target / "database"
-    return (db / "catalog-nk.yml").is_file() and all(
-        (db / "data" / d).is_dir() for d in REQUIRED_DIRS
-    )
+    return (db / "catalog-nk.yml").is_file() and all((db / "data" / d).is_dir() for d in REQUIRED_DIRS)
 
 
 def download(url: str) -> bytes:
@@ -112,9 +110,7 @@ def fetch(target: Path) -> Path:
             "archive_bytes": len(blob),
             "file_count": count,
         }
-        (target / "FETCH_INFO.json").write_text(
-            json.dumps(info, indent=2) + "\n", encoding="utf-8"
-        )
+        (target / "FETCH_INFO.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
     except Exception:
         shutil.rmtree(target, ignore_errors=True)
         raise

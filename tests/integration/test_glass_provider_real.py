@@ -101,11 +101,7 @@ def test_extraordinary_records_only_by_explicit_name(prov, records, aliases):
 def test_alias_names_do_not_collide_with_catalog_names(records, aliases):
     """aliases.toml header A9: step 3 and step 4 both compare upper-cased names."""
     catalog_names = {r.name.upper() for r in records}
-    collisions = {
-        a["name"].upper()
-        for a in aliases
-        if not a.get("wildcard") and a["name"].upper() in catalog_names
-    }
+    collisions = {a["name"].upper() for a in aliases if not a.get("wildcard") and a["name"].upper() in catalog_names}
     assert collisions == ALIAS_COLLISION_ALLOWLIST
 
 

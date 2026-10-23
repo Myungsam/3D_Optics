@@ -38,8 +38,22 @@ from pathlib import Path
 import numpy as np
 
 REPORT_NAME = "semidiameter_report.csv"
-COLUMNS = ["part", "vendor", "path", "surf", "kind", "auto_diam_mm", "traced_mm", "ratio", "within",
-           "ring_mm", "ring_radius_mm", "ring_complete", "clipped", "vers"]
+COLUMNS = [
+    "part",
+    "vendor",
+    "path",
+    "surf",
+    "kind",
+    "auto_diam_mm",
+    "traced_mm",
+    "ratio",
+    "within",
+    "ring_mm",
+    "ring_radius_mm",
+    "ring_complete",
+    "clipped",
+    "vers",
+]
 _CONST = tomllib.loads(
     (Path(__file__).resolve().parents[1] / "tests" / "data" / "ac_constants.toml").read_text(encoding="utf-8")
 )["decisions"]["scbd_semantics"]
@@ -54,6 +68,7 @@ FAN_Y_ROWS = slice(RING_RAYS, RING_RAYS + 2)
 BISECT_FLOOR = 1e-3
 BISECT_ITER = 16
 """A clipped ENPD ring shrinks (relative floor, iterations) to the widest ring the apertures pass."""
+
 
 def within_tolerance(auto_mm: float, traced_mm: float) -> bool:
     return abs(traced_mm - auto_mm) <= max(WITHIN_REL * abs(auto_mm), ABS_FLOOR_MM)
@@ -207,14 +222,24 @@ def evaluate_file(task: tuple[str, str, Path]) -> tuple[list[dict], str | None]:
         if not s.semi_diameter_auto or s.semi_diameter <= 0.0 or s.kind == "COORDBRK" or s.index not in heights:
             continue
         traced, ring, ring_complete = heights[s.index]
-        rows.append({
-            "part": part, "vendor": vendor, "path": str(path), "surf": s.index, "kind": s.kind,
-            "auto_diam_mm": s.semi_diameter, "traced_mm": traced,
-            "ratio": traced / s.semi_diameter,
-            "within": within_tolerance(s.semi_diameter, traced),
-            "ring_mm": ring, "ring_radius_mm": radius, "ring_complete": ring_complete,
-            "clipped": clipped, "vers": system.vers,
-        })
+        rows.append(
+            {
+                "part": part,
+                "vendor": vendor,
+                "path": str(path),
+                "surf": s.index,
+                "kind": s.kind,
+                "auto_diam_mm": s.semi_diameter,
+                "traced_mm": traced,
+                "ratio": traced / s.semi_diameter,
+                "within": within_tolerance(s.semi_diameter, traced),
+                "ring_mm": ring,
+                "ring_radius_mm": radius,
+                "ring_complete": ring_complete,
+                "clipped": clipped,
+                "vers": system.vers,
+            }
+        )
     return rows, None
 
 

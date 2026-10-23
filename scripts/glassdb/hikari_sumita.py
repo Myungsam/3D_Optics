@@ -50,9 +50,7 @@ def _formula_fields(entry: dict) -> tuple[tuple[float, ...], tuple[float, float]
 def _tabulated_fields(entry: dict) -> tuple[tuple[float, ...], tuple[float, float], tuple[tuple[float, float], ...]]:
     # tabulated nk는 wl n k 열이다. n 열(둘째)만 쓴다.
     rows = tuple(
-        (float(cols[0]), float(cols[1]))
-        for cols in (line.split() for line in str(entry["data"]).splitlines())
-        if cols
+        (float(cols[0]), float(cols[1])) for cols in (line.split() for line in str(entry["data"]).splitlines()) if cols
     )
     return (), (rows[0][0], rows[-1][0]), rows
 

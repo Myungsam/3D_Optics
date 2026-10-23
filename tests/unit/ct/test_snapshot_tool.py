@@ -15,7 +15,7 @@ _spec = importlib.util.spec_from_file_location("contracts_snapshot", ROOT / "scr
 tool = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(tool)
 
-BASE = '''\
+BASE = """\
 from __future__ import annotations
 import enum
 from dataclasses import dataclass, field
@@ -38,7 +38,7 @@ class Solver(Protocol):
 
 def f(a: int, b: str = "x") -> bool:
     return True
-'''
+"""
 
 _counter = itertools.count()
 

@@ -67,6 +67,8 @@ _FOCUS_PM_ZR_PLANES = ("BFL-zR", "BFL+zR")
 def _tol_wave(plane: str) -> float:
     """Tolerance of a wave-radius comparison at ``plane`` (ideal-vs-oracle comparisons keep ``_TOL``)."""
     return _TOL_WAVE_FOCUS_PM_ZR if plane in _FOCUS_PM_ZR_PLANES else _TOL
+
+
 _TOL_S = _ALL["ac23"]["tol_abs_s_mm"]  # ac23.tol_abs_s_mm: cursor s equality
 _TOL_N = _ALL["ac04"]["tol_abs_index"]  # ac04.tol_abs_index: medium index of the glass plane
 _REF_EFL = _ALL["ac06"]["LA1131"]  # oracle sanity check against the AC-6 expected cardinal values

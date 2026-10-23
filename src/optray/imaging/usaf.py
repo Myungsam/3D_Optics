@@ -56,7 +56,10 @@ def usaf_layout(groups: tuple[int, ...] | range, margin_mm: float = 0.0) -> tupl
             hx = x + 5.0 * w + 2.0 * w
             elements.append(
                 UsafElement(
-                    g, e, f, w,
+                    g,
+                    e,
+                    f,
+                    w,
                     (vx, vx + 5.0 * w, y, y + 5.0 * w),
                     (hx, hx + 5.0 * w, y, y + 5.0 * w),
                 )

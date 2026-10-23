@@ -76,9 +76,7 @@ def test_section_shapes_dtypes_and_determinism(sess):
     sess.set_grid(GridSpec(n=128))
     a, b = sess.section_at(30.0), sess.section_at(30.0)
     assert a.wave.shape == a.ideal.shape == a.medium_mask.shape == (128, 128)
-    assert (
-        a.wave.dtype == a.ideal.dtype == np.float64 and a.medium_mask.dtype == np.bool_
-    )
+    assert a.wave.dtype == a.ideal.dtype == np.float64 and a.medium_mask.dtype == np.bool_
     assert np.array_equal(a.wave, b.wave) and np.array_equal(a.ideal, b.ideal)
     assert not np.array_equal(a.wave, a.ideal)  # aberration ring distinguishes them
     assert a.generation == sess.generation and a.dx_mm > 0 and a.dy_mm > 0
@@ -87,12 +85,8 @@ def test_section_shapes_dtypes_and_determinism(sess):
 def test_section_physics_focus_and_waist(sess):
     s_lo, s_hi = sess.s_range()
     far = sess.section_at(s_lo)
-    assert far.radius_ideal_mm[0] == pytest.approx(
-        1.0, rel=1e-3
-    )  # waist at the object plane
-    foc = (
-        2.5 + F_MM
-    )  # near-collimated beam focuses one f behind the thin lens (s = 2.5)
+    assert far.radius_ideal_mm[0] == pytest.approx(1.0, rel=1e-3)  # waist at the object plane
+    foc = 2.5 + F_MM  # near-collimated beam focuses one f behind the thin lens (s = 2.5)
     w_focus = sess.section_at(foc).radius_ideal_mm[0]
     assert w_focus == pytest.approx(0.6328e-3 * F_MM / (math.pi * 1.0), rel=0.05)
     assert s_lo < foc < s_hi
@@ -110,14 +104,8 @@ def test_section_follows_source(sess):
 def test_side_view_v1_fields(sess):
     sv = sess.side_view()
     assert sv.ray_paths.shape == (11, 4, 3) and sv.ray_sh.shape == (11, 4, 2)
-    assert (
-        sv.ray_valid.shape == sv.ray_field.shape == sv.ray_fail_surface.shape == (11,)
-    )
-    assert (
-        sv.ray_valid.all()
-        and (sv.ray_fail_surface == -1).all()
-        and (sv.ray_fail_reason == 0).all()
-    )
+    assert sv.ray_valid.shape == sv.ray_field.shape == sv.ray_fail_surface.shape == (11,)
+    assert sv.ray_valid.all() and (sv.ray_fail_surface == -1).all() and (sv.ray_fail_reason == 0).all()
     assert np.isfinite(sv.ray_paths).all()
     assert len(sv.outlines) == 3 and len(sv.vertex_frames) == len(sv.vertex_s_mm) == 4
     for o in sv.outlines:
@@ -130,11 +118,7 @@ def test_side_view_v1_fields(sess):
     poly = sv.element_polygons[0]
     assert poly.shape[1] == 2 and np.array_equal(poly[0], poly[-1])
     assert sv.vertex_s_mm[0] == -100.0 and sv.vertex_s_mm[1] == 0.0  # D19
-    assert (
-        sv.s_range == sess.s_range()
-        and sv.generation == sess.generation
-        and sv.plane == "yz"
-    )
+    assert sv.s_range == sess.s_range() and sv.generation == sess.generation and sv.plane == "yz"
     assert sv.envelope is not None and len(sv.envelope.s_mm) >= ENVELOPE_MIN_SAMPLES
     assert sess.side_view(1).ray_paths.shape == (1, 4, 3)
     assert not hasattr(sess, "beam_envelope")
@@ -146,23 +130,16 @@ def test_side_view_fields_fan_plane(sess):
     sv = sess.side_view(7, fields=((0.0, 0.0), (0.0, 2.0)), fan="full", plane="xz")
     assert sv.ray_paths.shape == (14, 4, 3) and sv.plane == "xz"
     assert list(sv.ray_field) == [0] * 7 + [1] * 7
-    assert np.allclose(
-        sv.ray_sh[..., 1][sv.ray_valid], sv.ray_paths[..., 0][sv.ray_valid]
-    )
+    assert np.allclose(sv.ray_sh[..., 1][sv.ray_valid], sv.ray_paths[..., 0][sv.ray_valid])
 
 
 def test_side_view_vignetting(sess):
     sv = sess.side_view(5, fields=((0.0, 30.0),))  # 30 deg: rays miss the lens aperture
     bad = ~sv.ray_valid
     assert bad.any()
-    assert (sv.ray_fail_reason[bad] == RayFailure.VIGNETTED).all() and (
-        sv.ray_fail_surface[bad] >= 1
-    ).all()
+    assert (sv.ray_fail_reason[bad] == RayFailure.VIGNETTED).all() and (sv.ray_fail_surface[bad] >= 1).all()
     k = int(np.flatnonzero(bad)[0])
-    assert (
-        np.isnan(sv.ray_paths[k, int(sv.ray_fail_surface[k]) + 1 :]).all()
-        or sv.ray_fail_surface[k] == 3
-    )
+    assert np.isnan(sv.ray_paths[k, int(sv.ray_fail_surface[k]) + 1 :]).all() or sv.ray_fail_surface[k] == 3
 
 
 def test_ray_start_s_per_source(sess):
@@ -174,9 +151,7 @@ def test_ray_start_s_per_source(sess):
     led = LedSource((1.0, 1.0), Spectrum(0.53, 0.03), "lambertian", 1.0, 40.0)
     sess.set_source(led)
     assert sess.s_range()[0] == -40.0 and sess.side_view().envelope is None
-    assert (
-        sess.lens_data().rows[0].thickness_mm == 40.0 and sess.paraxial().wl_um == 0.53
-    )
+    assert sess.lens_data().rows[0].thickness_mm == 40.0 and sess.paraxial().wl_um == 0.53
 
 
 def test_d12_distance_source_sync(sess):
@@ -236,15 +211,8 @@ def test_open_lens_and_defaults(sess, tmp_path):
     assert res.ok and res.system is sess.system and res.system.source_path == p
     assert sess.generation > g
     d = sess.zmx_defaults()
-    assert (
-        d is not None
-        and d.wl_um == pytest.approx(0.6328)
-        and d.beam_diameter_mm == 10.0
-    )
-    assert (
-        isinstance(sess.cache_status(), CacheStatus)
-        and sess.cache_status().state == "ready"
-    )
+    assert d is not None and d.wl_um == pytest.approx(0.6328) and d.beam_diameter_mm == 10.0
+    assert isinstance(sess.cache_status(), CacheStatus) and sess.cache_status().state == "ready"
     sess.set_system(res.system)
     assert sess.system is res.system
 
@@ -288,9 +256,7 @@ def test_rebuild_cache_cancelled_by_setter():
     time.sleep(0.05)
     s.set_grid(GridSpec(n=64))
     t0 = time.perf_counter()
-    while (
-        not any(x.state == "cancelled" for x in seen) and time.perf_counter() - t0 < 1.0
-    ):
+    while not any(x.state == "cancelled" for x in seen) and time.perf_counter() - t0 < 1.0:
         time.sleep(0.01)
     assert any(x.state == "cancelled" for x in seen)
     assert s.cache_status().state == "ready"  # the newer generation owns the status
@@ -312,12 +278,7 @@ def test_led_progressive(sess):
 def test_mask_progressive_sharpens(sess):
     _, ups = _collect(sess.start_mask_imaging, _mask(), 5.0, n_points=500)
     imgs = [u for u in ups if u.image is not None]
-    assert (
-        len(imgs) == 10
-        and ups[-1].done
-        and ups[-1].n_total == 500
-        and ups[-1].n_done == 500
-    )
+    assert len(imgs) == 10 and ups[-1].done and ups[-1].n_total == 500 and ups[-1].n_done == 500
     assert imgs[0].is_preview and not imgs[-1].is_preview
     ref = np.abs(_mask().t) ** 2
     err = [float(np.abs(u.image - ref).mean()) for u in imgs]
@@ -348,9 +309,7 @@ def test_heartbeat_gap_and_cancel_deadline():
     assert final.done and final.cancelled and ups[-1][0] - t_cancel < 1.0
     assert any(u.image is None for _, u in ups)  # heartbeats present
     gaps = [b[0] - a[0] for a, b in pairwise(ups) if not b[1].cancelled]
-    assert (
-        max(gaps) <= 5 * HEARTBEAT_S
-    )  # scheduler jitter allowance; nominal pace is HEARTBEAT_S / 2
+    assert max(gaps) <= 5 * HEARTBEAT_S  # scheduler jitter allowance; nominal pace is HEARTBEAT_S / 2
     s.close()
 
 
@@ -389,9 +348,7 @@ def test_callback_exception_stops_task_quietly(sess):
         raise RuntimeError("boom")
 
     sess.start_led_section(1.0, bad)
-    time.sleep(
-        0.1
-    )  # worker must not crash the process; nothing to assert beyond survival
+    time.sleep(0.1)  # worker must not crash the process; nothing to assert beyond survival
     assert sess.generation == 0  # start_* does not bump (F-mock-7)
 
 

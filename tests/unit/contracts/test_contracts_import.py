@@ -163,8 +163,18 @@ def test_header_first_and_all():
 
 @pytest.mark.parametrize(
     "text, value",
-    [("1.5", 1.5), ('"2"', 2.0), ("-3e-2", -0.03), ("1.5D-3", 1.5e-3), ("2d2", 200.0), (".5", 0.5),
-     ("INFINITY", math.inf), ("-Infinity", -math.inf), ("+inf", math.inf), ("  7 ", 7.0)],
+    [
+        ("1.5", 1.5),
+        ('"2"', 2.0),
+        ("-3e-2", -0.03),
+        ("1.5D-3", 1.5e-3),
+        ("2d2", 200.0),
+        (".5", 0.5),
+        ("INFINITY", math.inf),
+        ("-Infinity", -math.inf),
+        ("+inf", math.inf),
+        ("  7 ", 7.0),
+    ],
 )
 def test_parse_number(text, value):
     assert zt.parse_number(text) == value
@@ -246,10 +256,16 @@ def test_build_system_rejects_bad_wavelength_index():
     "surfaces",
     [
         [zt.make_surface(0, glass_name="N-BK7"), zt.paraxial_surface(1, 100.0, 1.0), zt.make_surface(2)],
-        [zt.make_surface(0), dataclasses.replace(zt.paraxial_surface(1, 100.0, 1.0), glass_name="N-BK7"),
-         zt.make_surface(2)],
-        [zt.make_surface(0), dataclasses.replace(zt.paraxial_surface(1, 100.0, 1.0), is_mirror=True),
-         zt.make_surface(2)],
+        [
+            zt.make_surface(0),
+            dataclasses.replace(zt.paraxial_surface(1, 100.0, 1.0), glass_name="N-BK7"),
+            zt.make_surface(2),
+        ],
+        [
+            zt.make_surface(0),
+            dataclasses.replace(zt.paraxial_surface(1, 100.0, 1.0), is_mirror=True),
+            zt.make_surface(2),
+        ],
         [zt.paraxial_surface(0, 100.0, 1.0), zt.make_surface(1)],
     ],
     ids=["glass_before", "glass_after", "mirror", "object_surface"],
@@ -264,7 +280,12 @@ def test_build_system_paraxial_needs_air(surfaces):
 
 def test_surface_kinds():
     assert set(typing.get_args(zt.SurfaceKind)) == {
-        "STANDARD", "EVENASPH", "ODDASPHE", "COORDBRK", "TOROIDAL", "PARAXIAL",
+        "STANDARD",
+        "EVENASPH",
+        "ODDASPHE",
+        "COORDBRK",
+        "TOROIDAL",
+        "PARAXIAL",
     }
     assert set(zt.ZMX_SURFACE_KINDS) | set(zt.INTERNAL_SURFACE_KINDS) == set(typing.get_args(zt.SurfaceKind))
     assert "PARAXIAL" not in zt.ZMX_SURFACE_KINDS
@@ -296,9 +317,20 @@ def test_match_type_and_resolution_steps():
 def test_reject_reasons_have_messages():
     assert set(zt.REJECT_MESSAGES) == set(zt.RejectReason)
     assert not hasattr(zt.RejectReason, "TOROIDAL_ZERNIKE")
-    for required in ("ZOS_BINARY", "ZIP_NO_ZMX", "ZIP_INNER", "MODE_NSC", "UNSUPPORTED_TYPE", "UNSUPPORTED_UNIT",
-                     "UNSUPPORTED_KEYWORD", "GLASS_UNRESOLVED", "SCBD_FLAGS", "NO_SURFACES", "TOROIDAL_PARAM",
-                     "MALFORMED"):
+    for required in (
+        "ZOS_BINARY",
+        "ZIP_NO_ZMX",
+        "ZIP_INNER",
+        "MODE_NSC",
+        "UNSUPPORTED_TYPE",
+        "UNSUPPORTED_UNIT",
+        "UNSUPPORTED_KEYWORD",
+        "GLASS_UNRESOLVED",
+        "SCBD_FLAGS",
+        "NO_SURFACES",
+        "TOROIDAL_PARAM",
+        "MALFORMED",
+    ):
         assert hasattr(zt.RejectReason, required)
 
 
@@ -327,9 +359,15 @@ def test_reject_messages_match_ac2():
 
 def test_message_punctuation_d17():
     allowed = {"—", "–", "µ"}
-    texts = [*zt.REJECT_MESSAGES.values(), gt.GLASS_RANGE_MESSAGE, zt.ZIP_INNER_USED_WARNING,
-             zt.MULTI_CONFIG_WARNING, zt.PARM_IGNORED_WARNING, zt.ZIP_MULTIPLE_INNER_WARNING,
-             ea.S_CLAMPED_WARNING]
+    texts = [
+        *zt.REJECT_MESSAGES.values(),
+        gt.GLASS_RANGE_MESSAGE,
+        zt.ZIP_INNER_USED_WARNING,
+        zt.MULTI_CONFIG_WARNING,
+        zt.PARM_IGNORED_WARNING,
+        zt.ZIP_MULTIPLE_INNER_WARNING,
+        ea.S_CLAMPED_WARNING,
+    ]
     for text in texts:
         for ch in text:
             if ord(ch) < 128 or "가" <= ch <= "힣":  # ASCII or Hangul syllables
@@ -342,9 +380,7 @@ def test_warning_templates():
     assert zt.ZIP_INNER_USED_WARNING.format(inner_name="A.ZMX") == "ZIP 내부 ZMX 사용: A.ZMX"
     assert zt.MULTI_CONFIG_WARNING == "다중 구성 파일: 저장된 구성만 사용"
     assert zt.PARM_IGNORED_WARNING.format(i=0, n=3) == "무시: PARM 0 (SURF 3)"
-    assert (
-        zt.ZIP_MULTIPLE_INNER_WARNING.format(inner="a.ZMX") == "ZIP 내부 ZMX 여러 개: a.ZMX 사용 (첫 번째, 이름순)"
-    )
+    assert zt.ZIP_MULTIPLE_INNER_WARNING.format(inner="a.ZMX") == "ZIP 내부 ZMX 여러 개: a.ZMX 사용 (첫 번째, 이름순)"
 
 
 def test_generation_monotonic_documented():
@@ -362,14 +398,49 @@ def test_error_types():
 
 def test_keyword_whitelist_matches_f12():
     f12 = {
-        "CURV", "DISZ", "DIAM", "TYPE", "HIDE", "MIRR", "POPS", "SLAB", "PARM", "FIMP", "MEMA", "FLAP",
-        "COAT", "COMM", "GLAS", "SSID", "STOP", "XDAT", "OEMA", "CLAP", "SQAP", "CONI", "MAZH", "SCBD",
-        "OBDC", "PPAR", "EDGE", "VDSZ", "PKUP", "TOLE", "PZUP", "VPAR", "OBSC", "ELAP",
+        "CURV",
+        "DISZ",
+        "DIAM",
+        "TYPE",
+        "HIDE",
+        "MIRR",
+        "POPS",
+        "SLAB",
+        "PARM",
+        "FIMP",
+        "MEMA",
+        "FLAP",
+        "COAT",
+        "COMM",
+        "GLAS",
+        "SSID",
+        "STOP",
+        "XDAT",
+        "OEMA",
+        "CLAP",
+        "SQAP",
+        "CONI",
+        "MAZH",
+        "SCBD",
+        "OBDC",
+        "PPAR",
+        "EDGE",
+        "VDSZ",
+        "PKUP",
+        "TOLE",
+        "PZUP",
+        "VPAR",
+        "OBSC",
+        "ELAP",
     }
     assert len(f12) == 34
     assert zt.SURFACE_KEYWORDS_ALL == f12 | {"SCAD"}
-    groups = [zt.SURFACE_KEYWORDS_GEOMETRY, zt.SURFACE_KEYWORDS_APERTURE,
-              zt.SURFACE_KEYWORDS_STORED_SOLVE, zt.SURFACE_KEYWORDS_IGNORED]
+    groups = [
+        zt.SURFACE_KEYWORDS_GEOMETRY,
+        zt.SURFACE_KEYWORDS_APERTURE,
+        zt.SURFACE_KEYWORDS_STORED_SOLVE,
+        zt.SURFACE_KEYWORDS_IGNORED,
+    ]
     assert sum(len(g) for g in groups) == len(zt.SURFACE_KEYWORDS_ALL)  # disjoint
     assert zt.LEGACY_BLOCK_TERMINATORS == {"BLNK", "TOL", "MNUM", "MOFF", "CONF"}
     assert not zt.LEGACY_BLOCK_TERMINATORS & zt.SURFACE_KEYWORDS_ALL
@@ -391,7 +462,12 @@ def test_glass_record_catalog_after_name():
     names = [f.name for f in dataclasses.fields(gt.GlassRecord)]
     assert names[:3] == ["name", "catalog", "db_path"]
     assert [f.name for f in dataclasses.fields(gt.AliasEntry)] == [
-        "name", "target_db_path", "match_type", "provenance", "wildcard", "molded",
+        "name",
+        "target_db_path",
+        "match_type",
+        "provenance",
+        "wildcard",
+        "molded",
     ]
     assert dataclasses.asdict(FROZEN_VALUE_TYPES[12])["catalog"] == "SCHOTT"
 
@@ -400,8 +476,18 @@ def test_glass_record_catalog_after_name():
 
 
 def _field(**kw):
-    base = {"u": np.zeros((4, 4), np.complex64), "dx": 0.01, "dy": 0.01, "wl0_um": 0.6328, "n": 1.0, "s_mm": 0.0,
-                "representation": "plane", "ref_Q": None, "ref_R": None, "frame": ot.IDENTITY_FRAME}
+    base = {
+        "u": np.zeros((4, 4), np.complex64),
+        "dx": 0.01,
+        "dy": 0.01,
+        "wl0_um": 0.6328,
+        "n": 1.0,
+        "s_mm": 0.0,
+        "representation": "plane",
+        "ref_Q": None,
+        "ref_R": None,
+        "frame": ot.IDENTITY_FRAME,
+    }
     base.update(kw)
     return wt.Field(**base)
 
@@ -528,21 +614,37 @@ KO = inspect.Parameter.KEYWORD_ONLY
         (zt.DecenterParseFn, "__call__", [("block", PK, E)]),
         (zt.CoordbrkDecenterFn, "__call__", [("geometry", PK, E)]),
         (ot.SagFn, "__call__", [("surface", PK, E), ("x", PK, E), ("y", PK, E)]),
-        (ot.ParaxialElementFn, "__call__", [("surface", PK, E), ("pos_local", PK, E), ("dir_local", PK, E),
-                                            ("n", PK, E)]),
+        (
+            ot.ParaxialElementFn,
+            "__call__",
+            [("surface", PK, E), ("pos_local", PK, E), ("dir_local", PK, E), ("n", PK, E)],
+        ),
         (ot.SurfaceFramesFn, "__call__", [("system", PK, E)]),
-        (ot.ApertureMaskFn, "__call__",
-         [("surface", PK, E), ("x", PK, E), ("y", PK, E), ("dx", PK, E), ("dy", PK, E), ("supersample", PK, 4)]),
+        (
+            ot.ApertureMaskFn,
+            "__call__",
+            [("surface", PK, E), ("x", PK, E), ("y", PK, E), ("dx", PK, E), ("dy", PK, E), ("supersample", PK, 4)],
+        ),
         (ot.TraceFn, "__call__", [("system", PK, E), ("rays", PK, E), ("glass", PK, E), ("start_surface", KO, 1)]),
-        (ot.AimChiefRayFn, "__call__",
-         [("system", PK, E), ("obj_point_mm", PK, E), ("wl_um", PK, E), ("glass", PK, E),
-          ("target_local", KO, (0.0, 0.0))]),
+        (
+            ot.AimChiefRayFn,
+            "__call__",
+            [
+                ("system", PK, E),
+                ("obj_point_mm", PK, E),
+                ("wl_um", PK, E),
+                ("glass", PK, E),
+                ("target_local", KO, (0.0, 0.0)),
+            ],
+        ),
         (ot.ElementMatricesFn, "__call__", [("system", PK, E), ("wl_um", PK, E), ("glass", PK, E), ("axis", PK, E)]),
-        (ot.CardinalPointsFn, "__call__",
-         [("system", PK, E), ("wl_um", PK, E), ("glass", PK, E), ("axis", PK, "y")]),
+        (ot.CardinalPointsFn, "__call__", [("system", PK, E), ("wl_um", PK, E), ("glass", PK, E), ("axis", PK, "y")]),
         (ot.ConjugateFn, "__call__", [("system", PK, E), ("wl_um", PK, E), ("glass", PK, E), ("s_obj_mm", PK, E)]),
-        (ot.ParabasalMatricesFn, "__call__",
-         [("system", PK, E), ("chief", PK, E), ("wl_um", PK, E), ("glass", PK, E), ("eps", PK, (1e-3, 1e-5))]),
+        (
+            ot.ParabasalMatricesFn,
+            "__call__",
+            [("system", PK, E), ("chief", PK, E), ("wl_um", PK, E), ("glass", PK, E), ("eps", PK, (1e-3, 1e-5))],
+        ),
         (ot.PropagateQFn, "__call__", [("Q", PK, E), ("M4", PK, E)]),
         (ot.ParaxialAbcdFn, "__call__", [("surface", PK, E)]),
         (ot.ToReducedFn, "__call__", [("M", PK, E), ("n_in", PK, E), ("n_out", PK, E)]),
@@ -555,20 +657,59 @@ KO = inspect.Parameter.KEYWORD_ONLY
         (wt.WavePipeline, "build_cache", [("cancel", PK, None), ("preview", PK, False)]),
         (wt.SecondMomentRadiusFn, "__call__", [("field", PK, E), ("iso11146_window", KO, 3.0)]),
         (st.GsmModesFn, "__call__", [("laser", PK, E), ("power_cut", PK, 0.999)]),
-        (st.LedSectionFn, "__call__",
-         [("system", PK, E), ("glass", PK, E), ("led", PK, E), ("s_mm", PK, E), ("grid", PK, E),
-          ("patches", PK, (3, 3))]),
-        (st.ImageMaskFn, "__call__",
-         [("system", PK, E), ("glass", PK, E), ("source", PK, E), ("mask", PK, E), ("out_s_mm", PK, E),
-          ("grid", PK, E), ("cancel", PK, E), ("n_points", KO, None)]),  # v1.9 C4
-        (st.LedSectionIterFn, "__call__",  # v1.9 C5
-         [("system", PK, E), ("glass", PK, E), ("led", PK, E), ("s_mm", PK, E), ("grid", PK, E),
-          ("patches", PK, (3, 3)), ("cancel", KO, None)]),
+        (
+            st.LedSectionFn,
+            "__call__",
+            [
+                ("system", PK, E),
+                ("glass", PK, E),
+                ("led", PK, E),
+                ("s_mm", PK, E),
+                ("grid", PK, E),
+                ("patches", PK, (3, 3)),
+            ],
+        ),
+        (
+            st.ImageMaskFn,
+            "__call__",
+            [
+                ("system", PK, E),
+                ("glass", PK, E),
+                ("source", PK, E),
+                ("mask", PK, E),
+                ("out_s_mm", PK, E),
+                ("grid", PK, E),
+                ("cancel", PK, E),
+                ("n_points", KO, None),
+            ],
+        ),  # v1.9 C4
+        (
+            st.LedSectionIterFn,
+            "__call__",  # v1.9 C5
+            [
+                ("system", PK, E),
+                ("glass", PK, E),
+                ("led", PK, E),
+                ("s_mm", PK, E),
+                ("grid", PK, E),
+                ("patches", PK, (3, 3)),
+                ("cancel", KO, None),
+            ],
+        ),
         (st.GratingMaskFn, "__call__", [("freq_lpmm", PK, E), ("n_periods", PK, E), ("profile", PK, E)]),
         (st.LoadMaskFn, "__call__", [("path", PK, E), ("width_mm", PK, E)]),
-        (ea.WavePipelineFactory, "__call__",
-         [("system", PK, E), ("glass", PK, E), ("source", PK, E), ("grid", PK, E), ("surface_model", PK, "ray"),
-          ("input_field", KO, None)]),  # v1.9 C1
+        (
+            ea.WavePipelineFactory,
+            "__call__",
+            [
+                ("system", PK, E),
+                ("glass", PK, E),
+                ("source", PK, E),
+                ("grid", PK, E),
+                ("surface_model", PK, "ray"),
+                ("input_field", KO, None),
+            ],
+        ),  # v1.9 C1
         (wt.InputFieldPipeline, "input_plane", [("preview", PK, False)]),  # v1.9 C1
         (wt.ReplayableFieldCache, "replay", [("field_in", PK, E), ("out_s_mm", PK, E)]),  # v1.9 C2
         (ea.LensIndex, "search", [("term", PK, E), ("limit", PK, 50)]),
@@ -577,8 +718,11 @@ KO = inspect.Parameter.KEYWORD_ONLY
         (ea.SessionProtocol, "cancel", [("generation", PK, None), ("kind", PK, None)]),  # v1.12 kind-scoped
         (wt.FieldCache, "at", [("s_mm", PK, E), ("cancel", KO, None)]),  # v1.12 per-query cancel
         (wt.FieldCache, "warnings_at", [("s_mm", PK, E), ("cancel", KO, None)]),  # v1.12
-        (ea.SessionProtocol, "side_view",
-         [("n_rays", PK, 11), ("fields", KO, ((0.0, 0.0),)), ("fan", KO, "meridional"), ("plane", KO, "yz")]),
+        (
+            ea.SessionProtocol,
+            "side_view",
+            [("n_rays", PK, 11), ("fields", KO, ((0.0, 0.0),)), ("fan", KO, "meridional"), ("plane", KO, "yz")],
+        ),
     ],
     ids=lambda v: getattr(v, "__name__", None) if isinstance(v, type) else None,
 )
@@ -590,9 +734,17 @@ def test_build_system_signature():
     sig = inspect.signature(zt.build_system)
     params = {p.name: (p.kind, p.default) for p in sig.parameters.values()}
     assert params == {
-        "surfaces": (PK, E), "name": (KO, "synthetic"), "note": (KO, ""), "wavelengths_um": (KO, (0.5875618,)),
-        "primary_wl_index": (KO, 0), "stop_index": (KO, None), "enpd_mm": (KO, None), "gcat": (KO, ()),
-        "vers": (KO, None), "source_path": (KO, Path("<synthetic>")), "encoding": (KO, "synthetic"),
+        "surfaces": (PK, E),
+        "name": (KO, "synthetic"),
+        "note": (KO, ""),
+        "wavelengths_um": (KO, (0.5875618,)),
+        "primary_wl_index": (KO, 0),
+        "stop_index": (KO, None),
+        "enpd_mm": (KO, None),
+        "gcat": (KO, ()),
+        "vers": (KO, None),
+        "source_path": (KO, Path("<synthetic>")),
+        "encoding": (KO, "synthetic"),
     }
 
 
@@ -610,7 +762,16 @@ def test_field_cache_methods():
 
 def test_field_and_source_fields():
     assert [f.name for f in dataclasses.fields(wt.Field)] == [
-        "u", "dx", "dy", "wl0_um", "n", "s_mm", "representation", "ref_Q", "ref_R", "frame",
+        "u",
+        "dx",
+        "dy",
+        "wl0_um",
+        "n",
+        "s_mm",
+        "representation",
+        "ref_Q",
+        "ref_R",
+        "frame",
     ]
     assert [f.name for f in dataclasses.fields(wt.PropResult)][:3] == ["field", "pilot", "extras"]
     assert [f.name for f in dataclasses.fields(st.LaserSource)] == ["wl_um", "w0_mm", "waist_s_mm", "m2"]
@@ -618,19 +779,49 @@ def test_field_and_source_fields():
 
 def test_side_view_data_fields():
     names = {f.name for f in dataclasses.fields(ea.SideViewData)}
-    assert {"gap_media", "element_polygons", "plane", "ray_sh", "envelope", "ray_field", "ray_fail_surface",
-            "ray_fail_reason", "generation"} <= names
-    assert {f.name for f in dataclasses.fields(ea.SurfaceOutline)} == {"index", "points", "points_sh",
-                                                                     "semi_diameter_mm"}
+    assert {
+        "gap_media",
+        "element_polygons",
+        "plane",
+        "ray_sh",
+        "envelope",
+        "ray_field",
+        "ray_fail_surface",
+        "ray_fail_reason",
+        "generation",
+    } <= names
+    assert {f.name for f in dataclasses.fields(ea.SurfaceOutline)} == {
+        "index",
+        "points",
+        "points_sh",
+        "semi_diameter_mm",
+    }
     assert [f.name for f in dataclasses.fields(ea.BeamEnvelope)] == ["s_mm", "w_x_mm", "w_y_mm"]
 
 
 def test_session_protocol_surface():
     expected = {
-        "system", "source", "generation", "open_lens", "set_system", "zmx_defaults", "set_source",
-        "set_object_distance", "set_grid", "set_surface_model", "rebuild_cache", "cache_status",
-        "s_range", "section_at", "side_view", "lens_data", "paraxial", "start_led_section",
-        "start_mask_imaging", "cancel", "close",
+        "system",
+        "source",
+        "generation",
+        "open_lens",
+        "set_system",
+        "zmx_defaults",
+        "set_source",
+        "set_object_distance",
+        "set_grid",
+        "set_surface_model",
+        "rebuild_cache",
+        "cache_status",
+        "s_range",
+        "section_at",
+        "side_view",
+        "lens_data",
+        "paraxial",
+        "start_led_section",
+        "start_mask_imaging",
+        "cancel",
+        "close",
     }
     members = {n for n in vars(ea.SessionProtocol) if not n.startswith("_")}
     assert members == expected
@@ -646,13 +837,36 @@ def test_runtime_checkable_propagator():
 
 def test_entrypoints():
     required = {
-        "load_zmx", "default_glass_provider", "trace", "aim_chief_ray", "surface_frames", "aperture_mask",
-        "element_matrices", "element_matrices_e1", "cardinal_points", "conjugate", "parabasal_matrices",
-        "propagate_Q", "second_moment_radius", "gsm_modes", "led_section", "image_mask", "grating_mask",
-        "load_mask", "wave_pipeline", "session", "lens_index", "mondal_to_reduced",
-        "paraxial_element.abcd", "paraxial_element.deflect", "paraxial_element.operator",
-        *(f"zmx.surface.{k}" for k in zt.ZMX_SURFACE_KINDS), "zmx.parse_header", "zmx.parse_common",
-        *(f"gui.{name}" for name in typing.get_args(ea.PanelName)), "gui.main_window",
+        "load_zmx",
+        "default_glass_provider",
+        "trace",
+        "aim_chief_ray",
+        "surface_frames",
+        "aperture_mask",
+        "element_matrices",
+        "element_matrices_e1",
+        "cardinal_points",
+        "conjugate",
+        "parabasal_matrices",
+        "propagate_Q",
+        "second_moment_radius",
+        "gsm_modes",
+        "led_section",
+        "image_mask",
+        "grating_mask",
+        "load_mask",
+        "wave_pipeline",
+        "session",
+        "lens_index",
+        "mondal_to_reduced",
+        "paraxial_element.abcd",
+        "paraxial_element.deflect",
+        "paraxial_element.operator",
+        *(f"zmx.surface.{k}" for k in zt.ZMX_SURFACE_KINDS),
+        "zmx.parse_header",
+        "zmx.parse_common",
+        *(f"gui.{name}" for name in typing.get_args(ea.PanelName)),
+        "gui.main_window",
         *(f"sag.{k}" for k in typing.get_args(zt.SurfaceKind)),
         *(f"propagator.{p}" for p in ("asm", "fresnel1", "fresnel2", "debye", "concentric", "pop4")),
         *(f"surface_op.{m}" for m in typing.get_args(wt.SurfaceModel)),

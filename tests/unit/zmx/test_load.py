@@ -444,9 +444,8 @@ def test_unreadable_pickup_line_is_skipped(kor_tmp_path, glass):
 
 def test_infinite_pickup_value_does_not_warn(kor_tmp_path, glass):
     # inf == inf is consistent; 0 * inf + offset is NaN and cannot be checked (i2-r1 LOW-1)
-    lens = (
-        LENS.replace("  DISZ 40\n", "  DISZ 40\n  PZUP 0 0 40 0\n")
-        .replace('SURF 3\n  CURV 0.0 0 0 0 0 ""\n  DISZ 0\n', "SURF 3\n  DISZ INFINITY\n  PZUP 0 1 0 0\n")
+    lens = LENS.replace("  DISZ 40\n", "  DISZ 40\n  PZUP 0 0 40 0\n").replace(
+        'SURF 3\n  CURV 0.0 0 0 0 0 ""\n  DISZ 0\n', "SURF 3\n  DISZ INFINITY\n  PZUP 0 1 0 0\n"
     )
     result = load_zmx(_write(kor_tmp_path, _text(lens)), glass=glass)
     assert result.ok, result.message
@@ -519,8 +518,11 @@ def test_glas_pickup_follows_chains(kor_tmp_path, glass):
     picks = [w for w in result.warnings if w.startswith("픽업")]
     assert picks == [
         load_module.GLAS_PICKUP_MISMATCH_WARNING.format(surf=s, stored=st, computed=c)
-        for s, st, c in ((3, "___BLANK", "N-BK7"), (5, "N-BK7", load_module.AIR_MEDIUM),
-                         (6, "N-BK7", load_module.AIR_MEDIUM))
+        for s, st, c in (
+            (3, "___BLANK", "N-BK7"),
+            (5, "N-BK7", load_module.AIR_MEDIUM),
+            (6, "N-BK7", load_module.AIR_MEDIUM),
+        )
     ]
 
 

@@ -14,14 +14,22 @@ from optray import config
 ROOT = Path(__file__).resolve().parents[3]
 CSV_PATH = ROOT / "tests" / "data" / "nominal_values.csv"
 COLUMNS = [
-    "part", "vendor", "quantity", "value_mm", "ref_lambda_um",
-    "kind", "tol_rel_mfr", "source", "note",
+    "part",
+    "vendor",
+    "quantity",
+    "value_mm",
+    "ref_lambda_um",
+    "kind",
+    "tol_rel_mfr",
+    "source",
+    "note",
 ]
 QUANTITIES = {"efl", "bfl", "wd"}
 KINDS = {"nominal", "self_consistency", "nominal_ref"}
 
 _spec = importlib.util.spec_from_file_location(
-    "extract_nominal_from_pdf", ROOT / "scripts" / "extract_nominal_from_pdf.py")
+    "extract_nominal_from_pdf", ROOT / "scripts" / "extract_nominal_from_pdf.py"
+)
 extract = importlib.util.module_from_spec(_spec)
 sys.modules[_spec.name] = extract
 _spec.loader.exec_module(extract)
@@ -57,11 +65,14 @@ def test_all_ref_lambda_present(rows):
 def test_required_parts(rows):
     keys = {(r["part"], r["quantity"], r["kind"]) for r in rows}
     for key in [
-        ("LA1131", "efl", "nominal"), ("LA1131", "bfl", "nominal"),
-        ("AL100200G", "efl", "nominal"), ("AL100200G", "wd", "nominal_ref"),
+        ("LA1131", "efl", "nominal"),
+        ("LA1131", "bfl", "nominal"),
+        ("AL100200G", "efl", "nominal"),
+        ("AL100200G", "wd", "nominal_ref"),
         ("AL100200G", "wd", "self_consistency"),
         ("AL75150G", "efl", "nominal"),
-        ("45-089", "efl", "nominal"), ("45-089", "bfl", "self_consistency"),
+        ("45-089", "efl", "nominal"),
+        ("45-089", "bfl", "self_consistency"),
     ]:
         assert key in keys
 
@@ -72,17 +83,19 @@ def test_a6_discrepancy_recorded(rows):
 
 
 def test_parse_text_garbled_sign():
-    text = ("DESIGN WAVELENGTH: 587.6nm1.\nFOCAL LENGTH: f=49.8mm �� 1%2.\n"
-            "BACK FOCAL LENGTH(REF): bf=46.3mm3.\n")
+    text = "DESIGN WAVELENGTH: 587.6nm1.\nFOCAL LENGTH: f=49.8mm �� 1%2.\nBACK FOCAL LENGTH(REF): bf=46.3mm3.\n"
     nom = extract.parse_text(text)
     assert nom.ref_lambda_um == pytest.approx(0.5876)
     assert (nom.efl_mm, nom.efl_tol_rel, nom.bfl_mm) == (49.8, 0.01, 46.3)
 
 
-@pytest.mark.parametrize("part, lam, efl, bfl, wd", [
-    ("LA1131", 0.5876, 49.8, 46.3, None),
-    ("AL100200G", 0.532, 200.0, None, 187.5),
-])
+@pytest.mark.parametrize(
+    "part, lam, efl, bfl, wd",
+    [
+        ("LA1131", 0.5876, 49.8, 46.3, None),
+        ("AL100200G", 0.532, 200.0, None, 187.5),
+    ],
+)
 def test_extraction_regression(part, lam, efl, bfl, wd):
     found = extract.pdf_path_for(part, Path(_data_root))
     assert found is not None

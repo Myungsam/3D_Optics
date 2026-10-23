@@ -21,9 +21,22 @@ tool = importlib.import_module("batch_semidiameter_oracle")
 
 
 def _row(part, within, vendor="thorlabs", surf=3):
-    return {"part": part, "vendor": vendor, "path": f"{part}.zmx", "surf": surf, "kind": "STANDARD",
-            "auto_diam_mm": 1.0, "traced_mm": 1.0, "ratio": 1.0, "within": within,
-            "ring_mm": 1.0, "ring_radius_mm": 1.0, "ring_complete": True, "clipped": False, "vers": "120928"}
+    return {
+        "part": part,
+        "vendor": vendor,
+        "path": f"{part}.zmx",
+        "surf": surf,
+        "kind": "STANDARD",
+        "auto_diam_mm": 1.0,
+        "traced_mm": 1.0,
+        "ratio": 1.0,
+        "within": within,
+        "ring_mm": 1.0,
+        "ring_radius_mm": 1.0,
+        "ring_complete": True,
+        "clipped": False,
+        "vers": "120928",
+    }
 
 
 def test_within_tolerance_is_relative_with_an_absolute_floor():
@@ -36,8 +49,13 @@ def test_within_tolerance_is_relative_with_an_absolute_floor():
 
 
 def test_summarize_counts_surfaces_and_files():
-    rows = [_row("A", True), _row("A", True, surf=4), _row("B", True), _row("B", False, surf=4),
-            _row("C", False, vendor="edmundoptics")]
+    rows = [
+        _row("A", True),
+        _row("A", True, surf=4),
+        _row("B", True),
+        _row("B", False, surf=4),
+        _row("C", False, vendor="edmundoptics"),
+    ]
     out = tool.summarize(rows, ["finite object", "load rejected", "finite object"])
     assert out["n_files"] == 3
     assert out["n_surfaces"] == 5
@@ -195,4 +213,3 @@ def test_a_partial_ring_is_flagged_not_silently_reported(monkeypatch):
     part, _ = tool.marginal_heights(system, glass)
     assert part[2][2] is False and part[1][2] is True
     assert part[2][0] == full[2][0]  # the fan is untouched
-

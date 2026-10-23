@@ -96,6 +96,13 @@ def test_unresolved_documented_and_disjoint(doc):
         assert u["name"] not in resolved
         assert u["searched"].strip()
     assert {u["name"] for u in doc["unresolved"]} >= {
-        "ECO550_E", "ECO550M", "SLW-1.8", "BAFN11", "SK5", "VIG06", "PTFE", "FD10",
+        "ECO550_E",
+        "ECO550M",
+        "SLW-1.8",
+        "BAFN11",
+        "SK5",
+        "VIG06",
+        "PTFE",
+        "FD10",
     }
     assert "___BLANK" not in resolved

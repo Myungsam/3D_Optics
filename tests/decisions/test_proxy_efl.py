@@ -83,7 +83,7 @@ def _manifest_zmx_paths(data_root, vendor):
                 continue
             idx = rel.lower().find(marker)
             if idx >= 0:
-                rel = rel[idx + len(marker):]
+                rel = rel[idx + len(marker) :]
             out[row["PartNumber"]] = data_root / vendor / Path(rel.replace("\\", "/"))
     return out
 

@@ -5,6 +5,7 @@ All locks live in one absolute directory outside the worktrees. Each lock is a
 (``msvcrt.LK_LOCK`` retries only 10 x 1 s, so it is never used). The OS drops the
 lock when the handle closes, so a crashed process leaves no stale lock.
 """
+
 from __future__ import annotations
 
 import contextlib
@@ -116,6 +117,7 @@ def archive_lock() -> FileLock:
 
 # ---- flags (perf-pending, drain) -------------------------------------------
 
+
 def _pid_alive(pid: int) -> bool:
     try:
         import psutil
@@ -166,6 +168,7 @@ def wait_while_perf_pending(timeout: float | None = None) -> None:
 
 
 # ---- slot groups ------------------------------------------------------------
+
 
 def _acquire_any_slot(deadline: float) -> FileLock:
     while True:

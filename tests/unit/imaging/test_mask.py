@@ -1,4 +1,5 @@
 """Unit tests for imaging/mask.load_mask (edge cases beyond AC-17)."""
+
 from __future__ import annotations
 
 import numpy as np

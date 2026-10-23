@@ -16,9 +16,7 @@ from optray.paraxial.reduced import element_matrices
 N_BK7_588 = 1.516798  # LA1131 nominal index at 587.6 nm
 N_BK7_532 = 1.519473  # N-BK7 at 532 nm (AL100200G)
 
-_AC06 = tomllib.loads(
-    (Path(__file__).parents[2] / "data" / "ac_constants.toml").read_text(encoding="utf-8")
-)["ac06"]
+_AC06 = tomllib.loads((Path(__file__).parents[2] / "data" / "ac_constants.toml").read_text(encoding="utf-8"))["ac06"]
 ROUNDED_CONST_ABS_MM = 5e-3
 """Half a unit of the 2nd decimal: N_BK7_588 is quoted to 6 decimals, so EFL/BFL agree with the
 [ac06] 3-decimal values only to ~1e-3 mm."""
@@ -92,8 +90,15 @@ def test_al100200g_efl():
     system = build_system(
         [
             make_surface(0, thickness=math.inf),
-            make_surface(1, "EVENASPH", curv=9.625146704175739643e-03, conic=-1.0, thickness=19.0,
-                         glass_name="N-BK7", is_stop=True),
+            make_surface(
+                1,
+                "EVENASPH",
+                curv=9.625146704175739643e-03,
+                conic=-1.0,
+                thickness=19.0,
+                glass_name="N-BK7",
+                is_stop=True,
+            ),
             make_surface(2, thickness=187.49632606588858),
             make_surface(3),
         ]
@@ -184,9 +189,7 @@ def test_paraxial_uses_paraxial_element_abcd(monkeypatch):
 
 
 def test_paraxial_zero_focal_length_raises_value_error():
-    system = build_system(
-        [make_surface(0, thickness=math.inf), paraxial_surface(1, 0.0, 10.0), make_surface(2)]
-    )
+    system = build_system([make_surface(0, thickness=math.inf), paraxial_surface(1, 0.0, 10.0), make_surface(2)])
     with pytest.raises(ValueError):
         element_matrices(system, 0.55, FakeGlass({}), "y")
 

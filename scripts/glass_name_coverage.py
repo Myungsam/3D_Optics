@@ -19,9 +19,7 @@ BLANK = "___BLANK"
 
 
 def data_root() -> Path:
-    return Path(
-        os.environ.get("OPTRAY_DATA_ROOT", r"C:/Users/watqd/OneDrive/문서/Optical_Ray_Simulation")
-    )
+    return Path(os.environ.get("OPTRAY_DATA_ROOT", r"C:/Users/watqd/OneDrive/문서/Optical_Ray_Simulation"))
 
 
 def reports_dir() -> Path:
@@ -46,7 +44,7 @@ def manifest_paths(root: Path) -> list[Path]:
             if not p:
                 continue
             idx = p.lower().find(marker)
-            rel = p[idx + len(marker):] if idx >= 0 else p
+            rel = p[idx + len(marker) :] if idx >= 0 else p
             out[root / "edmundoptics" / Path(rel.replace("\\", "/"))] = None
     return list(out)
 
@@ -114,12 +112,15 @@ def main(argv: list[str] | None = None) -> int:
         w = csv.writer(f)
         w.writerow(["glas_name", "file_count", "gcat_lists", "nd_values", "vd_values"])
         for name in sorted(files, key=lambda n: (-len(files[n]), n)):
-            w.writerow([
-                name, len(files[name]),
-                " | ".join(sorted(gcats[name])),
-                " ".join(sorted(nds[name])),
-                " ".join(sorted(vds[name])),
-            ])
+            w.writerow(
+                [
+                    name,
+                    len(files[name]),
+                    " | ".join(sorted(gcats[name])),
+                    " ".join(sorted(nds[name])),
+                    " ".join(sorted(vds[name])),
+                ]
+            )
     print(f"manifest 경로 {len(paths)}, 읽음 {read}, 건너뜀 {skipped}")
     print(f"고유 GLAS 이름 {len(files)} (MIRROR 포함={'MIRROR' in files}), {BLANK} 파일 {len(blank_files)}")
     print(f"-> {out}")

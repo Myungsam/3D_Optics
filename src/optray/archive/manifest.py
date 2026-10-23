@@ -1,4 +1,5 @@
 """Lens index over the Thorlabs / Edmund Optics download manifests (reads the CSVs only)."""
+
 from __future__ import annotations
 
 import csv

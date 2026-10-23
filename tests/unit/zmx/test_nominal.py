@@ -1,4 +1,5 @@
 """zmx/nominal.py: NAME/NOTE parsing, name-mismatch warning, CSV lookup (AC-6 inputs)."""
+
 from __future__ import annotations
 
 import warnings
@@ -17,8 +18,10 @@ from optray.zmx.nominal import (
 )
 
 BOM_LE, BOM_BE = bytes([0xFF, 0xFE]), bytes([0xFE, 0xFF])
-AL_NAME = ("AL75150G-A, Aspheric Singlet, Diffraction Limited at 532nm, "
-           "λ = 0.5320 μm, f = 150.0000 mm, Plano-Convex, Uncoated, Unmounted")
+AL_NAME = (
+    "AL75150G-A, Aspheric Singlet, Diffraction Limited at 532nm, "
+    "λ = 0.5320 μm, f = 150.0000 mm, Plano-Convex, Uncoated, Unmounted"
+)
 
 
 def test_al100200g_name_states_150():

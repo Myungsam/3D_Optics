@@ -2,6 +2,7 @@
 
 Works on plain strings; it does not depend on the ZMX header parser.
 """
+
 from __future__ import annotations
 
 import csv
@@ -69,9 +70,7 @@ def name_mismatch_warn_rel(constants_path: Path | None = None) -> float:
         return float(tomllib.load(f)["ac06"]["name_mismatch_warn_rel"])
 
 
-def name_mismatch_message(
-    name: str, computed_efl_mm: float, tol_rel: float = NAME_MISMATCH_WARN_REL
-) -> str | None:
+def name_mismatch_message(name: str, computed_efl_mm: float, tol_rel: float = NAME_MISMATCH_WARN_REL) -> str | None:
     """The ``NAME_MISMATCH_WARNING`` message when NAME's |f| differs from |EFL| by more than
     ``tol_rel``, without a Python warning (``load_zmx`` reports through ``LoadResult.warnings``).
     Magnitudes are compared (a sign-less NAME of a diverging lens is fine). None if consistent,
@@ -85,9 +84,7 @@ def name_mismatch_message(
     return NAME_MISMATCH_WARNING.format(stated=stated, efl=computed_efl_mm, rel=rel)
 
 
-def check_name_mismatch(
-    name: str, computed_efl_mm: float, tol_rel: float = NAME_MISMATCH_WARN_REL
-) -> str | None:
+def check_name_mismatch(name: str, computed_efl_mm: float, tol_rel: float = NAME_MISMATCH_WARN_REL) -> str | None:
     """:func:`name_mismatch_message` that also warns (NameMismatchWarning) when it returns a message."""
     msg = name_mismatch_message(name, computed_efl_mm, tol_rel)
     if msg is not None:
@@ -103,15 +100,18 @@ def _nominal_rows(path: Path) -> dict[tuple[str, str], NominalValue]:
             key = (r["part"], r["quantity"])
             if r["kind"] == "nominal" and key not in rows:
                 tol = r["tol_rel_mfr"]
-                rows[key] = NominalValue(r["part"], r["quantity"], float(r["value_mm"]),
-                                         float(r["ref_lambda_um"]), r["kind"],
-                                         float(tol) if tol else None)
+                rows[key] = NominalValue(
+                    r["part"],
+                    r["quantity"],
+                    float(r["value_mm"]),
+                    float(r["ref_lambda_um"]),
+                    r["kind"],
+                    float(tol) if tol else None,
+                )
     return rows
 
 
-def lookup_nominal(
-    part: str, quantity: str = "efl", csv_path: Path | None = None
-) -> NominalValue | None:
+def lookup_nominal(part: str, quantity: str = "efl", csv_path: Path | None = None) -> NominalValue | None:
     """First ``kind == nominal`` row of ``part``/``quantity`` in nominal_values.csv, else None.
 
     Test/report tooling: the default file lives under tests/data and is not shipped, so runtime

@@ -1,7 +1,7 @@
 """Freeze and check the public API of ``optray.contracts``.
 
-    python scripts/contracts_snapshot.py --write   # regenerate tests/contracts/api_snapshot.json
-    python scripts/contracts_snapshot.py --check   # diff against the frozen snapshot (exit 1 on drift)
+python scripts/contracts_snapshot.py --write   # regenerate tests/contracts/api_snapshot.json
+python scripts/contracts_snapshot.py --check   # diff against the frozen snapshot (exit 1 on drift)
 """
 
 from __future__ import annotations

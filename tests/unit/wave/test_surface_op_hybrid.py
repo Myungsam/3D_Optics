@@ -65,7 +65,15 @@ class _Lens:
         x, y = np.meshgrid(c, c)
         u = amp_fn(x, y).astype(np.complex64)
         return Field(
-            u=u, dx=d, dy=d, wl0_um=WL_UM, n=self.n_in, s_mm=0.0, representation="plane", ref_Q=None, ref_R=None,
+            u=u,
+            dx=d,
+            dy=d,
+            wl0_um=WL_UM,
+            n=self.n_in,
+            s_mm=0.0,
+            representation="plane",
+            ref_Q=None,
+            ref_R=None,
             frame=self.frame,
         )
 
@@ -79,8 +87,16 @@ class _Lens:
         x, y = np.meshgrid(c, c)
         pilot = pilot_from_waist((w0 or w,) * 2, (s_waist_mm, s_waist_mm), 0.0, self.n_in, WL_UM, self.frame)
         field = Field(
-            u=np.exp(-(x * x + y * y) / (w * w)).astype(np.complex64), dx=d, dy=d, wl0_um=WL_UM, n=self.n_in,
-            s_mm=0.0, representation="sphere_quad", ref_Q=pilot.Q, ref_R=None, frame=self.frame,
+            u=np.exp(-(x * x + y * y) / (w * w)).astype(np.complex64),
+            dx=d,
+            dy=d,
+            wl0_um=WL_UM,
+            n=self.n_in,
+            s_mm=0.0,
+            representation="sphere_quad",
+            ref_Q=pilot.Q,
+            ref_R=None,
+            frame=self.frame,
         )
         return field, pilot
 

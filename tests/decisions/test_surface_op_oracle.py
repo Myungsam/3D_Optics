@@ -235,9 +235,7 @@ class _Case:
         self.frame = _entry("surface_frames")(self.system)[surface_index]
         m = np.asarray(self.frame.matrix, dtype=float)
         origin, axis = m[:3, 3], m[:3, 2]
-        bundle = RayBundle(
-            pos=(origin - axis)[None, :], dir=axis[None, :], wl_um=wl_um, surface_index=surface_index
-        )
+        bundle = RayBundle(pos=(origin - axis)[None, :], dir=axis[None, :], wl_um=wl_um, surface_index=surface_index)
         self.chief = _entry("trace")(self.system, bundle, self.glass, start_surface=surface_index)
         assert self.chief.valid.all(), "axial chief ray failed"
         self.field = None
@@ -247,16 +245,22 @@ class _Case:
     def set_input(self, amplitude, dx, w0_mm):
         # Surface 1 vertex is s = 0 (D19); the beam is collimated with its waist on the input plane.
         self.field = Field(
-            u=amplitude.astype(np.complex64), dx=dx, dy=dx, wl0_um=self.wl_um, n=self.n1, s_mm=0.0,
-            representation="plane", ref_Q=None, ref_R=None, frame=self.frame,
+            u=amplitude.astype(np.complex64),
+            dx=dx,
+            dy=dx,
+            wl0_um=self.wl_um,
+            n=self.n1,
+            s_mm=0.0,
+            representation="plane",
+            ref_Q=None,
+            ref_R=None,
+            frame=self.frame,
         )
         self.pilot = pilot_from_waist((w0_mm, w0_mm), (0.0, 0.0), 0.0, self.n1, self.wl_um, self.frame)
 
     def operate(self, key, **kwargs):
         factory = _entry(key)
-        op = factory(
-            self.system, self.glass, self.chief, self.index, self.wl_um, n_rays=OP["n_rays_grid"], **kwargs
-        )
+        op = factory(self.system, self.glass, self.chief, self.index, self.wl_um, n_rays=OP["n_rays_grid"], **kwargs)
         return op, op(self.field, self.pilot)
 
     def parabasal_seed(self):

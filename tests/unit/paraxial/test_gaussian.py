@@ -1,4 +1,5 @@
 """Scalar axial Gaussian q propagation (M3a; AC-8 paraxial w0, AC-11 reference)."""
+
 from __future__ import annotations
 
 import math
@@ -20,9 +21,7 @@ from optray.paraxial.gaussian import (
     waist,
 )
 
-AC08 = tomllib.loads((Path(__file__).parents[2] / "data" / "ac_constants.toml").read_text("utf8"))[
-    "ac08"
-]
+AC08 = tomllib.loads((Path(__file__).parents[2] / "data" / "ac_constants.toml").read_text("utf8"))["ac08"]
 WL = AC08["paraxial"]["lambda_um"]
 TOL = AC08["tol_rel"]
 

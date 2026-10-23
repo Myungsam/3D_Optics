@@ -1,4 +1,5 @@
 """The only conftest: markers, options, shared fixtures, infra plugins."""
+
 from __future__ import annotations
 
 import pytest

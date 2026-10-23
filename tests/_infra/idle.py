@@ -1,4 +1,5 @@
 """CPU quiet check before perf measurements (plan 4A.1 item 8)."""
+
 from __future__ import annotations
 
 import time
@@ -18,6 +19,4 @@ def assert_cpu_idle(min_idle: float = 0.90, window_s: float = 5, retry_until_s: 
         if idle_pct >= min_idle * 100:
             return idle_pct
         if time.monotonic() >= deadline:
-            raise NoisyMachineError(
-                f"noisy: CPU idle {idle_pct:.1f}% < {min_idle * 100:.0f}% for {retry_until_s:g}s"
-            )
+            raise NoisyMachineError(f"noisy: CPU idle {idle_pct:.1f}% < {min_idle * 100:.0f}% for {retry_until_s:g}s")

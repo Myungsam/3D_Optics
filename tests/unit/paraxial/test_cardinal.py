@@ -114,7 +114,9 @@ def test_la1131_cardinal_points_5876():
     assert card.efl_mm == pytest.approx(c["expected_efl_mm"], rel=tol)
     assert card.bfl_mm == pytest.approx(c["expected_bfl_mm"], rel=tol)
     # H' lies 3.5206 mm before V2 (V2 at s = 5.34); H = FFL + EFL from V1
-    assert _T - card.hp_s_mm == pytest.approx(_CONSTANTS["ac22"]["h_prime_before_v2_mm_at_5876"], abs=ROUNDED_CONST_ABS_MM)
+    assert _T - card.hp_s_mm == pytest.approx(
+        _CONSTANTS["ac22"]["h_prime_before_v2_mm_at_5876"], abs=ROUNDED_CONST_ABS_MM
+    )
     assert card.hp_s_mm == pytest.approx(_T + card.bfl_mm - card.efl_mm, rel=FLOAT_REL)
     assert card.ffl_mm == pytest.approx(card.h_s_mm - card.efl_mm, rel=FLOAT_REL)
     assert (card.axis, card.wl_um) == ("y", 0.5876)
@@ -129,9 +131,7 @@ def test_la1131_conjugate_1064_not_thin_lens():
     card = cardinal_points(system, 1.064, glass, element_matrices=fn)
     assert _T - card.hp_s_mm == pytest.approx(c["h_prime_before_v2_mm_at_1064"], abs=ROUNDED_CONST_ABS_MM)
 
-    s_img, mag = conjugate(
-        system, 1.064, glass, -c["override_object_before_v1_mm"], element_matrices=fn
-    )
+    s_img, mag = conjugate(system, 1.064, glass, -c["override_object_before_v1_mm"], element_matrices=fn)
     # the 57.648 constant is rounded to 3 decimals; tol_rel applies to the Gauss/trace cross-checks
     assert s_img - _T == pytest.approx(c["image_after_v2_mm"], abs=ROUNDED_CONST_ABS_MM)
     assert abs((s_img - _T) - c["thin_lens_image_mm"]) > 1.0
@@ -314,8 +314,15 @@ def test_al100200g_like_with_image_surface():
     system, glass = _real_system(
         [
             make_surface(0, thickness=math.inf),
-            make_surface(1, "EVENASPH", curv=c["surf1_curv_per_mm"], conic=-1.0,
-                         thickness=AL100200G_CT, glass_name="N-BK7", is_stop=True),
+            make_surface(
+                1,
+                "EVENASPH",
+                curv=c["surf1_curv_per_mm"],
+                conic=-1.0,
+                thickness=AL100200G_CT,
+                glass_name="N-BK7",
+                is_stop=True,
+            ),
             make_surface(2, thickness=c["surf2_disz_mm"]),
             make_surface(3),
         ]
@@ -335,8 +342,7 @@ def test_45_089_like_with_image_surface():
     system, glass = _real_system(
         [
             make_surface(0, thickness=math.inf),
-            make_surface(1, curv=_45089_CURV[0], thickness=_45089_T[0], glass_name="N-BAF10",
-                         is_stop=True),
+            make_surface(1, curv=_45089_CURV[0], thickness=_45089_T[0], glass_name="N-BAF10", is_stop=True),
             make_surface(2, curv=_45089_CURV[1], thickness=_45089_T[1], glass_name="N-SF10"),
             make_surface(3, curv=_45089_CURV[2], thickness=_45089_T[2]),
             make_surface(4),

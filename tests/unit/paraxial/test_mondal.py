@@ -93,11 +93,7 @@ def test_beam_shrinker_convex_concave():
 
 def test_det_is_n_in_over_n_out_and_reduced_det_is_one():
     n_in, n_mid, n_out = 1.0, 1.7, 1.33
-    m = (
-        refraction(n_mid, n_out, -30.0)
-        @ translation(4.0)
-        @ refraction(n_in, n_mid, 55.0)
-    )
+    m = refraction(n_mid, n_out, -30.0) @ translation(4.0) @ refraction(n_in, n_mid, 55.0)
     assert np.linalg.det(m) == pytest.approx(n_in / n_out, rel=FLOAT_REL)
     red = to_reduced(m, n_in, n_out)
     assert np.linalg.det(red) == pytest.approx(1.0, rel=FLOAT_REL)
@@ -238,17 +234,12 @@ def test_coordbrk_gives_an_identity_element_like_reduced():
 
 
 def test_infinite_inner_gap_raises_like_reduced():
-    system = build_system(
-        [make_surface(0, thickness=math.inf), make_surface(1, thickness=math.inf), make_surface(2)]
-    )
+    system = build_system([make_surface(0, thickness=math.inf), make_surface(1, thickness=math.inf), make_surface(2)])
     with pytest.raises(ValueError):
         element_matrices(system, 0.55, _agree_glass(), "y")
 
 
 def test_paraxial_zero_focal_length_raises_value_error():
-    system = build_system(
-        [make_surface(0, thickness=math.inf), paraxial_surface(1, 0.0, 10.0), make_surface(2)]
-    )
+    system = build_system([make_surface(0, thickness=math.inf), paraxial_surface(1, 0.0, 10.0), make_surface(2)])
     with pytest.raises(ValueError):
         element_matrices(system, 0.55, _agree_glass(), "y")
-

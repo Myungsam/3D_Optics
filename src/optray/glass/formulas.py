@@ -96,9 +96,7 @@ def refractive_index(record: GlassRecord, wl_um):
     lo, hi = record.wl_range_um
     outside = (wl < lo) | (wl > hi) | ~np.isfinite(wl)
     if outside.any():
-        raise GlassRangeError(
-            record.name, float(wl[outside].flat[0]), record.wl_range_um
-        )
+        raise GlassRangeError(record.name, float(wl[outside].flat[0]), record.wl_range_um)
 
     if record.formula in _FORMULAS:
         with np.errstate(all="ignore"):  # poles / negative n^2 are reported below with the glass name

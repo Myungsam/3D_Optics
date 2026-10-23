@@ -234,7 +234,10 @@ def test_infinity_thickness_and_defaults():
 # --- R1 L2 / L5 --------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("line", ["PARM INFINITY 1", "PARM 1.5 1", "PARM -1 1", "PARM 2 INFINITY", "XDAT INFINITY 1", "CURV 1e999", "CONI INFINITY"])
+@pytest.mark.parametrize(
+    "line",
+    ["PARM INFINITY 1", "PARM 1.5 1", "PARM -1 1", "PARM 2 INFINITY", "XDAT INFINITY 1", "CURV 1e999", "CONI INFINITY"],
+)
 def test_non_finite_or_bad_index_malformed(line):
     with pytest.raises(UnsupportedZmx) as exc:
         parse_kind(block(line))

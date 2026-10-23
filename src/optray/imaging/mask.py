@@ -1,4 +1,5 @@
 """Image file -> amplitude transmission mask (AC-17, ``LoadMaskFn``)."""
+
 from __future__ import annotations
 
 from pathlib import Path

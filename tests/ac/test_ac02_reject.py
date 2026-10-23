@@ -1,4 +1,5 @@
 """AC-2: every reject path returns the exact REJECT_MESSAGES text and never raises (plan l.778)."""
+
 from __future__ import annotations
 
 import csv

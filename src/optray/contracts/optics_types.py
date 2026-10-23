@@ -245,9 +245,7 @@ class ElementMatricesFn(Protocol):
 
 
 class CardinalPointsFn(Protocol):
-    def __call__(
-        self, system: LensSystem, wl_um: float, glass: GlassProvider, axis: AxisName = "y"
-    ) -> Cardinal: ...
+    def __call__(self, system: LensSystem, wl_um: float, glass: GlassProvider, axis: AxisName = "y") -> Cardinal: ...
 
 
 class ConjugateFn(Protocol):

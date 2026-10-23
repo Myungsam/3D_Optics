@@ -1,4 +1,5 @@
 """Runtime locations: vendor data root and output/cache directory."""
+
 from __future__ import annotations
 
 import os

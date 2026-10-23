@@ -324,4 +324,3 @@ def build_operator(
         float(media[surface_index]),
         out_s_mm,
     )
-

@@ -148,9 +148,7 @@ class IndexFormulaFn(Protocol):
     """``glass/formulas.refractive_index``: n of ``record`` at ``wl_um`` (scalar or array, same
     shape out). Raises ``GlassRangeError`` outside ``wl_range_um`` (F-glass-7)."""
 
-    def __call__(
-        self, record: GlassRecord, wl_um: float | NDArray[np.float64]
-    ) -> float | NDArray[np.float64]: ...
+    def __call__(self, record: GlassRecord, wl_um: float | NDArray[np.float64]) -> float | NDArray[np.float64]: ...
 
 
 @runtime_checkable

@@ -1,4 +1,5 @@
 """MainWindow tests (pytest-qt, offscreen) with fake panels and MockSession."""
+
 from __future__ import annotations
 
 from functools import partial
@@ -89,7 +90,9 @@ def test_tabs_and_docks(window):
     titles = [window.tabs.tabText(i) for i in range(window.tabs.count())]
     assert titles == ["Simulation", "Mask imaging", "Lens data"]
     assert {d.objectName() for d in window.findChildren(QtWidgets.QDockWidget)} == {
-        "dock_lens_browser", "dock_source_panel"}
+        "dock_lens_browser",
+        "dock_source_panel",
+    }
 
 
 def test_missing_panels_tolerated(qtbot):

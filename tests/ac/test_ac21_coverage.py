@@ -9,6 +9,7 @@ Static AST/marker scan of ``tests/``; imports no implementation code.
 
 This file carries no ``wip`` marker itself, so it runs in the default gate.
 """
+
 from __future__ import annotations
 
 import ast
@@ -334,7 +335,10 @@ def test_conftest_gate_is_exactly_the_archive_and_perf_opt_in():
     gate = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == GATE_FUNC)
     loops = [n for n in ast.walk(gate) if isinstance(n, ast.For)]
     flags = {
-        e.value for loop in loops if isinstance(loop.iter, (ast.Tuple, ast.List)) for e in loop.iter.elts
+        e.value
+        for loop in loops
+        if isinstance(loop.iter, (ast.Tuple, ast.List))
+        for e in loop.iter.elts
         if isinstance(e, ast.Constant)
     }
     assert flags == GATE_FLAGS

@@ -173,9 +173,7 @@ class GlassCatalog:
         sup = self._pick([r for r in self._supplement if _key(r.name) == name], gcat)  # step 5
         if sup is not None:
             return self._finish(
-                GlassResolution(
-                    glass_name, "exact", ResolutionStep.SUPPLEMENT, sup, f"supplement: {sup.db_path}"
-                ),
+                GlassResolution(glass_name, "exact", ResolutionStep.SUPPLEMENT, sup, f"supplement: {sup.db_path}"),
                 sup,
             )
 
@@ -246,9 +244,7 @@ class GlassCatalog:
             model_nd_vd=res.model_nd_vd,
         )  # fmt: skip
 
-    def _model(
-        self, requested: str, nd_vd: tuple[float, float], step: ResolutionStep, why: str
-    ) -> GlassResolution:
+    def _model(self, requested: str, nd_vd: tuple[float, float], step: ResolutionStep, why: str) -> GlassResolution:
         nd, vd = nd_vd
         return GlassResolution(
             requested,
@@ -264,9 +260,7 @@ class GlassCatalog:
     def _missing(requested: str, surface_index: int | None, why: str) -> GlassResolution:
         where = f" (SURF {surface_index})" if surface_index is not None else ""
         match_type: MatchType = "missing"
-        return GlassResolution(
-            requested, match_type, ResolutionStep.UNRESOLVED, None, f"{why}: {requested}{where}"
-        )
+        return GlassResolution(requested, match_type, ResolutionStep.UNRESOLVED, None, f"{why}: {requested}{where}")
 
     # ---- index ---------------------------------------------------------
     def index(self, resolution: GlassResolution, wl_um: float) -> float:

@@ -82,9 +82,7 @@ _TICK_S = HEARTBEAT_S / 2  # worker wake interval; heartbeats are emitted at thi
 
 _RT = CENTER_T_MM / N_GLASS  # reduced centre thickness
 _PHI = (1.0 - math.sqrt(1.0 - _RT / F_MM)) / _RT  # per-surface power for EFL = F_MM
-R1_MM = (
-    N_GLASS - 1.0
-) / _PHI  # biconvex, R2 = -R1, solved so the thick-lens EFL is exactly F_MM
+R1_MM = (N_GLASS - 1.0) / _PHI  # biconvex, R2 = -R1, solved so the thick-lens EFL is exactly F_MM
 
 _M1 = np.array([[1.0, 0.0], [-_PHI, 1.0]])  # reduced [y, nθ] refraction
 _MT = np.array([[1.0, CENTER_T_MM / N_GLASS], [0.0, 1.0]])
@@ -99,9 +97,7 @@ _H_S = _S1 + (float(_M_SYS[1, 1]) - 1.0) / _C
 _HP_S = _S2 + (1.0 - float(_M_SYS[0, 0])) / _C
 _S_LENS = CENTER_T_MM / 2.0  # thin lens used for the beam
 
-DEFAULT_SOURCE = LaserSource(
-    wl_um=WL_UM, w0_mm=(1.0, 1.0), waist_s_mm=_S0, m2=(1.0, 1.0)
-)
+DEFAULT_SOURCE = LaserSource(wl_um=WL_UM, w0_mm=(1.0, 1.0), waist_s_mm=_S0, m2=(1.0, 1.0))
 
 
 def _frame_at(s: float) -> Frame:
@@ -184,9 +180,7 @@ def _beam_radius(
     q_lens = complex(_S_LENS - waist_s, z_r)
     q_after = 1.0 / (1.0 / q_lens - 1.0 / F_MM)
     s = np.asarray(s, dtype=np.float64)
-    inv_q = np.where(
-        s < _S_LENS, 1.0 / (s - waist_s + 1j * z_r), 1.0 / (q_after + (s - _S_LENS))
-    )
+    inv_q = np.where(s < _S_LENS, 1.0 / (s - waist_s + 1j * z_r), 1.0 / (q_after + (s - _S_LENS)))
     return np.sqrt(-lam / (math.pi * inv_q.imag))
 
 
@@ -291,9 +285,7 @@ class MockSession:
         with self._lock:
             if self._system is None:
                 return None
-            return SourceDefaults(
-                wl_um=WL_UM, object_distance_mm=OBJECT_DIST_MM, beam_diameter_mm=ENPD_MM
-            )
+            return SourceDefaults(wl_um=WL_UM, object_distance_mm=OBJECT_DIST_MM, beam_diameter_mm=ENPD_MM)
 
     def set_source(self, source: Source) -> Generation:
         with self._lock:
@@ -306,9 +298,7 @@ class MockSession:
         with self._lock:
             self._object_distance = distance_mm
             if isinstance(self._source, LedSource | PointSource):
-                self._source = dataclasses.replace(
-                    self._source, distance_mm=distance_mm
-                )
+                self._source = dataclasses.replace(self._source, distance_mm=distance_mm)
             return self._bump_state()
 
     def set_grid(self, grid: GridSpec) -> Generation:
@@ -365,9 +355,7 @@ class MockSession:
                     if not self._emit(on_status, status):
                         return
                     if state != "ready" and task.event.wait(self._step_s):
-                        cancelled = CacheStatus(
-                            gen, "cancelled", "cancelled", time.perf_counter() - t0
-                        )
+                        cancelled = CacheStatus(gen, "cancelled", "cancelled", time.perf_counter() - t0)
                         with self._lock:
                             if self._gen == gen:
                                 self._cache = cancelled
@@ -393,12 +381,7 @@ class MockSession:
         preview = tier == "preview" or not full_ready
         n = grid.preview_n if preview else grid.n
         las = _laser_of(source)
-        w_id = tuple(
-            float(
-                _beam_radius(s_cl, las.w0_mm[i], las.waist_s_mm, las.m2[i], las.wl_um)
-            )
-            for i in (0, 1)
-        )
+        w_id = tuple(float(_beam_radius(s_cl, las.w0_mm[i], las.waist_s_mm, las.m2[i], las.wl_um)) for i in (0, 1))
         # fake wave-optics departures: slight ellipticity plus a diffraction ring at 1.7 w
         w_wv = (w_id[0] * 1.02, w_id[1] * 0.98)
         u = _axis(n)
@@ -407,24 +390,14 @@ class MockSession:
         uy = u[:, None] * (w_id[1] / w_wv[1])
         peak_id = 2.0 / (math.pi * w_id[0] * w_id[1])
         peak_wv = 2.0 / (math.pi * w_wv[0] * w_wv[1])
-        ideal = (
-            peak_id * np.exp(-2.0 * u[None, :] ** 2) * np.exp(-2.0 * u[:, None] ** 2)
-        )
+        ideal = peak_id * np.exp(-2.0 * u[None, :] ** 2) * np.exp(-2.0 * u[:, None] ** 2)
         r = np.sqrt(ux * ux + uy * uy)
-        wave = peak_wv * np.exp(-2.0 * r * r) + (0.04 * peak_wv) * np.exp(
-            -(((r - 1.7) / 0.2) ** 2)
-        )
+        wave = peak_wv * np.exp(-2.0 * r * r) + (0.04 * peak_wv) * np.exp(-(((r - 1.7) / 0.2) ** 2))
         if min(w_id) < 0.02:
             warnings.append(("near_caustic", "초점 부근: 단면이 매우 작음"))
-        if (
-            0.0 <= s_cl <= CENTER_T_MM
-        ):  # inside the lens: glass between the two sag surfaces
+        if 0.0 <= s_cl <= CENTER_T_MM:  # inside the lens: glass between the two sag surfaces
             rho = np.hypot(u[None, :] * w_id[0], u[:, None] * w_id[1])
-            medium = (
-                (_sag(rho) <= s_cl)
-                & (s_cl <= CENTER_T_MM - _sag(rho))
-                & (rho <= SEMI_MM)
-            )
+            medium = (_sag(rho) <= s_cl) & (s_cl <= CENTER_T_MM - _sag(rho)) & (rho <= SEMI_MM)
         else:
             medium = np.zeros((n, n), dtype=np.bool_)
         return SectionResult(
@@ -451,26 +424,18 @@ class MockSession:
         ax = 1 if plane == "yz" else 0  # transverse component shown in the (s, h) view
         point_like = isinstance(src, LedSource | PointSource) and math.isfinite(d)
         if fan == "meridional":
-            hh = (
-                np.linspace(-1.0, 1.0, n_rays) * 0.8 * SEMI_MM
-                if n_rays > 1
-                else np.zeros(1)
-            )
+            hh = np.linspace(-1.0, 1.0, n_rays) * 0.8 * SEMI_MM if n_rays > 1 else np.zeros(1)
             pup = np.zeros((n_rays, 2))
             pup[:, ax] = hh
         else:  # sunflower pattern over the pupil
             i = np.arange(n_rays)
             rad = 0.8 * SEMI_MM * np.sqrt((i + 0.5) / n_rays)
-            pup = np.stack(
-                [rad * np.cos(i * 2.399963), rad * np.sin(i * 2.399963)], axis=1
-            )
+            pup = np.stack([rad * np.cos(i * 2.399963), rad * np.sin(i * 2.399963)], axis=1)
         nf = len(fields)
         k = n_rays * nf
         p = np.tile(pup, (nf, 1))
         ray_field = np.repeat(np.arange(nf, dtype=np.int64), n_rays)
-        off = np.asarray(fields, dtype=np.float64)[
-            ray_field
-        ]  # object point (mm) or field angle (deg)
+        off = np.asarray(fields, dtype=np.float64)[ray_field]  # object point (mm) or field angle (deg)
         rho_p = np.hypot(p[:, 0], p[:, 1])
         z1 = _S1 + _sag(rho_p)
         if point_like:
@@ -486,9 +451,7 @@ class MockSession:
         for _ in range(4):  # ray from surface 1 toward the image point meets surface 2
             t2 = t1 + (tgt - t1) * ((z2 - z1) / (s_end - z1))[:, None]
             z2 = _S2 - _sag(np.hypot(t2[:, 0], t2[:, 1]))
-        t3 = (
-            tgt + 0.004 * p * (rho_p**2)[:, None] / SEMI_MM**2
-        )  # fake spherical aberration
+        t3 = tgt + 0.004 * p * (rho_p**2)[:, None] / SEMI_MM**2  # fake spherical aberration
         ts = np.stack([t0, t1, t2, t3], axis=1)  # (K, 4, 2) global (x, y)
         zs = np.stack([np.full(k, s_start), z1, z2, np.full(k, s_end)], axis=1)
         paths = np.concatenate([ts, zs[..., None]], axis=2)
@@ -516,9 +479,7 @@ class MockSession:
             outline(3, np.full(OUTLINE_SAMPLES, _S_IMG)),
         )
         o1, o2 = outlines[0].points_sh, outlines[1].points_sh
-        poly = np.concatenate(
-            [o1, o2[::-1], o1[:1]], axis=0
-        )  # closed; rims are the h = +-SEMI joins
+        poly = np.concatenate([o1, o2[::-1], o1[:1]], axis=0)  # closed; rims are the h = +-SEMI joins
         env = None
         if not isinstance(src, LedSource):
             las = _laser_of(src)
@@ -577,12 +538,8 @@ class MockSession:
                 0.0,
                 True,
             ),
-            LensDataRow(
-                2, "STANDARD", -R1_MM, _BFL, None, None, None, SEMI_MM, 0.0, False
-            ),
-            LensDataRow(
-                3, "STANDARD", math.inf, 0.0, None, None, None, SEMI_MM, 0.0, False
-            ),
+            LensDataRow(2, "STANDARD", -R1_MM, _BFL, None, None, None, SEMI_MM, 0.0, False),
+            LensDataRow(3, "STANDARD", math.inf, 0.0, None, None, None, SEMI_MM, 0.0, False),
         )
         mats = (
             ("S1 refraction", _M1.copy()),
@@ -599,9 +556,7 @@ class MockSession:
 
     # -- progressive jobs -------------------------------------------------------
 
-    def start_led_section(
-        self, s_mm: float, on_progress: ProgressCallback
-    ) -> Generation:
+    def start_led_section(self, s_mm: float, on_progress: ProgressCallback) -> Generation:
         with self._lock:
             led = self._source if isinstance(self._source, LedSource) else None
             gen = self._gen
@@ -616,9 +571,7 @@ class MockSession:
             n = 256 if k <= 3 else 512
             window = 4.0
             px = (np.arange(n) - n / 2) * (window / n)
-            if (
-                state.get("n") != n
-            ):  # preview -> full: restart the accumulator on the finer grid
+            if state.get("n") != n:  # preview -> full: restart the accumulator on the finer grid
                 state.update(n=n, acc=np.zeros((n, n)), count=0)
             pts = (rng.random((60, 2)) - 0.5) * np.array([ex, ey]) * 0.3
             gx = np.exp(-0.5 * ((px[None, :] - pts[:, :1]) / sigma) ** 2)
@@ -631,9 +584,7 @@ class MockSession:
 
         self._launch(
             task,
-            lambda: self._run_progressive(
-                "led", task, on_progress, step, _STEPS, _STEPS
-            ),
+            lambda: self._run_progressive("led", task, on_progress, step, _STEPS, _STEPS),
         )
         return gen
 
@@ -657,9 +608,7 @@ class MockSession:
         count = [0]
 
         def step(k: int) -> tuple[NDArray[np.float64], float, float, bool]:
-            blur = max(
-                1, round(6 * (1.0 - 0.8 * k / _STEPS))
-            )  # shrinks: image sharpens
+            blur = max(1, round(6 * (1.0 - 0.8 * k / _STEPS)))  # shrinks: image sharpens
             for _ in range(5):
                 dy, dx = rng.integers(-blur, blur + 1, size=2)
                 np.add(acc, np.roll(inten, (int(dy), int(dx)), axis=(0, 1)), out=acc)
@@ -668,9 +617,7 @@ class MockSession:
 
         self._launch(
             task,
-            lambda: self._run_progressive(
-                "mask", task, on_progress, step, _STEPS, max(1, n_points)
-            ),
+            lambda: self._run_progressive("mask", task, on_progress, step, _STEPS, max(1, n_points)),
         )
         return gen
 
@@ -763,9 +710,7 @@ class MockSession:
             self._tasks.pop(id(task), None)
 
     def _launch(self, task: _Task, fn: Callable[[], None]) -> None:
-        th = threading.Thread(
-            target=fn, name=f"mock-{task.kind}-{task.gen}", daemon=True
-        )
+        th = threading.Thread(target=fn, name=f"mock-{task.kind}-{task.gen}", daemon=True)
         task.thread = th
         th.start()
 

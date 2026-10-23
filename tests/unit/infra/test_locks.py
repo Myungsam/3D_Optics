@@ -41,7 +41,10 @@ class Holder:
     def __init__(self, n: int = 1) -> None:
         self.proc = subprocess.Popen(
             [sys.executable, "-c", _HOLDER, str(n)],
-            cwd=REPO_ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+            cwd=REPO_ROOT,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
         )
         parts = self.proc.stdout.readline().split()
         assert parts and parts[0] == "held", "holder failed to start"

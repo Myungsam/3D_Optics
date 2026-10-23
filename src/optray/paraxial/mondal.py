@@ -48,9 +48,7 @@ def thin_lens(f: float) -> NDArray[np.float64]:
     return np.array([[1.0, 0.0], [-inv_f, 1.0]])
 
 
-def thick_lens(
-    n_lens: float, r1: float, r2: float, thickness: float, n_surround: float = 1.0
-) -> NDArray[np.float64]:
+def thick_lens(n_lens: float, r1: float, r2: float, thickness: float, n_surround: float = 1.0) -> NDArray[np.float64]:
     """Thick lens as refraction · translation · refraction, ``M = M_2 · T · M_1``."""
     m1 = refraction(n_surround, n_lens, r1)
     m2 = refraction(n_lens, n_surround, r2)
@@ -62,9 +60,7 @@ def to_reduced(M: NDArray[np.float64], n_in: float, n_out: float) -> NDArray[np.
     return np.diag([1.0, n_out]) @ np.asarray(M, dtype=np.float64) @ np.diag([1.0, 1.0 / n_in])
 
 
-def element_matrices(
-    system: LensSystem, wl_um: float, glass: GlassProvider, axis: AxisName
-) -> list[ElementMatrix]:
+def element_matrices(system: LensSystem, wl_um: float, glass: GlassProvider, axis: AxisName) -> list[ElementMatrix]:
     """Unreduced e1 matrices ``(label, 2×2, s_mm)`` from SURF 1 on (``s = 0`` at the SURF 1 vertex, D19).
 
     Element for element the same list as ``paraxial.reduced.element_matrices`` (same count and s;

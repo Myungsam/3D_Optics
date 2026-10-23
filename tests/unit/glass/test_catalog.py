@@ -388,9 +388,7 @@ def test_default_glass_provider_rejects_bare_record(tmp_path):
     from optray.glass.catalog import default_glass_provider
 
     (tmp_path / "parts").mkdir()
-    (tmp_path / "parts" / "bare.json").write_text(
-        json.dumps([dataclasses.asdict(RECORDS[0])]), encoding="utf-8"
-    )
+    (tmp_path / "parts" / "bare.json").write_text(json.dumps([dataclasses.asdict(RECORDS[0])]), encoding="utf-8")
     prov = default_glass_provider(tmp_path)
     with pytest.raises(ValueError, match="bare.json"):
         prov.resolve("N-BK7")

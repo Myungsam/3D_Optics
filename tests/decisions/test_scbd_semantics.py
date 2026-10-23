@@ -140,7 +140,9 @@ def test_restore_fails_mpd124(data_root, rule):
 def test_keep_reproduces_ps810_auto_diam(data_root, rule):
     system = _load(data_root, "PS810-A")
     height = _ps810_surf4_max_height_mm(system, default_glass_provider(), rule)
-    assert _ps810_within(height), f"PS810-A SURF 4 max height {height:.5f} mm vs {C['ps810_surf4_auto_diam_mm']} under {rule}"
+    assert _ps810_within(height), (
+        f"PS810-A SURF 4 max height {height:.5f} mm vs {C['ps810_surf4_auto_diam_mm']} under {rule}"
+    )
 
 
 @pytest.mark.parametrize("rule", ["restore"], indirect=True)

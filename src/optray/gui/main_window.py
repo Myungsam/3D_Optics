@@ -1,6 +1,7 @@
 """Single-screen main window: side view centred, section/profile views beside it, mask and lens-data
 tabs, source panel and lens browser as docks. Panels come from injected factories (no sibling imports);
 the shared z cursor is forwarded between the S panels here (``SPanel`` contract, AC-23)."""
+
 from __future__ import annotations
 
 import importlib
@@ -21,8 +22,10 @@ POLL_INTERVAL_MS = 100
 _LED_FEED = "optray.gui.led_feed:LedFeed"  # added by the gui-sections lane; absent until then
 _PROGRESS_SIGNAL = "progress_updated"  # optional Signal(ProgressUpdate) on the LED feed and on panels
 _TAB_TITLES = {"mask_tab": "Mask imaging", "lens_data_tab": "Lens data"}
-_DOCKS = (("lens_browser", "Lens browser", QtCore.Qt.DockWidgetArea.LeftDockWidgetArea),
-          ("source_panel", "Source", QtCore.Qt.DockWidgetArea.RightDockWidgetArea))
+_DOCKS = (
+    ("lens_browser", "Lens browser", QtCore.Qt.DockWidgetArea.LeftDockWidgetArea),
+    ("source_panel", "Source", QtCore.Qt.DockWidgetArea.RightDockWidgetArea),
+)
 
 
 class MainWindow(QtWidgets.QMainWindow):

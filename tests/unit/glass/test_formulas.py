@@ -19,10 +19,7 @@ TOL = AC["tol_abs_index"]
 # Reference formulas are re-evaluated in float64 with the same operation order, so only round-off remains.
 ROUNDOFF = 1e-12
 LAMBDA_D, LAMBDA_F, LAMBDA_C = AC["lambda_d_um"], AC["lambda_F_um"], AC["lambda_C_um"]
-FIXTURE = {
-    e["record"]["name"]: e
-    for e in json.loads((DATA / "glass_fixture.json").read_text(encoding="utf-8"))
-}
+FIXTURE = {e["record"]["name"]: e for e in json.loads((DATA / "glass_fixture.json").read_text(encoding="utf-8"))}
 
 
 def load(name: str) -> GlassRecord:
@@ -76,9 +73,7 @@ def test_n_bk7_out_of_range_message():
     r = load("N-BK7")
     with pytest.raises(GlassRangeError) as exc:
         refractive_index(r, 3.0)
-    assert str(exc.value) == GLASS_RANGE_MESSAGE.format(
-        name="N-BK7", wl_min=0.3, wl_max=2.5, wl=3.0
-    )
+    assert str(exc.value) == GLASS_RANGE_MESSAGE.format(name="N-BK7", wl_min=0.3, wl_max=2.5, wl=3.0)
     assert exc.value.wl_um == 3.0
     with pytest.raises(GlassRangeError):
         refractive_index(r, np.array([0.5, 0.2]))
@@ -158,12 +153,7 @@ def test_formula_6_gas():
         (0.14, 0.57),
     )
     wl = 0.5
-    ref = (
-        1
-        + 2.50141e-3 / (91.012 - wl**-2)
-        + 5.00283e-4 / (87.892 - wl**-2)
-        + 5.22343e-2 / (214.02 - wl**-2)
-    )
+    ref = 1 + 2.50141e-3 / (91.012 - wl**-2) + 5.00283e-4 / (87.892 - wl**-2) + 5.22343e-2 / (214.02 - wl**-2)
     assert refractive_index(r, wl) == pytest.approx(ref, abs=ROUNDOFF)
 
 
@@ -171,34 +161,24 @@ def test_formula_7_8_9_hand_values():
     wl = 0.6
     u = 1 / (wl**2 - 0.028)
     c7 = (1.5, 0.01, 0.002, -0.003, 0.0004, -0.00005)
-    ref7 = (
-        c7[0] + c7[1] * u + c7[2] * u**2 + c7[3] * wl**2 + c7[4] * wl**4 + c7[5] * wl**6
-    )
+    ref7 = c7[0] + c7[1] * u + c7[2] * u**2 + c7[3] * wl**2 + c7[4] * wl**4 + c7[5] * wl**6
     assert refractive_index(rec("formula 7", c7), wl) == pytest.approx(ref7, abs=ROUNDOFF)
 
-    n = refractive_index(
-        rec("formula 8", (0.452505, 0.09939, 0.070537, -0.000150), (0.495, 0.67)), wl
-    )
+    n = refractive_index(rec("formula 8", (0.452505, 0.09939, 0.070537, -0.000150), (0.495, 0.67)), wl)
     lhs = 0.452505 + 0.09939 * wl**2 / (wl**2 - 0.070537) - 0.000150 * wl**2
     assert (n**2 - 1) / (n**2 + 2) == pytest.approx(lhs, abs=ROUNDOFF)
 
     c9 = (2.3, 0.1, 0.05, 0.02, 0.4, 0.01)
     n = refractive_index(rec("formula 9", c9), wl)
-    ref9 = (
-        c9[0]
-        + c9[1] / (wl**2 - c9[2])
-        + c9[3] * (wl - c9[4]) / ((wl - c9[4]) ** 2 + c9[5])
-    )
+    ref9 = c9[0] + c9[1] / (wl**2 - c9[2]) + c9[3] * (wl - c9[4]) / ((wl - c9[4]) ** 2 + c9[5])
     assert n**2 == pytest.approx(ref9, abs=ROUNDOFF)
 
 
 def test_formula_3_5_polynomial():
-    assert refractive_index(
-        rec("formula 3", (2.0, 0.1, 2.0, -0.01, -2.0)), 0.5
-    ) ** 2 == pytest.approx(2 + 0.1 * 0.25 - 0.01 / 0.25)
-    assert refractive_index(rec("formula 5", (1.5, 0.004, -2.0)), 0.5) == pytest.approx(
-        1.5 + 0.004 / 0.25
+    assert refractive_index(rec("formula 3", (2.0, 0.1, 2.0, -0.01, -2.0)), 0.5) ** 2 == pytest.approx(
+        2 + 0.1 * 0.25 - 0.01 / 0.25
     )
+    assert refractive_index(rec("formula 5", (1.5, 0.004, -2.0)), 0.5) == pytest.approx(1.5 + 0.004 / 0.25)
 
 
 def test_conrady_model_glass():

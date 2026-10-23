@@ -1,4 +1,5 @@
 """LensBrowser panel tests (pytest-qt, offscreen). The index is a fake; no archive import."""
+
 from __future__ import annotations
 
 import functools

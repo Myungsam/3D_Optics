@@ -2,6 +2,7 @@
 
 Implementations are resolved through ENTRYPOINTS inside the tests. Run with ``--archive``.
 """
+
 from __future__ import annotations
 
 import collections
@@ -90,9 +91,7 @@ def _template_regex(reason: RejectReason) -> re.Pattern[str]:
 
 
 def _reasons(batch) -> collections.Counter:
-    return collections.Counter(
-        r["result"].reason for r in batch if r["result"] is not None and not r["result"].ok
-    )
+    return collections.Counter(r["result"].reason for r in batch if r["result"] is not None and not r["result"].ok)
 
 
 def test_index_dedups_manifest_to_unique_files(batch):
@@ -304,16 +303,18 @@ def test_load_report_csv_written_with_one_row_per_file(batch, tmp_path):
         writer.writerow(["vendor", "part", "path", "ok", "reason", "message", "n_warnings", "scbd"])
         for r in batch:
             res = r["result"]
-            writer.writerow([
-                r["vendor"],
-                r["part"],
-                str(r["path"]),
-                bool(res and res.ok),
-                res.reason.value if res and res.reason else "",
-                res.message if res else (r["exception"] or ""),
-                len(res.warnings) if res else 0,
-                r["scbd"],
-            ])
+            writer.writerow(
+                [
+                    r["vendor"],
+                    r["part"],
+                    str(r["path"]),
+                    bool(res and res.ok),
+                    res.reason.value if res and res.reason else "",
+                    res.message if res else (r["exception"] or ""),
+                    len(res.warnings) if res else 0,
+                    r["scbd"],
+                ]
+            )
     with report.open(newline="", encoding="utf-8") as fh:
         rows = list(csv.DictReader(fh))
     assert len(rows) == _const()["n_manifest_rows"]

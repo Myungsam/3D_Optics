@@ -75,8 +75,15 @@ def process_one(task, load_fn: Callable | None = None, resolve_fn: Callable | No
     load_fn = load_fn or _entrypoint("load_zmx")
     resolve_fn = resolve_fn or default_resolve
     row = {
-        "part": part, "vendor": vendor, "path": str(path), "ok": False, "reason": "",
-        "message": "", "warnings": 0, "encoding": "", "glasses": [],
+        "part": part,
+        "vendor": vendor,
+        "path": str(path),
+        "ok": False,
+        "reason": "",
+        "message": "",
+        "warnings": 0,
+        "encoding": "",
+        "glasses": [],
     }
     try:
         res = load_fn(Path(path))
@@ -93,8 +100,9 @@ def process_one(task, load_fn: Callable | None = None, resolve_fn: Callable | No
                     continue
                 key = (s.glass_name, s.model_glass)
                 if key not in resolved:
-                    r = resolve_fn(s.glass_name, gcat=res.system.gcat, glas_fields=surface_glas_fields(s),
-                                   surface_index=s.index)
+                    r = resolve_fn(
+                        s.glass_name, gcat=res.system.gcat, glas_fields=surface_glas_fields(s), surface_index=s.index
+                    )
                     resolved[key] = (r.step.name, r.match_type)
                 nd_vd = f"{s.model_glass[0]!r} {s.model_glass[1]!r}" if s.model_glass else ""
                 row["glasses"].append((s.glass_name, nd_vd, *resolved[key], raw.get(s.index, "")))
@@ -139,8 +147,9 @@ def run_batch(
         writer = csv.writer(fh)
         writer.writerow(LOAD_COLUMNS)
         for r in rows:
-            writer.writerow([r["part"], r["vendor"], r["path"], r["ok"], r["reason"],
-                             r["message"], r["warnings"], r["encoding"]])
+            writer.writerow(
+                [r["part"], r["vendor"], r["path"], r["ok"], r["reason"], r["message"], r["warnings"], r["encoding"]]
+            )
 
     users: dict[tuple[str, str, str, str], set[str]] = defaultdict(set)
     texts: dict[tuple[str, str, str, str], set[str]] = defaultdict(set)

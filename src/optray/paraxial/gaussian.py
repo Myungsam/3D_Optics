@@ -9,6 +9,7 @@ The complex curvature is ``1/Q = n/R − i·λ0/(π·w²)``. ``λ0`` is the vacu
 width follows from ``Im(1/Q)`` without knowing ``n``. A beam with ``M² > 1`` is the embedded
 Gaussian (``Q`` built with ``w/M``) scaled back by ``M``: ``w = M·w_emb``.
 """
+
 from __future__ import annotations
 
 import math
@@ -58,9 +59,7 @@ def propagate_q(q: complex, matrices: NDArray[np.float64] | Iterable[NDArray[np.
     return complex(out)
 
 
-def q_from_waist(
-    w0_mm: float, wl0_um: float, n: float = 1.0, z_mm: float = 0.0, m2: float = 1.0
-) -> complex:
+def q_from_waist(w0_mm: float, wl0_um: float, n: float = 1.0, z_mm: float = 0.0, m2: float = 1.0) -> complex:
     """Reduced ``Q`` at physical distance ``z_mm`` past the waist (negative = before it).
 
     ``w0_mm`` is the real (M²-inclusive) waist radius; ``Q = z/n + i·π·(w0/M)²/λ0``.

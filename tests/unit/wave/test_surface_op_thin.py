@@ -55,8 +55,16 @@ def _gaussian(system, glass, n_pix, dx, w0, n_in=1.0, index=1, chief=None):
     c = (np.arange(n_pix) - n_pix // 2) * dx
     x, y = np.meshgrid(c, c)
     field = Field(
-        u=np.exp(-(x * x + y * y) / (w0 * w0)).astype(np.complex64), dx=dx, dy=dx, wl0_um=WL_UM, n=n_in,
-        s_mm=0.0, representation="plane", ref_Q=None, ref_R=None, frame=frame,
+        u=np.exp(-(x * x + y * y) / (w0 * w0)).astype(np.complex64),
+        dx=dx,
+        dy=dx,
+        wl0_um=WL_UM,
+        n=n_in,
+        s_mm=0.0,
+        representation="plane",
+        ref_Q=None,
+        ref_R=None,
+        frame=frame,
     )
     pilot = pilot_from_waist((w0, w0), (0.0, 0.0), 0.0, n_in, WL_UM, frame)
     return chief, field, pilot, x, y
@@ -204,8 +212,16 @@ def test_sphere_quad_keeps_total_field_and_exact_is_baked():
     ref_q = np.diag([300.0 + 0j, 300.0 + 0j])
     k0 = field.k0_per_mm
     quad = Field(
-        u=(field.u * np.exp(0.5j * k0 / 300.0 * (x * x + y * y))).astype(np.complex64), dx=field.dx, dy=field.dy,
-        wl0_um=WL_UM, n=1.0, s_mm=0.0, representation="sphere_quad", ref_Q=ref_q, ref_R=None, frame=field.frame,
+        u=(field.u * np.exp(0.5j * k0 / 300.0 * (x * x + y * y))).astype(np.complex64),
+        dx=field.dx,
+        dy=field.dy,
+        wl0_um=WL_UM,
+        n=1.0,
+        s_mm=0.0,
+        representation="sphere_quad",
+        ref_Q=ref_q,
+        ref_R=None,
+        frame=field.frame,
     )
     out = op(quad, pilot).field
     assert out.representation == "sphere_quad"
@@ -221,14 +237,30 @@ def test_sphere_quad_keeps_total_field_and_exact_is_baked():
     assert np.max(np.abs(err)) < SAG_PHASE_TOL_RAD
 
     exact = Field(
-        u=field.u, dx=field.dx, dy=field.dy, wl0_um=WL_UM, n=1.0, s_mm=0.0, representation="sphere_exact",
-        ref_Q=None, ref_R=(-100.0, -100.0), frame=field.frame,
+        u=field.u,
+        dx=field.dx,
+        dy=field.dy,
+        wl0_um=WL_UM,
+        n=1.0,
+        s_mm=0.0,
+        representation="sphere_exact",
+        ref_Q=None,
+        ref_R=(-100.0, -100.0),
+        frame=field.frame,
     )
     assert op(exact, pilot).field.representation == "plane"
 
     pupil = Field(
-        u=field.u, dx=1e-3, dy=1e-3, wl0_um=WL_UM, n=1.0, s_mm=0.0, representation="pupil_dc",
-        ref_Q=None, ref_R=(-100.0, -100.0), frame=field.frame,
+        u=field.u,
+        dx=1e-3,
+        dy=1e-3,
+        wl0_um=WL_UM,
+        n=1.0,
+        s_mm=0.0,
+        representation="pupil_dc",
+        ref_Q=None,
+        ref_R=(-100.0, -100.0),
+        frame=field.frame,
     )
     with pytest.raises(ValueError, match="pupil_dc"):
         op(pupil, pilot)
@@ -255,8 +287,16 @@ def _frame(ex, ey, ez, origin) -> Frame:
 
 def _plane_field(frame, n=1.0, s_mm=0.0):
     field = Field(
-        u=np.ones((32, 32), np.complex64), dx=0.1, dy=0.1, wl0_um=WL_UM, n=n, s_mm=s_mm,
-        representation="plane", ref_Q=None, ref_R=None, frame=frame,
+        u=np.ones((32, 32), np.complex64),
+        dx=0.1,
+        dy=0.1,
+        wl0_um=WL_UM,
+        n=n,
+        s_mm=s_mm,
+        representation="plane",
+        ref_Q=None,
+        ref_R=None,
+        frame=frame,
     )
     return field, pilot_from_waist((1.0, 1.0), (0.0, 0.0), s_mm, n, WL_UM, frame)
 

@@ -76,9 +76,7 @@ def _nbk7(wl_um: float) -> float:
     records = json.loads((_DATA / "glass_fixture.json").read_text(encoding="utf-8"))
     coeffs = next(r["record"]["coefficients"] for r in records if r["record"]["name"] == "N-BK7")
     lam2 = wl_um * wl_um
-    n2 = 1.0 + coeffs[0] + sum(
-        coeffs[i] * lam2 / (lam2 - coeffs[i + 1]) for i in range(1, len(coeffs) - 1, 2)
-    )
+    n2 = 1.0 + coeffs[0] + sum(coeffs[i] * lam2 / (lam2 - coeffs[i + 1]) for i in range(1, len(coeffs) - 1, 2))
     return math.sqrt(n2)
 
 

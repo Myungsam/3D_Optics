@@ -323,8 +323,7 @@ def pilot_from_waist(
     """``Q = diag((s_mm − s_waist_i)/n + i·zR_i/n)`` with ``zR_i = π·w0_i²·n/λ0`` (D8)."""
     wl0_mm = wl0_um * 1e-3
     diag = [
-        (s_mm - sw) / n + 1j * (math.pi * w0 * w0 * n / wl0_mm) / n
-        for w0, sw in zip(w0_mm, s_waist_mm, strict=True)
+        (s_mm - sw) / n + 1j * (math.pi * w0 * w0 * n / wl0_mm) / n for w0, sw in zip(w0_mm, s_waist_mm, strict=True)
     ]
     return PilotState(np.diag(diag).astype(np.complex128), s_mm, n, wl0_um, frame)
 

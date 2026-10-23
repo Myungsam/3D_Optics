@@ -1,4 +1,5 @@
 """pytest plugin: abort if ``optray`` is imported from outside this lane's worktree."""
+
 from __future__ import annotations
 
 import os

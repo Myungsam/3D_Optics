@@ -21,8 +21,15 @@ from pathlib import Path
 from pypdf import PdfReader
 
 COLUMNS = (
-    "part", "vendor", "quantity", "value_mm", "ref_lambda_um",
-    "kind", "tol_rel_mfr", "source", "note",
+    "part",
+    "vendor",
+    "quantity",
+    "value_mm",
+    "ref_lambda_um",
+    "kind",
+    "tol_rel_mfr",
+    "source",
+    "note",
 )
 
 _NUM = r"(-?\d+(?:\.\d+)?)"
@@ -105,18 +112,28 @@ def pdf_path_for(part: str, root: Path) -> tuple[Path, str] | None:
 
 def rows_for(part: str, nom: Nominal, source: str) -> list[dict[str, str]]:
     lam = nom.ref_lambda_um
-    base = {"part": part, "vendor": "thorlabs", "ref_lambda_um": f"{lam:g}" if lam else "",
-            "source": source, "note": ""}
+    base = {
+        "part": part,
+        "vendor": "thorlabs",
+        "ref_lambda_um": f"{lam:g}" if lam else "",
+        "source": source,
+        "note": "",
+    }
     rows = []
     if nom.efl_mm is not None:
-        rows.append({**base, "quantity": "efl", "value_mm": f"{nom.efl_mm:g}", "kind": "nominal",
-                     "tol_rel_mfr": f"{nom.efl_tol_rel:g}" if nom.efl_tol_rel else ""})
+        rows.append(
+            {
+                **base,
+                "quantity": "efl",
+                "value_mm": f"{nom.efl_mm:g}",
+                "kind": "nominal",
+                "tol_rel_mfr": f"{nom.efl_tol_rel:g}" if nom.efl_tol_rel else "",
+            }
+        )
     if nom.bfl_mm is not None:
-        rows.append({**base, "quantity": "bfl", "value_mm": f"{nom.bfl_mm:g}", "kind": "nominal",
-                     "tol_rel_mfr": ""})
+        rows.append({**base, "quantity": "bfl", "value_mm": f"{nom.bfl_mm:g}", "kind": "nominal", "tol_rel_mfr": ""})
     if nom.wd_mm is not None:
-        rows.append({**base, "quantity": "wd", "value_mm": f"{nom.wd_mm:g}", "kind": "nominal_ref",
-                     "tol_rel_mfr": ""})
+        rows.append({**base, "quantity": "wd", "value_mm": f"{nom.wd_mm:g}", "kind": "nominal_ref", "tol_rel_mfr": ""})
     return rows
 
 

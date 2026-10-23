@@ -109,7 +109,10 @@ def test_coordbrk_missing_parms_default_zero() -> None:
 # --- R1 L2 / L5 --------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("line", ["PARM INFINITY 1", "PARM 1.5 1", "PARM -1 1", "PARM 2 INFINITY", "XDAT INFINITY 1", "CURV 1e999", "CONI INFINITY"])
+@pytest.mark.parametrize(
+    "line",
+    ["PARM INFINITY 1", "PARM 1.5 1", "PARM -1 1", "PARM 2 INFINITY", "XDAT INFINITY 1", "CURV 1e999", "CONI INFINITY"],
+)
 def test_coordbrk_non_finite_or_bad_index_malformed(line: str) -> None:
     with pytest.raises(UnsupportedZmx) as exc:
         parse_kind(block_of(f"TYPE COORDBRK\n{line}"))

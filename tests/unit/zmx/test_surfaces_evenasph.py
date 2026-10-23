@@ -80,7 +80,10 @@ def test_malformed_message_is_contract_template():
     assert exc.value.message == "\ubbf8\uc9c0\uc6d0: \ud615\uc2dd \uc624\ub958 (\uc904 3)"
 
 
-@pytest.mark.parametrize("line", ["PARM INFINITY 1", "PARM 1.5 1", "PARM -1 1", "PARM 2 INFINITY", "XDAT INFINITY 1", "CURV 1e999", "CONI INFINITY"])
+@pytest.mark.parametrize(
+    "line",
+    ["PARM INFINITY 1", "PARM 1.5 1", "PARM -1 1", "PARM 2 INFINITY", "XDAT INFINITY 1", "CURV 1e999", "CONI INFINITY"],
+)
 def test_non_finite_or_bad_index_malformed(line):
     with pytest.raises(UnsupportedZmx) as exc:
         parse_kind(synthetic(line))

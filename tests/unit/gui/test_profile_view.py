@@ -1,4 +1,5 @@
 """ProfileView widget tests (pytest-qt, offscreen), developed against MockSession."""
+
 from __future__ import annotations
 
 import numpy as np
@@ -27,9 +28,17 @@ _I4 = ((1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0), (0.0, 0
 def make_result(n: int = 32, generation: int = 1, s: float = 5.0, dx: float = 0.1, dy: float = 0.2) -> SectionResult:
     wave = np.arange(n * n, dtype=float).reshape(n, n)
     return SectionResult(
-        s_mm=s, generation=generation, wave=wave, ideal=wave * 2.0,
-        medium_mask=np.zeros((n, n), bool), dx_mm=dx, dy_mm=dy, frame=Frame(_I4),
-        radius_wave_mm=(1.0, 2.0), radius_ideal_mm=(1.1, 2.1), is_preview=False,
+        s_mm=s,
+        generation=generation,
+        wave=wave,
+        ideal=wave * 2.0,
+        medium_mask=np.zeros((n, n), bool),
+        dx_mm=dx,
+        dy_mm=dy,
+        frame=Frame(_I4),
+        radius_wave_mm=(1.0, 2.0),
+        radius_ideal_mm=(1.1, 2.1),
+        is_preview=False,
     )
 
 

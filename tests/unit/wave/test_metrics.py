@@ -39,8 +39,16 @@ def _gauss_i(wx, wy, x0=0.0, y0=0.0, nx=512, ny=384, dx=0.01, dy=0.0125, i0=1.0)
 
 def _field(u, dx, dy):
     return Field(
-        u=np.asarray(u, dtype=np.complex64), dx=dx, dy=dy, wl0_um=0.6328, n=1.0, s_mm=0.0,
-        representation="plane", ref_Q=None, ref_R=None, frame=IDENTITY_FRAME,
+        u=np.asarray(u, dtype=np.complex64),
+        dx=dx,
+        dy=dy,
+        wl0_um=0.6328,
+        n=1.0,
+        s_mm=0.0,
+        representation="plane",
+        ref_Q=None,
+        ref_R=None,
+        frame=IDENTITY_FRAME,
     )
 
 
@@ -57,7 +65,7 @@ def test_gaussian_field_radius_exact():
     x, y = _grid(512, 384, dx, dy)
     wx, wy = 0.40, 0.55
     # complex envelope with a curved phase: the metric must use |u|² only
-    u = np.exp(-(x - 0.07) ** 2 / wx**2 - (y + 0.11) ** 2 / wy**2) * np.exp(1j * 40.0 * (x**2 + y**2))
+    u = np.exp(-((x - 0.07) ** 2) / wx**2 - (y + 0.11) ** 2 / wy**2) * np.exp(1j * 40.0 * (x**2 + y**2))
     rx, ry = second_moment_radius(_field(u, dx, dy))
     assert rx == pytest.approx(wx, rel=1e-4)
     assert ry == pytest.approx(wy, rel=1e-4)

@@ -10,9 +10,7 @@ from optray.contracts.glass_types import GlassRangeError, GlassRecord
 from optray.glass.formulas import refractive_index
 
 _ROOT = Path(__file__).parents[3]
-_SPEC = importlib.util.spec_from_file_location(
-    "crystals_main", _ROOT / "scripts" / "glassdb" / "crystals_main.py"
-)
+_SPEC = importlib.util.spec_from_file_location("crystals_main", _ROOT / "scripts" / "glassdb" / "crystals_main.py")
 crystals_main = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(crystals_main)
 

@@ -1,4 +1,5 @@
 """tests/data/zmx 고정 데이터 무결성: MANIFEST.csv 행마다 파일, sha256, 인코딩/매직을 확인한다."""
+
 import csv
 import hashlib
 import os
@@ -11,8 +12,15 @@ ZMX_DIR = Path(__file__).resolve().parents[2] / "data" / "zmx"
 MANIFEST = ZMX_DIR / "MANIFEST.csv"
 COLUMNS = ["file", "source_path", "vendor", "part", "encoding", "purpose", "sha256", "size"]
 ENCODINGS = {
-    "ascii-crlf", "ascii-lf", "ansi-crlf", "utf-8-bom", "utf-16le-bom",
-    "zip", "ec03-binary", "binary-unknown", "empty",
+    "ascii-crlf",
+    "ascii-lf",
+    "ansi-crlf",
+    "utf-8-bom",
+    "utf-16le-bom",
+    "zip",
+    "ec03-binary",
+    "binary-unknown",
+    "empty",
 }
 
 
@@ -96,16 +104,19 @@ def test_vendor_rows_match_data_root():
         assert hashlib.sha256(src.read_bytes()).hexdigest() == row["sha256"], row["file"]
 
 
-@pytest.mark.parametrize("name, magic", [
-    ("RC04SMA-P01.zmx", b"\xec\x03\x00\x00"),
-    ("reject_unknown_binary.zmx", b"\xde\xad\xbe\xef"),
-    ("zip_no_zmx.zmx", b"PK"),
-    ("zip_nsc_zmx.zmx", b"PK"),
-    ("AL100200G.zmx", b"\xff\xfe"),
-    ("BSF2550.zmx", b"\xff\xfe"),
-    ("enc_utf16le_bom.zmx", b"\xff\xfe"),
-    ("enc_utf8bom_crlf.zmx", b"\xef\xbb\xbf"),
-])
+@pytest.mark.parametrize(
+    "name, magic",
+    [
+        ("RC04SMA-P01.zmx", b"\xec\x03\x00\x00"),
+        ("reject_unknown_binary.zmx", b"\xde\xad\xbe\xef"),
+        ("zip_no_zmx.zmx", b"PK"),
+        ("zip_nsc_zmx.zmx", b"PK"),
+        ("AL100200G.zmx", b"\xff\xfe"),
+        ("BSF2550.zmx", b"\xff\xfe"),
+        ("enc_utf16le_bom.zmx", b"\xff\xfe"),
+        ("enc_utf8bom_crlf.zmx", b"\xef\xbb\xbf"),
+    ],
+)
 def test_magic(name, magic):
     assert (ZMX_DIR / name).read_bytes().startswith(magic)
 
@@ -132,26 +143,29 @@ def test_zip_members():
         assert b"MODE NSC" in z.read(inner[0])
 
 
-@pytest.mark.parametrize("name, needles", [
-    ("LA1131.zmx", ["MODE SEQ", "FTYP 0 0 1 3", "PWAV 2"]),
-    ("AL100200G.zmx", ["EVENASPH", "FTYP 0 0 1 1"]),
-    ("45-089.zmx", ["LENS ACH 3 X 6"]),
-    ("MPD124-M01.zmx", ["COORDBRK", "SCBD 1 0 0", "GLAS MIRROR"]),
-    ("PS810-A.zmx", ["SCBD 1 0 0"]),
-    ("45-940.zmx", ["TOROIDAL"]),
-    ("AX2510-A.zmx", ["ODDASPHE"]),
-    ("GRIN2306A.zmx", ["GRINSUR9"]),
-    ("BSF2550.zmx", ["MODE NSC"]),
-    ("mirror_fold.zmx", ["COORDBRK", "GLAS MIRROR"]),
-    ("plate.zmx", ["GLAS N-BK7", "DISZ 10"]),
-    ("plate_coordbrk20.zmx", ["COORDBRK", "PARM 3 20"]),
-    ("plate_scbd20.zmx", ["SCBD 1 0 0 0 0 20 0 0"]),
-    ("cyl45.zmx", ["TOROIDAL", "COORDBRK", "PARM 5 45"]),
-    ("landscape.zmx", ["STOP", "DISZ 80", "DISZ 20"]),
-    ("reject_unknown_keyword.zmx", ["FOOO 1 0 0"]),
-    ("reject_scbd_f0.zmx", ["SCBD 2 0 0"]),
-    ("reject_scbd_f2.zmx", ["SCBD 1 0 1"]),
-])
+@pytest.mark.parametrize(
+    "name, needles",
+    [
+        ("LA1131.zmx", ["MODE SEQ", "FTYP 0 0 1 3", "PWAV 2"]),
+        ("AL100200G.zmx", ["EVENASPH", "FTYP 0 0 1 1"]),
+        ("45-089.zmx", ["LENS ACH 3 X 6"]),
+        ("MPD124-M01.zmx", ["COORDBRK", "SCBD 1 0 0", "GLAS MIRROR"]),
+        ("PS810-A.zmx", ["SCBD 1 0 0"]),
+        ("45-940.zmx", ["TOROIDAL"]),
+        ("AX2510-A.zmx", ["ODDASPHE"]),
+        ("GRIN2306A.zmx", ["GRINSUR9"]),
+        ("BSF2550.zmx", ["MODE NSC"]),
+        ("mirror_fold.zmx", ["COORDBRK", "GLAS MIRROR"]),
+        ("plate.zmx", ["GLAS N-BK7", "DISZ 10"]),
+        ("plate_coordbrk20.zmx", ["COORDBRK", "PARM 3 20"]),
+        ("plate_scbd20.zmx", ["SCBD 1 0 0 0 0 20 0 0"]),
+        ("cyl45.zmx", ["TOROIDAL", "COORDBRK", "PARM 5 45"]),
+        ("landscape.zmx", ["STOP", "DISZ 80", "DISZ 20"]),
+        ("reject_unknown_keyword.zmx", ["FOOO 1 0 0"]),
+        ("reject_scbd_f0.zmx", ["SCBD 2 0 0"]),
+        ("reject_scbd_f2.zmx", ["SCBD 1 0 1"]),
+    ],
+)
 def test_content_markers(name, needles):
     text = _text(BY_FILE[name])
     for n in needles:

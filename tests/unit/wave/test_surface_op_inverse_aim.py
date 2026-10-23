@@ -852,9 +852,7 @@ def test_sibling_ignores_a_chief_block_behind_its_last_surface():
     chief = _chief(system, lens.glass, 1, lens.frame, lens.wl_um)
     assert not chief.valid[0]
     field, pilot = lens.gaussian(1.0, 32, 4.0)
-    op = build_operator(
-        system, lens.glass, chief, 1, lens.wl_um, end_surface_index=2, out_s_mm=OUT_STEP_MM, n_rays=16
-    )
+    op = build_operator(system, lens.glass, chief, 1, lens.wl_um, end_surface_index=2, out_s_mm=OUT_STEP_MM, n_rays=16)
     assert "energy_loss" not in _codes(op(field, pilot))
 
 

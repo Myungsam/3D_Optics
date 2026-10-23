@@ -1,4 +1,5 @@
 """tests/data/glass_fixture.json 무결성: 스키마, 출처 커밋, 기준 렌즈 유리 커버리지, 설계 파장 평가."""
+
 import json
 import tomllib
 from dataclasses import fields
@@ -31,8 +32,16 @@ ZMX_TO_RECORD = {
 NO_RECORD = {"MIRROR", "SLW-1.8"}
 # AC-4 / R4 proxy set, as record names.
 REQUIRED_RECORDS = {
-    "N-BK7", "N-SF10", "N-BAF10", "N-SF6HT", "D-ZK3", "SiO2", "CaF2",
-    "SiO2-Ghosh-o", "ZnSe-Connolly", "ZnSe-Querry",
+    "N-BK7",
+    "N-SF10",
+    "N-BAF10",
+    "N-SF6HT",
+    "D-ZK3",
+    "SiO2",
+    "CaF2",
+    "SiO2-Ghosh-o",
+    "ZnSe-Connolly",
+    "ZnSe-Querry",
 }
 
 

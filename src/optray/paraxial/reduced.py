@@ -43,9 +43,7 @@ def _translation(reduced_distance: float) -> np.ndarray:
     return np.array([[1.0, reduced_distance], [0.0, 1.0]])
 
 
-def element_matrices(
-    system: LensSystem, wl_um: float, glass: GlassProvider, axis: AxisName
-) -> list[ElementMatrix]:
+def element_matrices(system: LensSystem, wl_um: float, glass: GlassProvider, axis: AxisName) -> list[ElementMatrix]:
     """``ElementMatricesFn``: ``("S<i>", M, s)`` per surface i ≥ 1 and ``("gap<i>-<i+1>", M, s)``
     per finite gap between surfaces, in propagation order; ``s`` is the surface vertex (or the
     gap start). Raises ``ValueError`` for an infinite gap past surface 0 and ``GlassRangeError``

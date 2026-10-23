@@ -60,8 +60,18 @@ def _setup(s, n, dx, rep):
 CASES = {
     "asm": (asm, asm, 0.0, 5.0, 128, 0.005, "plane", 200.0, 128, 0.005),
     "fresnel1": (fresnel1, fresnel1, 0.0, 100.0, 64, 0.01, "plane", 100.0, 32, 0.03),
-    "fresnel2": (fresnel2, TwoStepFresnel(dx_out_mm=0.002, dy_out_mm=0.002), -100.0, 200.0, 256, 0.01, "plane",
-                 200.0, 256, 0.01),
+    "fresnel2": (
+        fresnel2,
+        TwoStepFresnel(dx_out_mm=0.002, dy_out_mm=0.002),
+        -100.0,
+        200.0,
+        256,
+        0.01,
+        "plane",
+        200.0,
+        256,
+        0.01,
+    ),
     "concentric": (concentric, ConcentricTransfer(), -100.0, 50.0, 128, 0.02, "sphere_exact", 50.0, 32, 0.02),
     "debye": (debye, DebyeFocus(dx_out_mm=0.0005), -100.0, 100.0, 128, 0.02, "sphere_exact", 100.0, 128, 0.02),
 }

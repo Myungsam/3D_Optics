@@ -166,7 +166,6 @@ def test_field_centroid_uses_field_pitch():
     assert cy == pytest.approx(-0.06, abs=1e-5)
 
 
-
 def test_contrast_dispatch():
     img = _grating(64, 5, 0.37)
     assert an.contrast([1.0, 3.0]) == pytest.approx(0.5)

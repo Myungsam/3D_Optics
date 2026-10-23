@@ -33,13 +33,19 @@ def _system(*glasses, encoding="ascii"):
 def _fake_load(path):
     name = Path(path).stem
     if name == "BSF2550":
-        return SimpleNamespace(ok=False, system=None, message="미지원: MODE NSC", warnings=(),
-                               reason=RejectReason.MODE_NSC)
+        return SimpleNamespace(
+            ok=False, system=None, message="미지원: MODE NSC", warnings=(), reason=RejectReason.MODE_NSC
+        )
     if name == "GRIN2306A":
         raise RuntimeError("boom")
     glasses = {"LA1131": ("N-BK7", None), "45-089": ("N-BK7", "N-SF6HT")}.get(name, ("F_SILICA",))
-    return SimpleNamespace(ok=True, system=_system(*glasses, encoding="utf-16-le-bom"),
-                           message="", warnings=("w",) * (name == "45-089"), reason=None)
+    return SimpleNamespace(
+        ok=True,
+        system=_system(*glasses, encoding="utf-16-le-bom"),
+        message="",
+        warnings=("w",) * (name == "45-089"),
+        reason=None,
+    )
 
 
 RESOLVE_CALLS: list[tuple] = []
@@ -51,7 +57,9 @@ def _fake_resolve(name, gcat=(), glas_fields=(), surface_index=None):
         if glas_fields:
             return SimpleNamespace(step=ResolutionStep.BLANK_MODEL, match_type="exact")
         return SimpleNamespace(step=ResolutionStep.UNRESOLVED, match_type="missing")
-    step, match = (ResolutionStep.CATALOG_EXACT, "exact") if name != "F_SILICA" else (ResolutionStep.EXACT_ALIAS, "alias")
+    step, match = (
+        (ResolutionStep.CATALOG_EXACT, "exact") if name != "F_SILICA" else (ResolutionStep.EXACT_ALIAS, "alias")
+    )
     return SimpleNamespace(step=step, match_type=match)
 
 
@@ -163,12 +171,17 @@ def test_glass_unresolved_rejects_are_the_unresolved_rows(tmp_path):
 
     def load(path):
         if Path(path).stem == "LAT075":
-            return SimpleNamespace(ok=False, system=None, message=message, warnings=(),
-                                   reason=RejectReason.GLASS_UNRESOLVED)
+            return SimpleNamespace(
+                ok=False, system=None, message=message, warnings=(), reason=RejectReason.GLASS_UNRESOLVED
+            )
         return _fake_load(path)
 
-    tool.run_batch([*TASKS, ("thorlabs", "LAT075", tmp_path / "LAT075.zmx")], tmp_path / "out",
-                   load_fn=load, resolve_fn=_fake_resolve)
+    tool.run_batch(
+        [*TASKS, ("thorlabs", "LAT075", tmp_path / "LAT075.zmx")],
+        tmp_path / "out",
+        load_fn=load,
+        resolve_fn=_fake_resolve,
+    )
     unresolved = [r for r in _read(tmp_path / "out" / "resolution_report.csv") if r["step"] == "UNRESOLVED"]
     assert [(r["glass_name"], r["match_type"], r["files"], r["glas_fields"]) for r in unresolved] == [
         ("PTFE", "missing", "thorlabs/LAT075", "PTFE 0 0 1.5 40")

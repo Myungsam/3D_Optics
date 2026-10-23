@@ -4,6 +4,7 @@ A controller takes as many slots as it has xdist workers (``-n 0``/none -> 1).
 Workers (PYTEST_XDIST_WORKER set) take nothing, so ``-n 6`` cannot deadlock by
 asking for controller + 6 workers. ``OPTRAY_NO_SLOTS=1`` opts out entirely.
 """
+
 from __future__ import annotations
 
 import contextlib

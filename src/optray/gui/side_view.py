@@ -22,11 +22,23 @@ _FANS: tuple[tuple[str, FanKind], ...] = (("Meridional", "meridional"), ("Spiral
 # Per-field ray colours: distinguishable on both backgrounds.
 _THEMES = {
     "dark": dict(
-        bg="#14171c", fg="#c9d1d9", outline="#7aa2f7", env="#9aa5b1", glass="#4a7fb5", cursor="#ff5d73", fail="#ff5d73",
+        bg="#14171c",
+        fg="#c9d1d9",
+        outline="#7aa2f7",
+        env="#9aa5b1",
+        glass="#4a7fb5",
+        cursor="#ff5d73",
+        fail="#ff5d73",
         fields=["#f2a65a", "#6ee7b7", "#c4a7ff", "#fde68a", "#f0abfc", "#7dd3fc"],
     ),
     "light": dict(
-        bg="#fbfbfa", fg="#24292f", outline="#1f4e9c", env="#57606a", glass="#9cc3ea", cursor="#d1243f", fail="#d1243f",
+        bg="#fbfbfa",
+        fg="#24292f",
+        outline="#1f4e9c",
+        env="#57606a",
+        glass="#9cc3ea",
+        cursor="#d1243f",
+        fail="#d1243f",
         fields=["#c2570c", "#0f766e", "#6d28d9", "#a16207", "#be185d", "#0369a1"],
     ),
 }

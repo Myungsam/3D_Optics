@@ -1,4 +1,5 @@
 """SectionView widget tests (pytest-qt, offscreen), developed against MockSession."""
+
 from __future__ import annotations
 
 import dataclasses

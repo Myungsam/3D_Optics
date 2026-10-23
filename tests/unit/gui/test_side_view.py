@@ -1,4 +1,5 @@
 """SideView widget tests (pytest-qt, offscreen). Data built from contract v1 dataclasses only."""
+
 from __future__ import annotations
 
 import time
@@ -18,8 +19,14 @@ def _frame(x: float, z: float) -> Frame:
     return Frame(((1.0, 0.0, 0.0, x), (0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 1.0, z), (0.0, 0.0, 0.0, 1.0)))
 
 
-def make_data(n_surf: int = 2, n_rays: int = 11, pitch: float = 10.0, generation: int = 1, folded: bool = False,
-              envelope: bool = True) -> SideViewData:
+def make_data(
+    n_surf: int = 2,
+    n_rays: int = 11,
+    pitch: float = 10.0,
+    generation: int = 1,
+    folded: bool = False,
+    envelope: bool = True,
+) -> SideViewData:
     """Surfaces at s = 0, pitch, ...; with ``folded`` the global z turns back after surface 0 (mirror)."""
     s_v = [pitch * i for i in range(n_surf)]
     z_v = [0.0 if not folded else (0.0 if i == 0 else -pitch * i) for i in range(n_surf)]
@@ -46,7 +53,11 @@ def make_data(n_surf: int = 2, n_rays: int = 11, pitch: float = 10.0, generation
     if n_surf > 1:
         a, b = outlines[0].points_sh, outlines[1].points_sh
         polys = (np.vstack([a, b[::-1], a[:1]]),)
-    env = BeamEnvelope(s_mm=np.linspace(s0, s_v[-1], 512), w_x_mm=np.full(512, 3.0), w_y_mm=np.full(512, 2.0)) if envelope else None
+    env = (
+        BeamEnvelope(s_mm=np.linspace(s0, s_v[-1], 512), w_x_mm=np.full(512, 3.0), w_y_mm=np.full(512, 2.0))
+        if envelope
+        else None
+    )
     return SideViewData(
         outlines=outlines,
         vertex_frames=tuple(_frame(0.0, z) for z in z_v),
@@ -201,9 +212,19 @@ def test_empty_and_invalid(view):
     view.set_data(None)
     d0 = make_data()
     empty = SideViewData(
-        outlines=(), vertex_frames=(), vertex_s_mm=(), ray_paths=np.zeros((0, 0, 3)), ray_sh=np.zeros((0, 0, 2)),
-        ray_valid=np.zeros(0, bool), ray_field=np.zeros(0, np.int64), ray_fail_surface=np.zeros(0, np.int64),
-        ray_fail_reason=np.zeros(0, np.int8), gap_media=(), element_polygons=(), envelope=None, s_range=(0.0, 1.0),
+        outlines=(),
+        vertex_frames=(),
+        vertex_s_mm=(),
+        ray_paths=np.zeros((0, 0, 3)),
+        ray_sh=np.zeros((0, 0, 2)),
+        ray_valid=np.zeros(0, bool),
+        ray_field=np.zeros(0, np.int64),
+        ray_fail_surface=np.zeros(0, np.int64),
+        ray_fail_reason=np.zeros(0, np.int8),
+        gap_media=(),
+        element_polygons=(),
+        envelope=None,
+        s_range=(0.0, 1.0),
         generation=1,
     )
     view.set_data(empty)

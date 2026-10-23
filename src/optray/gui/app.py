@@ -1,4 +1,5 @@
 """Application entry point: builds the real session and panel factories (lazy imports) and shows the window."""
+
 from __future__ import annotations
 
 import importlib
@@ -14,7 +15,13 @@ from optray.contracts.engine_api import ENTRYPOINTS, LensIndex, PanelName
 
 _log = logging.getLogger(__name__)
 _PANEL_NAMES: tuple[PanelName, ...] = (
-    "side_view", "section_view", "profile_view", "source_panel", "lens_browser", "mask_tab", "lens_data_tab",
+    "side_view",
+    "section_view",
+    "profile_view",
+    "source_panel",
+    "lens_browser",
+    "mask_tab",
+    "lens_data_tab",
 )
 
 

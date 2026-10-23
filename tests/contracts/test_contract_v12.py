@@ -80,8 +80,10 @@ def test_sphere_exact_phase_anamorphic_axes_and_quadratic_limit():
     k0, n, rx, ry = 2.0 * math.pi / 0.6328e-3, 1.0, 400.0, -900.0
     t = np.linspace(-30.0, 30.0, 61)
     # On each frame axis the phase is the exact sphere of that axis' radius.
-    for r, phase in ((rx, wt.sphere_exact_phase(t, 0.0, (rx, ry), k0, n)),
-                     (ry, wt.sphere_exact_phase(0.0, t, (rx, ry), k0, n))):
+    for r, phase in (
+        (rx, wt.sphere_exact_phase(t, 0.0, (rx, ry), k0, n)),
+        (ry, wt.sphere_exact_phase(0.0, t, (rx, ry), k0, n)),
+    ):
         exact = -k0 * n * math.copysign(1.0, r) * (np.sqrt(t**2 + r**2) - abs(r))
         np.testing.assert_allclose(phase, exact, rtol=1e-12, atol=1e-9)
     # Small-aperture limit: −k0·n·(x²/Rx + y²/Ry)/2.
@@ -110,7 +112,8 @@ def test_sphere_exact_phase_matches_concentric_lane():
         np.testing.assert_allclose(
             wt.sphere_exact_phase(x, y, ref, 1.0e4, 1.45),
             concentric.reference_phase(x, y, ref, 1.0e4, 1.45),
-            rtol=1e-13, atol=1e-9,
+            rtol=1e-13,
+            atol=1e-9,
         )
 
 
@@ -123,8 +126,14 @@ def test_imaging_analysis_entrypoints():
 
 @pytest.mark.parametrize(
     "key",
-    ["imaging.centroid", "imaging.magnification", "imaging.contrast", "imaging.mtf_cutoff_fit",
-     "imaging.usaf_mask", "sources.presets"],
+    [
+        "imaging.centroid",
+        "imaging.magnification",
+        "imaging.contrast",
+        "imaging.mtf_cutoff_fit",
+        "imaging.usaf_mask",
+        "sources.presets",
+    ],
 )
 def test_v12_entrypoints_resolve(key):
     module, _, attr = ea.ENTRYPOINTS[key].partition(":")
