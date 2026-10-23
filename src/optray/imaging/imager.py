@@ -104,7 +104,8 @@ masked field is carried there by ``propagator.asm`` (forward or backward) in the
   λ's tilts, is the tilt band; the own-build fallback above is the per-point escape. No band split or
   ``replay_na`` hint (W6-C3) is needed while the fallback stays rare (0 own builds on AC-14/AC-19).
 - Threads (W6, prof-mask G): the replays of a λ run on a pool of the caller's ``wave.fft.fft_threads()`` budget
-  (at most ``REPLAY_THREADS``), each task under ``fft_threads_scope(1)`` (``replay_warnings`` are
+  (at most ``REPLAY_THREADS``), read live at every submit so a budget that drops mid-job stops new work until the
+  running tasks drain (:class:`_InFlight`), each task under ``fft_threads_scope(1)`` (``replay_warnings`` are
   per calling thread, contract v1.11), the next λ's reference build overlapping them. Point images, notes and
   own-build counts are applied in point order, so the image and the warnings do not depend on thread timing.
   Every task checks ``cancel`` before its replay or build, and the iterator checks it every ``POLL_S`` while it
@@ -167,7 +168,7 @@ import re
 import threading
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator
-from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, CancelledError, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -1016,8 +1017,8 @@ class _Stop:
 
 
 def _pool_size() -> int:
-    """Workers of this job's pool: the calling thread's FFT budget (``wave.fft.fft_threads``, the scheduler's R8
-    lane budget), at most ``REPLAY_THREADS``. The caller only waits while they run."""
+    """Tasks this job may have running now: the calling thread's live FFT budget (``wave.fft.fft_threads``, the
+    scheduler's R8 lane budget), at most ``REPLAY_THREADS`` (the pool's size). The caller only waits while they run."""
     return max(1, min(REPLAY_THREADS, fft_threads()))
 
 
@@ -1040,6 +1041,31 @@ def _wait(future: Future, stop: _Stop):  # type: ignore[type-arg]
             _check(stop)
 
 
+class _InFlight:
+    """The futures of one job's pool kept within the LIVE thread budget (R8, perf-session's dynamic lanes): a task is
+    submitted only while fewer than ``wave.fft.fft_threads()`` of them are unfinished, read at every check, so a
+    budget that drops mid-job stops new work until the running tasks drain. The pool itself is sized to the cap."""
+
+    def __init__(self, pool: ThreadPoolExecutor, stop: _Stop) -> None:
+        self.pool, self.stop = pool, stop
+        self.live: list[Future] = []  # type: ignore[type-arg]
+
+    def room(self) -> bool:
+        self.live = [f for f in self.live if not f.done()]
+        return len(self.live) < fft_threads()
+
+    def submit(self, fn: Callable[..., object], *args: object) -> Future:  # type: ignore[type-arg]
+        fut = _submit(self.pool, fn, *args)
+        self.live.append(fut)
+        return fut
+
+    def wait_room(self) -> None:
+        """Until a running task ends (``stop`` checked every ``POLL_S``)."""
+        while not self.room():
+            wait(self.live, timeout=POLL_S, return_when=FIRST_COMPLETED)
+            _check(self.stop)
+
+
 def _image_replay(
     system: LensSystem,
     glass: object,
@@ -1055,7 +1081,7 @@ def _image_replay(
     cancel: CancelToken | None,
 ) -> Iterator[ProgressiveAccumulator]:
     stop = _Stop(cancel)
-    pool = ThreadPoolExecutor(_pool_size(), thread_name_prefix="abbe")
+    pool = ThreadPoolExecutor(REPLAY_THREADS, thread_name_prefix="abbe")
     try:
         yield from _image_replay_on(
             system, glass, source, mask, t, s_mask, out_s_mm, grid, points, preview_wl, out, stop, pool
@@ -1097,12 +1123,11 @@ def _image_replay_on(
         cache, tier = _build(system, glass, source, mask, t, s_mask, p.wl_um, grid, False, stop, p)
         return cache, tier, cache.warnings_at(out_s_mm), cache.at(out_s_mm)  # the λ's first point itself
 
-    pending = _submit(pool, build, order[0])
+    flight = _InFlight(pool, stop)
+    pending: Future | None = flight.submit(build, order[0])  # type: ignore[type-arg]
     for k, p in enumerate(order):
-        cache, tier, build_warnings, f0 = _wait(pending, stop)
-        if k + 1 < len(order):
-            _check(stop)
-            pending = _submit(pool, build, order[k + 1])  # overlaps this λ's replays
+        cache, tier, build_warnings, f0 = _wait(pending, stop)  # type: ignore[arg-type]
+        pending = None
         out.note(build_warnings)
         if shared:
             yield out.preview_image(out.field_image(f0, True), out.preview_pitch(f0), build_warnings)
@@ -1115,21 +1140,40 @@ def _image_replay_on(
 
         tasks: dict[int, Future] = {}  # type: ignore[type-arg]
         queued = 1  # point 0 is the reference
+
+        def top_up(upto: int, k: int = k, point=point, tasks=tasks) -> None:  # type: ignore[no-untyped-def]
+            """While the live budget has room: the next λ's reference build first (it overlaps this λ's replays),
+            then the points in order up to ``upto`` (this batch and the next: no idle pool at a yield)."""
+            nonlocal queued, pending
+            while flight.room():
+                if pending is None and k + 1 < len(order):
+                    pending = flight.submit(build, order[k + 1])
+                elif queued < upto:
+                    tasks[queued] = flight.submit(point, queued)
+                    queued += 1
+                else:
+                    return
+
         for a in range(0, len(p.weight), BATCH_POINTS):
             _check(stop)
-            while queued < min(a + 2 * BATCH_POINTS, len(p.weight)):  # this batch and the next: no idle pool at a yield
-                tasks[queued] = _submit(pool, point, queued)
-                queued += 1
+            ahead = min(a + 2 * BATCH_POINTS, len(p.weight))
+            top_up(ahead)
             img_sum, w_sum, count = 0.0, 0.0, 0
             for i in range(a, min(a + BATCH_POINTS, len(p.weight))):
                 if i == 0:
                     img = reference
                 else:
+                    while i not in tasks:  # the budget is full of earlier work (the next build): wait for room
+                        flight.wait_room()
+                        top_up(ahead)
                     img, notes, own = _wait(tasks.pop(i), stop)
+                    top_up(ahead)
                     out.own_builds += own
                     out.note(notes)
                 img_sum, w_sum, count = img_sum + p.weight[i] * img, w_sum + float(p.weight[i]), count + 1
             yield out.add_on_grid(img_sum / w_sum if w_sum > 0.0 else img_sum, w_sum, count)  # type: ignore[arg-type]
+        if pending is None and k + 1 < len(order):  # the budget never had room for it during this λ
+            pending = flight.submit(build, order[k + 1])
 
 
 def _replay_point(

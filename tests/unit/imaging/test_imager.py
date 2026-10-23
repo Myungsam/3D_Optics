@@ -1417,17 +1417,24 @@ def test_tilt_is_the_two_dimensional_exponential():
 
 
 def test_point_pool_follows_the_callers_fft_budget_and_never_nests(monkeypatch):
-    # wave.fft budget (lead, W6): at most fft_threads() workers, every replay under a budget of 1
+    # wave.fft budget (lead, W6): at most fft_threads() replays at once, every one under a budget of 1
     from optray.wave.fft import fft_threads, fft_threads_scope
 
     FakePipeline.na = RHO / F
-    seen = []
+    seen, lock, running = [], threading.Lock(), [0]
     image = FakeCache._image
 
     def spy(self, field_in, out_s_mm):
-        if not (self.is_preview or field_in is self.field):
-            seen.append((fft_threads(), threading.get_ident()))
-        return image(self, field_in, out_s_mm)
+        if self.is_preview or field_in is self.field:
+            return image(self, field_in, out_s_mm)
+        with lock:
+            running[0] += 1
+            seen.append((fft_threads(), running[0]))  # the budget inside the task, replays running at once
+        try:
+            return image(self, field_in, out_s_mm)
+        finally:
+            with lock:
+                running[0] -= 1
 
     monkeypatch.setattr(FakeCache, "_image", spy)
     for budget in (2, 4):
@@ -1446,7 +1453,7 @@ def test_point_pool_follows_the_callers_fft_budget_and_never_nests(monkeypatch):
                 )
             )
         assert seen and {b for b, _ in seen} == {1}
-        assert len({t for _, t in seen}) <= min(budget, imager.REPLAY_THREADS)
+        assert max(r for _, r in seen) <= min(budget, imager.REPLAY_THREADS)
 
 
 def _mask_on_grid_wave5(mask, t, shape, dx, dy):
@@ -1479,3 +1486,70 @@ def test_real_mask_on_a_coarser_grid_maps_only_its_real_part_with_the_same_bits(
             got = imager._mask_on_grid(mask, tt, shape, d, d)
             assert got.dtype == np.complex128
             np.testing.assert_array_equal(got, _mask_on_grid_wave5(mask, tt, shape, d, d))
+
+
+class _InFlightProbe:
+    """Wraps a module's ``_submit`` to count its pool tasks in flight (from submit to the end of the task) around a
+    budget drop to ``new``: ``before`` is the most in flight before the drop, ``after`` the most once the old
+    budget's tasks drained to ``new``, ``submitted_after`` how many were submitted from then on. The short sleep only
+    makes tasks overlap; nothing is ordered by it."""
+
+    def __init__(self, module, monkeypatch, new):
+        self.cond, self.inflight, self.new = threading.Condition(), 0, new
+        self.dropped = self.drained = False
+        self.before = self.after = self.submitted_after = 0
+        submit = module._submit
+
+        def counted(pool, fn, *args):
+            with self.cond:
+                self.inflight += 1
+                if self.drained:
+                    self.after, self.submitted_after = max(self.after, self.inflight), self.submitted_after + 1
+                elif not self.dropped:
+                    self.before = max(self.before, self.inflight)
+
+            def task(*a):
+                try:
+                    threading.Event().wait(0.002)
+                    return fn(*a)
+                finally:
+                    with self.cond:
+                        self.inflight -= 1
+                        self.drained = self.drained or (self.dropped and self.inflight <= self.new)
+
+            return submit(pool, task, *args)
+
+        monkeypatch.setattr(module, "_submit", counted)
+
+    def drop(self):
+        with self.cond:
+            self.dropped = True
+            self.drained = self.inflight <= self.new
+
+
+def test_replays_in_flight_follow_a_budget_that_drops_mid_job(monkeypatch):
+    # R8 (perf-session's dynamic lanes): the budget is read live at every submit; after a drop from 4 to 2 the job
+    # never runs more than 2 tasks once the earlier ones drained, and the image keeps the serial-order bits
+    from optray.wave.fft import fft_threads_scope
+
+    FakePipeline.na = RHO / F
+    source = _kohler(emitter=1.2, fwhm=0.02, n_samples=3)
+
+    def job():
+        return imager.image_mask(
+            _system_4f(), FakeGlass(), source, _grating(periodic=False), 3 * F, _grid(), None, n_points=120
+        )
+
+    with fft_threads_scope(1):  # the reference: one task at a time, in order
+        serial = _final(_drain(job()))
+    probe = _InFlightProbe(imager, monkeypatch, 2)
+    it = job()
+    with fft_threads_scope(4):
+        for _ in range(4):  # the preview and three batches under 4
+            next(it)
+    probe.drop()
+    with fft_threads_scope(2):
+        rest = list(it)
+    assert probe.before <= 4 and probe.submitted_after > 0
+    assert probe.after <= 2
+    np.testing.assert_array_equal(rest[-1].image(), serial)

@@ -1061,21 +1061,73 @@ def test_default_window_keeps_the_power_of_a_wider_window():
 
 
 class _BudgetCache(_MapCache):
-    """Records the FFT thread budget each replay runs under and which thread runs it."""
+    """Records the FFT thread budget each replay runs under and how many replays run at once."""
 
     seen: list = []
+    running = 0
+    guard = threading.Lock()
 
     def replay(self, field_in, out_s_mm):
-        _BudgetCache.seen.append((fft_threads(), threading.get_ident()))
-        return super().replay(field_in, out_s_mm)
+        with _BudgetCache.guard:
+            _BudgetCache.running += 1
+            _BudgetCache.seen.append((fft_threads(), _BudgetCache.running))
+        try:
+            return super().replay(field_in, out_s_mm)
+        finally:
+            with _BudgetCache.guard:
+                _BudgetCache.running -= 1
 
 
 def test_pool_follows_the_callers_fft_budget_and_never_nests():
-    # wave.fft budget (lead, W6): the pool has at most fft_threads() workers and its tasks run with a budget of 1
+    # wave.fft budget (lead, W6): at most fft_threads() tasks at once, each with a budget of 1
     led = _colour_led()
     for budget in (2, 4):
         _BudgetCache.seen = []
         with fft_threads_scope(budget):
             deque(_map_run(_chromatic, led, _MAP_GRID, cache_cls=_BudgetCache), maxlen=1)
         assert {b for b, _ in _BudgetCache.seen} == {1}
-        assert len({t for _, t in _BudgetCache.seen}) <= min(budget, mod.LED_POOL_THREADS)
+        assert max(r for _, r in _BudgetCache.seen) <= min(budget, mod.LED_POOL_THREADS)
+
+
+def test_patches_in_flight_follow_a_budget_that_drops_mid_job(monkeypatch):
+    # R8 (perf-session's dynamic lanes): read live at every submit; after a drop from 4 to 2, tasks in flight (submit
+    # to end) never exceed 2 once the earlier ones drained, and the image keeps the serial-order bits
+    cond = threading.Condition()
+    state = {"inflight": 0, "dropped": False, "drained": False, "before": 0, "after": 0, "submitted_after": 0}
+    submit = mod._submit
+
+    def counted(pool, fn, *args):
+        with cond:
+            state["inflight"] += 1
+            if state["drained"]:
+                state["after"] = max(state["after"], state["inflight"])
+                state["submitted_after"] += 1
+            elif not state["dropped"]:
+                state["before"] = max(state["before"], state["inflight"])
+
+        def task(*a):
+            try:
+                threading.Event().wait(0.002)  # overlap only; nothing is ordered by it
+                return fn(*a)
+            finally:
+                with cond:
+                    state["inflight"] -= 1
+                    state["drained"] = state["drained"] or (state["dropped"] and state["inflight"] <= 2)
+
+        return submit(pool, task, *args)
+
+    with fft_threads_scope(1):
+        (serial,) = deque(_map_run(_chromatic, _colour_led(), _MAP_GRID), maxlen=1)
+    monkeypatch.setattr(mod, "_submit", counted)
+    it = _map_run(_chromatic, _colour_led(), _MAP_GRID)
+    with fft_threads_scope(4):
+        for _ in range(4):  # four patches of the centre λ under 4
+            next(it)
+    with cond:
+        state["dropped"] = True
+        state["drained"] = state["inflight"] <= 2
+    with fft_threads_scope(2):
+        rest = list(it)
+    assert state["before"] <= 4 and state["submitted_after"] > 0
+    assert state["after"] <= 2
+    np.testing.assert_array_equal(rest[-1].image(), serial.image())

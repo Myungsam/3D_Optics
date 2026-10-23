@@ -51,9 +51,9 @@ preview, which does not change it).
   the full tier.
 - Full tier: per λ one build task (the reference patch: ``at(s)`` and its two J replays, which also record the
   frozen plan) and one task per other patch, on a pool of the caller's ``wave.fft.fft_threads()`` budget (at most
-  ``LED_POOL_THREADS``), every task under ``fft_threads_scope(1)`` so pools never nest (``replay_warnings`` are
-  per calling thread, contract v1.11). The next λ's build runs while this λ's patches do. Results are added in
-  the serial order, so the image does not depend on the thread timing.
+  ``LED_POOL_THREADS``; read live at every submit, :class:`_InFlight`), every task under ``fft_threads_scope(1)``
+  so pools never nest (``replay_warnings`` are per calling thread, contract v1.11). The next λ's build runs while
+  this λ's patches do. Results are added in the serial order, so the image does not depend on the thread timing.
 - ``cancel`` is checked before every build and replay, and while the iterator waits for a task (every
   ``POLL_S``), so a cancel ends the iterator within one replay; a cancelled run raises
   ``concurrent.futures.CancelledError`` like ``WavePipeline.build_cache``. Closing the iterator early stops its
@@ -88,7 +88,7 @@ import math
 import threading
 from collections import deque
 from collections.abc import Callable, Iterator
-from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, CancelledError, Future, ThreadPoolExecutor, wait
 from dataclasses import replace
 
 import numpy as np
@@ -497,7 +497,7 @@ def _led_iter(
     )
     cap = [cap_note] if kept < 1.0 - ENERGY_LOSS_WARN_REL else []
     stop = _Stop(cancel)
-    pool = ThreadPoolExecutor(_pool_size(), thread_name_prefix="led-section")
+    pool = ThreadPoolExecutor(LED_POOL_THREADS, thread_name_prefix="led-section")
     target = None if grid.dx_mm is None else grid
     try:
         if preview:  # prof-led C2: build + cache.at(s) + paraxial J, no replay
@@ -555,8 +555,9 @@ class _Stop:
 
 
 def _pool_size() -> int:
-    """Workers of this job's pool: the calling thread's FFT budget (``wave.fft.fft_threads``, the scheduler's R8
-    lane budget), at most ``LED_POOL_THREADS``. The caller only waits while they run."""
+    """Tasks this job may have running now: the calling thread's live FFT budget (``wave.fft.fft_threads``, the
+    scheduler's R8 lane budget), at most ``LED_POOL_THREADS`` (the pool's size). The caller only waits while they
+    run."""
     return max(1, min(LED_POOL_THREADS, fft_threads()))
 
 
@@ -577,6 +578,31 @@ def _wait(future: Future, stop: _Stop):  # type: ignore[type-arg]
             return future.result(timeout=POLL_S)
         except TimeoutError:
             _check_cancel(stop)
+
+
+class _InFlight:
+    """The futures of one job's pool kept within the LIVE thread budget (R8, perf-session's dynamic lanes): a task is
+    submitted only while fewer than ``wave.fft.fft_threads()`` of them are unfinished, read at every check, so a
+    budget that drops mid-job stops new work until the running tasks drain. The pool itself is sized to the cap."""
+
+    def __init__(self, pool: ThreadPoolExecutor, stop: _Stop) -> None:
+        self.pool, self.stop = pool, stop
+        self.live: list[Future] = []  # type: ignore[type-arg]
+
+    def room(self) -> bool:
+        self.live = [f for f in self.live if not f.done()]
+        return len(self.live) < fft_threads()
+
+    def submit(self, fn: Callable[..., object], *args: object) -> Future:  # type: ignore[type-arg]
+        fut = _submit(self.pool, fn, *args)
+        self.live.append(fut)
+        return fut
+
+    def wait_room(self) -> None:
+        """Until a running task ends (``stop`` checked every ``POLL_S``)."""
+        while not self.room():
+            wait(self.live, timeout=POLL_S, return_when=FIRST_COMPLETED)
+            _check_cancel(self.stop)
 
 
 def _full_tier(
@@ -634,22 +660,40 @@ def _full_tier(
     acc: LedAccumulator | None = None
     j_first: list[NDArray[np.float64]] = []  # J of every patch at the first (centre) λ
     spilled = False
-    pending = _submit(pool, build, spectrum[0][0])
+    flight = _InFlight(pool, stop)
+    pending: Future | None = flight.submit(build, spectrum[0][0])  # type: ignore[type-arg]
     for k, (wl, w_wl) in enumerate(spectrum):
-        cache, plane, build_notes, field, j_ref = _wait(pending, stop)
-        if k + 1 < len(spectrum):
-            _check_cancel(stop)
-            pending = _submit(pool, build, spectrum[k + 1][0])  # overlaps this λ's patches
+        cache, plane, build_notes, field, j_ref = _wait(pending, stop)  # type: ignore[arg-type]
+        pending = None
         if target is None:
             target = _output_grid(grid, field, j_ref, led, False)
-        tasks = [_submit(pool, patch_image, target, cache, plane, wl, ref.center_mm, j_ref, field)]
+        specs = [(target, cache, plane, wl, ref.center_mm, j_ref, field)]
         for i, patch in enumerate(plist[1:], start=1):
             # J once per patch at the centre λ, moved by the reference patch's measured chromatic change
             j = None if k == 0 else j_first[i] + (j_ref - j_first[0])
-            tasks.append(_submit(pool, patch_image, target, cache, plane, wl, patch.center_mm, j))
-        for i, (patch, task) in enumerate(zip(plist, tasks, strict=True)):
+            specs.append((target, cache, plane, wl, patch.center_mm, j, None))
+        tasks: list[Future] = []  # type: ignore[type-arg]
+
+        def top_up(k: int = k, specs=specs, tasks=tasks) -> None:  # type: ignore[no-untyped-def]
+            """While the live budget has room: the next λ's build first (it overlaps this λ's patches), then the
+            patches in order."""
+            nonlocal pending
+            while flight.room():
+                if pending is None and k + 1 < len(spectrum):
+                    pending = flight.submit(build, spectrum[k + 1][0])
+                elif len(tasks) < len(specs):
+                    tasks.append(flight.submit(patch_image, *specs[len(tasks)]))
+                else:
+                    return
+
+        top_up()
+        for i, patch in enumerate(plist):
             _check_cancel(stop)
-            image, lost, dx, dy, j, notes = _wait(task, stop)
+            while i >= len(tasks):  # the budget is full of earlier work (the next build): wait for room
+                flight.wait_room()
+                top_up()
+            image, lost, dx, dy, j, notes = _wait(tasks[i], stop)
+            top_up()
             if k == 0:
                 j_first.append(j)
             if i == 0:
@@ -663,6 +707,8 @@ def _full_tier(
             acc.note(notes)
             acc.add(image, patch.weight * w_wl)
             yield acc
+        if pending is None and k + 1 < len(spectrum):  # the budget never had room for it during this λ
+            pending = flight.submit(build, spectrum[k + 1][0])
 
 
 def led_section_iter(
