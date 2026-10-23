@@ -5,6 +5,7 @@ Data part: the index holds 6,500 entries that all exist, "LA1131" / "45-089" are
 
 Constants: tests/data/ac_constants.toml [ac20] (n_index_rows, search_terms, max_search_ms).
 """
+
 from __future__ import annotations
 
 import functools
@@ -151,7 +152,6 @@ def _same_file(a, b) -> bool:
 
 
 @pytest.mark.ac("AC-20")
-@pytest.mark.wip
 @pytest.mark.gui
 @pytest.mark.parametrize("term", TERMS)
 def test_browser_search_select_opens_lens_into_session(index, term):
@@ -167,7 +167,6 @@ def test_browser_search_select_opens_lens_into_session(index, term):
 
 
 @pytest.mark.ac("AC-20")
-@pytest.mark.wip
 @pytest.mark.gui
 @pytest.mark.parametrize("term", TERMS)
 def test_browser_open_makes_side_view_drawable(index, term):
