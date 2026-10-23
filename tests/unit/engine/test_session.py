@@ -1748,3 +1748,24 @@ def test_the_warm_is_a_one_thread_helper_job(sess, warm_fake):
     assert warm_jobs and all(j.helper for j in warm_jobs)
     assert all(sess._scheduler._held.get(j) == 1 for j in warm_jobs)
     warm_fake.warm_gate.set()
+
+
+def test_a_section_query_runs_within_the_interactive_budget_minus_its_helpers(lens_sess, monkeypatch):
+    """R8 (I6 R2 L1): a GSM ``at`` sizes its mode pool by ``wave.fft.fft_threads()``; the session runs the query
+    under the interactive budget minus the 2 build_section helpers, so pool + helpers stay within 4."""
+    from optray.engine.scheduler import LANE_THREAD_BUDGET
+    from optray.gui.adapters.section_real import SECTION_HELPER_THREADS
+    from optray.wave import fft as wave_fft
+
+    seen: list[int] = []
+    real = session_mod.build_section
+
+    def spy(*args, **kwargs):
+        seen.append(wave_fft.fft_threads())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(session_mod, "build_section", spy)
+    lens_sess.section_at(33.0)
+    assert seen == [LANE_THREAD_BUDGET["interactive"] - SECTION_HELPER_THREADS] == [2]
+    assert wave_fft.fft_threads() == wave_fft.FFT_THREADS_DEFAULT  # the scope ends with the query
+

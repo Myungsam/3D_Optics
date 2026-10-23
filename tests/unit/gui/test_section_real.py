@@ -194,7 +194,7 @@ def test_a_helper_error_reaches_the_caller() -> None:
 
 
 def test_helper_tasks_run_with_an_fft_budget_of_one() -> None:
-    """R8: caller + 2 helpers within the interactive lane's 4 threads; a helper never splits work further."""
+    """R8: a helper never splits work further (budget 1); the session caps the caller's own pool at 4 - 2."""
     from optray.wave import fft as wave_fft
 
     seen: list[int] = []
@@ -216,27 +216,110 @@ def test_a_cancelled_query_drops_its_helpers_and_leaks_no_thread() -> None:
     from optray.gui.adapters import section_real
 
     release = threading.Event()
+    busy_helpers = threading.Semaphore(0)
 
     class Slow(FakeCache):
         def ideal_at(self, s_mm: float) -> np.ndarray:
-            release.wait(5.0)  # both helpers busy: a later query's helpers stay queued
+            busy_helpers.release()
+            release.wait(5.0)  # every pool thread busy: a later query's helpers stay queued
             return super().ideal_at(s_mm)
 
         medium_mask = ideal_at  # type: ignore[assignment]
+
+    pool_threads = section_real._helpers._max_workers
+
+    helper_calls: list[str] = []
 
     class Cancelled(FakeCache):
         def at(self, s_mm: float) -> Field:
             raise CancelledError("section cancelled")
 
-    busy = threading.Thread(target=build_section, args=(Slow(), 5.0, (0.0, 10.0), 1), daemon=True)
-    busy.start()
-    cancelled = Cancelled()
+        def ideal_at(self, s_mm: float) -> np.ndarray:
+            helper_calls.append("ideal_at")
+            return super().ideal_at(s_mm)
+
+        def medium_mask(self, s_mm: float) -> np.ndarray:
+            helper_calls.append("medium_mask")
+            return super().medium_mask(s_mm)
+
+    busy = [
+        threading.Thread(target=build_section, args=(Slow(), 5.0, (0.0, 10.0), 1), daemon=True)
+        for _ in range(pool_threads // section_real.SECTION_HELPER_THREADS)
+    ]
+    for t in busy:
+        t.start()
+    assert all(busy_helpers.acquire(timeout=5.0) for _ in range(pool_threads))  # every pool thread held
     with pytest.raises(CancelledError):
-        build_section(cancelled, 5.0, (0.0, 10.0), 2, "auto")
+        build_section(Cancelled(), 5.0, (0.0, 10.0), 2, "auto")
     release.set()
-    busy.join(5.0)
-    assert not busy.is_alive()
-    for _ in range(20):
+    for t in busy:
+        t.join(5.0)
+        assert not t.is_alive()
+    for _ in range(20):  # the pool drains: anything still queued for the cancelled query would have run by now
         build_section(FakeCache(), 5.0, (0.0, 10.0), 3, "auto")
+    assert helper_calls == []  # its queued helpers were cancelled, never run
     helpers = [t for t in threading.enumerate() if t.name.startswith("optray-section")]
-    assert len(helpers) <= section_real.SECTION_HELPER_THREADS
+    assert len(helpers) <= pool_threads == 2 * section_real.SECTION_HELPER_THREADS
+
+
+def test_a_cancelled_query_does_not_wait_for_its_running_helpers() -> None:
+    """A query whose ``at`` raises returns at once, while its own helpers are still running; their results are
+    ignored and the pool is free again once they end."""
+    from concurrent.futures import CancelledError
+
+    started, release = threading.Event(), threading.Event()
+
+    class Running(FakeCache):
+        def at(self, s_mm: float) -> Field:
+            assert started.wait(5.0)  # the helper runs beside the query
+            raise CancelledError("section cancelled")
+
+        def ideal_at(self, s_mm: float) -> np.ndarray:
+            started.set()
+            release.wait(5.0)
+            return super().ideal_at(s_mm)
+
+    with pytest.raises(CancelledError):
+        build_section(Running(), 5.0, (0.0, 10.0), 1, "auto")
+    assert not release.is_set()  # returned while its helper still ran
+    release.set()
+    r = build_section(FakeCache(), 5.0, (0.0, 10.0), 2, "auto")
+    assert r.generation == 2
+
+
+def test_the_next_query_never_waits_for_a_failed_querys_running_helpers() -> None:
+    """I6 R2 L3: a failed query's helpers that are still running (ignored) do not hold the next query, which gets
+    its own helper slots; both results are the same as without the leftovers."""
+    from concurrent.futures import CancelledError
+
+    started = threading.Semaphore(0)
+    release = threading.Event()
+
+    class Leftover(FakeCache):
+        def at(self, s_mm: float) -> Field:
+            assert started.acquire(timeout=5.0) and started.acquire(timeout=5.0)  # both helpers running
+            raise CancelledError("section cancelled")
+
+        def ideal_at(self, s_mm: float) -> np.ndarray:
+            started.release()
+            release.wait(5.0)
+            return super().ideal_at(s_mm)
+
+        medium_mask = ideal_at  # type: ignore[assignment]
+
+    with pytest.raises(CancelledError):
+        build_section(Leftover(), 5.0, (0.0, 10.0), 1, "auto")
+    done = threading.Event()
+    out: list = []
+
+    def nxt() -> None:
+        out.append(build_section(FakeCache(), 5.0, (0.0, 10.0), 2, "auto"))
+        done.set()
+
+    threading.Thread(target=nxt, daemon=True).start()
+    try:
+        assert done.wait(5.0), "the next query waited for the failed query's helpers"  # hang guard
+    finally:
+        release.set()
+    ref = build_section(FakeCache(), 5.0, (0.0, 10.0), 2, "auto")
+    assert np.array_equal(out[0].ideal, ref.ideal) and np.array_equal(out[0].medium_mask, ref.medium_mask)

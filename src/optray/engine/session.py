@@ -152,15 +152,16 @@ from optray.contracts.source_imaging_types import (
 )
 from optray.contracts.wave_types import CancelToken, FieldCache, GridSpec, SurfaceModel, WaveWarning
 from optray.contracts.zmx_types import LensSystem, LoadResult
-from optray.engine.scheduler import ERROR_PREFIX, JobContext, Scheduler, Token
+from optray.engine.scheduler import ERROR_PREFIX, LANE_THREAD_BUDGET, JobContext, Scheduler, Token
 from optray.geometry.frames import vertex_s_mm
 from optray.gui.adapters.lens_data_real import build_lens_data
 from optray.gui.adapters.progressive_real import progressive_job
-from optray.gui.adapters.section_real import build_section
+from optray.gui.adapters.section_real import SECTION_HELPER_THREADS, build_section
 from optray.gui.adapters.side_view_real import build_side_view
 from optray.paraxial.gaussian import q_from_waist
 from optray.paraxial.reduced import element_matrices
 from optray.trace.source_start import start_s
+from optray.wave.fft import fft_threads_scope
 from optray.zmx.load import load_zmx
 
 F64 = NDArray[np.float64]
@@ -171,6 +172,9 @@ SECTION_WAIT_S = 10.0
 """Longest ``section_at`` waits for the first (preview) cache of the current generation (non-GUI callers)."""
 SECTION_LRU = 8
 """Section results kept per generation (two panels on one cursor, plus their polls)."""
+SECTION_FFT_THREADS = max(1, LANE_THREAD_BUDGET["interactive"] - SECTION_HELPER_THREADS)
+"""``wave.fft`` budget of a section query (R8, I6 R2 L1): the interactive lane's threads minus the
+``build_section`` helpers that run beside it, so a GSM mode pool plus the helpers stay within the lane."""
 NO_LENS = "no lens: call open_lens or set_system first"
 LED_SECTION_NEEDS_LED = "an LED section needs an LED source (set_source(LedSource))"
 M2_NOT_MODELLED_WARNING: WaveWarning = ("m2_not_modelled", "M² 미적용: 마스크 결상은 결맞음 조명(M² = 1)으로 계산")
@@ -714,7 +718,8 @@ class Session:
             self._queries[query] = gen
             tokens = (query, *self._cache_tokens)
         try:
-            result = build_section(cache, s_req, (lo, hi), gen, tier, cancel=query)
+            with fft_threads_scope(SECTION_FFT_THREADS):
+                result = build_section(cache, s_req, (lo, hi), gen, tier, cancel=query)
         except CancelledError as exc:
             if not any(token.is_cancelled() for token in tokens):
                 raise

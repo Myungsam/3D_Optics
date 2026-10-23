@@ -8,13 +8,17 @@ cache (C6) returns a real sqrt(I) plane field, so ``|u|^2`` is its intensity. A 
 token goes to ``at`` / ``warnings_at`` (v1.12, CCR perf-session 1) of a cache whose methods take the
 keyword; a pre-v1.12 cache is called without it.
 
-``ideal_at`` and ``medium_mask`` run on ``SECTION_HELPER_THREADS`` helper threads (each under
-``wave.fft.fft_threads_scope(1)``; caller + helpers within the interactive lane's 4, R8) while the caller
-runs ``warnings_at`` / ``at``, so a section costs about its field query (a GSM cache's mode sum) instead of
-the sum of the four calls (W6 drain, GSM section p95). The calls and their arguments are unchanged, so the
-result is bit-identical; a helper's exception reaches the caller. A query whose ``warnings_at`` / ``at``
-raises (a cancelled section) cancels its helpers that have not started and ignores the running ones; the pool
-is persistent, so no thread outlives it.
+``ideal_at`` and ``medium_mask`` run on ``SECTION_HELPER_THREADS`` (2) helper threads, each under
+``wave.fft.fft_threads_scope(1)``, while the caller runs ``warnings_at`` / ``at``, so a section costs about
+its field query (a GSM cache's mode sum) instead of the sum of the four calls (W6 drain, GSM section p95).
+The calls and their arguments are unchanged, so the result is bit-identical; a helper's exception reaches
+the caller. R8: ``Session.section_at`` runs the caller under ``fft_threads_scope(SECTION_FFT_THREADS)`` = the
+interactive budget minus the helpers (4 - 2), so a query's own split work (a GSM mode pool) plus its 2
+helpers use at most 4 threads. A query whose ``warnings_at`` / ``at`` raises (a cancelled section) cancels its
+helpers that have not started and ignores the running ones. The persistent pool has room for two queries'
+helpers, so the next query never waits for those leftovers (I6 R2 L3); while they finish (one ``ideal_at`` /
+``medium_mask``, tens of ms) the lane may briefly run up to 2 threads over its budget. No thread outlives the
+pool.
 
 ``led_section_result`` wraps one progressive LED image (``ProgressUpdate.image``) as a
 ``SectionResult``. An LED image has no ideal reference and no medium information, so ``ideal``
@@ -42,7 +46,8 @@ __all__ = ["SECTION_HELPER_THREADS", "build_section", "led_section_result"]
 SECTION_HELPER_THREADS = 2
 """Threads that run ``ideal_at`` and ``medium_mask`` beside the caller's field query."""
 
-_helpers = ThreadPoolExecutor(SECTION_HELPER_THREADS, thread_name_prefix="optray-section")
+_helpers = ThreadPoolExecutor(2 * SECTION_HELPER_THREADS, thread_name_prefix="optray-section")
+# room for a failed query's leftover helpers beside the next query's (module docstring, I6 R2 L3)
 
 
 def _helper(fn, s: float):
