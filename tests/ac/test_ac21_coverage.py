@@ -181,9 +181,7 @@ def _is_fixture(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
 
 
 def _fixture_defs(tree: ast.Module) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
-    return {
-        n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and _is_fixture(n)
-    }
+    return {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and _is_fixture(n)}
 
 
 def _gui_fixture_names(fixtures: dict[str, ast.FunctionDef | ast.AsyncFunctionDef]) -> set[str]:
@@ -615,11 +613,16 @@ def _collect(*args: str) -> dict:
     env.pop("PYTEST_XDIST_WORKER", None)
     out = subprocess.run(
         [sys.executable, "-c", _COLLECT_SCRIPT, "--collect-only", "-q", "-p", "no:cacheprovider", *args],
-        cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", timeout=600,
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=600,
     )
     line = next((ln for ln in out.stdout.splitlines() if ln.startswith("RESULT")), None)
     assert line is not None, f"collection run failed (rc={out.returncode}):\n{out.stdout[-2000:]}\n{out.stderr[-2000:]}"
-    return json.loads(line[len("RESULT"):])
+    return json.loads(line[len("RESULT") :])
 
 
 def test_collect_only_wip_selects_nothing():
