@@ -1725,3 +1725,19 @@ def test_the_real_pipeline_cache_has_its_glass_entries_made_after_ready_without_
         assert not s._sections  # no section was asked for
     finally:
         s.close()
+
+
+def test_the_warm_is_a_one_thread_helper_job(sess, warm_fake):
+    """The warm never takes a user job's threads: it is submitted as a scheduler helper (1 thread, not a peer)."""
+    sess.set_system(_thin_lens())
+    _wait_state(sess, ("ready",), sess.generation)
+    _wait_for(lambda: ("warmed", False) in warm_fake.calls, "first warm")
+    warm_fake.warm_gate.clear()
+    warm_fake.warm_started.clear()
+    gen = sess.rebuild_cache()
+    _wait_state(sess, ("ready",), gen)
+    assert warm_fake.warm_started.wait(WAIT_S)
+    warm_jobs = [j for j in sess._scheduler._jobs if j.lane == "background" and j.kind == "cache"]
+    assert warm_jobs and all(j.helper for j in warm_jobs)
+    assert all(sess._scheduler._held.get(j) == 1 for j in warm_jobs)
+    warm_fake.warm_gate.set()
