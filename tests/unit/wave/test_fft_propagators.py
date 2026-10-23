@@ -5,6 +5,7 @@ pilot-m2's (P3) until it merges."""
 import dataclasses
 import math
 import threading
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -330,9 +331,11 @@ def test_concentric_reused_product_buffer_is_bit_identical_to_a_fresh_one(monkey
     f, p = _beam(-60.0, 0.05, 128, 0.02, rep="sphere_exact")
     with monkeypatch.context() as m:
         m.setattr(cmod, "SCRATCH_MAX_PER_SHAPE", 0)  # nothing kept: a new buffer every call
-        m.setattr(cmod, "_scratch", {})
+        m.setattr(cmod, "_scratch", OrderedDict())
         want = [_fresh(concentric, f, p, ds, monkeypatch) for ds in (20.0, 7.5)]
-    monkeypatch.setattr(cmod, "_scratch", {(256, 256): [np.full((256, 256), np.nan + 1j * np.nan)]})  # a dirty one
+    monkeypatch.setattr(
+        cmod, "_scratch", OrderedDict({(256, 256): [np.full((256, 256), np.nan + 1j * np.nan)]})
+    )  # dirty
     for ds, w in zip((20.0, 7.5), want, strict=True):
         got = concentric(f, p, ds, AIR)
         np.testing.assert_array_equal(got.field.u, w.field.u)
@@ -341,7 +344,7 @@ def test_concentric_reused_product_buffer_is_bit_identical_to_a_fresh_one(monkey
 
 def test_concentric_product_buffers_are_reused_and_capped(monkeypatch):
     f, p = _beam(-60.0, 0.05, 128, 0.02, rep="sphere_exact")
-    monkeypatch.setattr(cmod, "_scratch", {})
+    monkeypatch.setattr(cmod, "_scratch", OrderedDict())
     concentric(f, p, 20.0, AIR)
     ((shape, free),) = cmod._scratch.items()
     assert shape == (256, 256) and len(free) == 1
@@ -356,7 +359,7 @@ def test_concentric_product_buffers_are_reused_and_capped(monkeypatch):
 
 
 def test_concurrent_concentric_calls_never_share_a_product_buffer(monkeypatch):
-    monkeypatch.setattr(cmod, "_scratch", {})
+    monkeypatch.setattr(cmod, "_scratch", OrderedDict())
     shape = (64, 64)
     barrier = threading.Barrier(4)
 
@@ -380,3 +383,36 @@ def test_concurrent_concentric_calls_never_share_a_product_buffer(monkeypatch):
             got = list(pool.map(lambda fp: concentric(fp[0], fp[1], 20.0, AIR).field.u, beams))
             for g, w in zip(got, want, strict=True):
                 np.testing.assert_array_equal(g, w)
+
+
+def test_concentric_free_buffers_stay_within_the_byte_cap_across_shapes(monkeypatch):
+    assert cmod.CONCENTRIC_SCRATCH_MAX_BYTES == 256 * 2**20  # I6 R1 M3
+    monkeypatch.setattr(cmod, "_scratch", OrderedDict())
+    a, b, c = (64, 64), (32, 128), (128, 32)  # 64 KiB each
+    monkeypatch.setattr(cmod, "CONCENTRIC_SCRATCH_MAX_BYTES", 3 * 64 * 64 * 16)
+    for shape in (a, a, b, b):
+        cmod._give_scratch(np.empty(shape, np.complex128))
+    assert {s: len(f) for s, f in cmod._scratch.items()} == {a: 1, b: 2}  # the least recently used shape gave one up
+    kept_a = cmod._scratch[a][0]
+    assert cmod._take_scratch(a) is kept_a  # a is now the most recently used
+    cmod._give_scratch(kept_a)
+    cmod._give_scratch(np.empty(c, np.complex128))
+    assert {s: len(f) for s, f in cmod._scratch.items()} == {a: 1, c: 1, b: 1}
+    assert sum(x.nbytes for f in cmod._scratch.values() for x in f) <= cmod.CONCENTRIC_SCRATCH_MAX_BYTES
+
+
+def test_clear_caches_empties_every_fft_layer_cache_and_results_stay_bit_identical():
+    from optray.wave.propagators import asm as asm_mod
+
+    f, p = _beam(-60.0, 0.05, 128, 0.02, rep="sphere_exact")
+    g, q = _beam(0.0, 0.2, 128, 0.02)
+    wfft.clear_caches()
+    first = (concentric(f, p, 20.0, AIR).field.u, asm_mod.asm(g, q, 30.0, AIR).field.u)
+    assert wfft.kernel_cache.info().entries and cmod.input_cache.info().entries and cmod._scratch
+    assert asm_mod._kernel.cache_info().currsize
+    wfft.clear_caches()
+    assert wfft.kernel_cache.info() == (0, 0, 0, 0) and cmod.input_cache.info() == (0, 0, 0, 0)
+    assert not cmod._scratch and asm_mod._kernel.cache_info().currsize == 0
+    again = (concentric(f, p, 20.0, AIR).field.u, asm_mod.asm(g, q, 30.0, AIR).field.u)
+    for x, y in zip(first, again, strict=True):
+        np.testing.assert_array_equal(x, y)
