@@ -21,6 +21,7 @@ from optray.contracts.wave_types import (
 )
 from optray.sources import gsm_pipeline
 from optray.sources.gsm_pipeline import GsmPipeline
+from optray.wave.fft import fft_threads
 from optray.wave.metrics import second_moment_radius
 
 WL_UM = 0.633
@@ -482,13 +483,13 @@ def test_at_takes_a_per_query_cancel_token_checked_per_mode():
 
 
 def test_mode_replays_on_the_pool_sum_in_mode_order():
-    # W6 perf: the modes replay on MODE_THREADS threads, the sum is taken in mode order (the serial bits)
+    # W6 perf: the modes replay on wave.fft.thread_map, the sum is taken in mode order (the serial bits)
     _, cache = _build(_laser(m2=(1.5, 1.5)), _Recorder(3.0, f_mm=50.0, s_lens=0.0))
     s = 30.0
     total = cache.modes[0].weight * np.abs(cache.base.at(s).u.astype(np.complex128)) ** 2
     for mode in cache.modes[1:]:
         total += mode.weight * np.abs(cache.base.replay(cache._mode_field(mode), s).u.astype(np.complex128)) ** 2
-    assert len(cache.modes) > gsm_pipeline.MODE_THREADS
+    assert len(cache.modes) > fft_threads()  # several modes per pool thread
     np.testing.assert_array_equal(cache.at(s).u, np.sqrt(total).astype(FIELD_DTYPE))
 
 
@@ -534,3 +535,32 @@ def test_real_memo_sum_is_bit_identical_to_plain_replays(la1131, glass):
             f = cache.base.replay(cache._mode_field(mode), s)
             total += mode.weight * np.abs(f.u.astype(np.complex128)) ** 2
         np.testing.assert_array_equal(cache.at(s).u, np.sqrt(total).astype(FIELD_DTYPE))
+
+
+class _FillingMemoCache(_FakeCache):
+    """A memo that grows by one stored plane per replay, like PipelineCache's ``("in", j)`` entries; records
+    whether each mode input came with a memo."""
+
+    calls: list = []
+
+    def replay(self, field_in: Field, out_s_mm: float, *, memo: dict | None = None) -> Field:
+        _FillingMemoCache.calls.append((id(field_in), memo is not None))
+        if memo is not None:
+            memo[("in", len(memo))] = (field_in, ())
+        return super().replay(field_in, out_s_mm)
+
+
+def test_memos_stay_within_the_byte_budget_and_light_modes_replay_plainly(monkeypatch):
+    # lead (W6): GSM_MEMO_MAX_BYTES bounds the memos of one cache; the heaviest modes keep theirs, the sum is unchanged
+    plane = N * N * np.dtype(FIELD_DTYPE).itemsize  # one stored plane
+    monkeypatch.setattr(gsm_pipeline, "GSM_MEMO_MAX_BYTES", 5 * plane)
+    _, cache = _build(_laser(m2=(1.2, 1.2)), _Recorder(3.0, cache_cls=_FillingMemoCache))
+    _, free = _build(_laser(m2=(1.2, 1.2)), _Recorder(3.0))  # no memo at all
+    for s in (5.0, 9.0):
+        _FillingMemoCache.calls = []
+        np.testing.assert_array_equal(cache.at(s).u, free.at(s).u)
+        assert cache.memo_bytes() <= gsm_pipeline.GSM_MEMO_MAX_BYTES
+    # each kept mode holds its input + one plane per query: two modes fit after the first query, one after the second
+    assert sorted(cache._memos) == [1] and cache._plain == set(range(2, len(cache.modes)))
+    with_memo = [m for _, m in _FillingMemoCache.calls]
+    assert with_memo.count(True) == 2  # the second query used the two memos the first one kept, then mode 2 dropped
