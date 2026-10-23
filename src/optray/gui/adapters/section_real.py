@@ -8,6 +8,14 @@ cache (C6) returns a real sqrt(I) plane field, so ``|u|^2`` is its intensity. A 
 token goes to ``at`` / ``warnings_at`` (v1.12, CCR perf-session 1) of a cache whose methods take the
 keyword; a pre-v1.12 cache is called without it.
 
+``ideal_at`` and ``medium_mask`` run on ``SECTION_HELPER_THREADS`` helper threads (each under
+``wave.fft.fft_threads_scope(1)``; caller + helpers within the interactive lane's 4, R8) while the caller
+runs ``warnings_at`` / ``at``, so a section costs about its field query (a GSM cache's mode sum) instead of
+the sum of the four calls (W6 drain, GSM section p95). The calls and their arguments are unchanged, so the
+result is bit-identical; a helper's exception reaches the caller. A query whose ``warnings_at`` / ``at``
+raises (a cancelled section) cancels its helpers that have not started and ignores the running ones; the pool
+is persistent, so no thread outlives it.
+
 ``led_section_result`` wraps one progressive LED image (``ProgressUpdate.image``) as a
 ``SectionResult``. An LED image has no ideal reference and no medium information, so ``ideal``
 is all zeros (radius NaN) and ``medium_mask`` all False.
@@ -17,6 +25,7 @@ from __future__ import annotations
 
 import inspect
 import math
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 
 import numpy as np
@@ -25,9 +34,20 @@ from numpy.typing import NDArray
 from optray.contracts.engine_api import S_CLAMPED_WARNING, ProgressUpdate, SectionResult, SectionTier
 from optray.contracts.optics_types import Frame
 from optray.contracts.wave_types import CancelToken, FieldCache, WaveWarning
+from optray.wave.fft import fft_threads_scope
 from optray.wave.metrics import iso11146_moments
 
-__all__ = ["build_section", "led_section_result"]
+__all__ = ["SECTION_HELPER_THREADS", "build_section", "led_section_result"]
+
+SECTION_HELPER_THREADS = 2
+"""Threads that run ``ideal_at`` and ``medium_mask`` beside the caller's field query."""
+
+_helpers = ThreadPoolExecutor(SECTION_HELPER_THREADS, thread_name_prefix="optray-section")
+
+
+def _helper(fn, s: float):
+    with fft_threads_scope(1):
+        return fn(s)
 
 
 def _radius(intensity: NDArray[np.float64], dx: float, dy: float) -> tuple[float, float]:
@@ -75,15 +95,23 @@ def build_section(
     s = min(max(s_req, lo, c_lo), hi, c_hi)
     clamped: tuple[WaveWarning, ...] = (("s_clamped", S_CLAMPED_WARNING),) if s != s_req else ()
     kw = {"cancel": cancel} if cancel is not None and _takes_cancel(type(cache)) else {}
-    warnings = tuple(dict.fromkeys((*clamped, *cache.warnings_at(s, **kw))))
-    field = cache.at(s, **kw)
+    ideal_job = _helpers.submit(_helper, cache.ideal_at, s)
+    medium_job = _helpers.submit(_helper, cache.medium_mask, s)
+    try:
+        warnings = tuple(dict.fromkeys((*clamped, *cache.warnings_at(s, **kw))))
+        field = cache.at(s, **kw)
+    except BaseException:  # a cancelled (or failed) query drops its helpers: not started ones never run
+        ideal_job.cancel()
+        medium_job.cancel()
+        raise
     amp = np.abs(field.u).astype(np.float64)
     wave = amp * amp
-    ideal = np.asarray(cache.ideal_at(s), dtype=np.float64)
-    medium = np.asarray(cache.medium_mask(s), dtype=np.bool_)
+    radius_wave = _radius(wave, field.dx, field.dy)
+    ideal = np.asarray(ideal_job.result(), dtype=np.float64)
+    medium = np.asarray(medium_job.result(), dtype=np.bool_)
     return SectionResult(
         s_mm=s, generation=generation, wave=wave, ideal=ideal, medium_mask=medium, dx_mm=field.dx, dy_mm=field.dy,
-        frame=field.frame, radius_wave_mm=_radius(wave, field.dx, field.dy),
+        frame=field.frame, radius_wave_mm=radius_wave,
         radius_ideal_mm=_radius(ideal, field.dx, field.dy), is_preview=cache.is_preview, warnings=warnings,
     )  # fmt: skip
 
