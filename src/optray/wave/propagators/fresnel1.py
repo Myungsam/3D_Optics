@@ -124,7 +124,7 @@ class Fresnel1:
     output pitch is fixed at ``λ_m·|ds|/(N_pad·dx)`` and whose window then has to be cropped: per axis
     ``u_out[q] = i·dx·dy/(λ_m·ds) · Σ_p g[p]·exp(2πi·α·p·q)`` with ``α = dx·dx_out/(λ_m·ds)``. On the pad path's own
     grid it equals that path to round-off. ``pad`` is then unused; an output window longer than the DFT period
-    (``N_out·|α| > 1``) aliases and enters ``nyquist_ratio``.
+    (``N_out·|α| > 1``) aliases and enters ``nyquist_ratio`` (a shorter one leaves it as the pad path has it).
     """
 
     pad: Literal[1, 2] = 2
@@ -201,7 +201,9 @@ class Fresnel1:
             spec = scaled_dft(g, alpha_x, out_shape[1], axis=1, workers=self.workers)
             spec = scaled_dft(spec, alpha_y, out_shape[0], axis=0, workers=self.workers)
             out = (spec * (1j * field.dx * field.dy / (wl_m_mm * ds))).astype(FIELD_DTYPE)
-            nyquist = max(nyquist, out_shape[1] * abs(alpha_x), out_shape[0] * abs(alpha_y))
+            alias = max(out_shape[1] * abs(alpha_x), out_shape[0] * abs(alpha_y))
+            if alias > 1.0:  # beyond the DFT period; on a pad path's own grid it is 1/pad and adds nothing
+                nyquist = max(nyquist, alias)
 
         rep = self.output
         if rep == "auto":

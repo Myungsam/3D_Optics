@@ -152,6 +152,10 @@ inside it. The LED full tier's 0.16 µm pilot-waist-to-plane leg (3.3e-3 rad) is
 ASTIG_SEPARATION_ZR = 1.0  # option (a): principal pilot waists farther apart than this × the larger zR
 SINGLE_ASM_ROUTE_NOTE = "단일 ASM 경로 (비점수차 확장 창)"
 SKIP_BOUND_RAD = 100.0 * SKIP_PHASE_RAD  # legs whose Nyquist-angle bound exceeds this are not band-checked (cost)
+ZOOM_CORE_MAX_FRACTION = 0.5
+"""Lead decision (W6): a Fresnel1 leg whose input is zero outside a centred core of at most this fraction of each axis
+(the pipeline's focus padding, e.g. a 512² core in 1564²) runs as ``Fresnel1(out_grid=…)`` from the core onto the pad
+path's own output grid: the same integral, 3.5e-7 from the padded complex64 FFT (pinned ≤ 1e-6 rel L2)."""
 
 
 def lit_phase_step(u: NDArray) -> float:
@@ -854,6 +858,36 @@ def _single_asm_fits(route, field: Field, pilot: PilotState, grid: GridSpec) -> 
     return True
 
 
+def _zero_border_zoom(field: Field, pad: int, d: float, medium: Medium) -> tuple[Field, tuple] | None:
+    """``(core, out_grid)`` for a Fresnel1 leg over ``d`` whose input is zero outside a centred core of at most
+    ``ZOOM_CORE_MAX_FRACTION`` per axis; ``out_grid`` is the padded path's output grid (shape and pitch
+    ``λ_m·|d|/(pad·N·dx)``). The core is a centred crop (pixel N//2 stays the axis), so its coordinates are the
+    input's; only zeros are dropped. None when the input fills its window."""
+    u = np.asarray(field.u)
+    ny, nx = u.shape
+    lit = u != 0
+    rows, cols = np.flatnonzero(lit.any(axis=1)), np.flatnonzero(lit.any(axis=0))
+    if rows.size == 0:
+        return None
+    size = []
+    for idx, n_ax in ((rows, ny), (cols, nx)):
+        c = n_ax // 2
+        half = max(c - int(idx[0]), int(idx[-1]) - c)
+        m = 2 * half + 1 + (n_ax % 2 == 0)  # even length when the axis is even: the crop keeps pixel n//2
+        if m > ZOOM_CORE_MAX_FRACTION * n_ax:
+            return None
+        size.append(m)
+    core_u = _centred_resize(_centred_resize(u, size[0], 0), size[1], 1)
+    core = dataclasses.replace(field, u=np.asarray(core_u, FIELD_DTYPE))
+    wl_m = field.wl0_mm / medium.n
+    out_grid = (
+        (ny, nx),
+        wl_m * abs(d) / (pad * nx * field.dx),
+        wl_m * abs(d) / (pad * ny * field.dy),
+    )
+    return core, out_grid
+
+
 def _skippable(field: Field, pilot: PilotState, a: float, b: float, medium: Medium) -> bool:
     """A build's ASM leg ``a → b`` is the identity to ``SKIP_PHASE_RAD`` and crosses no pilot waist."""
     if b == a or waist_in_span(pilot, a, b) or not np.abs(field.u).any():
@@ -1127,8 +1161,13 @@ class Pop4:
                         f_in, cur_pilot, d, medium
                     )
             else:
-                prop = Fresnel1(pad=leg_pad) if kind == "fresnel" and leg_pad != pad else props[kind]
-                res = prop(f_in, cur_pilot, d, medium)
+                zoom = _zero_border_zoom(f_in, leg_pad, d, medium) if kind == "fresnel" else None
+                if zoom is not None:  # same leg, same output grid, from the nonzero core (W6 perf-fft)
+                    core, out_grid = zoom
+                    res = Fresnel1(pad=leg_pad, out_grid=out_grid)(core, cur_pilot, d, medium)
+                else:
+                    prop = Fresnel1(pad=leg_pad) if kind == "fresnel" and leg_pad != pad else props[kind]
+                    res = prop(f_in, cur_pilot, d, medium)
             if kind == "fresnel2":
                 waist_field = res.extras.get("waist")
                 if waist_field is not None:

@@ -1305,3 +1305,69 @@ def test_fast_window_route_matches_the_exact_window_route(monkeypatch, nx):
     for res in (fast, exact):
         rms, worst = _errors(res.field, 100.0, 70.0, 2.0, 20.0)
         assert rms <= TOL_RMS_WAVES and worst < ASTIG_MAX_REL
+
+
+# --- W6 zero-border zoom: a Fresnel1 leg from its nonzero core onto the pad path's grid (lead decision) ---------
+
+ZOOM_REL_L2 = 1e-6  # zoom vs padded FFT on the same output grid (measured 3.5e-7 on the LED geometry)
+
+
+def _padded_fresnel_input(n_core=96, n_grid=320):
+    """A converging Gaussian (waist 60 mm ahead) on an n_core² core, zero-padded to n_grid² (pipeline focus padding)."""
+    field, pilot = _gaussian_input(-60.0, 0.05, GAUSS_WL_UM, n_core, 0.6, "plane")
+    big = np.zeros((n_grid, n_grid), FIELD_DTYPE)
+    o = n_grid // 2 - n_core // 2
+    big[o : o + n_core, o : o + n_core] = field.u
+    return dataclasses.replace(field, u=big), pilot
+
+
+def _fresnel_leg(field, pilot, d, monkeypatch=None, zoom=True):
+    import optray.wave.propagators.pop4 as P
+
+    if not zoom:
+        monkeypatch.setattr(P, "ZOOM_CORE_MAX_FRACTION", 0.0)
+    plan = (("fresnel", field.s_mm, field.s_mm + d, 2, None),)
+    return Pop4(theta_max_rad=0.001, plan=plan)(field, pilot, d, AIR)
+
+
+@pytest.mark.parametrize("d", [59.0, 40.0])
+def test_zero_border_zoom_equals_the_padded_fft_on_the_same_grid(monkeypatch, d):
+    field, pilot = _padded_fresnel_input()
+    zoomed = _fresnel_leg(field, pilot, d)
+    padded = _fresnel_leg(field, pilot, d, monkeypatch, zoom=False)
+    assert zoomed.field.u.shape == padded.field.u.shape
+    assert (zoomed.field.dx, zoomed.field.dy, zoomed.field.representation) == (
+        padded.field.dx,
+        padded.field.dy,
+        padded.field.representation,
+    )
+    a, b = padded.field.u.astype(np.complex128), zoomed.field.u.astype(np.complex128)
+    assert np.linalg.norm(b - a) / np.linalg.norm(a) <= ZOOM_REL_L2
+    assert zoomed.warnings == padded.warnings
+    assert zoomed.diagnostics["nyquist_ratio"] == pytest.approx(padded.diagnostics["nyquist_ratio"], rel=1e-12)
+
+
+def test_zero_border_zoom_needs_a_small_core():
+    from optray.wave.propagators.pop4 import _zero_border_zoom
+
+    field, _ = _padded_fresnel_input(n_core=200, n_grid=320)  # core 200/320 > 0.5 of the window
+    assert _zero_border_zoom(field, 2, 50.0, AIR) is None
+    small, _ = _padded_fresnel_input(n_core=96, n_grid=320)
+    core, grid = _zero_border_zoom(small, 2, 50.0, AIR)
+    assert core.u.shape[0] <= 160 and grid[0] == (320, 320)
+    assert np.sum(np.abs(core.u) ** 2) == pytest.approx(np.sum(np.abs(small.u) ** 2), rel=1e-12)  # only zeros left
+
+
+@pytest.mark.slow
+def test_led_full_tier_zero_border_zoom_stays_within_1e_6(monkeypatch):
+    import optray.wave.propagators.pop4 as P
+    from optray.wave import fft as wfft
+
+    zoomed, _, _ = _led_full_tier_replays()
+    monkeypatch.setattr(P, "ZOOM_CORE_MAX_FRACTION", 0.0)
+    wfft.kernel_cache.clear()
+    padded, _, _ = _led_full_tier_replays()
+    for (u_z, w_z), (u_p, w_p) in zip(zoomed, padded, strict=True):
+        assert w_z == w_p and u_z.shape == u_p.shape
+        a, b = u_p.astype(np.complex128), u_z.astype(np.complex128)
+        assert np.linalg.norm(b - a) / np.linalg.norm(a) <= ZOOM_REL_L2
