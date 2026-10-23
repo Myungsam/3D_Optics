@@ -4,6 +4,8 @@ pilot-m2's (P3) until it merges."""
 
 import dataclasses
 import math
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
@@ -322,3 +324,59 @@ def test_concentric_cached_input_side_is_read_only_and_never_written():
         concentric(f, p, ds, AIR)
     for a, b in zip(arrays, before, strict=True):
         np.testing.assert_array_equal(a, b)
+
+
+def test_concentric_reused_product_buffer_is_bit_identical_to_a_fresh_one(monkeypatch):
+    f, p = _beam(-60.0, 0.05, 128, 0.02, rep="sphere_exact")
+    with monkeypatch.context() as m:
+        m.setattr(cmod, "SCRATCH_MAX_PER_SHAPE", 0)  # nothing kept: a new buffer every call
+        m.setattr(cmod, "_scratch", {})
+        want = [_fresh(concentric, f, p, ds, monkeypatch) for ds in (20.0, 7.5)]
+    monkeypatch.setattr(cmod, "_scratch", {(256, 256): [np.full((256, 256), np.nan + 1j * np.nan)]})  # a dirty one
+    for ds, w in zip((20.0, 7.5), want, strict=True):
+        got = concentric(f, p, ds, AIR)
+        np.testing.assert_array_equal(got.field.u, w.field.u)
+        assert got.diagnostics == w.diagnostics and got.warnings == w.warnings
+
+
+def test_concentric_product_buffers_are_reused_and_capped(monkeypatch):
+    f, p = _beam(-60.0, 0.05, 128, 0.02, rep="sphere_exact")
+    monkeypatch.setattr(cmod, "_scratch", {})
+    concentric(f, p, 20.0, AIR)
+    ((shape, free),) = cmod._scratch.items()
+    assert shape == (256, 256) and len(free) == 1
+    kept = free[0]
+    concentric(f, p, 9.0, AIR)
+    assert len(cmod._scratch[shape]) == 1 and cmod._scratch[shape][0] is kept
+    taken = [cmod._take_scratch(shape) for _ in range(6)]
+    assert taken[0] is kept and len({id(b) for b in taken}) == 6
+    for b in taken:
+        cmod._give_scratch(b)
+    assert len(cmod._scratch[shape]) == cmod.SCRATCH_MAX_PER_SHAPE == 4
+
+
+def test_concurrent_concentric_calls_never_share_a_product_buffer(monkeypatch):
+    monkeypatch.setattr(cmod, "_scratch", {})
+    shape = (64, 64)
+    barrier = threading.Barrier(4)
+
+    def hold(k):
+        buf = cmod._take_scratch(shape)
+        buf[...] = k  # sentinel
+        barrier.wait()  # all four hold a buffer at once
+        intact = bool(np.all(buf == k))
+        barrier.wait()
+        cmod._give_scratch(buf)
+        return id(buf), intact
+
+    with ThreadPoolExecutor(4) as pool:
+        for _ in range(3):  # later rounds take the returned buffers
+            got = list(pool.map(hold, range(4)))
+            assert len({i for i, _ in got}) == 4 and all(ok for _, ok in got)
+    beams = [_beam(-60.0, w, 128, 0.02, rep="sphere_exact") for w in (0.04, 0.05, 0.06, 0.07)]
+    want = [_fresh(concentric, f, p, 20.0, monkeypatch).field.u for f, p in beams]
+    with ThreadPoolExecutor(4) as pool:
+        for _ in range(3):
+            got = list(pool.map(lambda fp: concentric(fp[0], fp[1], 20.0, AIR).field.u, beams))
+            for g, w in zip(got, want, strict=True):
+                np.testing.assert_array_equal(g, w)
