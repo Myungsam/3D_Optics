@@ -1102,3 +1102,92 @@ def test_lit_phase_step_equals_the_single_pass_value(shape, dtype):
         v = u.copy()
         v[ny // 2, :] *= np.exp(2.9j)
         assert lit_phase_step(v) == _lit_phase_step_reference(v)
+
+
+# --- W6 sub-tolerance ASM leg skip (user/lead decision: SKIP_PHASE_RAD = 1e-2, never across a waist) -----------
+
+LED_SKIP_REL_L2 = 5e-4  # LED full tier, skipped vs unskipped (measured 3.4e-4)
+
+
+def test_leg_phase_follows_the_gaussian_band():
+    from optray.wave.propagators.pop4 import leg_phase_rad
+
+    w0, n, dx = 0.05, 256, 0.004  # sin θ ≈ λ·B, B ≈ the 1e-6 tail of exp(−2π²w0²f²)
+    field, _ = _gaussian_input(0.0, w0, GAUSS_WL_UM, n, n * dx / 2, "plane")
+    wl = GAUSS_WL_UM * 1e-3
+    b_tail = math.sqrt(math.log(1e6) / 2.0) / (math.pi * w0)
+    for d in (1e-4, 1e-3):
+        phase = leg_phase_rad(field, d, 1.0)
+        want = 2 * math.pi / wl * d * (1 - math.sqrt(1 - 2 * (wl * b_tail) ** 2))
+        assert phase == pytest.approx(want, rel=0.25)
+        assert leg_phase_rad(field, -d, 1.0) == phase
+
+
+def test_long_legs_take_the_nyquist_bound_without_a_band_estimate(monkeypatch):
+    import optray.wave.propagators.pop4 as P
+
+    field, _ = _gaussian_input(0.0, 0.05, GAUSS_WL_UM, 256, 0.5, "plane")
+    monkeypatch.setattr(P, "band_half_width_px", lambda *a, **k: pytest.fail("band estimate on a long leg"))
+    assert P.leg_phase_rad(field, 50.0, 1.0) > P.SKIP_BOUND_RAD
+
+
+def test_no_skip_across_a_pilot_waist():
+    import optray.wave.propagators.pop4 as P
+
+    field, pilot = _gaussian_input(-1e-4, 0.5, GAUSS_WL_UM, 128, 2.0, "plane")  # waist 0.1 µm ahead
+    assert P.leg_phase_rad(field, 2e-4, 1.0) < P.SKIP_PHASE_RAD  # tiny phase, but the waist is inside
+    assert not P._skippable(field, pilot, -1e-4, 1e-4, AIR)
+    assert P._skippable(field, pilot, -1e-4, -0.5e-4, AIR)
+
+
+def _led_full_tier_replays():
+    import optray.sources.led_section as ls
+    from optray.contracts.engine_api import ENTRYPOINTS
+    from optray.contracts.source_imaging_types import LedSource, Spectrum
+    from optray.contracts.zmx_types import build_system, make_surface, paraxial_surface
+    from optray.glass.catalog import default_glass_provider
+
+    c = _AC["ac19"]
+    led = LedSource(
+        emitter_mm=tuple(c["led_emitter_mm"]),
+        spectrum=Spectrum(center_um=c["led_center_nm"] * 1e-3, fwhm_um=c["led_fwhm_nm"] * 1e-3),
+        pattern=c["led_pattern"],
+        pattern_param=1.0,
+        distance_mm=200.0,
+    )
+    lens = build_system(
+        [
+            make_surface(0, thickness=200.0),
+            paraxial_surface(1, 100.0, 200.0, aperture_radius_mm=5.0, is_stop=True),
+            make_surface(2),
+        ],
+        wavelengths_um=(c["led_center_nm"] * 1e-3,),
+    )
+    module, name = ENTRYPOINTS["wave_pipeline"].split(":")
+    fac = getattr(__import__(module, fromlist=[name]), name)
+    cache, plane = ls._build(lens, default_glass_provider(), led, 0.53, GridSpec(), False, None, fac)
+    na = ls.cone_na(lens, led)
+    out = []
+    for x in (0.0, 0.25):
+        r = cache.replay(ls.point_field(plane, led, 0.53, (x, 0.0), na=na)[0], 200.0)
+        out.append((np.asarray(r.u), [code for code, _ in cache.replay_warnings()]))
+    plans = [step.frozen(step.start, step.length).plan for step in cache.chain if hasattr(step, "frozen")]
+    return out, cache.at(200.0), plans
+
+
+@pytest.mark.slow
+def test_led_full_tier_skip_stays_within_5e_4_of_the_unskipped_path(monkeypatch):
+    import optray.wave.propagators.pop4 as P
+    from optray.wave import fft as wfft
+
+    skipped, at_s, plans = _led_full_tier_replays()
+    assert any(row[0] == "skip" for plan in plans if plan for row in plan)  # the build recorded it
+    np.testing.assert_array_equal(skipped[0][0], at_s.u)  # the replay follows the build's plan
+    monkeypatch.setattr(P, "SKIP_PHASE_RAD", 0.0)
+    wfft.kernel_cache.clear()
+    full, _, plans0 = _led_full_tier_replays()
+    assert not any(row[0] == "skip" for plan in plans0 if plan for row in plan)
+    for (u_skip, w_skip), (u_full, w_full) in zip(skipped, full, strict=True):
+        assert w_skip == w_full
+        a, b = u_full.astype(np.complex128), u_skip.astype(np.complex128)
+        assert np.linalg.norm(b - a) / np.linalg.norm(a) <= LED_SKIP_REL_L2

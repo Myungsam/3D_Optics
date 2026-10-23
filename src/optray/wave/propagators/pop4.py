@@ -145,6 +145,11 @@ MAX_PITCH_COARSEN = 16  # an ASM window adaptation never makes the pitch more th
 STEP_SKIP_MM = 1e-9  # a Debye centre this close to the leg end is not followed by an ASM leg
 INPUT_REPRESENTATIONS: tuple[Representation, ...] = ("plane", "sphere_quad", "sphere_exact")
 DROPPED_LEG_WARNINGS = ("pop_case_mismatch", "fresnel_invalid")
+SKIP_PHASE_RAD = 1e-2
+"""User/lead decision (W6): an ASM leg whose propagation phase ``k_m·|d|·(1 − cos θ)`` stays below this (≈ λ/600 of
+residual phase; θ from the windowed field's own band) is the identity and is skipped, unless a pilot waist lies
+inside it. The LED full tier's 0.16 µm pilot-waist-to-plane leg (3.3e-3 rad) is the case: 3.4e-4 rel L2."""
+SKIP_BOUND_RAD = 100.0 * SKIP_PHASE_RAD  # legs whose Nyquist-angle bound exceeds this are not band-checked (cost)
 
 
 def lit_phase_step(u: NDArray) -> float:
@@ -779,6 +784,46 @@ def _fit_window(field: Field, pilot: PilotState, ds: float, n_max: int) -> tuple
     return new, ("grid_promoted", text)
 
 
+def leg_phase_rad(field: Field, d: float, n_medium: float) -> float:
+    """Propagation phase ``k_m·|d|·(1 − cos θ)`` of a plane field over ``d`` (the ASM kernel's largest phase on the
+    field's band): ``sin θ = λ_m·B`` with ``B`` the per-axis half-band holding all but ``BAND_TAIL_REL`` of the power
+    (``fresnel2.band_half_width_px``). A Nyquist-angle bound above ``SKIP_BOUND_RAD`` is returned without the band
+    (no FFT for an ordinary leg); ``inf`` when the band reaches the evanescent cut-off."""
+    wl_m = field.wl0_mm / n_medium
+    k = 2.0 * math.pi / wl_m
+
+    def phase(s2: float) -> float:
+        return math.inf if s2 >= 1.0 else k * abs(d) * s2 / (1.0 + math.sqrt(1.0 - s2))  # 1 − cos θ, no cancellation
+
+    bound = phase((wl_m / (2.0 * field.dx)) ** 2 + (wl_m / (2.0 * field.dy)) ** 2)
+    if bound > SKIP_BOUND_RAD:
+        return bound
+    ny, nx = field.u.shape
+    bx = band_half_width_px(field.u, 1, BAND_TAIL_REL) / (nx * field.dx)
+    by = band_half_width_px(field.u, 0, BAND_TAIL_REL) / (ny * field.dy)
+    return min(bound, phase((wl_m * bx) ** 2 + (wl_m * by) ** 2))
+
+
+def _skippable(field: Field, pilot: PilotState, a: float, b: float, medium: Medium) -> bool:
+    """A build's ASM leg ``a → b`` is the identity to ``SKIP_PHASE_RAD`` and crosses no pilot waist."""
+    if b == a or waist_in_span(pilot, a, b) or not np.abs(field.u).any():
+        return False
+    return leg_phase_rad(field, b - a, medium.n) < SKIP_PHASE_RAD
+
+
+def _identity_leg(field: Field, pilot: PilotState, d: float, medium: Medium) -> PropResult:
+    """A skipped leg: the same samples relabelled to ``s + d`` (field and pilot, frames along local z)."""
+    out = dataclasses.replace(field, n=medium.n, s_mm=field.s_mm + d, frame=field.frame.translated_along_z(d))
+    new_pilot = PilotState(
+        np.asarray(pilot.Q) + (d / medium.n) * np.eye(2),
+        pilot.s_mm + d,
+        medium.n,
+        pilot.wl0_um,
+        pilot.frame.translated_along_z(d),
+    )
+    return make_result(out, new_pilot, pilot, d, {"energy_ratio": 1.0})
+
+
 def _fresnel_input(field: Field, pilot: PilotState, d: float) -> tuple[Field, NDArray[np.float64], NDArray]:
     """``(f, a_in, g)`` of a Fresnel1 leg over ``d``: its input ``f`` (``_to_fresnel``), the quadratic multiplier
     ``a_in = (n/d)·I + Re(ref_Q⁻¹)`` it applies, and the pre-chirped input ``g = f.u·exp(−i·k0/2·rᵀ a_in r)`` whose
@@ -860,7 +905,8 @@ class Pop4:
     """rca-mask C2 / R3b M1 / R3c F1: a bound leg plan ``(kind, s_from, s_to, pad, window)`` (the decisions a build
     call made, recorded with ``record``; ``window`` = an ASM leg's input ``(shape, dx, dy)`` after its window fit, a
     fresnel2 leg's realised ``(dx_waist, dy_waist, dx_out, dy_out)``, a caustic Debye leg's focal grid
-    ``(shape, dx_out, dy_out, N_wanted, fold)``, its fold warned again on replay), run as it is:
+    ``(shape, dx_out, dy_out, N_wanted, fold)``, its fold warned again on replay; kind ``"skip"``: an ASM leg the build
+    found below ``SKIP_PHASE_RAD``, run as the identity on its window), run as it is:
     no leg, alias or pad decision and no grid recompute (prof-mask fix A), so a replay keeps the build's legs, pads
     and grids."""
     record: list | None = dataclasses.field(default=None, compare=False)
@@ -982,7 +1028,7 @@ class Pop4:
                     kind = "asm"
                 else:
                     leg_pad = fresnel_leg_pad(cur, cur_pilot, d, pad)
-            if kind == "asm":
+            if kind in ("asm", "skip"):
                 f_in = _to_plane(cur)
                 if window is not None:  # a bound plan: the build's window, not one fitted to this input (R3b M1)
                     f_in = _onto_window(f_in, window, warnings, f"[asm {a:.6g}→{b:.6g} mm]")
@@ -991,6 +1037,8 @@ class Pop4:
                     if promoted is not None:
                         warnings.append(promoted)
                 window = (f_in.u.shape, f_in.dx, f_in.dy)
+                if self.plan is None and _skippable(f_in, cur_pilot, a, b, medium):
+                    kind = "skip"  # recorded in the plan: a replay follows the build's choice
             elif kind == "debye_caustic":
                 f_in = cur
                 window = window if window is not None else _caustic_grid(cur, self.grid.n_max)
@@ -1002,7 +1050,9 @@ class Pop4:
                 f_in = cur if cur.representation in ("plane", "sphere_exact") else _to_plane(cur)
             else:
                 f_in = _to_debye(cur, cur_pilot)
-            if kind == "debye_caustic":
+            if kind == "skip":
+                res = _identity_leg(f_in, cur_pilot, d, medium)
+            elif kind == "debye_caustic":
                 res = _caustic_debye(f_in, cur_pilot, d, medium, window)
             elif kind == "fresnel2" and window is not None:  # the build's waist and output grids (R3c F1)
                 dxw, dyw, dx2, dy2 = window
