@@ -330,8 +330,9 @@ def test_each_glass_gap_takes_its_own_entry_once_even_from_two_threads(glass, mo
 
 
 def test_in_glass_replay_runs_the_kept_entry_map_and_the_frozen_hop(la1131, glass, monkeypatch):
-    """A replay to an interior plane: the source segment, the entry operator's kept map (no trace), the hop on the
-    plan of that plane's at() call; its own input gives at(s) bit for bit."""
+    """A replay to an interior plane: the source segment, the gap's replay operator (its map traced once, on the
+    gap's first replay, then kept), the hop on the plan of that plane's at() call; its own input gives at(s) bit for
+    bit."""
     cache, own = _c1(la1131, glass, LaserSource(WL_UM, (1.0, 1.0), -10.0, (1.0, 1.0)))
     traced = []
     real_map = inverse_aim.InverseAimOperator._map
@@ -347,16 +348,42 @@ def test_in_glass_replay_runs_the_kept_entry_map_and_the_frozen_hop(la1131, glas
         pops.append(self.plan is not None)
         return real_pop(self, *args, **kw)
 
-    for s in (2.67, 4.0):
+    for s, maps in ((2.67, [1]), (4.0, [])):
         ref = cache.at(s)
         monkeypatch.setattr(inverse_aim.InverseAimOperator, "_map", counting_map)
         monkeypatch.setattr(Pop4, "__call__", counting_pop)
         out = cache.replay(_tilted(own, 1e-5), s)
-        assert traced == [] and pops == [True, True], (s, traced, pops)
+        assert traced == maps and pops == [True, True], (s, traced, pops)
         np.testing.assert_array_equal(cache.replay(own, s).u, ref.u)
         assert (out.dx, out.u.shape) == (ref.dx, ref.u.shape)
         monkeypatch.undo()
         pops.clear()
+        traced.clear()
+
+
+def test_entry_operators_and_their_maps_are_not_kept_by_sections_and_replays_rebuild_them_bit_identically(glass):
+    """I6 R1 M4: the in-glass entry planes keep only their results; sections (warm included) hold no a2 map. A replay
+    makes the gap's operator again and traces the build's map: own input = at(s) and a tilted input gives the same
+    field before and after the operator is dropped and made again (a third operator, fresh map)."""
+    system = _load("45-089")
+    source = LaserSource(0.5876, (1.0, 1.0), -50.0, (1.0, 1.0))
+    grid = GridSpec(n=128, preview_n=64, auto_promote=False)
+    plane = pl.WavePipeline(system, glass, source, grid).input_plane()
+    given = _tem00_input(plane, 1.0, -50.0, source.wl_um)
+    cache = pl.WavePipeline(system, glass, source, grid, input_field=given).build_cache()
+    cache.warm_interiors()
+    piece = _interior(cache)
+    for s in (1.0, 2.5):
+        cache.at(s)
+    assert piece.replay_ops == {} and all(len(v) == 2 for v in piece.entries.values())
+    tilted = _tilted(given[0], 1e-4)
+    first = {s: (cache.replay(given[0], s).u.copy(), cache.replay(tilted, s).u.copy()) for s in (1.0, 2.5)}
+    assert sorted(piece.replay_ops) == [0, 1]
+    piece.replay_ops.clear()  # drop the replay operators and their maps: the next replay traces afresh
+    for s, (own_u, tilted_u) in first.items():
+        np.testing.assert_array_equal(own_u, cache.at(s).u)
+        np.testing.assert_array_equal(cache.replay(given[0], s).u, own_u)
+        np.testing.assert_array_equal(cache.replay(tilted, s).u, tilted_u)
 
 
 def _on_grid(a, b):
@@ -392,7 +419,7 @@ def test_in_glass_sections_stay_within_the_pinned_bounds_of_the_a2_path(glass, p
             assert np.linalg.norm(b - a) / np.linalg.norm(a) <= tol, s
             ia, ib = np.abs(a) ** 2, np.abs(b) ** 2
             assert np.linalg.norm(ib - ia) / np.linalg.norm(ia) <= tol_i, s
-            assert pl._power(new) == pytest.approx(pl._power(piece.entry(i)[1].field), rel=HOP_POWER_REL)
+            assert pl._power(new) == pytest.approx(pl._power(piece.entry(i)[0].field), rel=HOP_POWER_REL)
             edge = [w for w in cache.warnings_at(s) if "구경 가장자리 회절" in w[1]]
             assert len(edge) == (1 if part == "45-089" else 0), (s, edge)
             kinds = {code for code, _ in set(cache.warnings_at(s)) - set(edge)} - {code for code, _ in piece.prior}
@@ -906,7 +933,7 @@ def test_in_glass_sections_warn_once_where_an_element_aperture_clips_the_beam(gl
         assert sum("구경 가장자리 회절" in t for _, t in cache.replay_warnings()) == expect, s
         fields[s] = (np.asarray(cache.at(s).u).copy(), np.asarray(out.u).copy())
     if expect:
-        clip = 1.0 - piece.entry(0)[1].diagnostics["energy_ratio"] / piece.entry(0)[1].diagnostics["map_energy_ratio"]
+        clip = 1.0 - piece.entry(0)[0].diagnostics["energy_ratio"] / piece.entry(0)[0].diagnostics["map_energy_ratio"]
         assert clip >= pl.EDGE_CLIP_WARN_REL
     monkeypatch.setattr(pl, "EDGE_CLIP_WARN_REL", math.inf)  # no warning: the same fields
     plain = pl.WavePipeline(system, glass, source, grid, input_field=given).build_cache()

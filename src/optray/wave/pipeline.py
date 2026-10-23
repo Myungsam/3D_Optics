@@ -185,14 +185,14 @@ warning from a later part of the same segment (e.g. a Debye leg past the plane) 
 
 In-glass sections (W6 perf-cache)
 --------------------------------
-A plane inside an a2/a3 element lies in the glass gap after one of its surfaces. Its field is the element operator
-to that gap's entry plane (the plane through the surface's chief hit, ``out_s_mm`` = its label; one operator call per
-gap and tier, kept with its map), then one pop4 call in the gap's medium over the chief path to the plane, θ_max
-bound to the entry's a2 value as after any a2 element. The free gap is homogeneous, so the hop is the scalar wave
-solution (exact-sphere concentric transfer plus residual BL-ASM for these converging beams): it keeps the power
-exactly and adds the diffraction that the geometric a2 map to each plane left out (user decision 2026-10-23, on the
-lead's W6 proposal: a wave hop in the glass is the spec's "면별 파동 전파, 렌즈 내부 포함"). Against that former
-a2-to-the-plane section (AC-18 beam):
+A plane inside an a2/a3 element lies in the glass gap after one of its surfaces. Its field is the element operator to
+that gap's entry plane (the plane through the surface's chief hit, ``out_s_mm`` = its label; one operator call per gap
+and tier; the operator and its map are dropped once the entry is made, I6 R1 M4), then one pop4 call in the gap's medium
+over the chief path to the plane, θ_max bound to the entry's a2 value as after any a2 element. The free gap is
+homogeneous, so the hop is the scalar wave solution (exact-sphere concentric transfer plus residual BL-ASM for these
+converging beams): it keeps the power exactly and adds the diffraction that the geometric a2 map to each plane left out
+(user decision 2026-10-23, on the lead's W6 proposal: a wave hop in the glass is the spec's
+"면별 파동 전파, 렌즈 내부 포함"). Against that former a2-to-the-plane section (AC-18 beam):
 
 - LA1131 ≤ 4.2e-4 complex / 6.6e-6 intensity rel L2 and AL100200G ≤ 1.6e-3 / 3.1e-5, the same at 512² and 1024²,
   while each path changes by only 1e-5 between those grids: converged, so physics (diffraction).
@@ -216,7 +216,8 @@ first use (0.3-0.55 s at 512², 55-120 ms on the 256² preview), or ahead of it 
 which the session calls in the background after ``ready`` (not in the build: it would add an a2 call per gap to the
 AC-18 rebuild clock); a query waits only for its own gap's entry. The preview tier takes the same path. Surface
 planes (path 0) are the entry itself, as before. pop4's route note ``fresnel_invalid`` is left out of a hop's warnings
-(a section of the a2 path had none); a replay to an interior plane runs the entry operator's kept map and the hop on
+(a section of the a2 path had none); a replay to an interior plane runs the entry operator (made again on the
+first replay of the gap, which traces the build's map once and keeps it) and the hop on
 the plan of the ``at()`` call for that plane.
 
 Power ledger (I5 R3c F4, build side): every free segment and every operator whose span has no explicit aperture
@@ -631,7 +632,8 @@ class _Interior:
     prior: tuple[WaveWarning, ...] = ()  # warnings up to the element input, its grid adaptations included
     gaps: tuple[tuple[float, Medium], ...] = ()  # per glass gap: entry plane (a2 labelling) and medium
     hop: Callable[..., PropResult] | None = None
-    entries: dict = dataclasses.field(default_factory=dict)  # gap -> (entry operator, its build result, bound hop)
+    entries: dict = dataclasses.field(default_factory=dict)  # gap -> (entry-plane result, bound hop)
+    replay_ops: dict = dataclasses.field(default_factory=dict)  # gap -> entry operator of the replays (on first use)
     queried: OrderedDict = dataclasses.field(default_factory=OrderedDict)  # frozen hops per (gap, path), bounded
     lock: threading.Lock = dataclasses.field(default_factory=threading.Lock)
     gates: dict = dataclasses.field(default_factory=dict)  # gap -> the lock its entry is made under
@@ -642,9 +644,11 @@ class _Interior:
         i = max(j for j, (a, _) in enumerate(self.gaps) if a <= t + S_TOL_MM or j == 0)
         return i, t - self.gaps[i][0]
 
-    def entry(self, i: int) -> tuple[Callable[[Field, PilotState], PropResult], PropResult, Callable[..., PropResult]]:
-        """Gap ``i``'s entry operator, its result on the element input and the hop bound to it (made once, by the
-        first caller; the gaps of one element are made independently, so a query never waits for another gap)."""
+    def entry(self, i: int) -> tuple[PropResult, Callable[..., PropResult]]:
+        """Gap ``i``'s entry-plane result on the element input and the hop bound to it (made once, by the first
+        caller; the gaps of one element are made independently, so a query never waits for another gap). The entry
+        operator is dropped with its map once the entry is made (I6 R1 M4: ~55 MB per gap at 1024² that a section
+        never reads again); a replay makes its own (:meth:`replay_op`)."""
         with self.lock:
             hit = self.entries.get(i)
             if hit is not None:
@@ -660,15 +664,25 @@ class _Interior:
                 hop = self.hop
                 if theta is not None and getattr(hop, "theta_max_rad", 0.0) is None:
                     hop = replace(hop, theta_max_rad=float(theta))  # type: ignore[type-var]
-                hit = (op, res, hop)
+                hit = (res, hop)
                 with self.lock:
                     self.entries[i] = hit
             return hit
 
+    def replay_op(self, i: int) -> Callable[[Field, PilotState], PropResult]:
+        """Gap ``i``'s entry operator for replays, made on the first replay and kept: its first call traces the map
+        again, which is the build's map (the same input plane, grid, reference and pilot), so a replay equals one on
+        the build's own operator bit for bit."""
+        with self.lock:
+            op = self.replay_ops.get(i)
+            if op is None:
+                op = self.replay_ops[i] = self.build(self.gaps[i][0])
+            return op
+
     def section(self, s: float) -> tuple[PropResult, tuple[WaveWarning, ...]]:
         """The field on plane ``s`` and the warnings of the calls that made it (entry operator, hop)."""
         i, d = self.gap(s)
-        _, res, hop = self.entry(i)
+        res, hop = self.entry(i)
         edge = self.edge_note(i, res)
         if abs(d) <= S_TOL_MM:
             return res, (*res.warnings, *edge)
@@ -700,9 +714,9 @@ class _Interior:
         return (("nyquist", text),)
 
     def replay_entry(self, i: int, field: Field, pilot: PilotState, notes: list[WaveWarning]) -> PropResult:
-        """A replay's operator input ``field`` (the build's input pilot) to gap ``i``'s entry plane: the entry
-        operator's kept map, no trace."""
-        res = self.entry(i)[0](field, pilot)
+        """A replay's operator input ``field`` (the build's input pilot) to gap ``i``'s entry plane, on the replay
+        operator (:meth:`replay_op`)."""
+        res = self.replay_op(i)(field, pilot)
         notes.extend(res.warnings)
         notes.extend(self.edge_note(i, res))  # the replay's own clip at the element's apertures
         return res
@@ -711,7 +725,7 @@ class _Interior:
         """A replayed entry ``res`` to plane ``s``: the hop on the route and plan of the ``at()`` call for that plane
         (frozen); ``ref`` = ``at(s)``."""
         i, d = self.gap(s)
-        _, built, hop = self.entry(i)
+        built, hop = self.entry(i)
         if abs(d) <= S_TOL_MM:
             return res.field
         with self.lock:
