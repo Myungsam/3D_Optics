@@ -117,13 +117,16 @@ class _WarmCache(_FakeCache):
     """A cache with ``warm_interiors`` (PipelineCache, perf-cache 3648dec): blocks on ``factory.warm_gate``."""
 
     def warm_interiors(self, cancel=None) -> None:
+        """Polls its token like an entry under ``wave.cancel.scope``, holding ``factory.gap_lock`` (a gap's gate)."""
         f = self._factory
         f.calls.append(("warm", self.is_preview))
         f.warm_started.set()
-        while not f.warm_gate.wait(0.005):
-            if cancel is not None and cancel.is_cancelled():
-                f.calls.append(("warm_cancelled", self.is_preview))
-                return
+        with f.gap_lock:
+            while not f.warm_gate.wait(0.005):
+                if cancel is not None and cancel.is_cancelled():
+                    f.calls.append(("warm_cancelled", self.is_preview))
+                    return
+                f.calls.append(("warm_poll",))
         f.calls.append(("warmed", self.is_preview))
 
 
@@ -174,6 +177,7 @@ class _FakeFactory:
         self.query_tokens: list = []  # the per-query token of every at() (v1.12)
         self.warm_gate: threading.Event | None = None  # set: caches get warm_interiors (blocks until the gate)
         self.warm_started = threading.Event()
+        self.gap_lock = threading.Lock()  # what a warm entry holds: a section query of that gap waits on it
 
     def __call__(self, system, glass, source, grid, surface_model="ray") -> WavePipeline:
         p = _FakePipeline(self, system, glass, source, grid, surface_model)
@@ -1847,3 +1851,66 @@ def test_a_new_system_clears_the_fft_caches_in_its_build_job_and_a_source_change
         assert len(clear_hook) == 2
     finally:
         s.close()
+
+
+def _hold_interactive(sess, gen):
+    """Submit an interactive job (as a cache build is) that runs until the returned event is set."""
+    started, release = threading.Event(), threading.Event()
+
+    def build(ctx) -> None:
+        started.set()
+        release.wait(WAIT_S)
+
+    sess._scheduler.submit("cache", gen, build, lambda u: None, lane="interactive", supersede=False)
+    assert started.wait(WAIT_S)
+    return release
+
+
+def test_a_bump_stops_a_running_warm_at_its_next_poll(sess, warm_fake):
+    """Drain #3: a bump sets the warm's token, and the running warm (polling it, as an entry under wave.cancel.scope
+    does) stops at its very next check, nothing stored."""
+    _blocked_warm_after_ready(sess, warm_fake)  # the warm polls its token in a loop (warm_gate closed)
+    _wait_for(lambda: len([c for c in warm_fake.calls if c[0] == "warm_poll"]) > 2, "the warm polls")
+    sess.set_source(_laser(w0=2.0))
+    _wait_for(lambda: ("warm_cancelled", False) in warm_fake.calls, "the warm stopped")
+    tail = warm_fake.calls[warm_fake.calls.index(("warm_cancelled", False)) :]
+    assert [c for c in tail if c[0] == "warm_poll"] == []
+    warm_fake.warm_gate.set()
+
+
+def test_the_warm_starts_nothing_while_an_interactive_job_runs_and_resumes_after_it(sess, warm_fake):
+    """Drain #3 decision (2): an interactive job (a build) queued or running makes the warm's next check stop it;
+    the warm starts again only once the job is over (event order, no wall clock)."""
+    gen = _blocked_warm_after_ready(sess, warm_fake)
+    _wait_for(lambda: len([c for c in warm_fake.calls if c[0] == "warm_poll"]) > 2, "the warm polls")
+    release = _hold_interactive(sess, gen)
+    _wait_for(lambda: ("warm_cancelled", False) in warm_fake.calls, "the build preempted the warm")
+    warm_fake.calls.append(("released",))
+    release.set()
+    _wait_for(lambda: warm_fake.calls[-1] == ("warm_poll",), "the warm resumed")
+    i_released = warm_fake.calls.index(("released",))
+    i_cancel = warm_fake.calls.index(("warm_cancelled", False))
+    assert [c for c in warm_fake.calls[i_cancel + 1 : i_released] if c[0] in ("warm", "warm_poll")] == []
+    assert ("warm", False) in warm_fake.calls[i_released:]  # warmed again after the build
+    warm_fake.warm_gate.set()
+
+
+def test_a_preempted_warm_never_holds_the_gap_lock_a_section_query_needs(sess, warm_fake):
+    """Lead condition: the warm never waits inside an entry. While a build runs, a query of the gap the warm was
+    making gets its lock (with the earlier pausing token it would wait for the whole build)."""
+    gen = _blocked_warm_after_ready(sess, warm_fake)
+    _wait_for(lambda: len([c for c in warm_fake.calls if c[0] == "warm_poll"]) > 2, "the warm holds the gap")
+    release = _hold_interactive(sess, gen)
+    got = threading.Event()
+
+    def query() -> None:  # a section of that gap: it needs the entry's gate
+        with warm_fake.gap_lock:
+            got.set()
+
+    threading.Thread(target=query, daemon=True).start()
+    try:
+        assert got.wait(WAIT_S)  # hang guard: the warm let go of the gap while the build still runs
+        assert not release.is_set()
+    finally:
+        release.set()
+    warm_fake.warm_gate.set()
