@@ -864,9 +864,9 @@ def test_a_helper_job_takes_one_thread_and_leaves_the_rest_to_a_user_job(sched):
 
 
 def test_a_queued_job_gets_no_heartbeat_before_it_has_run_for_heartbeat_s(sched):
-    """The heartbeat interval counts from the moment a job starts running, not from its submit: a job that waited
-    in the lane queue for longer than HEARTBEAT_S and reports soon after it starts sends that report first (the
-    W6 flake of test_sink_can_cancel_its_own_job under load: a heartbeat came before the first image)."""
+    """The heartbeat interval counts from the moment a job starts running, not from its submit (the W6 flake of
+    test_sink_can_cancel_its_own_job under load: a job queued longer than HEARTBEAT_S got a heartbeat before its
+    first image). Ordering, not timing: the job's last-emit stamp is not older than the moment it could start."""
     releases = [threading.Event(), threading.Event()]
     starts = [threading.Event(), threading.Event()]
     blockers = [Sink(), Sink()]
@@ -874,15 +874,15 @@ def test_a_queued_job_gets_no_heartbeat_before_it_has_run_for_heartbeat_s(sched)
         sched.submit("led" if k == 0 else "cache", 1, _blocker(starts[k], releases[k]), blockers[k], supersede=False)
         assert starts[k].wait(_WAIT)
     sink = Sink()
+    stamps: dict[str, float] = {}
 
     def fn(ctx: JobContext) -> None:
-        time.sleep(0.6 * HEARTBEAT_S)  # below the interval once running, but long after the submit
-        ctx.report(0.2, image=np.zeros((1, 1)))
+        stamps["last_emit"] = ctx._job._last_emit
 
     sched.submit("mask", 2, fn, sink)
-    time.sleep(3 * HEARTBEAT_S)  # queued well past one interval
-    releases[0].set()
+    time.sleep(3 * HEARTBEAT_S)  # queued past one interval (only makes the old stamp older)
+    stamps["released"] = time.monotonic()
+    releases[0].set()  # the queued job can start only after this
     assert sink.done.wait(_WAIT)
-    ups = sink.updates()
-    assert ups[0].image is not None and ups[0].progress == 0.2, [(u.progress, u.image is None) for u in ups]
+    assert stamps["last_emit"] >= stamps["released"]
     releases[1].set()
