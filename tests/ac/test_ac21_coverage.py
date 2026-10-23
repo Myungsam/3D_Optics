@@ -8,6 +8,14 @@ Static AST/marker scan of ``tests/``; imports no implementation code.
   - ac_constants.toml hash equals the contract snapshot hash
 
 This file carries no ``wip`` marker itself, so it runs in the default gate.
+
+The static scanner (``scan_source``) detects: ``pytest.mark.wip/skip/skipif/xfail`` in decorators,
+``pytestmark`` (bare, list or tuple) and ``pytest.param(marks=...)``; ``pytest.skip/xfail/importorskip``
+calls; ``unittest`` skip decorators; ``self.skipTest``; aliases (``import pytest as pt``,
+``from pytest import mark as m``, ``m = pytest.mark``); ``getattr(pytest.mark, "wip")``; and string
+arguments to ``add_marker("wip"/"skip"/"xfail")``. Not detected statically (caught by the
+collection-time tests below instead): markers built from other variables, dynamic ``getattr`` names
+and ``add_marker(<variable>)``. ``pytest.skip()`` that runs at test time is not visible to either check.
 """
 
 from __future__ import annotations
@@ -15,7 +23,10 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+import os
 import re
+import subprocess
+import sys
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -161,9 +172,43 @@ def _imports_gui_at_module_level(tree: ast.Module) -> bool:
     return False
 
 
+def _is_fixture(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    for d in fn.decorator_list:
+        chain = _chain(d.func if isinstance(d, ast.Call) else d)
+        if chain and chain[-1] == "fixture":
+            return True
+    return False
+
+
+def _fixture_defs(tree: ast.Module) -> dict[str, ast.FunctionDef | ast.AsyncFunctionDef]:
+    return {
+        n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and _is_fixture(n)
+    }
+
+
+def _gui_fixture_names(fixtures: dict[str, ast.FunctionDef | ast.AsyncFunctionDef]) -> set[str]:
+    """Fixture names that need a GUI stack: GUI_FIXTURES plus fixtures that request one or import GUI code."""
+    gui = set(GUI_FIXTURES)
+    changed = True
+    while changed:
+        changed = False
+        for name, fn in fixtures.items():
+            if name in gui:
+                continue
+            args = {a.arg for a in fn.args.args + fn.args.kwonlyargs}
+            if args & gui or any(_gui_import_names(n) for n in ast.walk(fn)):
+                gui.add(name)
+                changed = True
+    return gui
+
+
 def _collect_tests(path: Path, tree: ast.Module) -> list[_TInfo]:
     mod_marks = _module_marks(tree)
     mod_gui = _imports_gui_at_module_level(tree)
+    fixtures = _fixture_defs(tree)
+    if CONFTEST.exists() and path != CONFTEST:
+        fixtures = {**_fixture_defs(_parse(CONFTEST)), **fixtures}
+    gui_names = _gui_fixture_names(fixtures)
     infos: list[_TInfo] = []
 
     def add(fn: ast.FunctionDef | ast.AsyncFunctionDef, inherited: list[tuple[str, list[ast.expr]]], label: str):
@@ -175,7 +220,7 @@ def _collect_tests(path: Path, tree: ast.Module) -> list[_TInfo]:
                 name=label,
                 ac_numbers=_ac_numbers(marks),
                 mark_names={n for n, _ in marks},
-                uses_gui_fixture=bool(GUI_FIXTURES & set(args)),
+                uses_gui_fixture=bool(gui_names & set(args)),
                 module_gui=mod_gui,
                 local_gui=any(_gui_import_names(n) for n in ast.walk(fn)),
             )
@@ -234,6 +279,14 @@ def scan_source(source: str, rel: str) -> list[Violation]:
             roots |= {a.asname for a in n.names if a.name in {"pytest", "unittest"} and a.asname}
         elif isinstance(n, ast.ImportFrom) and n.module == "pytest":
             mark_roots |= {a.asname for a in n.names if a.name == "mark" and a.asname}
+    for n in ast.walk(tree):  # ``m = pytest.mark`` aliases (after the import aliases are known)
+        if isinstance(n, ast.Assign):
+            value = _chain(n.value)
+            if len(value) == 2 and value[0] in roots and value[1] == "mark":
+                mark_roots |= {t.id for t in n.targets if isinstance(t, ast.Name)}
+
+    def classify(name: str) -> str | None:
+        return "wip" if name == "wip" else "skip" if name in SKIP_NAMES else None
 
     class V(ast.NodeVisitor):
         def __init__(self):
@@ -253,6 +306,8 @@ def scan_source(source: str, rel: str) -> list[Violation]:
                 found.append(Violation(rel, node.lineno, "wip", ".".join(chain)))
             if node.attr in SKIP_NAMES and chain and chain[0] in roots | mark_roots:
                 found.append(Violation(rel, node.lineno, "skip", ".".join(chain)))
+            elif node.attr == "skipTest":
+                found.append(Violation(rel, node.lineno, "skip", ".".join(chain)))
             self.generic_visit(node)
 
         def visit_Call(self, node):
@@ -261,7 +316,25 @@ def scan_source(source: str, rel: str) -> list[Violation]:
                 for child in node.args + [k.value for k in node.keywords]:
                     self.visit(child)
                 return
+            self._dynamic_forms(node)
             self.generic_visit(node)
+
+        def _dynamic_forms(self, node: ast.Call):
+            """``getattr(pytest.mark, "wip")`` and ``add_marker("wip"/"skip"/"xfail")``."""
+            if isinstance(node.func, ast.Name) and node.func.id == "getattr" and len(node.args) >= 2:
+                target, name = node.args[0], node.args[1]
+                chain = _chain(target)
+                if isinstance(name, ast.Constant) and isinstance(name.value, str) and chain:
+                    is_mark = chain[-1] == "mark" or (len(chain) == 1 and chain[0] in mark_roots)
+                    kind = classify(name.value)
+                    if kind == "wip" and is_mark:
+                        found.append(Violation(rel, node.lineno, "wip", f"getattr({'.'.join(chain)}, 'wip')"))
+                    elif kind == "skip" and (is_mark or (len(chain) == 1 and chain[0] in roots)):
+                        found.append(Violation(rel, node.lineno, "skip", f"getattr({'.'.join(chain)}, {name.value!r})"))
+            if isinstance(node.func, ast.Attribute) and node.func.attr == "add_marker":
+                for a in node.args:
+                    if isinstance(a, ast.Constant) and isinstance(a.value, str) and classify(a.value):
+                        found.append(Violation(rel, node.lineno, classify(a.value), f"add_marker({a.value!r})"))
 
         def visit_ImportFrom(self, node):
             if node.module in {"pytest", "unittest"}:
@@ -435,3 +508,127 @@ def test_collector_treats_test_without_gui_use_as_headless():
     src = "import numpy\ndef test_a(): assert numpy\n"
     (info,) = _collect_tests(Path("t.py"), ast.parse(src))
     assert info.headless is True
+
+
+@pytest.mark.parametrize("name", ["wip", "skip", "xfail"])
+@pytest.mark.parametrize("container", ["[{}]", "({},)", "[pytest.mark.ac('AC-1'), {}]", "(pytest.mark.ac('AC-1'), {})"])
+def test_scanner_detects_marks_in_list_and_tuple_pytestmark(name, container):
+    src = f"import pytest\npytestmark = {container.format(f'pytest.mark.{name}')}\n"
+    kind = "wip" if name == "wip" else "skip"
+    assert [v.kind for v in scan_source(src, "tests/ac/test_x.py")] == [kind]
+
+
+@pytest.mark.parametrize("name", ["wip", "skip", "xfail"])
+@pytest.mark.parametrize("marks", ["{}", "[{}]", "({},)"])
+def test_scanner_detects_marks_inside_parametrize_param(name, marks):
+    mark = marks.format(f"pytest.mark.{name}")
+    src = f"import pytest\n@pytest.mark.parametrize('x', [pytest.param(1, marks={mark})])\ndef test_a(x): pass\n"
+    kind = "wip" if name == "wip" else "skip"
+    assert [v.kind for v in scan_source(src, "tests/ac/test_x.py")] == [kind]
+
+
+@pytest.mark.parametrize(
+    ("snippet", "kind"),
+    [
+        ("import pytest\nm = pytest.mark\n@m.wip\ndef test_a(): pass\n", "wip"),
+        ("import pytest\nm = pytest.mark\n@m.skip\ndef test_a(): pass\n", "skip"),
+        ("import pytest as pt\nm = pt.mark\npytestmark = [m.xfail]\n", "skip"),
+        ("import pytest\n@getattr(pytest.mark, 'wip')\ndef test_a(): pass\n", "wip"),
+        ("import pytest\n@getattr(pytest.mark, 'skip')\ndef test_a(): pass\n", "skip"),
+        ("import pytest\ndef test_a():\n    getattr(pytest, 'skip')('x')\n", "skip"),
+        ("def test_a(request):\n    request.node.add_marker('wip')\n", "wip"),
+        ("def test_a(request):\n    request.node.add_marker('xfail')\n", "skip"),
+        ("import unittest\nclass T(unittest.TestCase):\n    def test_a(self):\n        self.skipTest('x')\n", "skip"),
+        ("import pytest\ndef test_a():\n    pytest.skip('runtime')\n", "skip"),
+    ],
+)
+def test_scanner_detects_alias_getattr_add_marker_and_skiptest_forms(snippet, kind):
+    assert [v.kind for v in scan_source(snippet, "tests/unit/test_x.py")] == [kind]
+
+
+# --------------------------------------------------------------------------- fixture-aware headless classification
+
+
+def _tests_of(src: str) -> dict[str, _TInfo]:
+    return {t.name: t for t in _collect_tests(Path("tests/ac/test_x.py"), ast.parse(src))}
+
+
+def test_headless_resolves_fixtures_transitively_to_a_gui_fixture():
+    src = (
+        "import pytest\n"
+        "@pytest.fixture\ndef rig(qapp):\n    return qapp\n"
+        "@pytest.fixture\ndef dragged(rig):\n    return rig\n"
+        "@pytest.fixture\ndef plain():\n    return 1\n"
+        "@pytest.fixture\ndef lazy():\n    from optray.gui import x\n    return x\n"
+        "def test_direct(qtbot): pass\n"
+        "def test_one_hop(rig): pass\n"
+        "def test_two_hops(dragged): pass\n"
+        "def test_lazy_import_fixture(lazy): pass\n"
+        "def test_plain(plain): pass\n"
+    )
+    got = {n: t.headless for n, t in _tests_of(src).items()}
+    assert got == {
+        "test_direct": False,
+        "test_one_hop": False,
+        "test_two_hops": False,
+        "test_lazy_import_fixture": False,
+        "test_plain": True,
+    }
+
+
+def test_ac23_rig_tests_are_classified_non_headless():
+    ac23 = [t for t in _all_tests() if t.path.name.startswith("test_ac23") and 23 in t.ac_numbers]
+    uses_rig = []
+    for node in ast.walk(_parse(next(t.path for t in ac23))):
+        if isinstance(node, ast.FunctionDef) and node.name.startswith("test"):
+            if {"rig", "dragged"} & {a.arg for a in node.args.args}:
+                uses_rig.append(node.name)
+    assert len(uses_rig) >= 9
+    by_name = {t.name: t for t in ac23}
+    assert [n for n in uses_rig if by_name[n].headless] == []
+
+
+# --------------------------------------------------------------------------- collection-time safeguards
+
+_COLLECT_SCRIPT = """
+import json, sys, pytest
+
+class P:
+    def __init__(self):
+        self.items = []
+    def pytest_collection_finish(self, session):
+        self.items = list(session.items)
+
+p = P()
+pytest.main(sys.argv[1:], plugins=[p])
+bad = []
+for it in p.items:
+    for m in it.iter_markers():
+        if m.name in ("skip", "skipif", "xfail"):
+            bad.append(f"{it.nodeid} [{m.name}]")
+print("RESULT" + json.dumps({"n": len(p.items), "bad": bad}))
+"""
+
+
+def _collect(*args: str) -> dict:
+    env = {**os.environ, "OPTRAY_NO_SLOTS": "1"}
+    env.pop("PYTEST_XDIST_WORKER", None)
+    out = subprocess.run(
+        [sys.executable, "-c", _COLLECT_SCRIPT, "--collect-only", "-q", "-p", "no:cacheprovider", *args],
+        cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", timeout=600,
+    )
+    line = next((ln for ln in out.stdout.splitlines() if ln.startswith("RESULT")), None)
+    assert line is not None, f"collection run failed (rc={out.returncode}):\n{out.stdout[-2000:]}\n{out.stderr[-2000:]}"
+    return json.loads(line[len("RESULT"):])
+
+
+def test_collect_only_wip_selects_nothing():
+    """Whatever spelling a wip marker takes (alias, add_marker, ...), `-m wip` must collect 0 items."""
+    assert _collect("-m", "wip", "tests")["n"] == 0
+
+
+def test_no_collected_item_has_skip_or_xfail_when_the_opt_in_flags_are_given():
+    """With --perf and --archive the conftest gate adds no skip marker, so any left comes from a test file."""
+    res = _collect("--perf", "--archive", "-m", "", "tests")
+    assert res["n"] > 0
+    assert res["bad"] == []
