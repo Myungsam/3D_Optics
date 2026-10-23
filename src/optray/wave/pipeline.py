@@ -795,6 +795,7 @@ class PipelineCache:
         self._lru: OrderedDict[float, tuple[Field, PilotState, tuple[WaveWarning, ...]]] = OrderedDict()
         self._lock = threading.Lock()
         self._replay_local = threading.local()  # per thread: the warnings of its last replay (R3b LOW 10)
+        self.section_grid: tuple[tuple[int, int], float, float] | None = None  # WavePipeline.section_grid
 
     def s_range(self) -> tuple[float, float]:
         return self._range
@@ -957,13 +958,22 @@ class PipelineCache:
             field, kept = memo[("in", first)]
             notes = list(kept)
         out: Field | None = None
+        bound = (  # the section binding: only the range end reached by the chain's last segment
+            self.section_grid
+            if self.section_grid is not None
+            and at_end
+            and stop == len(self.chain) - 1
+            and isinstance(target, _Segment)
+            and abs(s - self._range[1]) <= S_TOL_MM
+            else None
+        )
         for j in range(first, stop + 1):
             step = self.chain[j]
             if memo is not None:
                 memo.setdefault(("in", j), (field, tuple(notes)))
             if isinstance(step, _Segment):
                 if step is target:
-                    out = self._replay_in_segment(step, field, s, at_end, ref, notes, memo, j)
+                    out = self._replay_in_segment(step, field, s, at_end, ref, notes, memo, j, bound)
                     break
                 field = self._replay_segment(step, field, notes)[0]
                 continue
@@ -986,7 +996,9 @@ class PipelineCache:
             if step.post is not None:
                 _residual_note(field, notes)
         assert out is not None
-        out = _onto(out, ref, notes, f"s = {s:.6g} mm")
+        on_section = bound is not None and (out.u.shape, out.dx, out.dy) == bound
+        if not on_section:  # a bound section is the grid asked for; otherwise land on at(s)'s
+            out = _onto(out, ref, notes, f"s = {s:.6g} mm")
         p_in = _power(field_in)
         if p_in > 0.0 and self._power > 0.0:  # cumulative (I5 R3b M4): small per-step losses add up silently
             ratio, build = _power(out) / p_in, _power(ref) / self._power
@@ -1013,12 +1025,18 @@ class PipelineCache:
         return list(getattr(self._replay_local, "warnings", ()))
 
     @staticmethod
-    def _replay_segment(seg: _Segment, field: Field, notes: list[WaveWarning]) -> tuple[Field, PropResult | None]:
-        """The whole segment as the build ran it (start window, frozen route); the end field relabelled."""
+    def _replay_segment(
+        seg: _Segment, field: Field, notes: list[WaveWarning], out_grid: tuple | None = None
+    ) -> tuple[Field, PropResult | None]:
+        """The whole segment as the build ran it (start window, frozen route); the end field relabelled. ``out_grid``:
+        the section binding of the end plane (``Pop4.out_grid``)."""
         if seg.length <= 0.0:
             return replace(field, s_mm=seg.hi), None
         f = _onto(field, seg.start[0], notes, f"s = {seg.lo:.6g} mm")
-        res = seg.frozen(seg.start, seg.length)(f, seg.start[1], seg.length, seg.medium)
+        prop = seg.frozen(seg.start, seg.length)
+        if out_grid is not None and hasattr(prop, "out_grid"):
+            prop = replace(prop, out_grid=out_grid)  # type: ignore[type-var]
+        res = prop(f, seg.start[1], seg.length, seg.medium)
         _pop_notes(res, f, seg.start[0], seg.end[0], notes)
         return replace(res.field, s_mm=seg.hi), res
 
@@ -1032,11 +1050,12 @@ class PipelineCache:
         notes: list[WaveWarning],
         memo: dict | None = None,
         j: int = 0,
+        out_grid: tuple | None = None,
     ) -> Field:
         """The plane ``s`` inside ``seg`` (chain step ``j``) from the anchor ``at`` uses (segment start or pilot-waist
         field); a replayed waist anchor is kept in ``memo``."""
         if at_end:
-            return replace(self._replay_segment(seg, field, notes)[0], s_mm=s)
+            return replace(self._replay_segment(seg, field, notes, out_grid)[0], s_mm=s)
         f = _onto(field, seg.start[0], notes, f"s = {seg.lo:.6g} mm")
         d = seg.path(s)
         if abs(d - seg.origin_d) <= S_TOL_MM:
@@ -1164,6 +1183,7 @@ class WavePipeline:
         *,
         input_field: tuple[Field, PilotState] | None = None,
         n_rays: int | None = None,
+        section_grid: tuple[tuple[int, int], float, float] | None = None,
     ) -> None:
         if surface_model not in ("ray", "hybrid", "thin"):
             raise ValueError(f"unknown surface_model {surface_model!r}")
@@ -1178,6 +1198,15 @@ class WavePipeline:
         self.surface_model = surface_model
         self.input_field = input_field
         self.n_rays = n_rays
+        if section_grid is not None:
+            (my, mx), sdx, sdy = section_grid
+            if not (int(my) > 0 and int(mx) > 0 and all(math.isfinite(v) and v > 0.0 for v in (sdx, sdy))):
+                raise ValueError(f"section_grid needs a positive shape and finite pitches > 0, got {section_grid!r}")
+            section_grid = ((int(my), int(mx)), float(sdx), float(sdy))
+        self.section_grid = section_grid
+        """W6 section binding (keyword extension, inert when None): a :meth:`PipelineCache.replay` to the range end
+        lands directly on this ``((ny, nx), dx, dy)`` grid when the last segment's frozen plan ends in a Fresnel leg
+        (``Pop4.out_grid``; pop4 refuses a binding that would clip the beam or alias). ``at(s)`` is unchanged."""
 
     # --- build ------------------------------------------------------------------------------------------
 
@@ -1908,6 +1937,7 @@ class _Build:
             tuple(self.waists),
         )
         cache.floor_s_mm = s0 if point else None
+        cache.section_grid = self.pipe.section_grid
         cache.plane, cache.plane_wl_um, cache.chain = _plane_of(field), self.wl, tuple(chain)
         cache.located = tuple((self.labels[k], w) for k, w in self.located)
         cache.warnings = tuple(dict.fromkeys((*(w for _, w in self.located), *cache.warnings)))

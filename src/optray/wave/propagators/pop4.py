@@ -888,6 +888,31 @@ def _zero_border_zoom(field: Field, pad: int, d: float, medium: Medium) -> tuple
     return core, out_grid
 
 
+def _section_leg(seq) -> int | None:
+    """Index of the plan's last ``fresnel`` row when every later row is a ``skip`` (its output is the end plane)."""
+    for i in range(len(seq) - 1, -1, -1):
+        if seq[i][0] == "fresnel":
+            return i
+        if seq[i][0] != "skip":
+            return None
+    return None
+
+
+def _bound_section(
+    field: Field, zoom, pilot: PilotState, d: float, medium: Medium, pad: int, out_grid
+) -> PropResult | None:
+    """The Fresnel leg onto the bound section grid (``Pop4.out_grid``), or None to refuse: a power loss above
+    ``ENERGY_LOSS_WARN_REL/2`` (the window clips the beam; the planned leg keeps it and the usual warnings apply) or
+    a ``nyquist`` warning (the section pitch under-samples the output)."""
+    src = zoom[0] if zoom is not None else field
+    res = Fresnel1(pad=pad, out_grid=out_grid)(src, pilot, d, medium)
+    p_in = _power(field)
+    kept = _power(res.field) / p_in if p_in > 0.0 else 1.0
+    if 1.0 - kept > 0.5 * ENERGY_LOSS_WARN_REL or any(code == "nyquist" for code, _ in res.warnings):
+        return None
+    return res
+
+
 def _skippable(field: Field, pilot: PilotState, a: float, b: float, medium: Medium) -> bool:
     """A build's ASM leg ``a → b`` is the identity to ``SKIP_PHASE_RAD`` and crosses no pilot waist."""
     if b == a or waist_in_span(pilot, a, b) or not np.abs(field.u).any():
@@ -995,6 +1020,11 @@ class Pop4:
     and grids."""
     record: list | None = dataclasses.field(default=None, compare=False)
     """When a list, each leg's decision ``(kind, s_from, s_to, pad, window)`` is appended (the build's plan)."""
+    out_grid: tuple[tuple[int, int], float, float] | None = None
+    """W6 section binding (inert by default; the pipeline sets it only for a replay to a bound section plane): with a
+    bound ``plan`` whose last ``fresnel`` leg is followed only by ``skip`` legs, that leg runs as
+    ``Fresnel1(out_grid=...)`` onto this ``((ny, nx), dx, dy)`` grid. It refuses (the leg runs as planned) when it
+    would keep less than ``1 - ENERGY_LOSS_WARN_REL/2`` of the leg's power or warns ``nyquist``."""
 
     def _route(self, field: Field, pilot: PilotState, ds: float):
         theta = self.theta_max_rad if self.theta_max_rad is not None else theta_max_rad(field, pilot, ds)
@@ -1108,7 +1138,9 @@ class Pop4:
         if route.out_route == "concentric" and seq and all(row[0] in ("asm", "skip") for row in seq):
             route_note = "concentric 경로 사용"  # the route's own note; option (a) ran no concentric leg
             warnings = [(c, t.replace(route_note, SINGLE_ASM_ROUTE_NOTE)) for c, t in warnings]
-        for kind, a, b, leg_pad, window in seq:
+        bind_at = _section_leg(seq) if self.out_grid is not None and self.plan is not None else None
+        on_section = False  # the bound section leg ran: the identity legs after it keep its grid
+        for row, (kind, a, b, leg_pad, window) in enumerate(seq):
             d = b - a
             if d == 0.0:
                 continue
@@ -1117,7 +1149,9 @@ class Pop4:
                     kind = "asm"
                 else:
                     leg_pad = fresnel_leg_pad(cur, cur_pilot, d, pad)
-            if kind in ("asm", "skip"):
+            if kind == "skip" and on_section:
+                f_in = _to_plane(cur)
+            elif kind in ("asm", "skip"):
                 f_in = _to_plane(cur)
                 if window is not None:  # a bound plan: the build's window, not one fitted to this input (R3b M1)
                     f_in = _onto_window(f_in, window, warnings, f"[asm {a:.6g}→{b:.6g} mm]")
@@ -1162,7 +1196,12 @@ class Pop4:
                     )
             else:
                 zoom = _zero_border_zoom(f_in, leg_pad, d, medium) if kind == "fresnel" else None
-                if zoom is not None:  # same leg, same output grid, from the nonzero core (W6 perf-fft)
+                bound = None
+                if row == bind_at:  # the section binding (W6, inert unless bound)
+                    bound = _bound_section(f_in, zoom, cur_pilot, d, medium, leg_pad, self.out_grid)
+                if bound is not None:
+                    res, on_section = bound, True
+                elif zoom is not None:  # same leg, same output grid, from the nonzero core (W6 perf-fft)
                     core, out_grid = zoom
                     res = Fresnel1(pad=leg_pad, out_grid=out_grid)(core, cur_pilot, d, medium)
                 else:
