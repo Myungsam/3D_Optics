@@ -2,6 +2,7 @@
 from ``wave.fft.kernel_cache`` (bit-identical repeat calls) and cap the FFT workers. pop4 and TwoStepFresnel are
 pilot-m2's (P3) until it merges."""
 
+import dataclasses
 import math
 
 import numpy as np
@@ -11,6 +12,7 @@ import scipy.fft as sfft
 from optray.contracts.optics_types import IDENTITY_FRAME
 from optray.contracts.wave_types import FIELD_DTYPE, Field, Medium, pilot_from_waist, sphere_exact_phase
 from optray.wave import fft as wfft
+from optray.wave.propagators import concentric as cmod
 from optray.wave.propagators.concentric import ConcentricTransfer, concentric, residual_kernel
 from optray.wave.propagators.debye import debye
 from optray.wave.propagators.fresnel1 import Fresnel1
@@ -69,6 +71,7 @@ NAMES = ["concentric", "debye", "fresnel1_pad2", "fresnel1_pad1", "fresnel2", "f
 def test_repeat_call_reuses_every_kernel_and_is_bit_identical(name):
     prop, f, p, ds = _case(name)
     wfft.kernel_cache.clear()
+    cmod.input_cache.clear()
     first = prop(f, p, ds, AIR)
     built = wfft.kernel_cache.info().misses
     assert built >= 1
@@ -95,6 +98,7 @@ def test_ffts_use_the_capped_worker_count(name, monkeypatch):
         monkeypatch.setattr(sfft, fn, call)
     prop, f, p, ds = _case(name)
     wfft.kernel_cache.clear()
+    cmod.input_cache.clear()
     with sfft.set_workers(8):
         prop(f, p, ds, AIR)
     assert seen and all(w == wfft.MAX_WORKERS for _, w in seen), seen
@@ -105,6 +109,7 @@ def test_explicit_worker_option_is_capped_too(monkeypatch):
     real = sfft.fft2
     monkeypatch.setattr(sfft, "fft2", lambda x, *a, **k: seen.append(k.get("workers")) or real(x, *a, **k))
     f, p = _beam(-60.0, 0.05, 64, 0.02)
+    cmod.input_cache.clear()
     ConcentricTransfer(workers=16)(f, p, 20.0, AIR)
     assert seen == [wfft.MAX_WORKERS]
 
@@ -250,3 +255,70 @@ def test_fresnel2_band_estimate_keeps_a_complex128_chirp_and_the_steps_run_in_st
     assert pre[np.dtype(F.STEP_DTYPE).str] == F.STEP_DTYPE == np.complex64  # the steps
     blue = [k for k in wfft.kernel_cache._entries if k[0] == "bluestein"]
     assert blue and all(k[-1] == np.dtype(np.complex64).str for k in blue)
+
+
+def _fresh(prop, f, p, ds, monkeypatch):
+    """The call with an empty input cache that stores nothing (today's path)."""
+    with monkeypatch.context() as m:
+        m.setattr(cmod, "input_cache", wfft.KernelCache(0))
+        return prop(f, p, ds, AIR)
+
+
+@pytest.mark.parametrize("rep", ["plane", "sphere_exact"])
+def test_concentric_input_cache_hits_on_the_same_input_and_stays_bit_identical(rep, monkeypatch):
+    f, p = _beam(-60.0, 0.05, 128, 0.02, rep=rep)
+    other, _ = _beam(-60.0, 0.06, 128, 0.02, rep=rep)
+    cmod.input_cache.clear()
+    for k, ds in enumerate((20.0, 7.5, 33.0)):  # one input, many planes (a GSM mode's memoised anchor)
+        got = concentric(f, p, ds, AIR)
+        info = cmod.input_cache.info()
+        assert (info.misses, info.hits, info.entries) == (1, k, 1)
+        want = _fresh(concentric, f, p, ds, monkeypatch)
+        np.testing.assert_array_equal(got.field.u, want.field.u)
+        assert got.diagnostics == want.diagnostics and got.warnings == want.warnings
+    concentric(other, p, 20.0, AIR)  # another input: a miss and a second entry
+    assert cmod.input_cache.info().misses == 2 and cmod.input_cache.info().entries == 2
+
+
+def test_concentric_input_cache_key_collision_recomputes(monkeypatch):
+    f, p = _beam(-60.0, 0.05, 128, 0.02)
+    u = f.u.copy()
+    u[64, 70] *= 1.5  # differs from f away from the first sample
+    g = dataclasses.replace(f, u=u)
+    monkeypatch.setattr(cmod, "INPUT_KEY_SAMPLES", 1)  # the key samples element 0 only: f and g collide
+    cmod.input_cache.clear()
+    concentric(f, p, 20.0, AIR)
+    got = concentric(g, p, 20.0, AIR)
+    assert cmod.input_cache.info().hits == 1  # the key hit ...
+    want = _fresh(concentric, g, p, 20.0, monkeypatch)  # ... but g's own input side was used
+    np.testing.assert_array_equal(got.field.u, want.field.u)
+    assert got.diagnostics == want.diagnostics
+
+
+def test_concentric_input_cache_evicts_past_its_budget(monkeypatch):
+    f, p = _beam(-60.0, 0.05, 64, 0.02)
+    g, _ = _beam(-60.0, 0.06, 64, 0.02)
+    entry = 64 * 64 * 16 * 5  # input copy + 2× padded complex128 spectrum
+    monkeypatch.setattr(cmod, "input_cache", wfft.KernelCache(int(1.5 * entry)))
+    first = concentric(f, p, 20.0, AIR)
+    concentric(g, p, 20.0, AIR)
+    info = cmod.input_cache.info()
+    assert (info.misses, info.entries, info.nbytes) == (2, 1, entry)  # f evicted (LRU)
+    again = concentric(f, p, 20.0, AIR)
+    assert cmod.input_cache.info().misses == 3
+    np.testing.assert_array_equal(again.field.u, first.field.u)
+    assert cmod.CONCENTRIC_INPUT_CACHE_MAX_BYTES == 192 * 2**20  # lead decision (W6 P1)
+
+
+def test_concentric_cached_input_side_is_read_only_and_never_written():
+    f, p = _beam(-60.0, 0.05, 128, 0.02, rep="sphere_exact")
+    cmod.input_cache.clear()
+    concentric(f, p, 20.0, AIR)
+    ((value, _),) = cmod.input_cache._entries.values()
+    arrays = [a for a in value if isinstance(a, np.ndarray)]
+    assert len(arrays) == 2 and not any(a.flags.writeable for a in arrays)
+    before = [a.copy() for a in arrays]
+    for ds in (5.0, 20.0, 41.0):
+        concentric(f, p, ds, AIR)
+    for a, b in zip(arrays, before, strict=True):
+        np.testing.assert_array_equal(a, b)

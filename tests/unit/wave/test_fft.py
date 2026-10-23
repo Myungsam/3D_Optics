@@ -316,3 +316,16 @@ def test_fast_pad_cells_examples():
     assert wfft.fast_pad_cells(512, 2) == 512
     with pytest.raises(ValueError, match="pad"):
         wfft.fast_pad_cells(10, 0)
+
+
+def test_apply_quadrant_out_of_place_keeps_the_spectrum_and_the_same_products():
+    rng = np.random.default_rng(4)
+    shape = (12, 9)
+    spec = rng.standard_normal(shape) + 1j * rng.standard_normal(shape)
+    quad = np.exp(1j * rng.uniform(0.0, 6.0, (7, 5)))
+    keep = spec.copy()
+    out = wfft.apply_quadrant(spec, quad, out=np.empty_like(spec))
+    np.testing.assert_array_equal(spec, keep)
+    inplace = keep.copy()
+    assert wfft.apply_quadrant(inplace, quad) is inplace
+    np.testing.assert_array_equal(out, inplace)

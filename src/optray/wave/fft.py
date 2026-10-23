@@ -204,10 +204,13 @@ def unfold_quadrant(quadrant: np.ndarray, shape: tuple[int, int]) -> np.ndarray:
     return out
 
 
-def apply_quadrant(spec: np.ndarray, quadrant: np.ndarray) -> None:
-    """``spec *= H`` in place, with ``H`` given by its quadrant; no full-grid copy of ``H``."""
+def apply_quadrant(spec: np.ndarray, quadrant: np.ndarray, out: np.ndarray | None = None) -> np.ndarray:
+    """``spec *= H`` in place, or ``out = spec·H`` with ``spec`` unchanged (the same products), with ``H`` given by
+    its quadrant; no full-grid copy of ``H``. Returns the product array."""
+    dst = spec if out is None else out
     for target, view in _mirrored(quadrant, spec.shape):
-        spec[target] *= view
+        np.multiply(spec[target], view, out=dst[target])
+    return dst
 
 
 def _wrap_slices(n: int, n_new: int) -> tuple[tuple[slice, slice], tuple[slice, slice]]:

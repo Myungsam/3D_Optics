@@ -36,6 +36,15 @@ With ``t = (u/R_u, v/R_v)`` constant along each ray and ``G(t) = √(1 + |t|²) 
 
 Sign convention D18 (Siegman): phase = −k0·OPL, R > 0 diverges, R < 0 converges (focus at
 ``s_mm − R``). Crossing the centre (R₁·R₂ ≤ 0) is rejected; near focus the Debye route applies.
+
+Input cache
+-----------
+Only the kernel depends on Δs; the input side of a call (the zero-padded forward spectrum of the residual, its
+lit-pixel step and sinθ_max) depends on the residual alone. A replay that sends the same input to many planes (a GSM
+mode's memoised anchor, W6 P1) reuses it from ``input_cache``, a byte-budget LRU (``CONCENTRIC_INPUT_CACHE_MAX_BYTES``)
+whose stored arrays are read-only. The key holds the grid, the radii, the padding and a strided sample of the
+residual; a hit counts only when the stored input equals the residual exactly, so it returns the bits a fresh build
+would. The kernel product is written to a new buffer, never into the cached spectrum.
 """
 
 from __future__ import annotations
@@ -65,8 +74,15 @@ from optray.wave.propagators._common import check_inputs, make_result
 SUPPORT_REL_INTENSITY = 1e-4  # θ_max ignores pixels below this × peak (the Nyquist watch reads lit pixels, N15)
 RADIUS_ISOTROPY_REL = 1e-12  # |R_u − R_v| below this × |R| skips the principal-axis rotation
 RESAMPLE_ORDER = 3  # spline order for the principal-axis resampling of a rotated plane input
+CONCENTRIC_INPUT_CACHE_MAX_BYTES = 192 * 2**20
+"""Budget of ``input_cache`` (W6 P1, lead decision): about 9 entries of a 512² input at pad 2 (4 MB input copy +
+16 MB complex128 spectrum each), one anchor per mode of a 9-mode GSM cache."""
+INPUT_KEY_SAMPLES = 4096  # strided input samples hashed into the ``input_cache`` key (a hit is confirmed in full)
 
 _ROUTE = float(get_args(OutRoute).index("concentric"))
+
+input_cache = wfft.KernelCache(CONCENTRIC_INPUT_CACHE_MAX_BYTES)
+"""Input side of the residual BL-ASM per residual input (module docstring, "Input cache"); stored arrays read-only."""
 
 
 def _g(t2):
@@ -122,24 +138,53 @@ def residual_kernel(shape, du, dv, wl_m_mm, zu, zv, limit):
     return h, lu, lv
 
 
-def _residual_asm(res, du, dv, wl0_mm, n, zu, zv, pad, limit, workers):
-    """BL-ASM of the residual envelope with per-axis distances (zu, zv) on a fixed grid.
+def _input_entry(res, du, dv, ref_R, pad, workers):
+    """(input copy, forward spectrum of ``res`` zero padded ×``pad``, lit-pixel step of ``res``, sinθ_max)."""
+    from optray.wave.propagators.pop4 import lit_phase_step  # pop4 imports this module
 
-    The envelope kernel ``exp(+i·2π·(z_u·f_u² + z_v·f_v²)/(a + √(a² − f²)))``, ``a = 1/λ_m``,
-    is the D18 ASM kernel when z_u = z_v; evanescent components are removed. The kernel is cached in
-    ``wave.fft.kernel_cache`` keyed (padded shape, du, dv, λ0, z_u, n, z_v, limit).
-    """
     ny, nx = res.shape
     nyp, nxp = ny * pad, nx * pad
     y0, x0 = nyp // 2 - ny // 2, nxp // 2 - nx // 2
     buf = np.zeros((nyp, nxp), np.complex128)
     buf[y0 : y0 + ny, x0 : x0 + nx] = res
-    w = wfft.workers(workers)
-    spec = sfft.fft2(buf, overwrite_x=True, workers=w)
+    spec = sfft.fft2(buf, overwrite_x=True, workers=wfft.workers(workers))
+    return res.copy(), spec, lit_phase_step(res), _sin_theta_max(res, du, dv, ref_R)
+
+
+def _input_side(res, du, dv, ref_R, pad, workers):
+    """``(spectrum, lit step, sinθ_max)`` of the residual input from ``input_cache`` (module docstring, "Input
+    cache"): keyed by grid, radii, pad and a strided sample of ``res``; a key hit is used only when its stored input
+    equals ``res`` exactly, otherwise the entry is built afresh (and not stored)."""
+    flat = res.reshape(-1)
+    sample = flat[:: max(1, flat.size // INPUT_KEY_SAMPLES)]
+    key = ("concentric-input", res.shape, float(du), float(dv), *map(float, ref_R), pad, hash(sample.tobytes()))
+    built = []
+
+    def build():
+        built.append(_input_entry(res, du, dv, ref_R, pad, workers))
+        return built[0]
+
+    entry = input_cache.get(key, build)
+    if not (built and entry is built[0]) and not np.array_equal(entry[0], res):
+        entry = _input_entry(res, du, dv, ref_R, pad, workers)
+    return entry[1:]
+
+
+def _residual_asm(spec, shape, du, dv, wl0_mm, n, zu, zv, limit, workers):
+    """BL-ASM of the residual envelope with per-axis distances (zu, zv) on a fixed grid, from the padded input
+    spectrum ``spec`` (``_input_side``; left unchanged) of a residual of ``shape``.
+
+    The envelope kernel ``exp(+i·2π·(z_u·f_u² + z_v·f_v²)/(a + √(a² − f²)))``, ``a = 1/λ_m``,
+    is the D18 ASM kernel when z_u = z_v; evanescent components are removed. The kernel is cached in
+    ``wave.fft.kernel_cache`` keyed (padded shape, du, dv, λ0, z_u, n, z_v, limit).
+    """
+    ny, nx = shape
+    nyp, nxp = spec.shape
+    y0, x0 = nyp // 2 - ny // 2, nxp // 2 - nx // 2
     key = wfft.kernel_key("concentric", (nyp, nxp), du, dv, wl0_mm, zu, n, float(zv), bool(limit))
     h, lu, lv = wfft.kernel_cache.get(key, lambda: residual_kernel((nyp, nxp), du, dv, wl0_mm / n, zu, zv, limit))
-    wfft.apply_quadrant(spec, h)
-    out = sfft.ifft2(spec, overwrite_x=True, workers=w)
+    prod = wfft.apply_quadrant(spec, h, out=np.empty_like(spec))
+    out = sfft.ifft2(prod, overwrite_x=True, workers=wfft.workers(workers))
     return out[y0 : y0 + ny, x0 : x0 + nx], lu, lv
 
 
@@ -224,7 +269,8 @@ class ConcentricTransfer:
 
     ``pad`` is the residual-ASM zero padding (2 = linear convolution, 1 = circular); ``limit``
     applies the Matsushima band limit; ``workers=None`` defers to the scheduler (F-asm-8). Workers are
-    capped by ``wave.fft.workers`` and the residual kernel is cached in ``wave.fft.kernel_cache``.
+    capped by ``wave.fft.workers``, the residual kernel is cached in ``wave.fft.kernel_cache`` and the input side in
+    ``input_cache`` (module docstring).
     """
 
     pad: int = 2
@@ -253,25 +299,26 @@ class ConcentricTransfer:
                 )
         mu, mv = r2[0] / r1[0], r2[1] / r1[1]
 
-        if ds == 0.0:
-            out, lu, lv = res.copy(), math.inf, math.inf
-        else:
-            out, lu, lv = _residual_asm(
-                res, du, dv, field.wl0_mm, n, ds / mu, ds / mv, self.pad, self.limit, self.workers
-            )
-        out = out / math.sqrt(mu * mv)
-        dx2, dy2 = du * mu, dv * mv
-
-        u_in = np.asarray(field.u, np.complex128)
-        p_in = float(np.vdot(u_in, u_in).real) * field.dx * field.dy
-        p_out = float(np.vdot(out, out).real) * dx2 * dy2
-        energy_ratio = p_out / p_in if p_in > 0.0 else 1.0
-        sin_theta = _sin_theta_max(res, du, dv, r1)
         # I5 R3d N15: the shared lit-pixel step (|u| ≥ 0.1·max) against 3π/4; over |u|² > 1e-4·peak a sign-flipping
         # rim read π (LA1131 w 5 past the focus: 3.00 rad, lit 1.10). pop4 imports this module, so import here.
         from optray.wave.propagators.pop4 import MEASURED_STEP_LIMIT, lit_phase_step
 
-        nyquist_ratio = max(lit_phase_step(res), lit_phase_step(out)) / MEASURED_STEP_LIMIT
+        if ds == 0.0:
+            out, lu, lv = res.copy(), math.inf, math.inf
+            lit_in, sin_theta = lit_phase_step(res), _sin_theta_max(res, du, dv, r1)
+        else:
+            spec, lit_in, sin_theta = _input_side(res, du, dv, r1, self.pad, self.workers)
+            out, lu, lv = _residual_asm(
+                spec, res.shape, du, dv, field.wl0_mm, n, ds / mu, ds / mv, self.limit, self.workers
+            )
+        out /= math.sqrt(mu * mv)
+        dx2, dy2 = du * mu, dv * mv
+
+        u_in = res if field.representation == "sphere_exact" else np.asarray(field.u, np.complex128)
+        p_in = float(np.vdot(u_in, u_in).real) * field.dx * field.dy
+        p_out = float(np.vdot(out, out).real) * dx2 * dy2
+        energy_ratio = p_out / p_in if p_in > 0.0 else 1.0
+        nyquist_ratio = max(lit_in, lit_phase_step(out)) / MEASURED_STEP_LIMIT
 
         warnings: list[WaveWarning] = []
         if nyquist_ratio > 1.0:
