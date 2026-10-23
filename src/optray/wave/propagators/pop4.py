@@ -149,6 +149,8 @@ SKIP_PHASE_RAD = 1e-2
 """User/lead decision (W6): an ASM leg whose propagation phase ``k_m·|d|·(1 − cos θ)`` stays below this (≈ λ/600 of
 residual phase; θ from the windowed field's own band) is the identity and is skipped, unless a pilot waist lies
 inside it. The LED full tier's 0.16 µm pilot-waist-to-plane leg (3.3e-3 rad) is the case: 3.4e-4 rel L2."""
+ASTIG_SEPARATION_ZR = 1.0  # option (a): principal pilot waists farther apart than this × the larger zR
+SINGLE_ASM_ROUTE_NOTE = "단일 ASM 경로 (비점수차 확장 창)"
 SKIP_BOUND_RAD = 100.0 * SKIP_PHASE_RAD  # legs whose Nyquist-angle bound exceeds this are not band-checked (cost)
 
 
@@ -804,6 +806,46 @@ def leg_phase_rad(field: Field, d: float, n_medium: float) -> float:
     return min(bound, phase((wl_m * bx) ** 2 + (wl_m * by) ** 2))
 
 
+def _single_asm_fits(route, field: Field, pilot: PilotState, grid: GridSpec) -> bool:
+    """Option (a) (lead decision, W6): a concentric out-route of an astigmatic pilot runs as ONE ASM leg over the whole
+    segment when that leg needs no pitch coarsening and keeps the plane field sampled. Conditions:
+
+    - ``grid.auto_promote``; the route is ``concentric``; the pilot's principal axes are the grid axes and its waists
+      lie more than ``ASTIG_SEPARATION_ZR`` × the larger zR apart (the beam has no single sphere);
+    - one ``_fit_window`` over the segment keeps the pitch and is not capped at ``n_max``;
+    - the plane field's phase step at the beam edge, ``k0·|Re(Q⁻¹)_ii|·h_i·d_i``, stays ≤ ``NYQUIST_GRADIENT_LIMIT`` at
+      both ends (``h_i`` the support half-width holding all but ``WINDOW_TAIL_REL`` of the power, grown by the pilot
+      at the end), and the input plane field's measured lit step does too.
+
+    Otherwise the route's own legs run. Astigmatic test beam (x waist at 50 with zR 2, y waist at 80 with zR 20,
+    150 mm): 529 → 40 ms at equal energy, analytic rms 1.67e-4 → 1.57e-4 waves."""
+    if not grid.auto_promote or route.out_route != "concentric" or pilot.axes_angle_rad != 0.0:
+        return False
+    if not any(st.kind == "concentric" for st in route.steps):
+        return False
+    sw, zr = pilot.s_waist_mm, pilot.zR_mm
+    if not abs(sw[0] - sw[1]) > ASTIG_SEPARATION_ZR * max(zr):
+        return False
+    d = route.steps[-1].s_to_mm - route.steps[0].s_from_mm
+    plane = _to_plane(field)
+    inten = np.abs(plane.u).astype(np.float64) ** 2
+    if not inten.any() or lit_phase_step(plane.u) > NYQUIST_GRADIENT_LIMIT:
+        return False
+    wide, note = _fit_window(plane, pilot, d, grid.n_max)
+    if (wide.dx, wide.dy) != (plane.dx, plane.dy) or (note is not None and "창 제한" in note[1]):
+        return False
+    q_a = np.asarray(pilot.Q)
+    q_b = q_a + (d / pilot.n) * np.eye(2)
+    w_a, w_b = _beam_radii(q_a, pilot.wl0_mm), _beam_radii(q_b, pilot.wl0_mm)
+    for axis, i, pitch in ((1, 0, plane.dx), (0, 1, plane.dy)):
+        h = _tail_half_width_px(inten.sum(axis=1 - axis), WINDOW_TAIL_REL) * pitch
+        grow = w_b[i] / w_a[i] if math.isfinite(w_a[i]) and math.isfinite(w_b[i]) else math.inf
+        for q, hh in ((q_a, h), (q_b, h * grow)):
+            if pilot.k0_per_mm * abs(np.linalg.inv(q).real[i, i]) * hh * pitch > NYQUIST_GRADIENT_LIMIT:
+                return False
+    return True
+
+
 def _skippable(field: Field, pilot: PilotState, a: float, b: float, medium: Medium) -> bool:
     """A build's ASM leg ``a → b`` is the identity to ``SKIP_PHASE_RAD`` and crosses no pilot waist."""
     if b == a or waist_in_span(pilot, a, b) or not np.abs(field.u).any():
@@ -932,6 +974,8 @@ class Pop4:
 
     def _legs(self, route, field: Field, pilot: PilotState) -> list[tuple[str, float, float]]:
         legs = [(st.kind, st.s_from_mm, st.s_to_mm) for st in route.steps]
+        if _single_asm_fits(route, field, pilot, self.grid):  # option (a), lead decision (W6)
+            return [("asm", legs[0][1], legs[-1][2])]
         if route.out_route == "fresnel" and [k for k, _, _ in legs] == ["fresnel", "fresnel"]:
             (_, a, w), (_, _, b) = legs
             one_side = (w - a) * (b - w) <= 0.0 and not waist_in_span(pilot, a, b)
@@ -1019,6 +1063,9 @@ class Pop4:
                 text = "동심 → ASM 전환: 창 확대가 상한 N에 막혀 전환 평면의 평면 필드가 π/2/px를 넘음"
                 warnings.append(("nyquist", text))
         seq = [(k, a, b, pad, None) for k, a, b in legs] if self.plan is None else list(self.plan)
+        if route.out_route == "concentric" and seq and all(row[0] in ("asm", "skip") for row in seq):
+            route_note = "concentric 경로 사용"  # the route's own note; option (a) ran no concentric leg
+            warnings = [(c, t.replace(route_note, SINGLE_ASM_ROUTE_NOTE)) for c, t in warnings]
         for kind, a, b, leg_pad, window in seq:
             d = b - a
             if d == 0.0:

@@ -403,9 +403,10 @@ def test_window_widening_coarsens_the_pitch_when_n_max_binds():
     the window (was energy 0.960 at n_max = 1024). At n_max = 96 even the ×16 limit does not fit: the window is
     capped, the grid warning says so and the segment reports energy_loss (E 0.975). (W5 P3b: the ×7 that passed
     here came from a float32 band estimate; with the concentric → ASM hand-off the ASM leg starts on a 3× coarser
-    pitch and fits down to n_max ≈ 200, losing 0.27 % at 128.)"""
+    pitch and fits down to n_max ≈ 200, losing 0.27 % at 128.) W6 option (a): up to n_max ≈ 874 the whole segment runs
+    as one widened ASM leg without coarsening, so the route's coarsening is checked at n_max = 600."""
     field, pilot = _astigmatic()
-    res = Pop4(grid=GridSpec(n_max=1024), theta_max_rad=ASTIG_THETA)(field, pilot, 150.0, AIR)
+    res = Pop4(grid=GridSpec(n_max=600), theta_max_rad=ASTIG_THETA)(field, pilot, 150.0, AIR)
     assert res.diagnostics["energy_ratio"] == pytest.approx(1.0, abs=TOL_POWER)
     rms, _ = _errors(res.field, 100.0, 70.0, 2.0, 20.0)
     assert rms <= TOL_RMS_WAVES
@@ -1191,3 +1192,60 @@ def test_led_full_tier_skip_stays_within_5e_4_of_the_unskipped_path(monkeypatch)
         assert w_skip == w_full
         a, b = u_full.astype(np.complex128), u_skip.astype(np.complex128)
         assert np.linalg.norm(b - a) / np.linalg.norm(a) <= LED_SKIP_REL_L2
+
+
+# --- W6 option (a): one widened ASM leg for an astigmatic concentric route (lead decision) ---------------------
+
+
+@pytest.mark.parametrize("nx", [512, 1024])
+def test_astigmatic_route_runs_as_one_widened_asm_leg(nx):
+    from optray.wave.propagators.pop4 import SINGLE_ASM_ROUTE_NOTE
+
+    field, pilot = _astigmatic(nx=nx)
+    record = []
+    res = Pop4(theta_max_rad=ASTIG_THETA, record=record)(field, pilot, 150.0, AIR)
+    assert [row[0] for row in record] == ["asm"] and (record[0][1], record[0][2]) == (0.0, 150.0)
+    assert res.field.representation == "plane" and (res.field.dx, res.field.dy) == (field.dx, field.dy)
+    rms, worst = _errors(res.field, 100.0, 70.0, 2.0, 20.0)
+    assert rms <= TOL_RMS_WAVES and worst < ASTIG_MAX_REL
+    assert res.diagnostics["energy_ratio"] == pytest.approx(1.0, abs=TOL_POWER)
+    notes = [t for c, t in res.warnings if c == "fresnel_invalid"]
+    assert notes and all(SINGLE_ASM_ROUTE_NOTE in t and "concentric" not in t for t in notes)
+    assert ("grid_promoted" in [c for c, _ in res.warnings]) == (nx == 512)  # only a real widening warns
+    replay = Pop4(theta_max_rad=ASTIG_THETA, plan=tuple(record))(field, pilot, 150.0, AIR)  # a replay follows it
+    np.testing.assert_array_equal(replay.field.u, res.field.u)
+    assert [w for w in replay.warnings if w[0] == "fresnel_invalid"] == [
+        w for w in res.warnings if w[0] == "fresnel_invalid"
+    ]
+
+
+def test_astigmatic_route_is_kept_when_one_asm_leg_needs_a_coarser_pitch():
+    field, pilot = _astigmatic()
+    record = []
+    res = Pop4(grid=GridSpec(n_max=600), theta_max_rad=ASTIG_THETA, record=record)(field, pilot, 150.0, AIR)
+    assert [row[0] for row in record] == ["concentric", "asm", "concentric"]
+    assert any("concentric 경로 사용" in t for c, t in res.warnings if c == "fresnel_invalid")
+
+
+def test_rotated_astigmatic_pilot_keeps_the_route():
+    """The gate needs the pilot's principal axes on the grid axes (the widened window and the edge-phase check are
+    per grid axis): the same beam unrotated passes it, rotated by 0.3 rad it does not."""
+    from optray.wave.propagators.pop4 import _single_asm_fits
+
+    field, pilot = _astigmatic()
+    c, s_ = math.cos(0.3), math.sin(0.3)
+    rot = np.array([[c, -s_], [s_, c]])
+    rotated = PilotState(rot @ np.asarray(pilot.Q) @ rot.T, 0.0, 1.0, pilot.wl0_um, IDENTITY_FRAME)
+    assert rotated.axes_angle_rad != 0.0
+    assert _single_asm_fits(segment_route(pilot, 150.0, ASTIG_THETA), field, pilot, GridSpec())
+    route = segment_route(rotated, 150.0, ASTIG_THETA)
+    assert not _single_asm_fits(route, field, rotated, GridSpec())
+
+
+def test_stigmatic_beam_keeps_the_concentric_route():
+    """One sphere: the waists coincide, so the gate does not apply (the concentric scaled frame is the right tool)."""
+    from optray.wave.propagators.pop4 import _single_asm_fits
+
+    field, pilot = _gaussian_input(-200.0, 0.02, GAUSS_WL_UM, 256, 3.0, "plane")
+    route = segment_route(pilot, 150.0, ASTIG_THETA)
+    assert not _single_asm_fits(route, field, pilot, GridSpec())
