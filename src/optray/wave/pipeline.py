@@ -190,8 +190,9 @@ to that gap's entry plane (the plane through the surface's chief hit, ``out_s_mm
 gap and tier, kept with its map), then one pop4 call in the gap's medium over the chief path to the plane, θ_max
 bound to the entry's a2 value as after any a2 element. The free gap is homogeneous, so the hop is the scalar wave
 solution (exact-sphere concentric transfer plus residual BL-ASM for these converging beams): it keeps the power
-exactly and adds the diffraction that the geometric a2 map to each plane left out (lead decision, W6: a wave hop in
-the glass is the spec's "면별 파동 전파, 렌즈 내부 포함"). Against that former a2-to-the-plane section (AC-18 beam):
+exactly and adds the diffraction that the geometric a2 map to each plane left out (user decision 2026-10-23, on the
+lead's W6 proposal: a wave hop in the glass is the spec's "면별 파동 전파, 렌즈 내부 포함"). Against that former
+a2-to-the-plane section (AC-18 beam):
 
 - LA1131 ≤ 4.2e-4 complex / 6.6e-6 intensity rel L2 and AL100200G ≤ 1.6e-3 / 3.1e-5, the same at 512² and 1024²,
   while each path changes by only 1e-5 between those grids: converged, so physics (diffraction).
@@ -204,22 +205,23 @@ the glass is the spec's "면별 파동 전파, 렌즈 내부 포함"). Against t
   The hop to the exit plane carried through that surface alone matches the chain's field after it to the same bound
   (LA1131 4.1e-4, AL100200G 1.6e-3), so sections do not jump at the exit beyond the in-glass deviation.
 
-A section costs the hop (~0.06 s at 512²) instead of a fresh a2 trace (0.35-0.72 s). A full-tier build starts one
-background thread per gap that makes its entry plane right after the build (off the AC-18 rebuild clock; skipped when
-the build's token is cancelled); a query that comes earlier waits for that gap's entry only. The preview tier takes
-the same path and makes its entries on first use (55-120 ms). Surface planes (path 0) are the entry itself, as
-before. pop4's route note ``fresnel_invalid`` is left out of a hop's warnings (a section of the a2 path had none); a
-replay to an interior plane runs the entry operator's kept map and the hop on the plan of the ``at()`` call for that
-plane.
+A section costs the hop (~0.06 s at 512²) instead of a fresh a2 trace (0.35-0.72 s). An entry plane is made on
+first use (0.3-0.55 s at 512², 55-120 ms on the 256² preview), or ahead of it by :meth:`PipelineCache.warm_interiors`,
+which the session calls in the background after ``ready`` (not in the build: it would add an a2 call per gap to the
+AC-18 rebuild clock); a query waits only for its own gap's entry. The preview tier takes the same path. Surface
+planes (path 0) are the entry itself, as before. pop4's route note ``fresnel_invalid`` is left out of a hop's warnings
+(a section of the a2 path had none); a replay to an interior plane runs the entry operator's kept map and the hop on
+the plan of the ``at()`` call for that plane.
 
 Power ledger (I5 R3c F4, build side): every free segment and every operator whose span has no explicit aperture
 multiplies its unwarned power ratio into a numeric-loss ledger (a step that warned ``energy_loss`` already reported
 its loss and counts as 1). A segment section whose ledger × the loss within its segment falls below
 ``1 − ENERGY_LOSS_WARN_REL`` with no ``energy_loss`` among its warnings gets ``energy_loss`` "누적 전력 손실":
 sub-threshold losses (0.65 % per 100 mm of a disc's edge diffraction past its window) add up instead of staying
-silent. Physical clipping (D20 apertures) never enters it. Known gap: an operator WITH apertures in its span does
-not expose its numeric share (a2's map ratio is internal; diagnostics keys are a contract Literal), so its step is
-left out of the ledger; element interior sections are not checked.
+silent. Physical clipping (D20 apertures) never enters it: an operator WITH apertures in its span enters with its
+numeric share alone, ``map_energy_ratio`` (contract v1.12: the map's power ratio with the apertures excluded; 1 when
+the operator reports none, e.g. PARAXIAL), unless it warned ``energy_loss`` itself (I5 R3d N9). Element interior
+sections are not checked (the in-glass hop keeps the power; its entry plane is the element operator's).
 
 Cancel: :meth:`WavePipeline.build_cache` checks the token between operators and segments and raises
 ``concurrent.futures.CancelledError``.
@@ -994,6 +996,22 @@ class PipelineCache:
                 notes.append(("energy_loss", text))
         self._replay_local.warnings = list(dict.fromkeys(notes))
         return out
+
+    def warm_interiors(self, cancel: CancelToken | None = None) -> None:
+        """Make every in-glass entry plane now (one thread per glass gap; returns when all are made or ``cancel`` was
+        set before a gap started), so the first section in each gap costs one hop (module docstring, "In-glass
+        sections"). For the session's background after ``ready``; queries meanwhile wait only for their own gap's
+        entry. Kept entries are not made again."""
+        jobs = [
+            threading.Thread(target=_warm, args=(piece, i, cancel), daemon=True)
+            for piece in self._pieces
+            if isinstance(piece, _Interior)
+            for i in range(len(piece.gaps))
+        ]
+        for job in jobs:
+            job.start()
+        for job in jobs:
+            job.join()
 
     def replay_warnings(self) -> list[WaveWarning]:
         """The warnings of the CALLING THREAD's most recent :meth:`replay` on this cache (contract v1.9 C2: "the most
@@ -1846,6 +1864,8 @@ class _Build:
             self.warnings.extend(res.warnings)
             if not any(self.surfaces[k].apertures for k in range(op.first, op.end + 1)):  # numeric only (D20)
                 kept *= _unwarned_ratio(used, res.field, res.warnings)
+            elif not any(code == "energy_loss" for code, _ in res.warnings):  # its numeric share (v1.12, R3d N9)
+                kept *= float(res.diagnostics.get("map_energy_ratio", 1.0))
             if op.end != op.first:
                 self._near_caustic(op, p_in, mats)
             label = self.labels[op.end]
@@ -1891,11 +1911,6 @@ class _Build:
         cache.plane, cache.plane_wl_um, cache.chain = _plane_of(field), self.wl, tuple(chain)
         cache.located = tuple((self.labels[k], w) for k, w in self.located)
         cache.warnings = tuple(dict.fromkeys((*(w for _, w in self.located), *cache.warnings)))
-        if not self.preview:  # in-glass entry planes, made after the build (off the rebuild clock)
-            for piece in pieces:
-                if isinstance(piece, _Interior):
-                    for i in range(len(piece.gaps)):
-                        threading.Thread(target=_warm, args=(piece, i, self.cancel), daemon=True).start()
         return cache
 
     def _gap(
@@ -1990,9 +2005,8 @@ class _Build:
 
 
 def _warm(piece: _Interior, i: int, cancel: CancelToken | None) -> None:
-    """Background: make gap ``i``'s entry plane of a full-tier build that has just finished, so the first in-glass
-    section costs one hop (module docstring, "In-glass sections"); skipped when the build's token is cancelled. A
-    failure is left to the query, which makes the entry again and raises."""
+    """Make gap ``i``'s entry plane unless ``cancel`` is set (:meth:`PipelineCache.warm_interiors`). A failure is left
+    to the query, which makes the entry again and raises."""
     if cancel is not None and cancel.is_cancelled():
         return
     try:
