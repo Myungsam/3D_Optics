@@ -20,7 +20,7 @@ A job is ``fn(ctx)``. It reports progress through ``ctx.report`` and polls ``ctx
 
 - generation tags: every ``ProgressUpdate`` carries the job's generation;
 - heartbeats: while a job runs, an image-less update repeats the last progress every
-  ``HEARTBEAT_S`` unless a real update was just sent;
+  ``HEARTBEAT_S`` (counted from the job's start, not its submit) unless a real update was just sent;
 - one terminal update: ``done`` (progress 1) when ``fn`` returns, ``done`` + ``cancelled`` the
   moment the job is cancelled, or an error update when ``fn`` raises (see :func:`is_error`).
   Cancelling queues the terminal update at once (well inside ``CANCEL_DEADLINE_S``) and every
@@ -482,6 +482,8 @@ class Scheduler:
     def _run(self, job: Job, fn: Callable[[JobContext], None]) -> None:
         try:
             if not job.cancelled:
+                with job._lock:  # the heartbeat interval counts from the start, not from the submit
+                    job._last_emit = time.monotonic()
                 ctx = JobContext(job, self, self._reshare(job))
                 ctx._rescope(ctx.fft_threads)
                 try:
