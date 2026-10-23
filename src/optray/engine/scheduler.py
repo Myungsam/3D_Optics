@@ -10,7 +10,9 @@ boundary): the fair share ``job_fft_threads(lane, running)``, but never more tha
 jobs of the lane leave (at least 1). A lone background job gets 4; a second one starts with what the
 first leaves (1) and both settle at 2 once the first passes a checkpoint; the survivor gets 4 back at
 its next checkpoint. Until the older job's next checkpoint the lane may hold one thread more than its
-budget (the newcomer's floor of 1), never two jobs at 4. Background jobs yield at
+budget (the newcomer's floor of 1), never two jobs at 4. A ``helper`` job (``submit(helper=True)``: the
+session's cache warming) always gets 1 thread and is not a peer, so a user job running beside it gets
+``budget - 1`` (3) and the whole budget once it ends. Background jobs yield at
 ``JobContext.checkpoint()`` while interactive work is queued or running (bounded, see below).
 
 A job is ``fn(ctx)``. It reports progress through ``ctx.report`` and polls ``ctx.token`` (and calls
@@ -136,9 +138,17 @@ class Token:
 class Job:
     """Handle returned by ``Scheduler.submit``."""
 
-    def __init__(self, kind: ProgressKind, lane: Lane, generation: Generation, on_progress: ProgressCallback) -> None:
+    def __init__(
+        self,
+        kind: ProgressKind,
+        lane: Lane,
+        generation: Generation,
+        on_progress: ProgressCallback,
+        helper: bool = False,
+    ) -> None:
         self.kind = kind
         self.lane = lane
+        self.helper = helper  # 1 thread, never a peer (module docstring)
         self.generation = generation
         self.token = Token()
         self._on_progress = on_progress
@@ -363,9 +373,11 @@ class Scheduler:
         *,
         lane: Lane = "background",
         supersede: bool = True,
+        helper: bool = False,
     ) -> Job:
-        """Queue a job. Earlier live jobs of the same kind are cancelled first (``supersede``)."""
-        job = Job(kind, lane, generation, on_progress)
+        """Queue a job. Earlier live jobs of the same kind are cancelled first (``supersede``); a ``helper``
+        job runs on 1 thread and leaves the rest of the lane's budget to the other jobs."""
+        job = Job(kind, lane, generation, on_progress, helper)
         with self._cond:
             if self._closed:
                 raise RuntimeError("scheduler is shut down")
@@ -452,10 +464,14 @@ class Scheduler:
 
     def _share_locked(self, job: Job) -> int:
         """The job's thread share now (module docstring), recorded in ``_held``."""
-        peers = [j for j in self._jobs if j.lane == job.lane and j._running]
-        others = sum(self._held.get(j, 0) for j in peers if j is not job)
-        fair = job_fft_threads(job.lane, len(peers))
-        share = max(1, min(fair, LANE_THREAD_BUDGET[job.lane] - others))
+        running = [j for j in self._jobs if j.lane == job.lane and j._running]
+        if job.helper:
+            share = 1
+        else:
+            peers = [j for j in running if not j.helper]
+            others = sum(self._held.get(j, 1 if j.helper else 0) for j in running if j is not job)
+            fair = job_fft_threads(job.lane, len(peers))
+            share = max(1, min(fair, LANE_THREAD_BUDGET[job.lane] - others))
         self._held[job] = share
         return share
 

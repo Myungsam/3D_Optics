@@ -43,7 +43,8 @@ State rules:
   cannot be interrupted, so a warm started right before a setter would compete with the next build
   (rebuild clock x1.2-2.5 in the W6 warm A/B). Its token is the job's plus the tier's build token, so a
   bump, ``cancel(gen | None, "cache")``, ``cancel()`` and ``close()`` stop it before the next gap;
-  ``cancel(gen)`` (LED / mask) does not. It never delays a publish.
+  ``cancel(gen)`` (LED / mask) does not. It never delays a publish. It is a scheduler ``helper`` job: 1
+  thread, so an LED or mask job beside it keeps 3 of the lane's 4.
 - ``section_at`` serves the newest cache of the current generation; while none exists yet it waits
   up to ``SECTION_WAIT_S`` for the preview (``TimeoutError`` after that), and it raises
   ``RuntimeError`` when the build failed or was cancelled. The wait is for non-GUI callers (AC tests,
@@ -510,7 +511,13 @@ class Session:
                 return
             try:
                 self._scheduler.submit(
-                    "cache", gen, partial(_warm_job, warm, tier), _ignore, lane="background", supersede=False
+                    "cache",
+                    gen,
+                    partial(_warm_job, warm, tier),
+                    _ignore,
+                    lane="background",
+                    supersede=False,
+                    helper=True,
                 )
             except RuntimeError:  # closed meanwhile
                 pass

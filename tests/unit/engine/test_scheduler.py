@@ -823,3 +823,41 @@ def test_background_jobs_share_the_lane_budget_dynamically(sched):
     a_release.set()
     assert sa.done.wait(_WAIT)
     assert sched._held == {}  # nothing held after the jobs end
+
+
+def test_a_helper_job_takes_one_thread_and_leaves_the_rest_to_a_user_job(sched):
+    """The session's cache warming is a helper job: 1 thread, not a peer, so a user job beside it gets >= 3
+    (budget - 1), and 4 once the helper ends."""
+    seen: dict[str, list[int]] = {"helper": [], "user": []}
+    helper_running, helper_release, user_release = threading.Event(), threading.Event(), threading.Event()
+
+    def helper(ctx: JobContext) -> None:
+        seen["helper"].append(wave_fft.fft_threads())
+        helper_running.set()
+        helper_release.wait(_WAIT)
+
+    def user(ctx: JobContext) -> None:
+        seen["user"].append(wave_fft.fft_threads())
+        while not user_release.is_set():
+            if ctx.checkpoint():
+                return
+            seen["user"].append(wave_fft.fft_threads())
+            time.sleep(0.005)
+
+    sh, su = Sink(), Sink()
+    sched.submit("cache", 1, helper, sh, supersede=False, helper=True)
+    assert helper_running.wait(_WAIT)
+    sched.submit("mask", 1, user, su)
+    deadline = time.monotonic() + _WAIT
+    while len(seen["user"]) < 3 and time.monotonic() < deadline:
+        time.sleep(0.005)
+    assert seen["helper"] == [1]
+    assert min(seen["user"]) >= 3 and seen["user"][0] == 3
+    helper_release.set()
+    assert sh.done.wait(_WAIT)
+    deadline = time.monotonic() + _WAIT
+    while seen["user"][-1] != 4 and time.monotonic() < deadline:
+        time.sleep(0.005)
+    assert seen["user"][-1] == 4
+    user_release.set()
+    assert su.done.wait(_WAIT)
