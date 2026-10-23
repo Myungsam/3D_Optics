@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import math
 import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import get_args
 
@@ -84,6 +85,9 @@ CONCENTRIC_INPUT_CACHE_MAX_BYTES = 384 * 2**20
 anchor and the glass-gap entry plane; at 192 MB the two evicted each other on every glass↔image switch)."""
 INPUT_KEY_SAMPLES = 4096  # strided input samples hashed into the ``input_cache`` key (a hit is confirmed in full)
 SCRATCH_MAX_PER_SHAPE = 4  # kernel-product buffers kept per padded shape for reuse (W6 P2a, lead decision)
+CONCENTRIC_SCRATCH_MAX_BYTES = 256 * 2**20
+"""Bytes of free kernel-product buffers kept over all padded shapes (I6 R1 M3): past it the least recently used
+shape gives its buffers up first (4 buffers of a 1024² grid are 64 MB)."""
 
 _ROUTE = float(get_args(OutRoute).index("concentric"))
 
@@ -91,7 +95,7 @@ input_cache = wfft.KernelCache(CONCENTRIC_INPUT_CACHE_MAX_BYTES)
 """Input side of the residual BL-ASM per residual input (module docstring, "Input cache"); stored arrays read-only."""
 
 _scratch_lock = threading.Lock()
-_scratch: dict[tuple[int, int], list[np.ndarray]] = {}  # free kernel-product buffers per padded shape
+_scratch: OrderedDict[tuple[int, int], list[np.ndarray]] = OrderedDict()  # free product buffers per shape, LRU first
 
 
 def _g(t2):
@@ -207,16 +211,34 @@ def _take_scratch(shape: tuple[int, int]) -> np.ndarray:
     with _scratch_lock:
         free = _scratch.get(shape)
         if free:
+            _scratch.move_to_end(shape)
             return free.pop()
     return np.empty(shape, np.complex128)
 
 
 def _give_scratch(buf: np.ndarray) -> None:
-    """Return a buffer its call no longer reads; at most ``SCRATCH_MAX_PER_SHAPE`` are kept per shape."""
+    """Return a buffer its call no longer reads; at most ``SCRATCH_MAX_PER_SHAPE`` are kept per shape and
+    ``CONCENTRIC_SCRATCH_MAX_BYTES`` in all (the least recently used shape is dropped first)."""
     with _scratch_lock:
         free = _scratch.setdefault(buf.shape, [])
+        _scratch.move_to_end(buf.shape)
         if len(free) < SCRATCH_MAX_PER_SHAPE:
             free.append(buf)
+        total = sum(b.nbytes for bufs in _scratch.values() for b in bufs)
+        while total > CONCENTRIC_SCRATCH_MAX_BYTES:
+            shape, bufs = next(iter(_scratch.items()))
+            if bufs:
+                total -= bufs.pop().nbytes
+            if not bufs:
+                del _scratch[shape]
+
+
+@wfft.on_clear_caches
+def clear_caches() -> None:
+    """Empty ``input_cache`` and the free product buffers (run by ``wave.fft.clear_caches``)."""
+    input_cache.clear()
+    with _scratch_lock:
+        _scratch.clear()
 
 
 def _sin_theta_max(res, du, dv, ref_R) -> float:
