@@ -18,7 +18,8 @@ A job is ``fn(ctx)``. It reports progress through ``ctx.report`` and polls ``ctx
   moment the job is cancelled, or an error update when ``fn`` raises (see :func:`is_error`).
   Cancelling queues the terminal update at once (well inside ``CANCEL_DEADLINE_S``) and every
   later update of that job is dropped, so nothing arrives after the terminal update;
-- supersession: ``submit`` cancels earlier jobs of the same kind; ``cancel`` selects by generation
+- supersession: ``submit`` cancels earlier jobs of the same kind (unless ``supersede=False``, for a
+  helper job that must not stop the job it follows); ``cancel`` selects by generation
   and/or kind (no arguments cancels everything).
 
 Delivery. A job's updates go through a per-job FIFO and are delivered **outside** the job lock by
@@ -333,13 +334,14 @@ class Scheduler:
         on_progress: ProgressCallback,
         *,
         lane: Lane = "background",
+        supersede: bool = True,
     ) -> Job:
-        """Queue a job. Earlier live jobs of the same kind are cancelled first."""
+        """Queue a job. Earlier live jobs of the same kind are cancelled first (``supersede``)."""
         job = Job(kind, lane, generation, on_progress)
         with self._cond:
             if self._closed:
                 raise RuntimeError("scheduler is shut down")
-            stale = [j for j in self._jobs if j.kind == kind]
+            stale = [j for j in self._jobs if j.kind == kind] if supersede else []
             self._jobs.append(job)
             self._pending[lane].append((job, fn))
         for j in stale:

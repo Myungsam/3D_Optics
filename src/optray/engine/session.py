@@ -35,6 +35,13 @@ State rules:
   preview losing the GIL to the full build). ``preview_n == n`` builds the full tier once
   (``building_preview`` -> ``ready``), which then serves every tier. No cache is built without a lens or
   a source, or for an LED source (state ``idle``; LED sections are ``start_led_section``).
+- Warming (perf-cache 3648dec): after a tier publishes, a cache with ``warm_interiors`` (PipelineCache;
+  GsmCache and fakes have none and are skipped) makes its in-glass entry planes in a background-lane job
+  of kind ``"cache"`` that does not supersede the build. The job first waits at its checkpoint while the
+  build runs (R8: no warming during a build; the preview tier is warmed after the full build ends), and
+  its token is the job's plus the tier's build token, so a bump, ``cancel(gen | None, "cache")``,
+  ``cancel()`` and ``close()`` stop it; ``cancel(gen)`` (LED / mask) does not. It never delays a
+  publish and is not part of the rebuild clock.
 - ``section_at`` serves the newest cache of the current generation; while none exists yet it waits
   up to ``SECTION_WAIT_S`` for the preview (``TimeoutError`` after that), and it raises
   ``RuntimeError`` when the build failed or was cancelled. The wait is for non-GUI callers (AC tests,
@@ -313,6 +320,29 @@ class _TierToken:
         self._dropped.set()
 
 
+class _AnyToken:
+    """Cancelled as soon as one of its tokens is."""
+
+    def __init__(self, *tokens: CancelToken) -> None:
+        self._tokens = tokens
+
+    def is_cancelled(self) -> bool:
+        return any(token.is_cancelled() for token in self._tokens)
+
+
+def _ignore(_: ProgressUpdate) -> None:
+    pass
+
+
+def _warm_job(warm: Callable[[CancelToken], None], tier: _TierToken, ctx: JobContext) -> None:
+    """Background job: wait out the build (checkpoint), then ``warm_interiors`` under the job and tier tokens."""
+    if ctx.checkpoint():
+        return
+    token = _AnyToken(ctx.token, tier)
+    if not token.is_cancelled():
+        warm(token)
+
+
 def _publish(
     ref: weakref.ref[Session],
     status: CacheStatus,
@@ -366,6 +396,11 @@ def _build_job(
         status = CacheStatus(gen, built, built_msg, time.perf_counter() - t0)
         if not _publish(ref, status, on_status, cache, preview, token):
             return
+        warm = getattr(cache, "warm_interiors", None)
+        sess = ref()
+        if warm is not None and sess is not None:
+            sess._submit_warm(gen, warm, token)
+        del sess
 
 
 def _on_cache_update(
@@ -456,6 +491,18 @@ class Session:
         for token, g in self._queries.items():
             if which(g):
                 token.set()
+
+    def _submit_warm(self, gen: Generation, warm: Callable[[CancelToken], None], tier: _TierToken) -> None:
+        """Queue the warming of a published tier (module docstring); nothing for an overtaken generation."""
+        with self._submit_lock:
+            if self.generation != gen:
+                return
+            try:
+                self._scheduler.submit(
+                    "cache", gen, partial(_warm_job, warm, tier), _ignore, lane="background", supersede=False
+                )
+            except RuntimeError:  # closed meanwhile
+                pass
 
     def _start_preimport(self) -> None:
         with self._cond:

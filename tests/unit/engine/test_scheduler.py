@@ -748,3 +748,19 @@ def test_a_job_cancelled_in_its_preview_keeps_the_preview_warnings(sched):
     release.set()
     last = sink.updates()[-1]
     assert last.cancelled and last.warnings == (_W3,)
+
+
+def test_submit_without_supersede_leaves_same_kind_jobs_running(sched):
+    """A helper job (the session's interior warming, kind "cache") must not cancel the build it follows; a later
+    superseding submit still cancels both."""
+    started, release = threading.Event(), threading.Event()
+    first, helper, newer = Sink(), Sink(), Sink()
+    sched.submit("cache", 1, _blocker(started, release), first, lane="interactive")
+    assert started.wait(_WAIT)
+    helper_started = threading.Event()
+    sched.submit("cache", 1, _blocker(helper_started, release), helper, supersede=False)
+    assert helper_started.wait(_WAIT)
+    assert not first.done.is_set()
+    sched.submit("cache", 2, lambda ctx: None, newer, lane="interactive")
+    assert first.done.wait(_WAIT) and helper.done.wait(_WAIT) and newer.done.wait(_WAIT)
+    assert first.updates()[-1].cancelled and helper.updates()[-1].cancelled
