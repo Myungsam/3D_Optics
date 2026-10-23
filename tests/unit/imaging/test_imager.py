@@ -16,7 +16,6 @@ import dataclasses
 import gc
 import math
 import threading
-import time
 from concurrent.futures import CancelledError
 
 import numpy as np
@@ -45,6 +44,7 @@ from optray.imaging import imager
 _REAL_RESOLVERS = (imager._pipeline_factory, imager._resample, imager._fourier4f)  # before the fakes patch them
 
 WL = 0.5
+HANG_S = 120.0  # gated-thread tests: a deadlock fails after this, it never orders anything
 F = 100.0
 RHO = 1.0
 L = 2.5
@@ -566,8 +566,8 @@ def test_cancel_is_checked_per_batch():
     token.flag = True
     with pytest.raises(CancelledError):
         next(it)
-    time.sleep(10 * imager.POLL_S)  # tasks already past their cancel check finish their replay
-    # the first batch (on-axis point via at()) plus at most the one batch the pool had queued ahead, never more
+    # the first batch (on-axis point via at()) plus at most the one batch the pool had queued ahead, never more:
+    # only those tasks were ever submitted, so the bound holds whenever the in-flight ones finish
     assert imager.BATCH_POINTS - 1 <= FakePipeline.caches[-1].replays <= 2 * imager.BATCH_POINTS - 1
 
 
@@ -1363,46 +1363,50 @@ def test_pooled_replays_equal_the_serial_order(monkeypatch):
 
 
 def test_cancel_ends_the_job_while_replays_are_still_in_flight(monkeypatch):
-    # mask cancel latency: the iterator does not wait for running replays, and nothing new starts after it
+    # mask cancel latency: the iterator does not wait for running replays, and nothing new starts after it.
+    # Ordering comes from events the test controls (no sleeps, no polling); HANG_S only turns a hang into a failure.
     FakePipeline.na = RHO / F
-    gate = threading.Event()
-    free = imager.BATCH_POINTS - 1  # the first batch's replays run; every later point blocks on the gate
+    free = imager.BATCH_POINTS - 1  # the first batch's replays run; every later point blocks until released
     (pts,) = imager.abbe_points(_kohler(emitter=1.2), (L, L))
     first_batch = {tuple(nu) for nu in pts.nu[1 : imager.BATCH_POINTS]}  # by point, not by start order (threads race)
-    started, finished = [], []
+    cond, release = threading.Condition(), threading.Event()
+    count = {"started": 0, "ended": 0}
     replay_point = imager._replay_point
 
-    def slow(system, glass, cache, tier, nu, *rest):
-        started.append(1)
+    def bump(key):
+        with cond:
+            count[key] += 1
+            cond.notify_all()
+
+    def gated(system, glass, cache, tier, nu, *rest):
+        bump("started")
         if tuple(nu) not in first_batch:
-            assert gate.wait(10.0)
+            assert release.wait(HANG_S)
         try:  # a released point sees the cancel at its own check and raises: it ends either way
             return replay_point(system, glass, cache, tier, nu, *rest)
         finally:
-            finished.append(1)
+            bump("ended")
 
-    def until(predicate):
-        for _ in range(500):
-            if predicate():
-                return True
-            threading.Event().wait(0.01)
-        return False
+    def wait_for(predicate):
+        with cond:
+            assert cond.wait_for(predicate, HANG_S)
 
-    monkeypatch.setattr(imager, "_replay_point", slow)
+    monkeypatch.setattr(imager, "_replay_point", gated)
     token = Token()
     it = imager.image_mask(
         _system_4f(), FakeGlass(), _kohler(emitter=1.2), _grating(periodic=False), 3 * F, _grid(), token
     )
     assert next(it).is_preview
-    assert next(it).n_done == imager.BATCH_POINTS
-    assert until(lambda: len(started) == free + imager._pool_size())  # every pool thread blocked in a replay
+    assert next(it).n_done == imager.BATCH_POINTS  # the free batch: its replays have all ended
+    pool = imager._pool_size()
+    wait_for(lambda: count["started"] == free + pool)  # every pool thread now holds a gated replay
     token.flag = True
     with pytest.raises(CancelledError):
         next(it)
-    assert len(finished) == free  # returned while the blocked replays were still running
-    gate.set()
-    assert until(lambda: len(finished) == free + imager._pool_size())
-    assert len(started) == free + imager._pool_size()  # the queued points never started
+    assert count == {"started": free + pool, "ended": free}  # returned while the gated replays still run
+    release.set()
+    wait_for(lambda: count["ended"] == free + pool)
+    assert count["started"] == free + pool  # the queued points never started (the pool was shut down)
 
 
 def test_tilt_is_the_two_dimensional_exponential():

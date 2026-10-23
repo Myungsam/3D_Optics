@@ -159,6 +159,7 @@ def _section(system, led, s_mm, grid, patches=(3, 3), **kw) -> np.ndarray:
 
 _DEF_L, _DEF_F, _DEF_RHO, _DEF_Z = 60.0, 50.0, 2.0, 100.0  # LED -> stop/lens, f, stop radius, defocus plane
 _DEF_PITCH, _DEF_N = 0.0118, 512
+HANG_S = 120.0  # gated-thread tests: a deadlock fails after this, it never orders anything
 _COH_D, _COH_F, _COH_THETA, _COH_WL = 200.0, 100.0, 2e-3, 0.6328
 _COH_PITCH, _COH_N = 0.008, 256
 
@@ -942,30 +943,32 @@ def test_pool_result_equals_the_serial_order(monkeypatch):
 
 
 class _GateCache(_MapCache):
-    """Replays after the first ``FREE`` block on ``gate``: slow replays in flight when the cancel comes."""
+    """Replays after the first ``FREE`` (the reference patch's J) block until ``release``: slow replays in flight
+    when the cancel comes. Ordering comes from these events only; ``HANG_S`` turns a hang into a failure."""
 
     FREE = 2
-    gate = threading.Event()
-    finished = 0
+    release = threading.Event()
+    cond = threading.Condition()
+    ended = 0
 
     def replay(self, field_in, out_s_mm):
-        with self._lock:
+        with _GateCache.cond:
             self.replays += 1
             blocked = self.replays > self.FREE
+            _GateCache.cond.notify_all()
         if blocked:
-            assert _GateCache.gate.wait(10.0)
-        out = self._spot(field_in, out_s_mm)
-        with self._lock:
-            _GateCache.finished += 1
-        return out
+            assert _GateCache.release.wait(HANG_S)
+        try:
+            return self._spot(field_in, out_s_mm)
+        finally:
+            with _GateCache.cond:
+                _GateCache.ended += 1
+                _GateCache.cond.notify_all()
 
 
-def _until(predicate, tries=500):
-    for _ in range(tries):
-        if predicate():
-            return True
-        threading.Event().wait(0.01)
-    return False
+def _wait_for(predicate):
+    with _GateCache.cond:
+        assert _GateCache.cond.wait_for(predicate, HANG_S)
 
 
 _GATE_GRID = GridSpec(n=64, dx_mm=0.04, dy_mm=0.04, auto_promote=False)
@@ -974,34 +977,34 @@ _GATE_GRID = GridSpec(n=64, dx_mm=0.04, dy_mm=0.04, auto_promote=False)
 def test_cancel_ends_the_iterator_while_replays_are_still_in_flight():
     # LED cancel latency (I5 R3a carry-over): the iterator does not wait for running replays, and nothing new
     # starts once the token is set
-    _GateCache.gate.clear()
-    _GateCache.finished = 0
+    _GateCache.release.clear()
+    _GateCache.ended = 0
     _MapPipeline.caches.clear()
     token = _Token()
     it = _map_run(np.eye(2), _coh_led(0.4), _GATE_GRID, cache_cls=_GateCache, cancel=token)
     assert next(it).n_done == 1  # the reference patch: at() + its two free J replays
     cache = _MapPipeline.caches[-1]
-    assert _until(lambda: cache.replays == 2 + mod._pool_size())  # every pool thread blocked in a replay
+    _wait_for(lambda: cache.replays == 2 + mod._pool_size())  # every pool thread blocked in a replay
     token.cancelled = True
     with pytest.raises(CancelledError):
         next(it)
-    assert _GateCache.finished == 2  # returned with every patch replay still running
-    _GateCache.gate.set()
-    assert _until(lambda: _GateCache.finished == 2 + mod._pool_size())
+    assert _GateCache.ended == 2  # returned with every patch replay still running
+    _GateCache.release.set()
+    _wait_for(lambda: _GateCache.ended == 2 + mod._pool_size())
     assert cache.replays == 2 + mod._pool_size()  # the queued patches never started
 
 
 def test_closing_the_iterator_stops_its_pool():
-    _GateCache.gate.clear()
-    _GateCache.finished = 0
+    _GateCache.release.clear()
+    _GateCache.ended = 0
     _MapPipeline.caches.clear()
     it = _map_run(np.eye(2), _coh_led(0.4), _GATE_GRID, cache_cls=_GateCache)
     next(it)
     cache = _MapPipeline.caches[-1]
-    assert _until(lambda: cache.replays == 2 + mod._pool_size())
+    _wait_for(lambda: cache.replays == 2 + mod._pool_size())
     it.close()
-    _GateCache.gate.set()
-    assert _until(lambda: _GateCache.finished == cache.replays)
+    _GateCache.release.set()
+    _wait_for(lambda: _GateCache.ended == cache.replays)
     assert cache.replays == 2 + mod._pool_size()  # the in-flight ones only
 
 
