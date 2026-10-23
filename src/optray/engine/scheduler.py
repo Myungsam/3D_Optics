@@ -332,6 +332,15 @@ class JobContext:
         self._rescope(self._scheduler._reshare(self._job))
         return False
 
+    def yield_to_interactive(self) -> bool:
+        """The waiting part of :meth:`checkpoint` only (no budget change), callable from any thread: a background
+        job waits while interactive work is queued or running (bounded likewise). True if the job was cancelled."""
+        return self._scheduler._yield_point(self._job)
+
+    def interactive_busy(self) -> bool:
+        """True while interactive work is queued or running (non-blocking; any thread)."""
+        return self._scheduler._interactive_busy()
+
     def _rescope(self, share: int) -> None:
         """Run the rest of the job (on its own thread) under ``fft_threads_scope(share)``."""
         if self._scoped and share == self.fft_threads:
@@ -506,6 +515,10 @@ class Scheduler:
                     self._jobs.remove(job)
                 self._cond.notify_all()
             self._pump()
+
+    def _interactive_busy(self) -> bool:
+        with self._cond:
+            return bool(self._running["interactive"] or self._pending["interactive"])
 
     def _yield_point(self, job: Job) -> bool:
         if job.lane == "interactive":

@@ -39,12 +39,15 @@ State rules:
   warm ran into the full build and the next rebuild), a cache with ``warm_interiors`` (PipelineCache;
   GsmCache and fakes have none and are skipped) makes its in-glass entry planes in a background-lane job
   of kind ``"cache"`` that does not supersede the build. The job waits at its checkpoint while a build
-  runs, then ``WARM_DELAY_S``, and starts only if no setter came meanwhile: an entry already being made
-  cannot be interrupted, so a warm started right before a setter would compete with the next build
-  (rebuild clock x1.2-2.5 in the W6 warm A/B). Its token is the job's plus the tier's build token, so a
-  bump, ``cancel(gen | None, "cache")``, ``cancel()`` and ``close()`` stop it before the next gap;
-  ``cancel(gen)`` (LED / mask) does not. It never delays a publish. It is a scheduler ``helper`` job: 1
-  thread, so an LED or mask job beside it keeps 3 of the lane's 4.
+  runs, then ``WARM_DELAY_S``, and starts only if no setter came meanwhile (rebuild clock x1.2-2.5 in the
+  W6 warm A/B). Its token (``_WarmToken``) is the job's plus the tier's build token, so a bump,
+  ``cancel(gen | None, "cache")``, ``cancel()`` and ``close()`` stop it at its next check: before the next
+  gap, and inside an entry at the next ``wave.cancel`` poll (the pipeline scopes each entry); ``cancel(gen)``
+  (LED / mask) does not. While an interactive job (a build) is queued or running the token reads as set too,
+  so the warm stops at its next check instead of competing with the build (drain #3: +41 ms on a 45-089
+  preview), never waiting inside an entry (it holds no gap lock a section query needs); the job then waits
+  for the build outside any lock and warms again, kept entries untouched. It never delays a publish. It is
+  a scheduler ``helper`` job: 1 thread, so an LED or mask job beside it keeps 3 of the lane's 4.
 - ``section_at`` serves the newest cache of the current generation; while none exists yet it waits
   up to ``SECTION_WAIT_S`` for the preview (``TimeoutError`` after that), and it raises
   ``RuntimeError`` when the build failed or was cancelled. The wait is for non-GUI callers (AC tests,
@@ -349,13 +352,38 @@ class _AnyToken:
         return any(token.is_cancelled() for token in self._tokens)
 
 
+class _WarmToken:
+    """The warm's ``CancelToken``: set with its job or its tier, and also while an interactive job (a build) is
+    queued or running (``preempted``). Read at every gap and, through ``wave.cancel`` polls, inside an entry, so a
+    build or a bump stops the warm at its next check, with nothing stored; it never waits inside an entry, so it
+    never holds a gap lock that a section query needs. :func:`_warm_job` waits for the build outside any lock and
+    warms again (kept entries are not remade)."""
+
+    def __init__(self, ctx: JobContext, tier: _TierToken) -> None:
+        self._ctx = ctx
+        self._tier = tier
+        self.preempted = False
+
+    def stopped(self) -> bool:
+        return self._ctx.token.is_cancelled() or self._tier.is_cancelled()
+
+    def is_cancelled(self) -> bool:
+        if self.stopped():
+            return True
+        if self._ctx.interactive_busy():
+            self.preempted = True
+            return True
+        return False
+
+
 def _ignore(_: ProgressUpdate) -> None:
     pass
 
 
 def _warm_job(warm: Callable[[CancelToken], None], tier: _TierToken, ctx: JobContext) -> None:
-    """Background job: wait out any build (checkpoint) and ``WARM_DELAY_S``, then ``warm_interiors`` under the job and
-    tier tokens unless they were set meanwhile."""
+    """Background job: wait out any build (checkpoint) and ``WARM_DELAY_S``, then ``warm_interiors`` under a
+    :class:`_WarmToken` unless the job or tier token was set meanwhile. A warm preempted by interactive work waits for
+    it here (no entry, no lock held) and warms again."""
     if ctx.checkpoint():
         return
     token = _AnyToken(ctx.token, tier)
@@ -364,8 +392,11 @@ def _warm_job(warm: Callable[[CancelToken], None], tier: _TierToken, ctx: JobCon
         if token.is_cancelled():
             return
         time.sleep(min(rest, 0.01))
-    if not token.is_cancelled():
-        warm(token)
+    while not token.is_cancelled():
+        warm_token = _WarmToken(ctx, tier)
+        warm(warm_token)
+        if not warm_token.preempted or ctx.yield_to_interactive():
+            return
 
 
 def _publish(
