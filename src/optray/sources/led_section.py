@@ -50,7 +50,8 @@ preview, which does not change it).
   :func:`paraxial_j` (no replay). Where that has no answer (mirrors, COORDBRK, decentres) J is measured as in
   the full tier.
 - Full tier: per λ one build task (the reference patch: ``at(s)`` and its two J replays, which also record the
-  frozen plan) and one task per other patch, on a pool of ``LED_POOL_THREADS`` threads (``replay_warnings`` are
+  frozen plan) and one task per other patch, on a pool of the caller's ``wave.fft.fft_threads()`` budget (at most
+  ``LED_POOL_THREADS``), every task under ``fft_threads_scope(1)`` so pools never nest (``replay_warnings`` are
   per calling thread, contract v1.11). The next λ's build runs while this λ's patches do. Results are added in
   the serial order, so the image does not depend on the thread timing.
 - ``cancel`` is checked before every build and replay, and while the iterator waits for a task (every
@@ -117,12 +118,13 @@ from optray.contracts.wave_types import (
 from optray.contracts.zmx_types import LensSystem
 from optray.imaging.accumulate import IntensityAccumulator
 from optray.sources.led import emission_weight, make_patches, patch_size_mm, sample_spectrum, splat_kernel
+from optray.wave.fft import fft_threads, fft_threads_scope
 
 DELTA_PER_PATCH = 0.25  # J_eff finite-difference step δ = patch size / 4 (RC-5)
 GAUSS_CONE_WIDTHS = 3.0  # a Gaussian pattern's cone is kept to 3θ (intensity tail exp(−18))
 LED_MAX_NA = 0.5  # cap of the point cone (a Lambertian fills the hemisphere; the lens rim usually binds first)
 CONE_TAPER = 0.2  # raised-cosine roll-off of the cone edge, as a fraction of the cone radius (inside the 1.25·a window)
-LED_POOL_THREADS = 3  # full-tier patch replays in parallel (prof-led C2: 2.47x at 3 threads; R8 background <= 4 cores)
+LED_POOL_THREADS = 4  # cap of the full-tier patch pool (prof-led C2: threads scale; R8 / wave.fft budget <= 4)
 POLL_S = 0.02  # the iterator checks cancel this often while it waits for a pool task
 WINDOW_MARGIN = 1.05  # output window >= this x (|J|·emitter + D4σ of the point image) when the grid has no pitch
 S_TOL_MM = 1e-9  # planes this close are the same (paraxial J)
@@ -495,7 +497,7 @@ def _led_iter(
     )
     cap = [cap_note] if kept < 1.0 - ENERGY_LOSS_WARN_REL else []
     stop = _Stop(cancel)
-    pool = ThreadPoolExecutor(LED_POOL_THREADS, thread_name_prefix="led-section")
+    pool = ThreadPoolExecutor(_pool_size(), thread_name_prefix="led-section")
     target = None if grid.dx_mm is None else grid
     try:
         if preview:  # prof-led C2: build + cache.at(s) + paraxial J, no replay
@@ -550,6 +552,22 @@ class _Stop:
 
     def is_cancelled(self) -> bool:
         return self.closed.is_set() or (self._cancel is not None and self._cancel.is_cancelled())
+
+
+def _pool_size() -> int:
+    """Workers of this job's pool: the calling thread's FFT budget (``wave.fft.fft_threads``, the scheduler's R8
+    lane budget), at most ``LED_POOL_THREADS``. The caller only waits while they run."""
+    return max(1, min(LED_POOL_THREADS, fft_threads()))
+
+
+def _submit(pool: ThreadPoolExecutor, fn: Callable[..., object], *args: object) -> Future:  # type: ignore[type-arg]
+    """``pool.submit`` with the task under ``fft_threads_scope(1)``: pools never nest (n x 1 threads, not n x 4)."""
+
+    def task() -> object:
+        with fft_threads_scope(1):
+            return fn(*args)
+
+    return pool.submit(task)
 
 
 def _wait(future: Future, stop: _Stop):  # type: ignore[type-arg]
@@ -616,19 +634,19 @@ def _full_tier(
     acc: LedAccumulator | None = None
     j_first: list[NDArray[np.float64]] = []  # J of every patch at the first (centre) λ
     spilled = False
-    pending = pool.submit(build, spectrum[0][0])
+    pending = _submit(pool, build, spectrum[0][0])
     for k, (wl, w_wl) in enumerate(spectrum):
         cache, plane, build_notes, field, j_ref = _wait(pending, stop)
         if k + 1 < len(spectrum):
             _check_cancel(stop)
-            pending = pool.submit(build, spectrum[k + 1][0])  # overlaps this λ's patches
+            pending = _submit(pool, build, spectrum[k + 1][0])  # overlaps this λ's patches
         if target is None:
             target = _output_grid(grid, field, j_ref, led, False)
-        tasks = [pool.submit(patch_image, target, cache, plane, wl, ref.center_mm, j_ref, field)]
+        tasks = [_submit(pool, patch_image, target, cache, plane, wl, ref.center_mm, j_ref, field)]
         for i, patch in enumerate(plist[1:], start=1):
             # J once per patch at the centre λ, moved by the reference patch's measured chromatic change
             j = None if k == 0 else j_first[i] + (j_ref - j_first[0])
-            tasks.append(pool.submit(patch_image, target, cache, plane, wl, patch.center_mm, j))
+            tasks.append(_submit(pool, patch_image, target, cache, plane, wl, patch.center_mm, j))
         for i, (patch, task) in enumerate(zip(plist, tasks, strict=True)):
             _check_cancel(stop)
             image, lost, dx, dy, j, notes = _wait(task, stop)

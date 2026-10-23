@@ -1366,19 +1366,20 @@ def test_cancel_ends_the_job_while_replays_are_still_in_flight(monkeypatch):
     # mask cancel latency: the iterator does not wait for running replays, and nothing new starts after it
     FakePipeline.na = RHO / F
     gate = threading.Event()
-    free = imager.BATCH_POINTS - 1  # the first batch's replays run; every later one blocks on the gate
+    free = imager.BATCH_POINTS - 1  # the first batch's replays run; every later point blocks on the gate
+    (pts,) = imager.abbe_points(_kohler(emitter=1.2), (L, L))
+    first_batch = {tuple(nu) for nu in pts.nu[1 : imager.BATCH_POINTS]}  # by point, not by start order (threads race)
     started, finished = [], []
-    image = FakeCache._image
-    ours = FakePipeline.caches  # this test's caches (the fixture gives every test a new list)
+    replay_point = imager._replay_point
 
-    def slow(self, field_in, out_s_mm):
-        if self.is_preview or field_in is self.field or self not in ours:  # previews, builds' own at(), other tests
-            return image(self, field_in, out_s_mm)
+    def slow(system, glass, cache, tier, nu, *rest):
         started.append(1)
-        if len(started) > free:
+        if tuple(nu) not in first_batch:
             assert gate.wait(10.0)
-        finished.append(1)
-        return image(self, field_in, out_s_mm)
+        try:  # a released point sees the cancel at its own check and raises: it ends either way
+            return replay_point(system, glass, cache, tier, nu, *rest)
+        finally:
+            finished.append(1)
 
     def until(predicate):
         for _ in range(500):
@@ -1387,21 +1388,21 @@ def test_cancel_ends_the_job_while_replays_are_still_in_flight(monkeypatch):
             threading.Event().wait(0.01)
         return False
 
-    monkeypatch.setattr(FakeCache, "_image", slow)
+    monkeypatch.setattr(imager, "_replay_point", slow)
     token = Token()
     it = imager.image_mask(
         _system_4f(), FakeGlass(), _kohler(emitter=1.2), _grating(periodic=False), 3 * F, _grid(), token
     )
     assert next(it).is_preview
     assert next(it).n_done == imager.BATCH_POINTS
-    assert until(lambda: len(started) == free + imager.REPLAY_THREADS)  # every pool thread blocked in a replay
+    assert until(lambda: len(started) == free + imager._pool_size())  # every pool thread blocked in a replay
     token.flag = True
     with pytest.raises(CancelledError):
         next(it)
     assert len(finished) == free  # returned while the blocked replays were still running
     gate.set()
-    assert until(lambda: len(finished) == free + imager.REPLAY_THREADS)
-    assert len(started) == free + imager.REPLAY_THREADS  # the queued points never started
+    assert until(lambda: len(finished) == free + imager._pool_size())
+    assert len(started) == free + imager._pool_size()  # the queued points never started
 
 
 def test_tilt_is_the_two_dimensional_exponential():
@@ -1409,3 +1410,36 @@ def test_tilt_is_the_two_dimensional_exponential():
     y = (np.arange(48) - 24)[:, None] * 0.02
     nu = np.array([3.7, -1.9])
     np.testing.assert_allclose(imager._tilt(nu, x, y), np.exp(-2j * math.pi * (nu[0] * x + nu[1] * y)), rtol=1e-13)
+
+
+def test_point_pool_follows_the_callers_fft_budget_and_never_nests(monkeypatch):
+    # wave.fft budget (lead, W6): at most fft_threads() workers, every replay under a budget of 1
+    from optray.wave.fft import fft_threads, fft_threads_scope
+
+    FakePipeline.na = RHO / F
+    seen = []
+    image = FakeCache._image
+
+    def spy(self, field_in, out_s_mm):
+        if not (self.is_preview or field_in is self.field):
+            seen.append((fft_threads(), threading.get_ident()))
+        return image(self, field_in, out_s_mm)
+
+    monkeypatch.setattr(FakeCache, "_image", spy)
+    for budget in (2, 4):
+        seen.clear()
+        with fft_threads_scope(budget):
+            _drain(
+                imager.image_mask(
+                    _system_4f(),
+                    FakeGlass(),
+                    _kohler(emitter=1.2),
+                    _grating(periodic=False),
+                    3 * F,
+                    _grid(),
+                    None,
+                    n_points=40,
+                )
+            )
+        assert seen and {b for b, _ in seen} == {1}
+        assert len({t for _, t in seen}) <= min(budget, imager.REPLAY_THREADS)

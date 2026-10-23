@@ -45,6 +45,7 @@ from optray.sources.led_section import (
     measure_j_eff,
     point_field,
 )
+from optray.wave.fft import fft_threads, fft_threads_scope
 from optray.wave.metrics import second_moment_radius
 from optray.wave.pipeline import WavePipeline
 from optray.wave.resample import resample_to_grid
@@ -980,14 +981,14 @@ def test_cancel_ends_the_iterator_while_replays_are_still_in_flight():
     it = _map_run(np.eye(2), _coh_led(0.4), _GATE_GRID, cache_cls=_GateCache, cancel=token)
     assert next(it).n_done == 1  # the reference patch: at() + its two free J replays
     cache = _MapPipeline.caches[-1]
-    assert _until(lambda: cache.replays == 2 + mod.LED_POOL_THREADS)  # every pool thread blocked in a replay
+    assert _until(lambda: cache.replays == 2 + mod._pool_size())  # every pool thread blocked in a replay
     token.cancelled = True
     with pytest.raises(CancelledError):
         next(it)
     assert _GateCache.finished == 2  # returned with every patch replay still running
     _GateCache.gate.set()
-    assert _until(lambda: _GateCache.finished == 2 + mod.LED_POOL_THREADS)
-    assert cache.replays == 2 + mod.LED_POOL_THREADS  # the queued patches never started
+    assert _until(lambda: _GateCache.finished == 2 + mod._pool_size())
+    assert cache.replays == 2 + mod._pool_size()  # the queued patches never started
 
 
 def test_closing_the_iterator_stops_its_pool():
@@ -997,11 +998,11 @@ def test_closing_the_iterator_stops_its_pool():
     it = _map_run(np.eye(2), _coh_led(0.4), _GATE_GRID, cache_cls=_GateCache)
     next(it)
     cache = _MapPipeline.caches[-1]
-    assert _until(lambda: cache.replays == 2 + mod.LED_POOL_THREADS)
+    assert _until(lambda: cache.replays == 2 + mod._pool_size())
     it.close()
     _GateCache.gate.set()
     assert _until(lambda: _GateCache.finished == cache.replays)
-    assert cache.replays == 2 + mod.LED_POOL_THREADS  # the in-flight ones only
+    assert cache.replays == 2 + mod._pool_size()  # the in-flight ones only
 
 
 def test_window_without_pitch_holds_the_mapped_emitter_and_the_point_image():
@@ -1054,3 +1055,24 @@ def test_default_window_keeps_the_power_of_a_wider_window():
     default, dx = final(GridSpec(n=64, preview_n=64, auto_promote=False))
     wide, _ = final(GridSpec(n=128, preview_n=128, dx_mm=dx, dy_mm=dx, auto_promote=False))
     assert default >= 0.995 * wide
+
+
+class _BudgetCache(_MapCache):
+    """Records the FFT thread budget each replay runs under and which thread runs it."""
+
+    seen: list = []
+
+    def replay(self, field_in, out_s_mm):
+        _BudgetCache.seen.append((fft_threads(), threading.get_ident()))
+        return super().replay(field_in, out_s_mm)
+
+
+def test_pool_follows_the_callers_fft_budget_and_never_nests():
+    # wave.fft budget (lead, W6): the pool has at most fft_threads() workers and its tasks run with a budget of 1
+    led = _colour_led()
+    for budget in (2, 4):
+        _BudgetCache.seen = []
+        with fft_threads_scope(budget):
+            deque(_map_run(_chromatic, led, _MAP_GRID, cache_cls=_BudgetCache), maxlen=1)
+        assert {b for b, _ in _BudgetCache.seen} == {1}
+        assert len({t for _, t in _BudgetCache.seen}) <= min(budget, mod.LED_POOL_THREADS)
