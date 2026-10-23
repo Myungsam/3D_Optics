@@ -17,6 +17,7 @@ from optray.contracts.wave_types import (
     GridSpec,
     InputPlane,
     PilotState,
+    PropResult,
     ReplayableFieldCache,
 )
 from optray.sources import gsm_pipeline
@@ -546,7 +547,7 @@ class _FillingMemoCache(_FakeCache):
     def replay(self, field_in: Field, out_s_mm: float, *, memo: dict | None = None) -> Field:
         _FillingMemoCache.calls.append((id(field_in), memo is not None))
         if memo is not None:
-            memo[("in", len(memo))] = (field_in, ())
+            memo[("in", len(memo))] = (replace(field_in, u=field_in.u.copy()), ())  # a new plane each time
         return super().replay(field_in, out_s_mm)
 
 
@@ -597,3 +598,33 @@ def test_ideal_stretch_matches_the_wave5_map_coordinates_form(part, preview, gla
         got, ref = cache.ideal_at(s), _ideal_wave5(cache, s)
         assert got.shape == ref.shape
         assert np.max(np.abs(got - ref)) <= 1e-12 * np.max(ref)
+
+
+class _InGlassMemoCache(_FakeCache):
+    """A memo like PipelineCache's: the input under "input", an ``("in", j)`` Field entry and an in-glass
+    ``("entry", j, g)`` entry stored as a PropResult (whose field and extras hold arrays too)."""
+
+    def replay(self, field_in: Field, out_s_mm: float, *, memo: dict | None = None) -> Field:
+        if memo is not None and not memo:
+            memo["cache"], memo["input"] = self, field_in
+            plane = replace(field_in, u=field_in.u.copy())
+            entry = PropResult(replace(field_in, u=field_in.u.copy()), self.pilot, {"waist": plane})
+            memo[("in", 1)] = (plane, ())
+            memo[("entry", 1, 0)] = (entry, ())
+        return super().replay(field_in, out_s_mm)
+
+
+def test_memo_bytes_count_every_stored_array_including_in_glass_entries(monkeypatch):
+    # I6 R1 M1: an in-glass entry (a PropResult) holds its field and extras; every distinct array counts once
+    _, cache = _build(_laser(m2=(1.2, 1.2)), _Recorder(3.0, cache_cls=_InGlassMemoCache))
+    cache.at(5.0)
+    plane = N * N * np.dtype(FIELD_DTYPE).itemsize
+    kept = len(cache._memos)
+    assert kept == len(cache.modes) - 1
+    # per mode: its input, the ("in", 1) plane (also the entry's extras["waist"]) and the entry's own field, plus the
+    # entry's small pilot arrays (a 2x2 Q)
+    assert kept * 3 * plane <= cache.memo_bytes() <= kept * (3 * plane + 1024)
+    monkeypatch.setattr(gsm_pipeline, "GSM_MEMO_MAX_BYTES", 4 * plane)  # fits one mode only when the entry counts
+    _, capped = _build(_laser(m2=(1.2, 1.2)), _Recorder(3.0, cache_cls=_InGlassMemoCache))
+    capped.at(5.0)
+    assert sorted(capped._memos) == [1] and capped.memo_bytes() <= gsm_pipeline.GSM_MEMO_MAX_BYTES

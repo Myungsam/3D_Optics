@@ -215,13 +215,22 @@ def _check(cancel: CancelToken | None) -> None:
         raise CancelledError("gsm pipeline cancelled")
 
 
-def _memo_bytes(memo: dict) -> int:
-    """Bytes of the planes a ``PipelineCache.replay`` memo stores (its ``(Field, notes)`` entries)."""
-    return sum(
-        int(v[0].u.nbytes)
-        for k, v in memo.items()
-        if isinstance(k, tuple) and isinstance(v, tuple) and hasattr(v[0], "u")
-    )
+def _held_bytes(obj: object, seen: set[int]) -> int:
+    """Bytes of every numpy array reachable from ``obj`` through tuples, lists, dicts and dataclasses (``Field``,
+    ``PropResult`` and its extras, any future entry type), each array counted once (I6 R1 M1: an in-glass memo entry
+    is a ``PropResult``). Other objects (the memo's ``"cache"``) hold nothing of the memo's own."""
+    if isinstance(obj, np.ndarray):
+        if id(obj) in seen:
+            return 0
+        seen.add(id(obj))
+        return int(obj.nbytes)
+    if isinstance(obj, dict):
+        return sum(_held_bytes(v, seen) for v in obj.values())
+    if isinstance(obj, tuple | list):
+        return sum(_held_bytes(v, seen) for v in obj)
+    if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
+        return sum(_held_bytes(getattr(obj, f.name), seen) for f in dataclasses.fields(obj))
+    return 0
 
 
 class _Either:
@@ -383,7 +392,7 @@ class GsmCache:
 
     def memo_bytes(self) -> int:
         """Bytes the kept replay memos hold (their mode input fields and stored planes)."""
-        return sum(field.u.nbytes + _memo_bytes(memo) for field, memo in self._memos.values())
+        return sum(_held_bytes((field, memo), set()) for field, memo in self._memos.values())
 
     def _trim_memos(self) -> None:
         """Keep the memos of the heaviest modes within ``GSM_MEMO_MAX_BYTES`` (modes in weight order, mode 1 first);
@@ -391,7 +400,7 @@ class GsmCache:
         total = 0
         for k in sorted(self._memos):
             field, memo = self._memos[k]
-            total += field.u.nbytes + _memo_bytes(memo)
+            total += _held_bytes((field, memo), set())
             if total > GSM_MEMO_MAX_BYTES:
                 del self._memos[k]
                 self._plain.add(k)
