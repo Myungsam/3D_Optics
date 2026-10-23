@@ -944,3 +944,48 @@ def test_in_glass_sections_warn_once_where_an_element_aperture_clips_the_beam(gl
         np.testing.assert_array_equal(plain.at(s).u, at)
         np.testing.assert_array_equal(plain.replay(given[0], s).u, rep)
         assert not any("구경 가장자리" in t for _, t in plain.warnings_at(s))
+
+
+# --- routing fit objective written out (drain #3: 45-089 preview clock) ---------------------------------------------
+
+
+def test_route_fit_equals_the_sphere_cosines_objective_bit_for_bit():
+    """fit_route's Nelder-Mead objective shares sphere_cosines' common terms but performs the same operations in the
+    same order: on random ray sets every RouteFit field equals a fit whose objective calls sphere_cosines."""
+    import scipy.optimize
+
+    from optray.wave import pilot_m2
+
+    def reference(xy, u, weight, n, k0, m2_in=1.0):
+        lit = weight >= pilot_m2.LIT_WEIGHT * float(weight.max(initial=0.0))
+        x, y, ux, uy = xy[lit, 0], xy[lit, 1], u[lit, 0], u[lit, 1]
+
+        def worst(c):
+            a, b = pilot_m2.sphere_cosines(x, y, (float(c[0]), float(c[1])))
+            return float(np.max(np.hypot(ux - n * a, uy - n * b)))
+
+        return worst
+
+    rng = np.random.default_rng(7)
+    for _ in range(60):
+        m = int(rng.integers(5, 1500))
+        xy = rng.normal(0.0, 3.0, (m, 2))
+        c = rng.normal(0.0, 0.05, 2)
+        u = 1.5 * np.stack(pilot_m2.sphere_cosines(xy[:, 0], xy[:, 1], (c[0], c[1])), 1) + rng.normal(0, 1e-4, (m, 2))
+        args = (xy, u, rng.uniform(0.0, 1.0, m), 1.5, 9930.0, float(rng.uniform(1.0, 3.0)))
+        seen = []
+        real = scipy.optimize.minimize
+
+        def spy(fun, x0, seen=seen, real=real, **kw):
+            seen.append(fun)
+            return real(fun, x0, **kw)
+
+        pilot_m2.minimize = spy
+        try:
+            got = pilot_m2.fit_route(*args)
+        finally:
+            pilot_m2.minimize = real
+        want = reference(*args)
+        for probe in [c, c * 0.9, np.zeros(2), rng.normal(0.0, 0.1, 2)]:
+            assert seen[0](probe) == want(probe)
+        assert got is not None

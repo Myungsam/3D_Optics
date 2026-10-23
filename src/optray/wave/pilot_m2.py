@@ -97,8 +97,19 @@ def fit_route(xy: F64, u: F64, weight: F64, n: float, k0: float, m2_in: float = 
         return None
     c0 = np.array([np.sum(w * x * ux) / (n * sxx), np.sum(w * y * uy) / (n * syy)])
 
+    hx, hy = 0.5 * x, 0.5 * y  # sphere_cosines' leading factors, the same operations in the same order (bit for bit)
+
     def worst(c: F64) -> float:
-        a, b = sphere_cosines(x, y, (float(c[0]), float(c[1])))
+        """``max |u − n·(a, b)|`` with ``(a, b) = sphere_cosines(x, y, c)``, written out so the ~1300 Nelder-Mead
+        calls share its common terms (1 + t_x², 1/s_t, ½·x and ½·y)."""
+        cx, cy = float(c[0]), float(c[1])
+        tx2, ty2 = (x * cx) ** 2, (y * cy) ** 2
+        px = 1.0 + tx2
+        st, sx, sy = np.sqrt(px + ty2), np.sqrt(px), np.sqrt(1.0 + ty2)
+        inv_st = 1.0 / st
+        hxc, hyc = hx * cx, hy * cy
+        a = hxc * (inv_st + 1.0 / sx) - hxc * cx * y * y * cy / (st * sx * (sx + st))
+        b = hyc * (inv_st + 1.0 / sy) - hyc * cy * x * x * cx / (st * sy * (sy + st))
         return float(np.max(np.hypot(ux - n * a, uy - n * b)))
 
     scale = max(float(np.max(np.abs(c0))), 1e-12)
