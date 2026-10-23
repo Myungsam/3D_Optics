@@ -585,9 +585,8 @@ def test_section_at_waits_for_the_preview_of_the_current_generation(sess, fake):
     fake.preview_gate.clear()
     gen = sess.set_source(_laser())
     threading.Timer(0.1, fake.preview_gate.set).start()
-    t0 = time.perf_counter()
     res = sess.section_at(10.0)
-    assert time.perf_counter() - t0 >= 0.05
+    assert fake.preview_gate.is_set()  # it returned only after the preview could be built (ordering, not time)
     assert res.generation == gen  # the preview, or the full cache if it followed at once
 
 
@@ -820,10 +819,11 @@ def test_session_s_range_equals_the_real_pipeline_cache_range():
 
 # --- GUI panels never block on the build (I4 R3 HIGH-1) --------------------------------------------
 
-GUI_CALL_MAX_S = 0.05
-
 
 def test_panels_never_block_while_building_and_recover_when_ready(qtbot, fake):
+    """Structural (no wall clock in the default run): while the preview builds, the panels never call
+    ``section_at``; once a cache is servable they call it, and it never waits on the session's condition (the
+    only blocking path), on the GUI thread or anywhere else."""
     from optray.gui.profile_view import ProfileView
     from optray.gui.section_view import SectionView
 
@@ -837,28 +837,35 @@ def test_panels_never_block_while_building_and_recover_when_ready(qtbot, fake):
         sv, pv = SectionView(parent=None), ProfileView(parent=None)
         qtbot.addWidget(sv)
         qtbot.addWidget(pv)
-        times: list[float] = []
+        calls: list[str] = []
+        waits: list[str] = []
+        real_section_at, real_wait = s.section_at, s._cond.wait
 
-        def timed(fn, *args) -> None:
-            t0 = time.perf_counter()
-            fn(*args)
-            times.append(time.perf_counter() - t0)
+        def section_at(*args, **kwargs):
+            calls.append(s.cache_status().state)
+            return real_section_at(*args, **kwargs)
 
-        timed(sv.set_session, s)
-        timed(pv.set_session, s)
-        timed(sv.set_current_s, 20.0)
-        timed(pv.set_current_s, 20.0)
+        def wait(*args, **kwargs):
+            waits.append(threading.current_thread().name)
+            return real_wait(*args, **kwargs)
+
+        s.section_at, s._cond.wait = section_at, wait  # type: ignore[method-assign]
+        sv.set_session(s)
+        pv.set_session(s)
+        sv.set_current_s(20.0)
+        pv.set_current_s(20.0)
         for _ in range(3):  # what the poll timers do while the preview is building
-            timed(sv.refresh)
-            timed(pv.refresh)
-        assert max(times) < GUI_CALL_MAX_S, times
+            sv.refresh()
+            pv.refresh()
+        assert calls == []  # building, nothing servable: no section_at at all
         assert sv._poll_timer.isActive() and pv._poll_timer.isActive()  # they keep polling to recover
         fake.preview_gate.set()
         _wait_state(s, ("building_full",), gen)
         for _ in range(3):  # the preview is served (computed once, then shared)
-            timed(sv.refresh)
-            timed(pv.refresh)
-        assert max(times) < GUI_CALL_MAX_S, times
+            sv.refresh()
+            pv.refresh()
+        assert calls and set(calls) <= {"preview_ready", "building_full"}
+        assert waits == []  # section_at never waited: it found the preview at once
         fake.full_gate.set()
 
         def shows_full() -> bool:
@@ -1614,20 +1621,18 @@ def test_only_the_full_tier_is_warmed_after_ready_without_any_query(sess, warm_f
 def test_the_warm_waits_its_delay_after_ready_and_a_setter_inside_it_skips_it(sess, warm_fake, monkeypatch):
     """WARM_DELAY_S: a setter right after ready (a slider drag, a source edit) cancels the warm before it starts, so
     a warm never competes with the rebuild that follows it closely."""
-    monkeypatch.setattr(session_mod, "WARM_DELAY_S", 0.3)
+    monkeypatch.setattr(session_mod, "WARM_DELAY_S", 30.0)  # far longer than the test: ordering, not timing
     sess.set_system(_thin_lens())
     _wait_state(sess, ("ready",), sess.generation)
-    time.sleep(0.5)
     warm_fake.calls.clear()
     warm_fake.warm_started.clear()
     gen = sess.set_source(_laser(w0=1.5))
     _wait_state(sess, ("ready",), gen)
+    assert not warm_fake.warm_started.wait(0.3)  # gen's warm is still in its delay
+    monkeypatch.setattr(session_mod, "WARM_DELAY_S", WARM_DELAY_TEST_S)
     sess.set_source(_laser(w0=2.0))  # inside the delay of gen's warm
     _wait_state(sess, ("ready",), sess.generation)
-    t_ready = time.monotonic()
-    assert warm_fake.warm_started.wait(WAIT_S)
-    assert time.monotonic() - t_ready >= 0.2  # the newest warm waited (most of) its delay
-    time.sleep(0.05)
+    _wait_for(lambda: ("warmed", False) in warm_fake.calls, "the newest generation warmed")
     assert [c for c in _warm_events(warm_fake) if c[0] == "warm"] == [("warm", False)]  # gen's warm was skipped
 
 
@@ -1695,12 +1700,14 @@ def test_a_background_cancel_of_the_generation_leaves_the_warming_alone(sess, wa
     _wait_for(lambda: ("warmed", False) in warm_fake.calls, "the warm finished")
 
 
-def test_close_returns_promptly_while_warming(warm_fake):
+def test_close_returns_promptly_while_warming(warm_fake, caplog):
+    """close() during a warm: the warm sees its token, so the scheduler abandons nothing (structural: no
+    "abandoning" warning, which it logs when a job ignores the cancel for SHUTDOWN_TIMEOUT_S)."""
     s = Session(pipeline_factory=warm_fake)
     _blocked_warm_after_ready(s, warm_fake)
-    t0 = time.monotonic()
-    s.close()
-    assert time.monotonic() - t0 < scheduler_mod.SHUTDOWN_TIMEOUT_S  # the warm saw the token: nothing abandoned
+    with caplog.at_level("WARNING", logger=scheduler_mod.__name__):
+        s.close()
+    assert not [r for r in caplog.records if "abandoning" in r.getMessage()]
     assert ("warm_cancelled", False) in warm_fake.calls
     warm_fake.warm_gate.set()
 
