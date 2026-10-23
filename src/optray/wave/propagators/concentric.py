@@ -44,12 +44,16 @@ lit-pixel step and sinθ_max) depends on the residual alone. A replay that sends
 mode's memoised anchor, W6 P1) reuses it from ``input_cache``, a byte-budget LRU (``CONCENTRIC_INPUT_CACHE_MAX_BYTES``)
 whose stored arrays are read-only. The key holds the grid, the radii, the padding and a strided sample of the
 residual; a hit counts only when the stored input equals the residual exactly, so it returns the bits a fresh build
-would. The kernel product is written to a new buffer, never into the cached spectrum.
+would. The kernel product is written to a separate buffer, never into the cached spectrum. That buffer comes from a
+lock-protected free list (at most ``SCRATCH_MAX_PER_SHAPE`` per padded shape, W6 P2a): a fresh 16 MB array per call
+page-faults in the product and the inverse FFT. A call holds its buffer alone and returns it after the cropped result
+is copied out; the product overwrites every element, so a reused buffer gives the bits a new one would.
 """
 
 from __future__ import annotations
 
 import math
+import threading
 from dataclasses import dataclass
 from typing import get_args
 
@@ -74,15 +78,20 @@ from optray.wave.propagators._common import check_inputs, make_result
 SUPPORT_REL_INTENSITY = 1e-4  # θ_max ignores pixels below this × peak (the Nyquist watch reads lit pixels, N15)
 RADIUS_ISOTROPY_REL = 1e-12  # |R_u − R_v| below this × |R| skips the principal-axis rotation
 RESAMPLE_ORDER = 3  # spline order for the principal-axis resampling of a rotated plane input
-CONCENTRIC_INPUT_CACHE_MAX_BYTES = 192 * 2**20
-"""Budget of ``input_cache`` (W6 P1, lead decision): about 9 entries of a 512² input at pad 2 (4 MB input copy +
-16 MB complex128 spectrum each), one anchor per mode of a 9-mode GSM cache."""
+CONCENTRIC_INPUT_CACHE_MAX_BYTES = 384 * 2**20
+"""Budget of ``input_cache`` (W6 P1/P2b, lead decisions): 18 entries of a 512² input at pad 2 (4 MB input copy +
+16 MB complex128 spectrum each), two concentric inputs per mode of a 9-mode GSM cache (AL100200G: the image-side
+anchor and the glass-gap entry plane; at 192 MB the two evicted each other on every glass↔image switch)."""
 INPUT_KEY_SAMPLES = 4096  # strided input samples hashed into the ``input_cache`` key (a hit is confirmed in full)
+SCRATCH_MAX_PER_SHAPE = 4  # kernel-product buffers kept per padded shape for reuse (W6 P2a, lead decision)
 
 _ROUTE = float(get_args(OutRoute).index("concentric"))
 
 input_cache = wfft.KernelCache(CONCENTRIC_INPUT_CACHE_MAX_BYTES)
 """Input side of the residual BL-ASM per residual input (module docstring, "Input cache"); stored arrays read-only."""
+
+_scratch_lock = threading.Lock()
+_scratch: dict[tuple[int, int], list[np.ndarray]] = {}  # free kernel-product buffers per padded shape
 
 
 def _g(t2):
@@ -183,9 +192,31 @@ def _residual_asm(spec, shape, du, dv, wl0_mm, n, zu, zv, limit, workers):
     y0, x0 = nyp // 2 - ny // 2, nxp // 2 - nx // 2
     key = wfft.kernel_key("concentric", (nyp, nxp), du, dv, wl0_mm, zu, n, float(zv), bool(limit))
     h, lu, lv = wfft.kernel_cache.get(key, lambda: residual_kernel((nyp, nxp), du, dv, wl0_mm / n, zu, zv, limit))
-    prod = wfft.apply_quadrant(spec, h, out=np.empty_like(spec))
-    out = sfft.ifft2(prod, overwrite_x=True, workers=wfft.workers(workers))
-    return out[y0 : y0 + ny, x0 : x0 + nx], lu, lv
+    prod = _take_scratch(spec.shape)
+    try:
+        wfft.apply_quadrant(spec, h, out=prod)  # writes every element of ``prod``
+        out = sfft.ifft2(prod, overwrite_x=True, workers=wfft.workers(workers))
+        crop = out[y0 : y0 + ny, x0 : x0 + nx].copy()  # out of the buffer before it goes back
+    finally:
+        _give_scratch(prod)
+    return crop, lu, lv
+
+
+def _take_scratch(shape: tuple[int, int]) -> np.ndarray:
+    """A complex128 product buffer of ``shape`` for one call: a kept one, else a new one (module docstring)."""
+    with _scratch_lock:
+        free = _scratch.get(shape)
+        if free:
+            return free.pop()
+    return np.empty(shape, np.complex128)
+
+
+def _give_scratch(buf: np.ndarray) -> None:
+    """Return a buffer its call no longer reads; at most ``SCRATCH_MAX_PER_SHAPE`` are kept per shape."""
+    with _scratch_lock:
+        free = _scratch.setdefault(buf.shape, [])
+        if len(free) < SCRATCH_MAX_PER_SHAPE:
+            free.append(buf)
 
 
 def _sin_theta_max(res, du, dv, ref_R) -> float:
