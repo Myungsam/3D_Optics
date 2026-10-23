@@ -69,6 +69,10 @@ from optray.wave.pilot import fresnel_eps_rad, waist_plane_s_mm
 from optray.wave.propagators._common import check_inputs, make_result
 
 STEP_SKIP_MM = 1e-6  # a step shorter than this is the identity (plane already at the waist)
+STEP_DTYPE = np.complex64
+"""Working precision of a TwoStepFresnel step (W6 perf-fft, lead decision: builds and replays alike; the chirp phases
+are float64 and the band estimate stays complex128). AC-8..16 keep ≥ 50 % of their tolerance margins; the AC-19 mask
+image moves by 4.3e-7 rel L2 against complex128."""
 # Step-1 spectral power the pilot-scaled waist window may drop per axis before the band widens it. It is
 # cut away at the waist for every later plane, so each fresnel2 leg may lose up to about this much, silently
 # (a hard disc: 0.18 % at the waist, 0.38 % at the output); only the build-side ledger sums a chain of such
@@ -81,18 +85,24 @@ WAIST_TAIL_REL = 1e-3
 NOISE_FLOOR_REL = 1e-8  # an outer-marginal median at most this × its peak is round-off (1e-15..1e-12), subtracted first
 
 
-def scaled_dft(f: NDArray, alpha: float, m: int, axis: int, workers: int | None = None) -> NDArray[np.complex128]:
+def scaled_dft(
+    f: NDArray, alpha: float, m: int, axis: int, workers: int | None = None, dtype: type = np.complex128
+) -> NDArray:
     """``X[q] = Σ_p f[p]·exp(+2πi·alpha·p·q)`` along ``axis`` with centred indices
     ``p = j − N//2``, ``q = i − m//2`` (Bluestein: ``pq = (p² + q² − (q − p)²)/2``). The chirps and the transformed
-    kernel depend on (n, m, alpha) only and are cached in ``wave.fft.kernel_cache`` (W6 perf-fft)."""
-    f = np.moveaxis(np.asarray(f, np.complex128), axis, -1)
+    kernel depend on (n, m, alpha) only and are cached in ``wave.fft.kernel_cache`` (W6 perf-fft). ``dtype`` is the
+    working precision (complex128, or complex64 for TwoStepFresnel's steps); the chirps are computed in float64
+    phase and stored in that precision."""
+    f = np.moveaxis(np.asarray(f, dtype), axis, -1)
     n = f.shape[-1]
     size = sfft.next_fast_len(n + m - 1)
     w = wfft.workers(workers)
-    chirp_p, kernel, chirp_q = wfft.kernel_cache.get(
-        ("bluestein", n, m, float(alpha)), lambda: _bluestein(n, m, alpha, size, w)
-    )
-    buf = np.zeros(f.shape[:-1] + (size,), np.complex128)  # the zero padding fft(x, size) would add
+
+    def build():
+        return tuple(np.asarray(v, dtype) for v in _bluestein(n, m, alpha, size, w))
+
+    chirp_p, kernel, chirp_q = wfft.kernel_cache.get(("bluestein", n, m, float(alpha), np.dtype(dtype).str), build)
+    buf = np.zeros(f.shape[:-1] + (size,), dtype)  # the zero padding fft(x, size) would add
     np.multiply(f, chirp_p, out=buf[..., :n])
     a = sfft.fft(buf, axis=-1, overwrite_x=True, workers=w)
     a *= kernel
@@ -113,31 +123,51 @@ def _bluestein(n: int, m: int, alpha: float, size: int, workers: int):
 
 
 def _pre_chirp(
-    shape: tuple[int, int], dx: float, dy: float, c: NDArray, d: float, n: float, wl0_mm: float
-) -> NDArray[np.complex128]:
-    """``exp(−i·k0/2·(rᵀ C r + (n/d)·r²))``: a step's input chirp (also the band estimate's), cached."""
+    shape: tuple[int, int],
+    dx: float,
+    dy: float,
+    c: NDArray,
+    d: float,
+    n: float,
+    wl0_mm: float,
+    dtype: type = np.complex128,
+) -> NDArray:
+    """``exp(−i·k0/2·(rᵀ C r + (n/d)·r²))``: a step's input chirp (complex64) and the band estimate's (complex128),
+    phase in float64, cached."""
 
     def build():
         k0 = 2.0 * math.pi / wl0_mm
         x, y = _coords(shape, dx, dy)
-        return np.exp(-0.5j * k0 * (_quad(c, x, y) + (n / d) * (x * x + y * y)))
+        return np.exp(-0.5j * k0 * (_quad(c, x, y) + (n / d) * (x * x + y * y))).astype(dtype, copy=False)
 
-    key = wfft.kernel_key("fresnel2_pre", shape, dx, dy, wl0_mm, d, n, np.asarray(c, np.float64).tobytes())
+    key = wfft.kernel_key(
+        "fresnel2_pre", shape, dx, dy, wl0_mm, d, n, np.asarray(c, np.float64).tobytes(), np.dtype(dtype).str
+    )
     return wfft.kernel_cache.get(key, build)
 
 
 def _post_chirp(
-    shape: tuple[int, int], dx: float, dy: float, c: NDArray, d: float, n: float, wl0_mm: float
-) -> NDArray[np.complex128]:
-    """``exp(i·post)``, ``post = −k0/2·((n/d)·r² − rᵀ C r)``: a step's output chirp, cached."""
+    shape: tuple[int, int],
+    dx: float,
+    dy: float,
+    c: NDArray,
+    d: float,
+    n: float,
+    wl0_mm: float,
+    dtype: type = np.complex128,
+) -> NDArray:
+    """``exp(i·post)``, ``post = −k0/2·((n/d)·r² − rᵀ C r)``: a step's output chirp, phase in float64, cached in
+    ``dtype``."""
 
     def build():
         k0 = 2.0 * math.pi / wl0_mm
         x, y = _coords(shape, dx, dy)
         post = -0.5 * k0 * ((n / d) * (x * x + y * y) - _quad(c, x, y))
-        return np.exp(1j * post)
+        return np.exp(1j * post).astype(dtype, copy=False)
 
-    key = wfft.kernel_key("fresnel2_post", shape, dx, dy, wl0_mm, d, n, np.asarray(c, np.float64).tobytes())
+    key = wfft.kernel_key(
+        "fresnel2_post", shape, dx, dy, wl0_mm, d, n, np.asarray(c, np.float64).tobytes(), np.dtype(dtype).str
+    )
     return wfft.kernel_cache.get(key, build)
 
 
@@ -319,11 +349,14 @@ class TwoStepFresnel:
         n: float,
         wl0_mm: float,
     ) -> NDArray[np.complex128]:
-        """One Fresnel step: residual ``u`` against ``ca`` on grid a → residual against ``cb`` on grid b."""
-        g = np.multiply(u, _pre_chirp(u.shape, dxa, dya, ca, d, n, wl0_mm), dtype=np.complex128)
-        g = scaled_dft(g, dxa * dxb * n / (wl0_mm * d), u.shape[1], axis=1, workers=self.workers)
-        g = scaled_dft(g, dya * dyb * n / (wl0_mm * d), u.shape[0], axis=0, workers=self.workers)
-        return (1j * n / (wl0_mm * d)) * dxa * dya * g * _post_chirp(u.shape, dxb, dyb, cb, d, n, wl0_mm)
+        """One Fresnel step: residual ``u`` against ``ca`` on grid a → residual against ``cb`` on grid b, in complex64
+        (W6 perf-fft, lead decision: builds and replays alike, so a replay equals its build's at(s); the chirp phases
+        are float64 and the band estimate in :func:`fresnel2_grids` stays complex128)."""
+        dt = STEP_DTYPE
+        g = np.multiply(u, _pre_chirp(u.shape, dxa, dya, ca, d, n, wl0_mm, dt), dtype=dt)
+        g = scaled_dft(g, dxa * dxb * n / (wl0_mm * d), u.shape[1], axis=1, workers=self.workers, dtype=dt)
+        g = scaled_dft(g, dya * dyb * n / (wl0_mm * d), u.shape[0], axis=0, workers=self.workers, dtype=dt)
+        return dt((1j * n / (wl0_mm * d)) * dxa * dya) * g * _post_chirp(u.shape, dxb, dyb, cb, d, n, wl0_mm, dt)
 
     def __call__(self, field: Field, pilot: PilotState, ds: float, medium: Medium) -> PropResult:
         if field.representation not in ("plane", "sphere_quad"):
@@ -378,7 +411,8 @@ class TwoStepFresnel:
 
         u64 = u.astype(np.complex128)
         p_in = float(np.vdot(u64, u64).real) * field.dx * field.dy
-        p_out = float(np.vdot(u2, u2).real) * dx2 * dy2
+        u2_128 = np.asarray(u2, np.complex128)
+        p_out = float(np.vdot(u2_128, u2_128).real) * dx2 * dy2
         energy_ratio = p_out / p_in if p_in > 0.0 else 1.0
 
         warnings: list[WaveWarning] = []

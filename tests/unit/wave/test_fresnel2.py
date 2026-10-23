@@ -62,8 +62,16 @@ def _field(full, dx, s_mm, pilot=None, n_med=1.0, frame=IDENTITY_FRAME, dy=None)
     if pilot is None:
         return Field(full.astype(np.complex64), dx, dy, WL_UM, n_med, s_mm, "plane", None, None, frame)
     return Field(
-        _residual(full, pilot.Q, dx, dy).astype(np.complex64), dx, dy, WL_UM, n_med, s_mm,
-        "sphere_quad", pilot.Q, None, frame,
+        _residual(full, pilot.Q, dx, dy).astype(np.complex64),
+        dx,
+        dy,
+        WL_UM,
+        n_med,
+        s_mm,
+        "sphere_quad",
+        pilot.Q,
+        None,
+        frame,
     )
 
 
@@ -387,8 +395,16 @@ def _disc_like(f):
     x, y = _grid(f.u.shape[0], f.dx, f.dy)
     r = (f.u.shape[0] // 2) * f.dx / 3
     return Field(
-        (np.asarray(f.u) * (np.hypot(x, y) <= r)).astype(np.complex64), f.dx, f.dy, f.wl0_um, f.n, f.s_mm,
-        f.representation, f.ref_Q, f.ref_R, f.frame,
+        (np.asarray(f.u) * (np.hypot(x, y) <= r)).astype(np.complex64),
+        f.dx,
+        f.dy,
+        f.wl0_um,
+        f.n,
+        f.s_mm,
+        f.representation,
+        f.ref_Q,
+        f.ref_R,
+        f.frame,
     )
 
 
@@ -396,7 +412,10 @@ def _legacy_grids(pilot, s1, ds, dx, dy):
     """The pre-band pilot-scaled grids: waist ``d·w_m/w_1``, output ``d·w_2/w_1`` per axis."""
     s_m = waist_plane_s_mm(pilot)
     w1, wm, w2 = (
-        [math.sqrt(WL_MM / (math.pi * -v)) for v in np.diag(np.linalg.inv(pilot.Q + (s - s1) / pilot.n * np.eye(2)).imag)]
+        [
+            math.sqrt(WL_MM / (math.pi * -v))
+            for v in np.diag(np.linalg.inv(pilot.Q + (s - s1) / pilot.n * np.eye(2)).imag)
+        ]
         for s in (s1, s_m, s1 + ds)
     )
     return (dx * wm[0] / w1[0], dy * wm[1] / w1[1]), (dx * w2[0] / w1[0], dy * w2[1] / w1[1])
@@ -422,7 +441,8 @@ def test_gaussian_keeps_pilot_scaled_grids(s1, ds, s_waist, w0, n_med):
     (dxw, dyw), (dx2, dy2) = _legacy_grids(pilot, s1, ds, DX_F, DX_F)
     s_m = waist_plane_s_mm(pilot)
     assert fresnel2_grids(f_in, pilot, s_m - s1, s1 + ds - s_m) == (
-        pytest.approx((dxw, dyw), rel=1e-12), pytest.approx((dx2, dy2), rel=1e-12),
+        pytest.approx((dxw, dyw), rel=1e-12),
+        pytest.approx((dx2, dy2), rel=1e-12),
     )
     res = fresnel2(f_in, pilot, ds, Medium(n_med, None))
     assert (res.extras["waist"].dx, res.extras["waist"].dy) == pytest.approx((dxw, dyw), rel=1e-12)
@@ -574,3 +594,67 @@ def test_fast_beam_warns_fresnel_invalid():
     assert res.diagnostics["eps_F_rad"] > 0.5
     assert "fresnel_invalid" in [code for code, _ in res.warnings]
     assert res.diagnostics["route"] == 0.0  # index of "fresnel" in OutRoute
+
+
+# --- W6 perf-fft: complex64 steps (lead decision), pinned on the AC-19 mask image -------------------------------
+
+MASK_C64_REL_L2 = 1e-6  # AC-19 mask image, STEP_DTYPE complex64 vs complex128 (measured 4.3e-7 at 60 points)
+
+
+def _ac19_mask_image(n_points):
+    from optray.contracts.source_imaging_types import LedSource, Mask, Spectrum
+    from optray.contracts.wave_types import GridSpec
+    from optray.contracts.zmx_types import build_system, make_surface, paraxial_surface
+    from optray.glass.catalog import default_glass_provider
+    from optray.imaging.imager import image_mask
+
+    c = tomllib.loads(AC_CONSTANTS.read_text(encoding="utf-8"))["ac19"]
+    led = LedSource(
+        emitter_mm=tuple(c["led_emitter_mm"]),
+        spectrum=Spectrum(center_um=c["led_center_nm"] * 1e-3, fwhm_um=c["led_fwhm_nm"] * 1e-3),
+        pattern=c["led_pattern"],
+        pattern_param=1.0,
+        distance_mm=200.0,
+    )
+    lens = build_system(
+        [
+            make_surface(0, thickness=200.0),
+            paraxial_surface(1, 100.0, 200.0, aperture_radius_mm=5.0, is_stop=True),
+            make_surface(2),
+        ],
+        wavelengths_um=(c["led_center_nm"] * 1e-3,),
+    )
+    n = c["n"]
+    ax = (np.arange(n) - n / 2) * (2.0 / n)
+    xx, yy = np.meshgrid(ax, ax)
+    t = ((xx**2 + yy**2) < 0.6**2).astype(np.float64)
+    t[(np.abs(yy - 0.3) < 0.05) & (xx > 0.0)] = 0.0
+    last = None
+    for acc in image_mask(
+        lens,
+        default_glass_provider(),
+        led,
+        Mask(t=t, dx_mm=2.0 / n, dy_mm=2.0 / n, name="m"),
+        200.0,
+        GridSpec(),
+        None,
+        n_points=n_points,
+    ):
+        last = acc
+    img = last.image() if callable(getattr(last, "image", None)) else last.image
+    return np.asarray(img, np.float64), [code for code, _ in last.warnings]
+
+
+@pytest.mark.slow
+def test_complex64_steps_move_the_ac19_mask_image_by_at_most_1e_6(monkeypatch):
+    from optray.wave import fft as wfft
+    from optray.wave.propagators import fresnel2 as F
+
+    assert F.STEP_DTYPE == np.complex64
+    wfft.kernel_cache.clear()
+    img64, warn64 = _ac19_mask_image(12)
+    monkeypatch.setattr(F, "STEP_DTYPE", np.complex128)
+    wfft.kernel_cache.clear()
+    img128, warn128 = _ac19_mask_image(12)
+    assert warn64 == warn128
+    assert np.linalg.norm(img64 - img128) / np.linalg.norm(img128) <= MASK_C64_REL_L2
