@@ -151,6 +151,7 @@ class MaskTab(QtWidgets.QWidget):
 
     _update_ready = QtCore.Signal()  # worker thread -> GUI thread (queued)
     job_finished = QtCore.Signal(bool)  # True when the job ended cancelled
+    progress_updated = QtCore.Signal(object)  # every ProgressUpdate of the current mask job (status panel)
     job_failed = QtCore.Signal(str)  # reason of a job that raised (emitted before job_finished(False))
 
     def __init__(self, parent: QtWidgets.QWidget | None = None, *, load_mask: LoadMask | None = None) -> None:
@@ -273,6 +274,7 @@ class MaskTab(QtWidgets.QWidget):
         self._set_status("준비됨" if self._mask is not None else "마스크 파일을 여세요")
         self._refresh_enabled()
         if was_running:  # listeners (status panel) must see the end of the job that was running
+            self._emit_cleared()
             self.job_finished.emit(True)
 
     # -- public API (also used by tests) --------------------------------------
@@ -399,6 +401,12 @@ class MaskTab(QtWidgets.QWidget):
                 self._running = False
                 self._set_status(f"시작 실패: {exc}", error=True)
                 self._refresh_enabled()
+                self.progress_updated.emit(
+                    ProgressUpdate(
+                        "mask", session.generation, 0.0, 0, 0, None, 0.0, 0.0, False, True,
+                        failed=True, message=f"{type(exc).__name__}: {exc}",
+                    )
+                )  # fmt: skip
                 self.job_failed.emit(str(exc))
                 self.job_finished.emit(False)
             return False
@@ -451,6 +459,14 @@ class MaskTab(QtWidgets.QWidget):
     def _on_out_s_edited(self, _value: float) -> None:
         self._out_s_auto = False
 
+    def _emit_cleared(self, generation: int | None = None) -> None:
+        """Terminal 'nothing running' update for the status panel (job dropped locally)."""
+        if generation is None:
+            generation = self._session.generation if self._session is not None else 0
+        self.progress_updated.emit(
+            ProgressUpdate("mask", generation, 0.0, 0, 0, None, 0.0, 0.0, False, True, cancelled=True)
+        )
+
     def _on_cancel_timeout(self) -> None:
         """No final update arrived after a cancel request: give up on the job locally."""
         if not self._running:
@@ -462,6 +478,7 @@ class MaskTab(QtWidgets.QWidget):
                 self._cancel_session_job(gen)
             except Exception:  # best effort
                 pass
+        self._emit_cleared()
         self._finish(True, "취소됨 (세션 응답 없음)")
 
     def _invalidate_job(self) -> None:
@@ -508,6 +525,7 @@ class MaskTab(QtWidgets.QWidget):
         token, upd = item
         if token != self._token:
             return
+        self.progress_updated.emit(upd)
         session = self._session
         stale = session is not None and upd.generation < session.generation
         note = " - 소스/격자가 바뀌어 이미지 갱신 중단, 다시 시작하세요" if stale else ""
