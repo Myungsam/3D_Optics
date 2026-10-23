@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import threading
 
 import numpy as np
 import pytest
@@ -141,3 +142,101 @@ def test_a_cache_without_the_keyword_is_called_as_before() -> None:
     cache = FakeCache()
     r = build_section(cache, 5.0, (0.0, 10.0), 1, "auto", cancel=_Tok())
     assert cache.calls == [5.0] and r.warnings == (("proxy", "p"),)
+
+
+class OverlapCache(FakeCache):
+    """``at`` waits (bounded) for ``ideal_at`` and ``medium_mask`` to start: they overlap only if they run beside it."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.ideal_started, self.medium_started = threading.Event(), threading.Event()
+        self.overlapped: list[bool] = []
+        self.threads: dict[str, threading.Thread] = {}
+
+    def at(self, s_mm: float) -> Field:
+        self.overlapped.append(self.ideal_started.wait(2.0) and self.medium_started.wait(2.0))
+        self.threads["at"] = threading.current_thread()
+        return super().at(s_mm)
+
+    def ideal_at(self, s_mm: float) -> np.ndarray:
+        self.ideal_started.set()
+        self.threads["ideal_at"] = threading.current_thread()
+        return super().ideal_at(s_mm)
+
+    def medium_mask(self, s_mm: float) -> np.ndarray:
+        self.medium_started.set()
+        self.threads["medium_mask"] = threading.current_thread()
+        return super().medium_mask(s_mm)
+
+
+def test_ideal_and_medium_run_beside_the_field_query() -> None:
+    """W6 drain (GSM section p95): ``ideal_at`` and ``medium_mask`` run on helper threads while the caller runs the
+    (mode-sum) ``warnings_at`` / ``at``, so the section costs about the field query alone. Same calls, same result."""
+    cache = OverlapCache()
+    r = build_section(cache, 5.0, (0.0, 10.0), 7, "auto")
+    assert cache.overlapped == [True]
+    assert cache.threads["at"] is threading.current_thread()
+    assert cache.threads["ideal_at"] is not threading.current_thread()
+    assert cache.threads["medium_mask"] is not threading.current_thread()
+    ref = build_section(FakeCache(), 5.0, (0.0, 10.0), 7, "auto")
+    for name in ("wave", "ideal", "medium_mask"):
+        assert np.array_equal(getattr(r, name), getattr(ref, name))
+    assert (r.radius_wave_mm, r.radius_ideal_mm, r.warnings) == (ref.radius_wave_mm, ref.radius_ideal_mm, ref.warnings)
+
+
+def test_a_helper_error_reaches_the_caller() -> None:
+    class Broken(FakeCache):
+        def medium_mask(self, s_mm: float) -> np.ndarray:
+            raise ZeroDivisionError("bad mask")
+
+    with pytest.raises(ZeroDivisionError, match="bad mask"):
+        build_section(Broken(), 5.0, (0.0, 10.0), 1, "auto")
+
+
+def test_helper_tasks_run_with_an_fft_budget_of_one() -> None:
+    """R8: caller + 2 helpers within the interactive lane's 4 threads; a helper never splits work further."""
+    from optray.wave import fft as wave_fft
+
+    seen: list[int] = []
+
+    class Probe(FakeCache):
+        def ideal_at(self, s_mm: float) -> np.ndarray:
+            seen.append(wave_fft.fft_threads())
+            return super().ideal_at(s_mm)
+
+    build_section(Probe(), 5.0, (0.0, 10.0), 1, "auto")
+    assert seen == [1]
+
+
+def test_a_cancelled_query_drops_its_helpers_and_leaks_no_thread() -> None:
+    """A query cancelled inside ``at`` raises at once; its helpers are cancelled or ignored, and however many
+    sections run, only the persistent pool's threads exist."""
+    from concurrent.futures import CancelledError
+
+    from optray.gui.adapters import section_real
+
+    release = threading.Event()
+
+    class Slow(FakeCache):
+        def ideal_at(self, s_mm: float) -> np.ndarray:
+            release.wait(5.0)  # both helpers busy: a later query's helpers stay queued
+            return super().ideal_at(s_mm)
+
+        medium_mask = ideal_at  # type: ignore[assignment]
+
+    class Cancelled(FakeCache):
+        def at(self, s_mm: float) -> Field:
+            raise CancelledError("section cancelled")
+
+    busy = threading.Thread(target=build_section, args=(Slow(), 5.0, (0.0, 10.0), 1), daemon=True)
+    busy.start()
+    cancelled = Cancelled()
+    with pytest.raises(CancelledError):
+        build_section(cancelled, 5.0, (0.0, 10.0), 2, "auto")
+    release.set()
+    busy.join(5.0)
+    assert not busy.is_alive()
+    for _ in range(20):
+        build_section(FakeCache(), 5.0, (0.0, 10.0), 3, "auto")
+    helpers = [t for t in threading.enumerate() if t.name.startswith("optray-section")]
+    assert len(helpers) <= section_real.SECTION_HELPER_THREADS
