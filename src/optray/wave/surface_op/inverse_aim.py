@@ -143,6 +143,7 @@ from optray.geometry.apertures import aperture_mask
 from optray.geometry.basis import transport_basis
 from optray.geometry.frames import surface_frames
 from optray.trace.tracer import trace
+from optray.wave import cancel as wcancel
 from optray.wave import fft as wfft
 from optray.wave.pilot import apply_abcd, is_in
 from optray.wave.propagators._common import check_inputs
@@ -490,6 +491,7 @@ class InverseAimOperator:
         for _ in range(CONTINUATION_PASSES):
             if done.all() or not done.any():
                 break
+            wcancel.poll()  # a cancelled build stops between passes (I6 R2; reads the token only)
             grid = ~done.reshape(shape)
             idx = distance_transform_edt(grid, return_distances=False, return_indices=True)
             near = np.ravel_multi_index(tuple(idx), shape)
@@ -521,6 +523,7 @@ class InverseAimOperator:
         for it in range(A2_NEWTON_MAX_ITER + 1):
             if active.size == 0:
                 break
+            wcancel.poll()  # each Newton iteration (I6 R2)
             land, jac = self._evaluate(field, inp, out, x[active])
             r = land.xy - target[active]
             err = np.max(np.abs(r), axis=1)
@@ -605,6 +608,7 @@ class InverseAimOperator:
             amp = np.abs(det) ** -0.5
             phase = _ref_phase(field, xs[:, 0], xs[:, 1]) - k0 * (opl - opl_chief) - out_ref
 
+        wcancel.poll()
         vmask = valid.reshape(shape)
         node_maps = [xs[:, 0], xs[:, 1], phase, amp, *(h[:, i] for h in hits for i in (0, 1))]
         nodes = [_fill_nearest(v.reshape(shape), vmask) for v in node_maps]
@@ -617,11 +621,13 @@ class InverseAimOperator:
 
         apertures = np.ones_like(soft)
         for i, surface in enumerate(self._ap_surfaces):
+            wcancel.poll()  # each aperture surface's mask
             scale = _footprint_scale(nodes[4 + 2 * i], nodes[5 + 2 * i], gx, gy, vmask)
             apertures = apertures * aperture_mask(
                 surface, pix[4 + 2 * i], pix[5 + 2 * i], scale * field.dx, scale * field.dy, APERTURE_SUPERSAMPLE
             )
 
+        wcancel.poll()
         x_in, y_in, d_pix, a_pix = pix[:4]
         weight = a_pix * soft
         nyquist = None
@@ -654,6 +660,7 @@ class InverseAimOperator:
 
     def _apply(self, m: _A2Map, field: Field) -> PropResult:
         """The call's own envelope through the map ``m`` (module docstring, "Map reuse")."""
+        wcancel.poll()
         sample = _Sampler(field)
         u_samp = sample.at(m.coords)
         u_out = u_samp * m.mult

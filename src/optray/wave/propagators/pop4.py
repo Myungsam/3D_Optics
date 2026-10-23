@@ -539,7 +539,9 @@ def _caustic_debye(field: Field, pilot: PilotState, ds: float, medium: Medium, g
     xs, ys = radius * a2 / gamma, radius * b2 / gamma  # x = sgn(R)·|R|·α/γ
     coords = [ys / dy + v.shape[0] // 2, xs / dx + v.shape[1] // 2]
     sample = {"order": 3, "mode": "constant", "cval": 0.0}
-    p = ndimage.map_coordinates(v.real, coords, **sample) + 1j * ndimage.map_coordinates(v.imag, coords, **sample)
+    re = ndimage.map_coordinates(v.real, coords, **sample)
+    wcancel.poll()  # each cubic resampling of the upsampled grid takes ~1 s at 4096² (I6 R2)
+    p = re + 1j * ndimage.map_coordinates(v.imag, coords, **sample)
     p = p * np.sqrt(energy_jacobian(a2, b2, radius))
     p[~inside] = 0.0
     pupil = dataclasses.replace(field, u=p.astype(FIELD_DTYPE), dx=d_alpha, dy=d_beta, representation="pupil_dc")

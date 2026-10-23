@@ -842,7 +842,8 @@ def _polled_build(build, token):
 
 def test_the_build_scope_reaches_the_polls_inside_pop4_legs_and_propagators(glass, la1131):
     """``build_cache`` runs in ``wave.cancel.scope(cancel)``: pop4 polls per leg, the two-step Fresnel per step, the
-    concentric transfer and the caustic Debye leg between their FFT stages; the build with a never-set token equals the
+    concentric transfer and the caustic Debye leg between their FFT stages, a2 per Newton iteration, continuation
+    pass and aperture surface; the build with a never-set token equals the
     plain build bit for bit, and a token set at any poll ends the build with CancelledError."""
     from concurrent.futures import CancelledError
 
@@ -865,7 +866,9 @@ def test_the_build_scope_reaches_the_polls_inside_pop4_legs_and_propagators(glas
         for k in (1, len(callers) // 2, len(callers)):
             with pytest.raises(CancelledError):
                 _polled_build(build, lambda n, k=k: n >= k)
-    for poller in ("Pop4.__call__", "TwoStepFresnel.__call__", "ConcentricTransfer.__call__", "_caustic_debye"):
+    pollers = ("Pop4.__call__", "TwoStepFresnel.__call__", "ConcentricTransfer.__call__", "_caustic_debye")
+    pollers += ("InverseAimOperator._newton", "InverseAimOperator._map", "InverseAimOperator._apply")
+    for poller in pollers:
         assert poller in seen, (poller, sorted(seen))
 
 
