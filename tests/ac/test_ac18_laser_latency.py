@@ -34,7 +34,7 @@ from optray.contracts.engine_api import ENTRYPOINTS
 from optray.contracts.source_imaging_types import LaserSource
 from optray.contracts.wave_types import GridSpec
 
-pytestmark = [pytest.mark.ac("AC-18"), pytest.mark.wip, pytest.mark.perf]
+pytestmark = [pytest.mark.ac("AC-18"), pytest.mark.perf]
 
 _DATA = Path(__file__).resolve().parents[1] / "data"
 with (_DATA / "ac_constants.toml").open("rb") as _fh:

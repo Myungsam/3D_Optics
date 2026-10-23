@@ -9,7 +9,7 @@ GLAS names is a proxy glass. For every selected part the paraxial EFL is compute
 
 The ±``tol_rel_report`` verdict is **report-only** (plan R4, constants ``source``): a breach is
 written to the result CSV (``within_tol = False``) and never fails or xfails a test. For the same
-reason the module carries no AC marker, only ``wip`` (released by the integration lane at I2, D2).
+reason the module carries no AC marker and no ``wip`` marker (AC-21 forbids any wip).
 The tests fail when the report cannot be produced: a proxy glass with no nominal part, a part that
 does not load or resolve, or a non-finite EFL.
 """
@@ -23,8 +23,6 @@ import numpy as np
 import pytest
 
 from optray.contracts.engine_api import ENTRYPOINTS
-
-pytestmark = [pytest.mark.wip]
 
 _TESTS = Path(__file__).resolve().parents[1]
 _CONST = tomllib.loads((_TESTS / "data" / "ac_constants.toml").read_text(encoding="utf-8"))

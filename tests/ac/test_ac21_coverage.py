@@ -7,8 +7,7 @@ Static AST/marker scan of ``tests/``; imports no implementation code.
     ``--archive`` / ``--perf`` opt-in gate
   - ac_constants.toml hash equals the contract snapshot hash
 
-This file itself stays ``wip`` until I6; the integration lane removes it there. Its own
-``wip`` markers are therefore the only ones exempted from the wip count.
+This file carries no ``wip`` marker itself, so it runs in the default gate.
 """
 from __future__ import annotations
 
@@ -27,7 +26,6 @@ TESTS = ROOT / "tests"
 CONSTANTS = TESTS / "data" / "ac_constants.toml"
 SNAPSHOT = TESTS / "contracts" / "api_snapshot.json"
 CONFTEST = TESTS / "conftest.py"
-SELF = Path(__file__).resolve()
 
 SKIP_NAMES = {"skip", "skipif", "xfail", "importorskip", "skipIf", "skipUnless", "expectedFailure"}
 GUI_MODULES = ("PySide6", "pyqtgraph", "pytestqt", "optray.gui")
@@ -37,7 +35,7 @@ GUI_FIXTURES = {"qtbot", "qapp", "qt_app", "qapplication"}
 GATE_FUNC = "pytest_collection_modifyitems"
 GATE_FLAGS = {"archive", "perf"}
 
-pytestmark = [pytest.mark.ac("AC-21"), pytest.mark.wip]
+pytestmark = [pytest.mark.ac("AC-21")]
 
 
 def _ac21() -> dict:
@@ -224,7 +222,7 @@ def _is_gate_skip(call: ast.Call, enclosing: str | None, rel: str) -> bool:
     return isinstance(first, ast.Constant) and first.value == "needs --"
 
 
-def scan_source(source: str, rel: str, *, exempt_wip: bool = False) -> list[Violation]:
+def scan_source(source: str, rel: str) -> list[Violation]:
     """Find wip markers and skip/skipif/xfail/importorskip usages in one module's source."""
     tree = ast.parse(source)
     found: list[Violation] = []
@@ -250,7 +248,7 @@ def scan_source(source: str, rel: str, *, exempt_wip: bool = False) -> list[Viol
         def visit_Attribute(self, node):
             chain = _chain(node)
             is_mark = (len(chain) >= 2 and chain[-2] == "mark") or (len(chain) == 2 and chain[0] in mark_roots)
-            if node.attr == "wip" and is_mark and not exempt_wip:
+            if node.attr == "wip" and is_mark:
                 found.append(Violation(rel, node.lineno, "wip", ".".join(chain)))
             if node.attr in SKIP_NAMES and chain and chain[0] in roots | mark_roots:
                 found.append(Violation(rel, node.lineno, "skip", ".".join(chain)))
@@ -279,8 +277,7 @@ def _scan_tree() -> list[Violation]:
     for p in _test_files():
         rel = p.relative_to(ROOT).as_posix()
         src = p.read_text(encoding="utf-8-sig")
-        # Only this very file may keep its own wip until I6 removes it.
-        out += scan_source(src, rel, exempt_wip=(p.resolve() == SELF))
+        out += scan_source(src, rel)
     return out
 
 

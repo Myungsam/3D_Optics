@@ -26,7 +26,7 @@ _GLASS_MSG = re.compile(r"유리 미해결: (\S+) \(SURF \d+\)")
 # IO_ERROR and INTERNAL_ERROR have their own templates).
 _NOT_UNSUPPORTED = {RejectReason.GLASS_UNRESOLVED, RejectReason.IO_ERROR, RejectReason.INTERNAL_ERROR}
 
-pytestmark = [pytest.mark.archive, pytest.mark.ac("AC-1"), pytest.mark.wip]
+pytestmark = [pytest.mark.archive, pytest.mark.ac("AC-1")]
 
 
 def _resolve(entry_name: str):
