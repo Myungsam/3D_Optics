@@ -1194,6 +1194,97 @@ def test_led_full_tier_skip_stays_within_5e_4_of_the_unskipped_path(monkeypatch)
         assert np.linalg.norm(b - a) / np.linalg.norm(a) <= LED_SKIP_REL_L2
 
 
+LASER_SKIP_FIELD_REL_L2 = 5e-4  # AC-9 f/10 focus, skipped vs unskipped field (measured 3.44e-4)
+LASER_SKIP_INTENSITY_REL_L2 = 1e-5  # the same, |u|² (measured 3.1e-6)
+LASER_SKIP_AIRY_R1_REL = 1e-5  # Airy r₁ of the focus (measured 7.18435 vs 7.18436 µm)
+
+
+def _laser_sections(make, n_planes=7):
+    """(skip rows in the build's frozen plans, [(s, at(s) as complex128, warning codes)]) of the cache ``make()``."""
+    from optray.wave import fft as wfft
+
+    wfft.clear_caches()
+    cache = make()
+    rows = sum(
+        row[0] == "skip"
+        for st in cache.chain
+        if hasattr(st, "frozen")
+        for row in (st.frozen(st.start, st.length).plan or ())
+    )
+    lo, hi = cache.s_range()
+    planes = [float(s) for s in np.linspace(lo, hi, n_planes)]
+    return rows, [(s, cache.at(s), [code for code, _ in cache.warnings_at(s)]) for s in planes]
+
+
+def _la1131_c1():
+    from optray.contracts.source_imaging_types import LaserSource
+    from optray.glass.catalog import default_glass_provider
+    from optray.wave import pipeline as pl
+    from tests.unit.wave import test_pipeline_replay_oracle as R
+
+    glass = default_glass_provider()
+    la = pl._resolve("load_zmx")(R.DATA / "LA1131.zmx").system
+    src = LaserSource(R.WL_UM, (1.0, 1.0), 0.0, (1.0, 1.0))
+    plane = pl.WavePipeline(la, glass, src, GridSpec(), "ray").input_plane()
+    tem00 = R._tem00_input(plane, 1.0, 0.0)
+    return pl.WavePipeline(la, glass, src, GridSpec(), "ray", input_field=tem00).build_cache()
+
+
+def _ac09_paraxial_f10():
+    from optray.contracts.source_imaging_types import PlaneWaveSource
+    from optray.contracts.zmx_types import build_system, make_surface, paraxial_surface
+    from optray.glass.catalog import default_glass_provider
+    from optray.wave import pipeline as pl
+
+    c = _AC["ac09"]["paraxial"]
+    a = c["aperture_diameter_mm"] / 2.0
+    lens = build_system(
+        [
+            make_surface(0, thickness=math.inf),
+            paraxial_surface(1, c["f_mm"], c["f_mm"], aperture_radius_mm=a, is_stop=True),
+            make_surface(2),
+        ],
+        wavelengths_um=(c["lambda_um"],),
+        enpd_mm=2.0 * a,
+    )
+    source = PlaneWaveSource(wl_um=c["lambda_um"], diameter_mm=c["aperture_diameter_mm"])
+    return pl.WavePipeline(lens, default_glass_provider(), source, GridSpec(), "ray").build_cache()
+
+
+@pytest.mark.slow
+def test_laser_paths_keep_the_leg_skip_within_its_pinned_bounds(monkeypatch):
+    """User decision (W6, via the lead): "the sub-tolerance leg skip stays on ALL paths, laser included, since the
+    criterion is physical (phase < 1e-2 rad)". Pinned against SKIP_PHASE_RAD = 0 on two laser builds:
+
+    - LA1131 C1 (TEM00 w = 1 mm, waist on SURF 1): the build records no skip, so at() is bit-identical with equal
+      warnings at every plane;
+    - AC-9 paraxial f/10: the only skipped leg is the ZERO-LENGTH ASM tail 100 → 100 after the Fresnel leg into the
+      focus (physically the identity). The skip drops only that leg's band-limit/pad/crop round trip: field rel L2
+      3.44e-4 at the focus (a near-uniform 3e-4 rad phase), intensity 3.1e-6, Airy r₁ 7.18435 vs 7.18436 µm.
+    """
+    import optray.wave.propagators.pop4 as P
+
+    for make, exact in ((_la1131_c1, True), (_ac09_paraxial_f10, False)):
+        rows, skipped = _laser_sections(make)
+        with monkeypatch.context() as m:
+            m.setattr(P, "SKIP_PHASE_RAD", 0.0)
+            rows0, full = _laser_sections(make)
+        assert rows0 == 0 and rows == (0 if exact else 1)
+        for (s, f_skip, w_skip), (_, f_full, w_full) in zip(skipped, full, strict=True):
+            assert w_skip == w_full, s
+            a, b = f_full.u.astype(np.complex128), f_skip.u.astype(np.complex128)
+            if exact:
+                np.testing.assert_array_equal(b, a)
+                continue
+            assert (f_skip.dx, f_skip.dy) == (f_full.dx, f_full.dy)
+            assert np.linalg.norm(b - a) / np.linalg.norm(a) <= LASER_SKIP_FIELD_REL_L2, s
+            i_skip, i_full = np.abs(b) ** 2, np.abs(a) ** 2
+            assert np.linalg.norm(i_skip - i_full) / np.linalg.norm(i_full) <= LASER_SKIP_INTENSITY_REL_L2, s
+        if not exact:
+            r_skip, r_full = airy_first_zero(skipped[-1][1]), airy_first_zero(full[-1][1])
+            assert abs(r_skip / r_full - 1.0) <= LASER_SKIP_AIRY_R1_REL
+
+
 # --- W6 option (a): one widened ASM leg for an astigmatic concentric route (lead decision) ---------------------
 
 

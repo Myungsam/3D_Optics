@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib
 import math
+import threading
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -36,6 +37,7 @@ from optray.contracts.wave_types import (
     sphere_exact_phase,
 )
 from optray.trace.tracer import trace
+from optray.wave import fft as wfft
 from optray.wave.metrics import total_power
 from optray.wave.surface_op import inverse_aim
 from optray.wave.surface_op.inverse_aim import build_operator
@@ -1124,3 +1126,94 @@ def test_map_energy_ratio_is_the_calls_own_on_a_cached_map(traces):
     assert traces == []
     fresh = lens.operator(end_surface_index=2)(other, pilot)
     assert cached.diagnostics["map_energy_ratio"] == fresh.diagnostics["map_energy_ratio"]
+
+
+# --- R8 thread budget (I6 R1 perf H1): the a2 sampling stays within wave.fft.fft_threads() -------------------------
+
+BUDGET_N = 512  # above SAMPLE_CHUNK_MIN points: the sampling would split if the budget allowed it
+
+
+@pytest.fixture
+def ndimage_calls(monkeypatch):
+    """(thread id, fft_threads() seen) per spline_filter / map_coordinates call of inverse_aim, and the most calls
+    running at once."""
+    lock, state, seen = threading.Lock(), {"now": 0, "max": 0}, []
+
+    def spy(fn):
+        def wrapped(*args, **kw):
+            with lock:
+                state["now"] += 1
+                state["max"] = max(state["max"], state["now"])
+                seen.append((threading.get_ident(), wfft.fft_threads()))
+            try:
+                return fn(*args, **kw)
+            finally:
+                with lock:
+                    state["now"] -= 1
+
+        return wrapped
+
+    monkeypatch.setattr(inverse_aim, "spline_filter", spy(inverse_aim.spline_filter))
+    monkeypatch.setattr(inverse_aim, "map_coordinates", spy(inverse_aim.map_coordinates))
+    return seen, state
+
+
+def _budget_inputs():
+    rng = np.random.default_rng(7)
+    shape = (BUDGET_N, BUDGET_N)
+    u = (rng.standard_normal(shape) + 1j * rng.standard_normal(shape)).astype(np.complex64)
+    field = _field(u, 0.01, 1.0, IDENTITY_FRAME)
+    rows, cols = np.meshgrid(np.arange(BUDGET_N) * 0.97 + 3.1, np.arange(BUDGET_N) * 0.98 + 2.3, indexing="ij")
+    coords = np.stack([rows, cols])
+    terms = rng.standard_normal((6, *shape)).astype(np.float32)
+    return field, coords, terms
+
+
+def _sample_all(field, coords, terms):
+    sampler = inverse_aim._Sampler(field)
+    lit = np.ones(field.u.shape, dtype=bool)
+    return sampler.at(coords), inverse_aim._nyquist_ratio(field, coords, terms, lit)
+
+
+def test_a2_sampling_runs_on_the_caller_under_a_one_thread_budget(ndimage_calls):
+    """I6 R1 H1: under ``fft_threads_scope(1)`` (a pool task, the 1-thread warm helper) the spline prefilter, the
+    cubic sampling and the Nyquist sampling of a 512² field all run on the calling thread."""
+    seen, state = ndimage_calls
+    with wfft.fft_threads_scope(1):
+        _sample_all(*_budget_inputs())
+    assert seen and {tid for tid, _ in seen} == {threading.get_ident()}
+    assert state["max"] == 1
+
+
+def test_a2_sampling_stays_within_the_callers_budget_and_matches_the_serial_path(ndimage_calls):
+    """I6 R1 H1: under ``fft_threads_scope(4)`` at most 4 sampling calls run at once, each in a ``wave.fft`` pool
+    task (``fft_threads() == 1`` there, so nothing nests); ``scope(2)`` caps it at 2. The samples and the Nyquist
+    ratio are array-equal to the one-thread path (every point is evaluated alone, same order)."""
+    seen, state = ndimage_calls
+    inputs = _budget_inputs()
+    with wfft.fft_threads_scope(1):
+        serial = _sample_all(*inputs)
+    for budget in (4, 2):
+        seen.clear()
+        state["max"] = 0
+        with wfft.fft_threads_scope(budget):
+            split = _sample_all(*inputs)
+        assert 2 <= state["max"] <= budget
+        assert any(tid != threading.get_ident() for tid, _ in seen)
+        assert all(inner == 1 for tid, inner in seen if tid != threading.get_ident())
+        np.testing.assert_array_equal(split[0], serial[0])
+        assert split[1] == serial[1]
+
+
+def test_a2_operator_output_does_not_depend_on_the_thread_budget():
+    """The whole a2 call (512² LA1131 element, build and cached replay) is array-equal under budgets 1 and 4."""
+    lens = _Lens("LA1131", 1, WL_UM)
+    field, pilot = lens.gaussian(REPLAY_W_MM, BUDGET_N, REPLAY_HALF_MM)
+    out = {}
+    for budget in (1, 4):
+        with wfft.fft_threads_scope(budget):
+            op = lens.operator(end_surface_index=2)
+            out[budget] = (op(field, pilot), op(_offset_narrow(field), pilot))
+    for a, b in zip(out[1], out[4], strict=True):
+        np.testing.assert_array_equal(a.field.u, b.field.u)
+        assert a.diagnostics == b.diagnostics and a.warnings == b.warnings

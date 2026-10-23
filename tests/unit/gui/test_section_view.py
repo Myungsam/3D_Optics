@@ -7,6 +7,7 @@ import dataclasses
 import numpy as np
 import pyqtgraph as pg
 import pytest
+from PySide6 import QtGui
 
 from optray.contracts.engine_api import CacheStatus, ProgressUpdate, SessionPanel, SPanel
 from optray.contracts.optics_types import IDENTITY_FRAME
@@ -402,3 +403,21 @@ def test_a_status_message_hides_the_badge(qtbot, view, session):
     session._system = None
     view.refresh()
     assert view._badge.isHidden()
+
+
+def _flip_palette(widget) -> None:
+    """Send a PaletteChange (dark <-> light) as a system theme switch would."""
+    dark = widget.palette().color(QtGui.QPalette.ColorRole.Window).lightness() < 128
+    widget.setPalette(QtGui.QPalette(QtGui.QColor("#fbfbfa" if dark else "#14171c")))
+
+
+@pytest.mark.parametrize("state", ["failed", "cancelled"])
+def test_theme_change_keeps_the_terminal_note(qtbot, state):
+    """I6 R2 L6: the redraw after a palette change must keep "full section <state>: ..."."""
+    session = Terminal(state)
+    v = _view(qtbot, session)
+    before = v._notes.text()
+    assert state in before and "MemoryError" in before
+    _flip_palette(v)
+    assert v._notes.text() == before
+    assert not v._badge.isHidden()

@@ -65,6 +65,7 @@ class SectionView(QtWidgets.QWidget):
         self._s = 0.0
         self._s_range: tuple[float, float] | None = None  # known only once a session reports it
         self._result: SectionResult | None = None
+        self._note = ""  # status note drawn with _result (e.g. "full section failed: ..."), kept for redraws
         self._shown_generation = -1
         self._feed = None  # gui.led_feed.LedFeed, duck-typed (request, result, section_updated, progress_updated)
 
@@ -141,7 +142,7 @@ class SectionView(QtWidgets.QWidget):
         if e.type() == QtCore.QEvent.Type.PaletteChange and hasattr(self, "_notes"):
             self._apply_theme()
             if self._result is not None:
-                self._draw(self._result, led=self._led_mode())
+                self._draw(self._result, led=self._led_mode(), note=self._note)
         super().changeEvent(e)
 
     # -- SPanel API -----------------------------------------------------------------
@@ -297,6 +298,7 @@ class SectionView(QtWidgets.QWidget):
         self._header.setStyleSheet(f"color: {t['err'] if error else t['fg']};")
 
     def _draw(self, res: SectionResult, *, led: bool = False, note: str = "") -> None:
+        self._note = note
         wave = np.asarray(res.wave, dtype=float)
         ideal = np.asarray(res.ideal, dtype=float)
         ny, nx = wave.shape

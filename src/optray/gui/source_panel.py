@@ -115,6 +115,7 @@ class SourcePanel(QtWidgets.QWidget):
         self._presets = tuple(presets)
         self._param_by_pattern = dict(_DEFAULT_PATTERN_PARAM)
         self._shown_pattern = "lambertian"
+        self._accepted_preset = 0  # combo index of the last preset entry that was accepted (0 = Custom)
         self._build()
 
     # -- construction -----------------------------------------------------
@@ -447,6 +448,7 @@ class SourcePanel(QtWidgets.QWidget):
             self.preset.setCurrentIndex(0)
             self.preset.blockSignals(False)
             self.preset.setToolTip("")
+            self._accepted_preset = 0
 
     def _kind_changed(self) -> None:
         self.stack.setCurrentIndex(0 if self.kind.currentData() == "laser" else 1)
@@ -467,27 +469,41 @@ class SourcePanel(QtWidgets.QWidget):
         self.led_f.setEnabled(self.led_illum.currentData() == "kohler")
         self._edited()
 
+    def _revert_preset_combo(self) -> None:
+        """Show the last accepted entry again after a refusal (signals blocked)."""
+        self.preset.blockSignals(True)
+        self.preset.setCurrentIndex(self._accepted_preset)
+        self.preset.blockSignals(False)
+        idx = self.preset.currentData()
+        self.preset.setToolTip(self._presets[idx].provenance if idx not in (None, "") else "")
+
     def _preset_chosen(self) -> None:
         idx = self.preset.currentData()
         if idx in (None, "") or self._session is None:
             self.preset.setToolTip("")
+            self._accepted_preset = self.preset.currentIndex()
             return
         preset = self._presets[idx]
         src = preset.source
-        self.preset.setToolTip(preset.provenance)
         if not isinstance(src, LaserSource | LedSource):
             self._set_error(f"Preset {preset.name!r} is not a laser or LED source.")
+            self._revert_preset_combo()
             return
         reason = validate_source(src)
         if reason is not None:
             self._set_error(f"Preset {preset.name!r}: {reason}")
+            self._revert_preset_combo()
             return
+        self.preset.setToolTip(preset.provenance)
         self._loading = True
         try:
             self._load(src)
         finally:
             self._loading = False
-        self._send(src)
+        if self._send(src):
+            self._accepted_preset = self.preset.currentIndex()
+        else:
+            self._revert_preset_combo()
 
     def _reset_defaults(self) -> None:
         d = self._defaults

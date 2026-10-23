@@ -170,7 +170,7 @@ def test_main_enforce_exit_code(monkeypatch: pytest.MonkeyPatch, tmp_path: Path)
     slow = br.PassesResult((br.Stats(1, 0.5, 0.9, 1.0),))
     monkeypatch.setattr(br, "run", lambda args, provider=None: [br.Metric("section", 8, 1, slow, 0.15)])
     assert br.main(["--out", str(tmp_path / "o.csv")]) == 0
-    assert br.main(["--enforce"]) == 1
+    assert br.main(["--enforce", "--headless-render"]) == 1
 
 
 def test_csv_output(tmp_path: Path) -> None:
@@ -369,7 +369,7 @@ def test_main_enforce_exits_nonzero_on_stand_in(monkeypatch: pytest.MonkeyPatch)
     fast = br.PassesResult((br.Stats(1, 0.001, 0.002, 0.003),))
     monkeypatch.setattr(br, "run", lambda args, provider=None: [br.Metric("rebuild_256", 256, 1, fast, 0.2, True)])
     assert br.main([]) == 0
-    assert br.main(["--enforce"]) == 1
+    assert br.main(["--enforce", "--headless-render"]) == 1
 
 
 class _FakeSession:
@@ -648,15 +648,33 @@ def test_run_loops_over_lenses_and_providers(monkeypatch: pytest.MonkeyPatch) ->
     assert {m.lens for m in metrics} == {"LA1131", "45-089"}
 
 
-def test_measure_idle_pct_inverts_cpu_percent() -> None:
-    seen = {}
+def test_idle_meter_reports_the_mean_over_the_run() -> None:
+    calls: list[object] = []
 
-    def cpu_percent(interval: float) -> float:
-        seen["interval"] = interval
-        return 4.0
+    def cpu_percent(interval: object) -> float:
+        calls.append(interval)
+        return 4.0 if len(calls) > 1 else 0.0  # the first call only primes the counter
 
-    assert br.measure_idle_pct(cpu_percent) == pytest.approx(96.0)
-    assert seen["interval"] > 0.0
+    meter = br.IdleMeter(cpu_percent)
+    meter.start()
+    assert calls == [None]  # non-blocking: utilisation since the previous call
+    assert meter.stop() == pytest.approx(96.0)
+    assert calls == [None, None]
+
+
+def test_bench_limits_equal_the_ac_constants_toml() -> None:
+    import tomllib
+
+    with (ROOT / "tests" / "data" / "ac_constants.toml").open("rb") as fh:
+        c = tomllib.load(fh)["ac18"]
+    assert br.SECTION_P95_LIMIT_S == c["m4_gate_max_p95_s"]
+    assert br.REBUILD_LIMITS_S == {256: c["max_cache_preview_256_s"], 512: c["max_cache_full_512_s"]}
+
+
+def test_enforce_without_headless_render_is_an_error() -> None:
+    with pytest.raises(SystemExit, match="headless-render"):
+        br.parse_args(["--enforce"])
+    assert br.parse_args(["--enforce", "--headless-render"]).enforce
 
 
 def test_csv_has_lens_provider_and_idle_columns() -> None:

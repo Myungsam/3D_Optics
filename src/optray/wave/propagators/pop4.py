@@ -106,6 +106,7 @@ from optray.contracts.wave_types import (
     WaveWarning,
     sphere_exact_phase,
 )
+from optray.wave import cancel as wcancel
 from optray.wave import fft as wfft
 from optray.wave.pilot import (
     asm_region_s_mm,
@@ -523,7 +524,9 @@ def _caustic_debye(field: Field, pilot: PilotState, ds: float, medium: Medium, g
     big = np.zeros((n * up, n * up), np.complex128)
     o = (n * up - n) // 2
     big[o : o + n, o : o + n] = spec
+    wcancel.poll()
     v = np.fft.fftshift(np.fft.ifft2(np.fft.ifftshift(big))) * (up * up)
+    wcancel.poll()
     dx, dy = field.dx / up, field.dy / up
     radius = float(field.ref_R[0])
     wl_m = field.wl0_mm / field.n
@@ -536,10 +539,13 @@ def _caustic_debye(field: Field, pilot: PilotState, ds: float, medium: Medium, g
     xs, ys = radius * a2 / gamma, radius * b2 / gamma  # x = sgn(R)·|R|·α/γ
     coords = [ys / dy + v.shape[0] // 2, xs / dx + v.shape[1] // 2]
     sample = {"order": 3, "mode": "constant", "cval": 0.0}
-    p = ndimage.map_coordinates(v.real, coords, **sample) + 1j * ndimage.map_coordinates(v.imag, coords, **sample)
+    re = ndimage.map_coordinates(v.real, coords, **sample)
+    wcancel.poll()  # each cubic resampling of the upsampled grid takes ~1 s at 4096² (I6 R2)
+    p = re + 1j * ndimage.map_coordinates(v.imag, coords, **sample)
     p = p * np.sqrt(energy_jacobian(a2, b2, radius))
     p[~inside] = 0.0
     pupil = dataclasses.replace(field, u=p.astype(FIELD_DTYPE), dx=d_alpha, dy=d_beta, representation="pupil_dc")
+    wcancel.poll()
     res = DebyeFocus(pad=1)(pupil, pilot, ds, medium)
     p_in = _power(field)
     ratio = _power(res.field) / p_in if p_in > 0.0 else 1.0
@@ -1141,6 +1147,7 @@ class Pop4:
         bind_at = _section_leg(seq) if self.out_grid is not None and self.plan is not None else None
         on_section = False  # the bound section leg ran: the identity legs after it keep its grid
         for row, (kind, a, b, leg_pad, window) in enumerate(seq):
+            wcancel.poll()  # a cancelled build stops between legs (I6 R2; reads the token only)
             d = b - a
             if d == 0.0:
                 continue

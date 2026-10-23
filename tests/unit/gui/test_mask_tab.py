@@ -515,3 +515,198 @@ def test_every_tab_cancel_passes_mask_kind(qtbot):
     w.close()
     assert calls and all(isinstance(g, int) and k == "mask" for g, k in calls)
     s.close()
+
+
+# -- I6 R3 forms: width follows the mask, grating bound, signals, out_s notes ------------------
+def _width_of(m: Mask) -> float:
+    return m.t.shape[1] * m.dx_mm
+
+
+def test_width_edit_rebuilds_builtin_grating(tab):
+    tab.set_n_periods(10)
+    assert tab.build_builtin(BUILTIN_SIN_AMP)
+    tab.set_mask_width_mm(20.0)
+    assert _width_of(tab.mask) == pytest.approx(20.0)
+    assert tab.mask.t.shape[1] == build_builtin_mask(BUILTIN_SIN_AMP, 5.0, 10).t.shape[1]
+
+
+def test_width_edit_rebuilds_builtin_usaf(tab):
+    tab.build_builtin(BUILTIN_USAF)
+    tab.set_mask_width_mm(12.0)
+    assert _width_of(tab.mask) == pytest.approx(12.0)
+
+
+def test_width_edit_rescales_file_mask(tab):
+    tab.load_file("a.png")
+    t_before = tab.mask.t
+    tab.set_mask_width_mm(20.0)
+    assert _width_of(tab.mask) == pytest.approx(20.0)
+    assert tab.mask.dx_mm == pytest.approx(tab.mask.dy_mm)
+    assert tab.mask.t is t_before  # pixels untouched, no reload
+
+
+def test_width_edit_rescales_caller_built_mask(tab):
+    tab.set_mask(Mask(t=np.ones((8, 16)), dx_mm=0.5, dy_mm=0.25, name="custom"))
+    tab.set_mask_width_mm(16.0)
+    assert _width_of(tab.mask) == pytest.approx(16.0)
+    assert tab.mask.dy_mm / tab.mask.dx_mm == pytest.approx(0.5)  # aspect kept
+
+
+def test_width_too_narrow_for_usaf_disables_start(tab):
+    tab.build_builtin(BUILTIN_USAF)
+    tab.set_mask_width_mm(0.001)
+    assert tab.mask is None and not tab._start_btn.isEnabled()
+    assert "내장 마스크 실패" in tab.status_text()
+
+
+def test_periods_edit_rebuilds_builtin_grating(tab):
+    tab.set_n_periods(8)
+    tab.build_builtin(BUILTIN_SIN_INT)
+    tab.set_n_periods(16)
+    assert "k16" in tab.mask.name
+
+
+def test_grating_period_count_is_bounded(tab):
+    from optray.gui.tabs.mask_tab import N_PERIODS_MAX
+
+    assert tab._periods.maximum() == N_PERIODS_MAX <= 128
+    m = build_builtin_mask(BUILTIN_SIN_AMP, 4.0, N_PERIODS_MAX)
+    assert m.t.nbytes <= 16e6
+    with pytest.raises(ValueError, match="주기"):
+        build_builtin_mask(BUILTIN_SIN_AMP, 4.0, 512)
+
+
+def test_set_session_during_job_emits_job_finished(qtbot):
+    s1, s2 = MockSession(step_s=0.2), MockSession(step_s=0.0)
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    w.set_session(s1)
+    w.load_file("a.png")
+    w.start()
+    qtbot.waitUntil(lambda: w._progress.value() > 0, timeout=5_000)
+    with qtbot.waitSignal(w.job_finished, timeout=2_000) as sig:
+        w.set_session(s2)
+    assert sig.args == [True]
+    s1.close()
+    s2.close()
+
+
+def test_failed_start_emits_job_failed_and_finished(qtbot, session):
+    def boom(*a, **k):
+        raise RuntimeError("no lens")
+
+    session.start_mask_imaging = boom
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    w.set_session(session)
+    w.load_file("a.png")
+    reasons: list[str] = []
+    w.job_failed.connect(reasons.append)
+    with qtbot.waitSignal(w.job_finished, timeout=2_000) as sig:
+        assert not w.start()
+    assert sig.args == [False] and reasons == ["no lens"]
+    assert not w.running and "시작 실패" in w.status_text()
+
+
+def test_start_notes_unknown_image_plane(qtbot, session):
+    def boom():
+        raise RuntimeError("no lens")
+
+    session.paraxial = boom
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    w.set_session(session)
+    w.load_file("a.png")
+    w.start()
+    assert "근축 상면을 알 수 없어" in w.status_text()
+    w.cancel()
+
+
+def test_out_of_range_image_plane_is_not_clamped_silently(qtbot, session):
+    session.paraxial = lambda: type("P", (), {"image_s_mm": 5e7})()
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    w.set_session(session)
+    w.load_file("a.png")
+    w.start()
+    assert w.out_s_mm() == 0.0
+    assert "근축 상면을 알 수 없어" in w.status_text()
+    w.cancel()
+
+
+def test_watchdog_retries_cancel_once(qtbot, monkeypatch):
+    from optray.gui.tabs import mask_tab
+
+    monkeypatch.setattr(mask_tab, "_CANCEL_WATCHDOG_MS", 50)
+    s = MockSession(step_s=0.2)
+    cancels: list = []
+    s.cancel = lambda generation=None, kind=None: cancels.append((generation, kind))
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    w.set_session(s)
+    w.load_file("a.png")
+    w.start()
+    qtbot.waitUntil(lambda: w._progress.value() > 0, timeout=5_000)
+    with qtbot.waitSignal(w.job_finished, timeout=2_000):
+        w._cancel_btn.click()
+    assert len(cancels) == 2 and cancels[0] == cancels[1] and cancels[0][1] == "mask"
+    MockSession.cancel(s)
+    s.close()
+
+
+# -- progress_updated (status panel feed) ---------------------------------------------------------
+def test_progress_updated_streams_mask_updates_ending_terminal(tab, qtbot):
+    tab.load_file("a.png")
+    seen: list[ProgressUpdate] = []
+    tab.progress_updated.connect(seen.append)
+    with qtbot.waitSignal(tab.job_finished, timeout=10_000):
+        tab.start()
+    assert seen and all(u.kind == "mask" for u in seen)
+    assert seen[-1].done and not seen[-1].cancelled and not seen[-1].failed
+    assert [u.done for u in seen[:-1]] == [False] * (len(seen) - 1)
+
+
+def test_progress_updated_includes_heartbeats_without_image(tab, qtbot, session):
+    tab.load_file("a.png")
+    tab._running = True
+    tab._t_start = time.perf_counter()
+    seen: list[ProgressUpdate] = []
+    tab.progress_updated.connect(seen.append)
+    g = session.generation
+    tab._post(tab._token, ProgressUpdate("mask", g, 0.3, 2, 5, None, 0.0, 0.0, True, False))
+    qtbot.waitUntil(lambda: len(seen) == 1, timeout=2_000)
+    assert seen[0].progress == 0.3
+
+
+def test_progress_updated_cleared_on_session_swap(qtbot):
+    s1, s2 = MockSession(step_s=0.2), MockSession(step_s=0.0)
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    w.set_session(s1)
+    w.load_file("a.png")
+    w.start()
+    qtbot.waitUntil(lambda: w._progress.value() > 0, timeout=5_000)
+    seen: list[ProgressUpdate] = []
+    w.progress_updated.connect(seen.append)
+    w.set_session(s2)
+    assert seen and seen[-1].kind == "mask" and seen[-1].done and seen[-1].cancelled
+    s1.close()
+    s2.close()
+
+
+def test_progress_updated_reports_cancel_and_failed_start(qtbot, session):
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    w.set_session(session)
+    w.load_file("a.png")
+    seen: list[ProgressUpdate] = []
+    w.progress_updated.connect(seen.append)
+
+    def boom(*a, **k):
+        raise RuntimeError("x")
+
+    orig, session.start_mask_imaging = session.start_mask_imaging, boom
+    w.start()
+    assert seen[-1].failed and seen[-1].done and seen[-1].kind == "mask"
+    session.start_mask_imaging = orig
+    session.close()

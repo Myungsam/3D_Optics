@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from PySide6 import QtGui
 
 from optray.contracts.engine_api import (
     S_CLAMPED_WARNING,
@@ -315,3 +316,17 @@ def test_preview_badge_hidden_for_a_full_result(view):
     r = make_result()
     view.set_result(SectionResult(**{**r.__dict__, "is_preview": True}))
     assert not view._badge.isHidden() and "preview" in view._badge.text().lower()
+
+
+@pytest.mark.parametrize("state", ["failed", "cancelled"])
+def test_theme_change_keeps_the_terminal_note(view, state):
+    """I6 R2 L6: a palette change (dark <-> light) must not drop "full section <state>: ..."."""
+    s = _Terminal(state)
+    view.set_session(s)
+    before = view._status.text()
+    assert state in before and "MemoryError" in before
+    dark = view.palette().color(QtGui.QPalette.ColorRole.Window).lightness() < 128
+    view.setPalette(QtGui.QPalette(QtGui.QColor("#fbfbfa" if dark else "#14171c")))
+    assert view._status.text() == before
+    assert not view._badge.isHidden()
+    s.close()

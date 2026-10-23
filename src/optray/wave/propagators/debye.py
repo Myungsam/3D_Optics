@@ -55,6 +55,7 @@ from optray.contracts.wave_types import (
     PropResult,
     WaveWarning,
 )
+from optray.wave import cancel as wcancel
 from optray.wave import fft as wfft
 from optray.wave.pilot import debye_criterion_rad
 from optray.wave.propagators._common import check_inputs, make_result
@@ -331,8 +332,10 @@ class DebyeFocus:
             raise ValueError(f"Debye needs 'sphere_exact' or 'pupil_dc', got {field.representation!r}")
         R = _sphere_radius(pupil)
         dz = ds + R  # distance from the centre of curvature (s_mm − R)
+        wcancel.poll()  # between the pupil and the focal FFT (I6 R2; reads the token only)
         defocused = _defocused(pupil, dz)
         u, dxo, dyo = _focal_field(pupil, dz, self.pad, self.workers, defocused)
+        wcancel.poll()
 
         if p_in is None:
             pu = np.asarray(pupil.u, np.complex128)

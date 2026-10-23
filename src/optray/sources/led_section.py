@@ -98,6 +98,7 @@ from scipy.integrate import quad
 
 from optray.contracts.engine_api import ENTRYPOINTS
 from optray.contracts.glass_types import GlassProvider
+from optray.contracts.optics_types import Frame
 from optray.contracts.source_imaging_types import (
     LED_PATCHES_DEFAULT,
     LedPatch,
@@ -429,11 +430,16 @@ def _output_grid(grid: GridSpec, field: Field, j: NDArray[np.float64], led: LedS
 
 
 class LedAccumulator(IntensityAccumulator):
-    """``IntensityAccumulator`` with the tier's de-duplicated wave ``warnings`` (module docstring)."""
+    """``IntensityAccumulator`` with the tier's de-duplicated wave ``warnings`` (module docstring) and the section
+    plane's ``frame``: the frame of the computed point fields at ``s``, i.e. the one the laser section reports there
+    (``FieldCache.at(s).frame``, the axial-chief frame shared by every patch, A5; I6 R2 L4). Both are extra
+    attributes, not in the ``ProgressiveAccumulator`` Protocol; ``ProgressUpdate`` carries no frame (contract), so a
+    consumer reads it from the accumulator."""
 
-    def __init__(self, n_total: int, dx_mm: float, dy_mm: float, *, is_preview: bool) -> None:
+    def __init__(self, n_total: int, dx_mm: float, dy_mm: float, *, is_preview: bool, frame: Frame) -> None:
         super().__init__(n_total, dx_mm, dy_mm, is_preview=is_preview)
         self.warnings: list[WaveWarning] = []
+        self.frame = frame
 
     def note(self, warnings: list[WaveWarning]) -> None:
         for w in warnings:
@@ -514,8 +520,8 @@ def _led_iter(
                 field = cache.at(s_mm)  # the whole-emitter patch's centre is the build's own on-axis point
             if target is None:
                 target = _output_grid(grid, field, j, led, True)
-            image, lost, dx, dy = _patch_image(field, j, led.emitter_mm, target, "preview", resample)
-            acc = LedAccumulator(1, dx, dy, is_preview=True)
+            image, lost, dx, dy, frame = _patch_image(field, j, led.emitter_mm, target, "preview", resample)
+            acc = LedAccumulator(1, dx, dy, is_preview=True, frame=frame)
             acc.note([*notes, *_spill(lost)])
             acc.add(image, 1.0)
             yield acc
@@ -535,12 +541,13 @@ def _spill(lost: float) -> list[WaveWarning]:
 
 def _patch_image(
     field: Field, j: NDArray[np.float64], size: tuple[float, float], target: GridSpec, tier: str, resample: Resample
-) -> tuple[F64, float, float, float]:
-    """``|U_p|²`` on the output grid convolved with the patch kernel; the kernel's spill and the output pitch."""
+) -> tuple[F64, float, float, float, Frame]:
+    """``|U_p|²`` on the output grid convolved with the patch kernel; the kernel's spill, the output pitch and the
+    plane's frame."""
     out = resample(field, target, tier=tier)
     image = np.abs(np.asarray(out.u, dtype=np.complex128)) ** 2  # type: ignore[attr-defined]
     kernel, lost = splat_kernel(size, j, image.shape[0], out.dx, out.dy, return_lost=True)  # type: ignore[attr-defined,misc]
-    return _convolve(image, kernel), lost, out.dx, out.dy  # type: ignore[attr-defined]
+    return _convolve(image, kernel), lost, out.dx, out.dy, out.frame  # type: ignore[attr-defined]
 
 
 class _Stop:
@@ -645,7 +652,7 @@ def _full_tier(
         centre: tuple[float, float],
         j: NDArray[np.float64] | None,
         field: Field | None = None,
-    ) -> tuple[F64, float, float, float, NDArray[np.float64], list[WaveWarning]]:
+    ) -> tuple[F64, float, float, float, Frame, NDArray[np.float64], list[WaveWarning]]:
         """One patch on the output grid ``out``: ``field``/``j`` given (the reference patch), ``j`` given (one
         replay of the patch centre) or neither (centre + two J replays, :func:`measure_j_eff`)."""
         notes: list[WaveWarning] = []
@@ -692,7 +699,7 @@ def _full_tier(
             while i >= len(tasks):  # the budget is full of earlier work (the next build): wait for room
                 flight.wait_room()
                 top_up()
-            image, lost, dx, dy, j, notes = _wait(tasks[i], stop)
+            image, lost, dx, dy, frame, j, notes = _wait(tasks[i], stop)
             top_up()
             if k == 0:
                 j_first.append(j)
@@ -702,7 +709,7 @@ def _full_tier(
                 notes = [*notes, *_spill(lost)]
                 spilled = True
             if acc is None:
-                acc = LedAccumulator(len(plist) * len(spectrum), dx, dy, is_preview=False)
+                acc = LedAccumulator(len(plist) * len(spectrum), dx, dy, is_preview=False, frame=frame)
                 acc.note(cap)
             acc.note(notes)
             acc.add(image, patch.weight * w_wl)

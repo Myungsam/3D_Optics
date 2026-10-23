@@ -41,6 +41,7 @@ from optray.wave.fft import (
     ifft2,
     kernel_cache,
     kernel_key,
+    on_clear_caches,
     unfold_quadrant,
 )
 from optray.wave.propagators._common import check_inputs, make_result
@@ -65,6 +66,9 @@ def _kernel(shape: tuple[int, int], dx: float, dy: float, wl_m_mm: float):
     for arr in (fx, fy, phase_per_mm, evan):
         arr.flags.writeable = False
     return fx, fy, phase_per_mm, evan
+
+
+on_clear_caches(_kernel.cache_clear)  # wave.fft.clear_caches empties it too (I6 R1 M3)
 
 
 def transfer_quadrant(

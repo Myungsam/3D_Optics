@@ -14,6 +14,7 @@
 - ``kernel_cache``: process-wide, thread-safe LRU of transfer kernels bounded in bytes. Keys come from
   ``kernel_key`` = (kind, padded shape, dx, dy, λ0, dz, medium index, *extra): a kernel is reused only on an
   exact match, so a hit returns the same values a fresh build would. Stored arrays are read-only.
+  ``clear_caches()`` empties it and the caches propagators register with ``on_clear_caches`` (I6 R1 M3).
 - Quadrant kernels: a kernel that depends on f_x², f_y² only is built on FFT bins 0..n//2 per axis
   (``freq_quadrant``) and applied through mirrored views (``apply_quadrant``); bin k ≥ n//2 + 1 takes the value
   of bin n − k, which has the same f² exactly.
@@ -332,3 +333,20 @@ class KernelCache:
 
 kernel_cache = KernelCache()
 """Process-wide transfer-kernel cache shared by all propagators and both scheduler lanes."""
+
+_clear_hooks: list[Callable[[], None]] = []
+
+
+def on_clear_caches(hook: Callable[[], None]) -> Callable[[], None]:
+    """Register a propagator's own cache-emptying function with :func:`clear_caches` (usable as a decorator)."""
+    _clear_hooks.append(hook)
+    return hook
+
+
+def clear_caches() -> None:
+    """Empty every cache of the FFT layer: ``kernel_cache`` and the caches propagators registered with
+    :func:`on_clear_caches` (concentric's input cache and free product buffers, ASM's ds-independent kernel parts).
+    For a session's ``close()`` and cache drops (I6 R1 M3); later calls rebuild what they need, bit-identically."""
+    kernel_cache.clear()
+    for hook in list(_clear_hooks):
+        hook()

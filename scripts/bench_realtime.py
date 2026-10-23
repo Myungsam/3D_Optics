@@ -44,9 +44,22 @@ from typing import Protocol
 
 import numpy as np
 
-SECTION_P95_LIMIT_S = 0.15
+
+def _load_gate_limits() -> tuple[float, dict[int, float]]:
+    """(section render gate, rebuild gates) from ``tests/data/ac_constants.toml`` [ac18]: no second copy."""
+    import tomllib
+
+    path = Path(__file__).resolve().parents[1] / "tests" / "data" / "ac_constants.toml"
+    with path.open("rb") as fh:
+        c = tomllib.load(fh)["ac18"]
+    return float(c["m4_gate_max_p95_s"]), {
+        256: float(c["max_cache_preview_256_s"]),
+        512: float(c["max_cache_full_512_s"]),
+    }
+
+
+SECTION_P95_LIMIT_S, REBUILD_LIMITS_S = _load_gate_limits()
 SWEEP_POINTS = 17
-REBUILD_LIMITS_S = {256: 0.2, 512: 1.0}
 CSV_FIELDS = (
     "metric",
     "lens",
@@ -600,15 +613,30 @@ def measure_rebuild_clocks(
     return out if n <= PREVIEW_N else [metric(PREVIEW_N, previews), *out]
 
 
-def measure_idle_pct(cpu_percent: Callable[..., float] | None = None) -> float:
-    """CPU idle percentage over 1 s for the CSV (``nan`` without psutil); the drain checks idleness itself."""
-    if cpu_percent is None:
-        try:
-            import psutil
-        except ImportError:
+class IdleMeter:
+    """Mean CPU idle percentage over the measured run (``nan`` without psutil).
+
+    ``cpu_percent(interval=None)`` reports the utilisation since its previous call, so ``start()`` primes it and
+    ``stop()`` returns the mean over the whole run (the CSV ``idle_pct``)."""
+
+    def __init__(self, cpu_percent: Callable[..., float] | None = None) -> None:
+        if cpu_percent is None:
+            try:
+                import psutil
+
+                cpu_percent = psutil.cpu_percent
+            except ImportError:
+                cpu_percent = None
+        self._cpu_percent = cpu_percent
+
+    def start(self) -> None:
+        if self._cpu_percent is not None:
+            self._cpu_percent(interval=None)
+
+    def stop(self) -> float:
+        if self._cpu_percent is None:
             return float("nan")
-        cpu_percent = psutil.cpu_percent
-    return 100.0 - float(cpu_percent(interval=1.0))
+        return 100.0 - float(self._cpu_percent(interval=None))
 
 
 def write_csv(path: Path, metrics: Sequence[Metric], passes: int, idle_pct: float = float("nan")) -> None:
@@ -652,6 +680,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     args.lens = args.lens or ["LA1131"]
     if args.n < 8 or args.repeats < 1 or args.passes < 1 or args.warmup < 0 or args.sweeps < 1:
         raise SystemExit("--n >= 8, --repeats >= 1, --passes >= 1, --warmup >= 0, --sweeps >= 1 required")
+    if args.enforce and not args.headless_render:
+        raise SystemExit("--enforce requires --headless-render (the latency gate is section + setImage)")
     return args
 
 
@@ -695,7 +725,10 @@ def enforce_failed(metrics: Sequence[Metric]) -> bool:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
+    meter = IdleMeter()
+    meter.start()
     metrics = run(args)
+    idle_pct = meter.stop()
     for m in metrics:
         b = m.result.best
         lim = "  (not gated)" if m.limit_s is None else f"  limit {m.limit_s:.3f}  {'PASS' if m.ok else 'FAIL'}"
@@ -705,7 +738,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             f"  p95 median {m.result.median_p95:.4f} max {m.result.max_p95:.4f} min {m.result.min_p95:.4f}{lim}{tag}"
         )
     if args.out is not None:
-        write_csv(args.out, metrics, args.passes, measure_idle_pct())
+        write_csv(args.out, metrics, args.passes, idle_pct)
     return 1 if args.enforce and enforce_failed(metrics) else 0
 
 

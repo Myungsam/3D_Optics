@@ -1131,3 +1131,35 @@ def test_patches_in_flight_follow_a_budget_that_drops_mid_job(monkeypatch):
     assert state["before"] <= 4 and state["submitted_after"] > 0
     assert state["after"] <= 2
     np.testing.assert_array_equal(rest[-1].image(), serial.image())
+
+
+def test_section_reports_the_plane_frame_of_a_tilted_system():
+    # I6 R2 L4: behind a 1° COORDBRK tilt the plane at s is not the identity frame; both tiers report the frame
+    # the laser section reports there (field.frame of the same system at the same s, the axial chief frame, A5)
+    from optray.contracts.source_imaging_types import LaserSource
+
+    tilt = make_surface(1, "COORDBRK", parm=((1, 0.0), (2, 0.0), (3, 1.0), (4, 0.0), (5, 0.0), (6, 0.0)))
+    lens = paraxial_surface(2, 50.0, 100.0, aperture_radius_mm=3.0, is_stop=True)
+    system = build_system([make_surface(0, thickness=60.0), tilt, lens, make_surface(3)], wavelengths_um=(0.53,))
+    glass = default_glass_provider()
+    s = 80.0
+    grid = GridSpec(n=64, preview_n=32, auto_promote=False)
+    laser = WavePipeline(system, glass, LaserSource(0.53, (0.5, 0.5), -60.0, (1.0, 1.0)), grid).build_cache()
+    expected = np.asarray(laser.at(s).frame.matrix)
+    assert not np.allclose(expected, np.asarray(IDENTITY_FRAME.matrix))
+    accs = list(
+        mod._led_iter(
+            system,
+            glass,
+            _def_led((0.2, 0.2)),
+            s,
+            grid,
+            (1, 1),
+            None,
+            preview=True,
+            factory=WavePipeline,
+            resample=resample_to_grid,
+        )
+    )
+    for acc in (accs[0], accs[-1]):  # preview and full tier
+        np.testing.assert_allclose(np.asarray(acc.frame.matrix), expected, atol=1e-9)

@@ -45,7 +45,11 @@ def build_factories(extras: dict[str, dict[str, Any]] | None = None) -> dict[str
 
 
 class _EmptyIndex:
-    """Stands in for the archive index when it cannot be opened, so the window still starts."""
+    """Stands in for the archive index when it cannot be opened, so the window still starts. The lens browser
+    shows ``error`` instead of a bare "No matching lens"."""
+
+    def __init__(self, error: str = "") -> None:
+        self.error = error
 
     def search(self, term: str, limit: int = 50) -> list[Any]:
         return []
@@ -57,9 +61,9 @@ def default_extras(lens_index: LensIndex | None = None) -> dict[str, dict[str, A
     if lens_index is None:
         try:
             lens_index = _resolve("lens_index")(data_root())
-        except Exception:  # noqa: BLE001 - a missing archive must not stop the app from starting
+        except Exception as exc:  # noqa: BLE001 - a missing archive must not stop the app from starting
             _log.exception("lens index unavailable; the lens browser will list nothing")
-            lens_index = _EmptyIndex()
+            lens_index = _EmptyIndex(f"{type(exc).__name__}: {exc}")
     return {
         "lens_browser": {"lens_index": lens_index},
         "source_panel": {"presets": _resolve("sources.presets")()},
