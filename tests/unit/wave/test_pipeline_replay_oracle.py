@@ -674,15 +674,20 @@ def test_build_ledger_counts_an_aperture_free_operators_numeric_loss(la1131, gla
     assert last.kept_before == pytest.approx(_power(last.start[0]) / cache._power, rel=LEDGER_TOL_REL)
 
 
-def test_build_ledger_leaves_out_an_operator_with_apertures(la1131, glass):
-    """I5 R3d N9 (b), the known gap: LA1131 (r = 12.7 mm apertures on both faces) at w = 8 mm; a2 drops 0.65 % at the
-    apertures (physical clipping, D20: never in the ledger). The ledger leaves the whole operator out, numeric share
-    included: it is the source segment's ratio alone. Contract v1.12 ``map_energy_ratio`` (a2's numeric map ratio)
-    lets the ledger take the operator's numeric share; this number changes then."""
+def test_build_ledger_takes_an_apertured_operators_numeric_share(la1131, glass):
+    """I5 R3d N9 (b), closed by contract v1.12 (W6 perf-cache): LA1131 (r = 12.7 mm apertures on both faces) at
+    w = 8 mm; a2 drops 0.65 % at the apertures. That physical clipping never enters the ledger (D20), but the operator's
+    numeric share does: its ``map_energy_ratio`` (the map's power ratio with the apertures excluded, 1 − 2.3e-7 here),
+    read from the operator's own diagnostics. The ledger at the image-side segment is the source segment's ratio times
+    that share; the share is far below LEDGER_TOL_REL, so the product is checked to round-off."""
     cache = _la1131_c1(glass, la1131, 8.0)
     first, last = _segments(cache)[0], _segments(cache)[-1]
     assert _power(last.start[0]) / _power(first.end[0]) < 1.0 - 1e-3  # premise: the operator loses power
-    assert last.kept_before == pytest.approx(_power(first.end[0]) / _power(first.start[0]), rel=LEDGER_TOL_REL)
+    step = next(s for s in cache.chain if isinstance(s, pl._OpStep))
+    share = float(step.call(step.prepare(first.end[0]), step.pilot).diagnostics["map_energy_ratio"])
+    assert share < 1.0  # premise: a numeric share to take
+    source_ratio = pl._power(first.end[0]) / pl._power(first.start[0])
+    assert last.kept_before / source_ratio == pytest.approx(share, abs=1e-12)
 
 
 # --- R3d N10: one loss inside a bound ASM window, one power warning ---------------------------------------------------
