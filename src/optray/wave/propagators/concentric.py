@@ -78,9 +78,10 @@ from optray.wave.propagators._common import check_inputs, make_result
 SUPPORT_REL_INTENSITY = 1e-4  # θ_max ignores pixels below this × peak (the Nyquist watch reads lit pixels, N15)
 RADIUS_ISOTROPY_REL = 1e-12  # |R_u − R_v| below this × |R| skips the principal-axis rotation
 RESAMPLE_ORDER = 3  # spline order for the principal-axis resampling of a rotated plane input
-CONCENTRIC_INPUT_CACHE_MAX_BYTES = 192 * 2**20
-"""Budget of ``input_cache`` (W6 P1, lead decision): about 9 entries of a 512² input at pad 2 (4 MB input copy +
-16 MB complex128 spectrum each), one anchor per mode of a 9-mode GSM cache."""
+CONCENTRIC_INPUT_CACHE_MAX_BYTES = 384 * 2**20
+"""Budget of ``input_cache`` (W6 P1/P2b, lead decisions): 18 entries of a 512² input at pad 2 (4 MB input copy +
+16 MB complex128 spectrum each), two concentric inputs per mode of a 9-mode GSM cache (AL100200G: the image-side
+anchor and the glass-gap entry plane; at 192 MB the two evicted each other on every glass↔image switch)."""
 INPUT_KEY_SAMPLES = 4096  # strided input samples hashed into the ``input_cache`` key (a hit is confirmed in full)
 SCRATCH_MAX_PER_SHAPE = 4  # kernel-product buffers kept per padded shape for reuse (W6 P2a, lead decision)
 

@@ -309,7 +309,7 @@ def test_concentric_input_cache_evicts_past_its_budget(monkeypatch):
     again = concentric(f, p, 20.0, AIR)
     assert cmod.input_cache.info().misses == 3
     np.testing.assert_array_equal(again.field.u, first.field.u)
-    assert cmod.CONCENTRIC_INPUT_CACHE_MAX_BYTES == 192 * 2**20  # lead decision (W6 P1)
+    assert cmod.CONCENTRIC_INPUT_CACHE_MAX_BYTES == 384 * 2**20  # lead decisions (W6 P1, P2b)
 
 
 def test_concentric_cached_input_side_is_read_only_and_never_written():
