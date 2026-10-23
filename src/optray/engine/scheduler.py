@@ -2,10 +2,15 @@
 
 One ``ThreadPoolExecutor`` serves two lanes: ``interactive`` (1 thread) for z queries and cache
 rebuilds and ``background`` (2 threads) for LED and mask accumulation and cache warming. R8: each lane
-has a budget of ``LANE_THREAD_BUDGET`` threads (2 lanes × 4 ≤ 8 cores) and a job runs under
-``wave.fft.fft_threads_scope(job_fft_threads(lane))`` (lane budget / lane threads: interactive 4,
-background 2), which bounds ``thread_map`` and the batch FFT split inside it (scipy.fft workers > 1
-gain nothing on this build, prof-led, so parallel work means threads). Background jobs yield at
+has a budget of ``LANE_THREAD_BUDGET`` threads (2 lanes × 4 ≤ 8 cores), shared by the lane's running
+jobs: a job runs under ``wave.fft.fft_threads_scope`` of its share, which bounds ``thread_map`` and the
+batch FFT split inside it (scipy.fft workers > 1 gain nothing on this build, prof-led, so parallel work
+means threads). The share is recomputed when the job starts and at every ``checkpoint()`` (its batch
+boundary): the fair share ``job_fft_threads(lane, running)``, but never more than the other running
+jobs of the lane leave (at least 1). A lone background job gets 4; a second one starts with what the
+first leaves (1) and both settle at 2 once the first passes a checkpoint; the survivor gets 4 back at
+its next checkpoint. Until the older job's next checkpoint the lane may hold one thread more than its
+budget (the newcomer's floor of 1), never two jobs at 4. Background jobs yield at
 ``JobContext.checkpoint()`` while interactive work is queued or running (bounded, see below).
 
 A job is ``fn(ctx)``. It reports progress through ``ctx.report`` and polls ``ctx.token`` (and calls
@@ -54,6 +59,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from typing import Literal
 
 import numpy as np
@@ -77,9 +83,9 @@ LANE_THREAD_BUDGET: dict[Lane, int] = {"interactive": 4, "background": 4}
 """Threads a lane may use at once (R8: 2 lanes × 4 ≤ 8 cores), shared by its concurrent jobs."""
 
 
-def job_fft_threads(lane: Lane) -> int:
-    """``wave.fft.fft_threads`` budget of one job of ``lane``: the lane budget over its concurrent jobs."""
-    return max(1, LANE_THREAD_BUDGET[lane] // LANE_THREADS[lane])
+def job_fft_threads(lane: Lane, running: int) -> int:
+    """Fair ``wave.fft.fft_threads`` share of one of ``running`` concurrent jobs of ``lane``."""
+    return max(1, LANE_THREAD_BUDGET[lane] // max(1, running))
 
 
 ERROR_PREFIX = "error: "
@@ -277,13 +283,15 @@ class Job:
 class JobContext:
     """What a job function sees."""
 
-    def __init__(self, job: Job, scheduler: Scheduler) -> None:
+    def __init__(self, job: Job, scheduler: Scheduler, fft_threads: int) -> None:
         self._job = job
         self._scheduler = scheduler
+        self._scope = ExitStack()  # this thread's fft_threads_scope (entered by the job's thread in _run)
+        self._scoped = False
         self.token = job.token
         self.generation = job.generation
         self.kind = job.kind
-        self.fft_threads = job_fft_threads(job.lane)
+        self.fft_threads = fft_threads
 
     def report(
         self,
@@ -307,9 +315,21 @@ class JobContext:
 
     def checkpoint(self) -> bool:
         """Sample boundary: background jobs wait here while interactive work is queued or running
-        (for at most ``BG_MAX_YIELD_JOBS`` interactive starts). Returns True if the job was
-        cancelled (the caller should return)."""
-        return self._scheduler._yield_point(self._job)
+        (for at most ``BG_MAX_YIELD_JOBS`` interactive starts), then take the job's current thread share
+        (module docstring). Returns True if the job was cancelled (the caller should return)."""
+        if self._scheduler._yield_point(self._job):
+            return True
+        self._rescope(self._scheduler._reshare(self._job))
+        return False
+
+    def _rescope(self, share: int) -> None:
+        """Run the rest of the job (on its own thread) under ``fft_threads_scope(share)``."""
+        if self._scoped and share == self.fft_threads:
+            return
+        self._scope.close()
+        self._scope.enter_context(fft_threads_scope(share))
+        self._scoped = True
+        self.fft_threads = share
 
 
 class Scheduler:
@@ -326,6 +346,7 @@ class Scheduler:
         self._running: dict[Lane, int] = {"interactive": 0, "background": 0}
         self._interactive_starts = 0
         self._jobs: list[Job] = []  # live (pending or running) jobs
+        self._held: dict[Job, int] = {}  # thread share of every running job (R8)
         self._closed = False
         self._hb_stop = threading.Event()
         self._hb = threading.Thread(target=self._heartbeat_loop, name="optray-heartbeat", daemon=True)
@@ -429,11 +450,28 @@ class Scheduler:
                         self._cond.notify_all()
                     self._pool.submit(self._run, job, fn)
 
+    def _share_locked(self, job: Job) -> int:
+        """The job's thread share now (module docstring), recorded in ``_held``."""
+        peers = [j for j in self._jobs if j.lane == job.lane and j._running]
+        others = sum(self._held.get(j, 0) for j in peers if j is not job)
+        fair = job_fft_threads(job.lane, len(peers))
+        share = max(1, min(fair, LANE_THREAD_BUDGET[job.lane] - others))
+        self._held[job] = share
+        return share
+
+    def _reshare(self, job: Job) -> int:
+        with self._cond:
+            return self._share_locked(job)
+
     def _run(self, job: Job, fn: Callable[[JobContext], None]) -> None:
         try:
             if not job.cancelled:
-                with fft_threads_scope(job_fft_threads(job.lane)):
-                    fn(JobContext(job, self))
+                ctx = JobContext(job, self, self._reshare(job))
+                ctx._rescope(ctx.fft_threads)
+                try:
+                    fn(ctx)
+                finally:
+                    ctx._scope.close()
         except BaseException as exc:  # report, never crash the pool thread
             error = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
             job._finish(cancelled=job.cancelled, error=error)
@@ -445,6 +483,7 @@ class Scheduler:
             with self._cond:
                 self._running[job.lane] -= 1
                 job._running = False
+                self._held.pop(job, None)
                 if job in self._jobs:
                     self._jobs.remove(job)
                 self._cond.notify_all()
