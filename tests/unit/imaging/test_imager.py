@@ -1447,3 +1447,35 @@ def test_point_pool_follows_the_callers_fft_budget_and_never_nests(monkeypatch):
             )
         assert seen and {b for b, _ in seen} == {1}
         assert len({t for _, t in seen}) <= min(budget, imager.REPLAY_THREADS)
+
+
+def _mask_on_grid_wave5(mask, t, shape, dx, dy):
+    """The wave-5 resampling branch of ``_mask_on_grid`` (real and imaginary parts always mapped): the oracle."""
+    from scipy import ndimage
+
+    nym, nxm = t.shape
+    src = np.asarray(t, dtype=np.complex128)
+    size = (max(1, round(dy / mask.dy_mm)), max(1, round(dx / mask.dx_mm)))
+    parts = [src.real, src.imag]
+    if size != (1, 1):
+        parts = [ndimage.uniform_filter(p, size, mode="constant") for p in parts]
+    shift = [0.5 if s % 2 == 0 else 0.0 for s in size]
+    x, y = imager._coords(shape, dx, dy)
+    coords = np.stack(np.broadcast_arrays(y / mask.dy_mm + nym // 2 + shift[0], x / mask.dx_mm + nxm // 2 + shift[1]))
+    re, im = (ndimage.map_coordinates(p, coords, order=1, mode="constant", cval=0.0) for p in parts)
+    return re + 1j * im
+
+
+def test_real_mask_on_a_coarser_grid_maps_only_its_real_part_with_the_same_bits():
+    # W6 (AC-19 mask preview): a real mask skips the all-zero imaginary part; values equal the wave-5 path exactly
+    n = 512
+    dx = 2.0 / n
+    ax = (np.arange(n) - n / 2) * dx
+    t = ((ax[None, :] ** 2 + ax[:, None] ** 2) < 0.6**2).astype(np.float64)
+    t[(np.abs(ax[:, None] - 0.3) < 0.05) & (ax[None, :] > 0.0) & np.ones((n, n), bool)] = 0.0
+    for tt in (t, t * np.exp(0.3j * t)):  # real, and complex (both parts mapped as before)
+        mask = Mask(t=tt, dx_mm=dx, dy_mm=dx, name="m")
+        for shape, d in (((256, 256), 2.0 / 256), ((128, 128), 2.0 / 128), ((300, 200), 0.006)):
+            got = imager._mask_on_grid(mask, tt, shape, d, d)
+            assert got.dtype == np.complex128
+            np.testing.assert_array_equal(got, _mask_on_grid_wave5(mask, tt, shape, d, d))

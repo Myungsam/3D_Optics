@@ -52,7 +52,7 @@ from typing import cast
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.ndimage import map_coordinates
+from scipy.ndimage import affine_transform
 from scipy.special import eval_hermite
 
 from optray.contracts.engine_api import ENTRYPOINTS
@@ -415,10 +415,14 @@ class GsmCache:
         """The pilot (w_b) intensity stretched by √M² per axis about the chief pixel, power kept."""
         pilot_i = np.asarray(self.base.ideal_at(s_mm), dtype=np.float64)
         ny, nx = pilot_i.shape
-        row, col = np.mgrid[0:ny, 0:nx].astype(np.float64)
         cy, cx = ny // 2, nx // 2
-        src = (cy + (row - cy) / math.sqrt(self.m2[1]), cx + (col - cx) / math.sqrt(self.m2[0]))
-        out = np.clip(map_coordinates(pilot_i, src, order=IDEAL_SPLINE_ORDER, mode="nearest"), 0.0, None)
+        sy, sx = 1.0 / math.sqrt(self.m2[1]), 1.0 / math.sqrt(self.m2[0])
+        # output pixel o samples the pilot at c + (o − c)/√M² per axis: a diagonal affine map, no coordinate arrays
+        # (W6, lead-approved: the map_coordinates form to ~1e-15 of the peak, 29 vs 40 ms at 512²)
+        stretched = affine_transform(
+            pilot_i, (sy, sx), offset=(cy - cy * sy, cx - cx * sx), order=IDEAL_SPLINE_ORDER, mode="nearest"
+        )
+        out = np.clip(stretched, 0.0, None)
         total = float(out.sum())
         return out * (float(pilot_i.sum()) / total) if total > 0.0 else out
 
