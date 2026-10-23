@@ -268,7 +268,10 @@ def test_mock_session_led_job_reaches_a_full_section(qtbot):
         f.set_session(s)
         f.request(10.0)
         qtbot.waitUntil(lambda: bool(sections) and not sections[-1].is_preview, timeout=20_000)
-        assert sections[0].is_preview  # the preview tier comes first
+        # the feed parks only the newest update, so a GUI thread that is starved for a while may see the full
+        # tier first; what must hold is the order: no preview after a full section
+        tiers = [r.is_preview for r in sections]
+        assert tiers == sorted(tiers, reverse=True)
         assert sections[-1].wave.shape == (512, 512)
         assert sections[-1].generation == s.generation
     finally:
