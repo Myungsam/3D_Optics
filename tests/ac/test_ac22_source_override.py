@@ -302,7 +302,6 @@ def test_set_object_distance_replaces_led_distance_last_write_wins():
 
 
 @pytest.mark.gui
-@pytest.mark.wip
 def test_source_panel_shows_zmx_defaults_after_attach():
     # GUI part of AC-22 (W6): panel widgets are filled from SourceDefaults.
     # Spin boxes are located by the objectNames fixed in source_panel.py.

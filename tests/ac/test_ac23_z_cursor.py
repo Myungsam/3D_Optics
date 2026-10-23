@@ -18,7 +18,7 @@ import pytest
 
 from optray.contracts.engine_api import ENTRYPOINTS, S_PANELS
 
-pytestmark = [pytest.mark.ac("AC-23"), pytest.mark.wip]
+pytestmark = [pytest.mark.ac("AC-23")]
 
 _TESTS = Path(__file__).resolve().parents[1]
 _C = tomllib.loads((_TESTS / "data" / "ac_constants.toml").read_text(encoding="utf-8"))["ac23"]
@@ -230,7 +230,6 @@ def dragged(rig):
 
 
 @pytest.mark.ac("AC-23")
-@pytest.mark.wip
 def test_main_window_hosts_all_three_s_panels(rig):
     from optray.contracts.engine_api import SPanel
 
@@ -240,26 +239,22 @@ def test_main_window_hosts_all_three_s_panels(rig):
 
 
 @pytest.mark.ac("AC-23")
-@pytest.mark.wip
 def test_mouse_drag_places_side_view_cursor_at_target_s(rig, dragged):
     # a mouse can only land on a pixel; the target must be reached to within one pixel
     assert abs(dragged["s"] - S_TARGET) <= _pixel_s(rig)
 
 
 @pytest.mark.ac("AC-23")
-@pytest.mark.wip
 def test_section_view_current_s_equals_side_view_after_drag(rig, dragged):
     assert abs(rig.panels["section_view"].current_s - rig.panels["side_view"].current_s) <= TOL_S
 
 
 @pytest.mark.ac("AC-23")
-@pytest.mark.wip
 def test_profile_view_current_s_equals_side_view_after_drag(rig, dragged):
     assert abs(rig.panels["profile_view"].current_s - rig.panels["side_view"].current_s) <= TOL_S
 
 
 @pytest.mark.ac("AC-23")
-@pytest.mark.wip
 def test_all_three_widgets_hold_the_same_s_after_drag(rig, dragged):
     values = [p.current_s for p in rig.panels.values()]
     assert len(values) == N_WIDGETS
@@ -267,14 +262,12 @@ def test_all_three_widgets_hold_the_same_s_after_drag(rig, dragged):
 
 
 @pytest.mark.ac("AC-23")
-@pytest.mark.wip
 def test_session_is_asked_for_the_dragged_s_section(rig, dragged):
     assert dragged["settled"], "section_at never served the dragged s"
     assert any(abs(s - dragged["s"]) <= TOL_S for s in rig.section_calls)
 
 
 @pytest.mark.ac("AC-23")
-@pytest.mark.wip
 @pytest.mark.perf
 def test_update_after_final_drag_event_within_budget(rig, dragged):
     assert dragged["settled"], "widgets did not settle on the dragged s"
@@ -282,7 +275,6 @@ def test_update_after_final_drag_event_within_budget(rig, dragged):
 
 
 @pytest.mark.ac("AC-23")
-@pytest.mark.wip
 def test_cache_grid_is_512_during_measurement(rig, dragged):
     assert rig.session.cache_status().state == "ready"
     result = rig.session.section_at(dragged["s"], tier="full")
@@ -292,7 +284,6 @@ def test_cache_grid_is_512_during_measurement(rig, dragged):
 
 
 @pytest.mark.ac("AC-23")
-@pytest.mark.wip
 def test_side_view_signal_path_puts_all_three_widgets_at_exactly_the_target_s(rig, dragged):
     # the drag test above is limited to one pixel; this is the exact-value path through the main
     # window: the side view moves its cursor and emits current_s_changed, the window forwards it
@@ -310,7 +301,6 @@ def test_side_view_signal_path_puts_all_three_widgets_at_exactly_the_target_s(ri
 
 
 @pytest.mark.ac("AC-23")
-@pytest.mark.wip
 def test_second_drag_back_moves_all_three_widgets_together(rig, dragged):
     lo, _ = rig.session.s_range()
     target = 0.5 * (lo + S_TARGET)

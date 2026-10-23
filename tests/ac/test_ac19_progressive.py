@@ -38,7 +38,7 @@ _FIRST_IMAGE_WAIT_S = 5.0
 _QUIET_PERIOD_S = 0.2  # after a cancelled-done update, anything arriving is an update after done
 _KINDS = ["led", "mask"]
 
-pytestmark = [pytest.mark.ac("AC-19"), pytest.mark.wip]
+pytestmark = [pytest.mark.ac("AC-19")]
 _perf = pytest.mark.perf
 
 
@@ -295,21 +295,34 @@ def test_no_updates_after_cancelled_update(cancel_jobs, which):
     assert done_idx == len(events) - 1
 
 
-@_perf
-def test_new_mask_job_cancels_previous_mask_job_and_leaves_the_new_one_running(session):
+def _restart_mask_job(session):
+    """Start a mask job, wait for its first image, start a second one; returns the recorders and times."""
     first, second = _Recorder(), _Recorder()
     _, gen1 = _start(session, "mask", first)
     assert first.first_image.wait(timeout=_FIRST_IMAGE_WAIT_S)
     t_restart = time.perf_counter()
     _, gen2 = _start(session, "mask", second)
-    assert gen2 != gen1
+    # start_* never bumps the generation (only the setters do), so both jobs share it; the first job
+    # must be ended by the restart itself, not by a generation change.
+    assert gen2 == gen1
+    return first, second, gen2, t_restart
+
+
+def test_new_mask_job_cancels_previous_mask_job_and_leaves_the_new_one_running(session):
+    first, second, gen, _ = _restart_mask_job(session)
     assert first.finished.wait(timeout=_RECORD_TIMEOUT_FACTOR * _C["max_cancel_s"])
-    done_t, done = next((t, u) for t, u in first.snapshot() if u.done)
-    assert done.cancelled
-    assert done_t - t_restart <= _C["max_cancel_s"]
+    assert next(u for _, u in first.snapshot() if u.done).cancelled
     # the new job survives its own start: no cancelled update, no generation mix-up
     assert not any(u.cancelled for _, u in second.snapshot())
-    assert all(u.generation == gen2 for _, u in second.snapshot())
-    session.cancel(gen2)
+    assert all(u.generation == gen for _, u in second.snapshot())
+    session.cancel(gen)
     assert second.finished.wait(timeout=_RECORD_TIMEOUT_FACTOR * _C["max_cancel_s"])
     assert next(u for _, u in second.snapshot() if u.done).cancelled
+
+
+@_perf
+def test_restart_cancels_previous_mask_job_within_limit(session):
+    first, _, _, t_restart = _restart_mask_job(session)
+    assert first.finished.wait(timeout=_RECORD_TIMEOUT_FACTOR * _C["max_cancel_s"])
+    done_t = next(t for t, u in first.snapshot() if u.done)
+    assert done_t - t_restart <= _C["max_cancel_s"]  # [ac19] max_cancel_s
