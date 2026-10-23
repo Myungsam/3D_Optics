@@ -552,6 +552,34 @@ def test_warm_interiors_makes_every_entry_plane_ahead_of_the_first_section(glass
         monkeypatch.undo()
 
 
+def test_warm_interiors_stays_within_the_callers_fft_thread_budget(monkeypatch):
+    """R8 (wave.fft budget): the gap tasks run on ``thread_map``: under ``fft_threads_scope(2)`` at most 2 run at once
+    and each sees ``fft_threads() == 1``; every gap is warmed once, with the caller's token."""
+    from optray.wave import fft as wfft
+
+    pieces = [pl._Interior(0.0, 1.0, None, None, None, gaps=((0.0, None),) * k) for k in (3, 2)]
+    cache = object.__new__(pl.PipelineCache)
+    cache._pieces = pieces
+    lock, state, seen = threading.Lock(), {"now": 0, "max": 0}, []
+    token = _Token(False)
+
+    def recording(piece, i, cancel):
+        with lock:
+            state["now"] += 1
+            state["max"] = max(state["max"], state["now"])
+            seen.append((id(piece), i, wfft.fft_threads(), cancel is token))
+        threading.Event().wait(0.05)
+        with lock:
+            state["now"] -= 1
+
+    monkeypatch.setattr(pl, "_warm", recording)
+    with wfft.fft_threads_scope(2):
+        cache.warm_interiors(token)
+    assert state["max"] == 2
+    assert sorted((p, i) for p, i, _, _ in seen) == sorted((id(p), i) for p in pieces for i in range(len(p.gaps)))
+    assert all(budget == 1 and same for _, _, budget, same in seen)
+
+
 def test_build_ledger_takes_an_apertured_operators_numeric_share(la1131, glass):
     """I5 R3d N9 / v1.12: LA1131 (r = 12.7 mm apertures) at w = 8 mm, C1 build. a2 clips 0.66 % at the apertures
     (physical, D20: out of the ledger) and its map alone keeps ``map_energy_ratio``; the image-side segment's ledger is
