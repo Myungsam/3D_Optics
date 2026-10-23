@@ -861,3 +861,28 @@ def test_a_helper_job_takes_one_thread_and_leaves_the_rest_to_a_user_job(sched):
     assert seen["user"][-1] == 4
     user_release.set()
     assert su.done.wait(_WAIT)
+
+
+def test_a_queued_job_gets_no_heartbeat_before_it_has_run_for_heartbeat_s(sched):
+    """The heartbeat interval counts from the moment a job starts running, not from its submit: a job that waited
+    in the lane queue for longer than HEARTBEAT_S and reports soon after it starts sends that report first (the
+    W6 flake of test_sink_can_cancel_its_own_job under load: a heartbeat came before the first image)."""
+    releases = [threading.Event(), threading.Event()]
+    starts = [threading.Event(), threading.Event()]
+    blockers = [Sink(), Sink()]
+    for k in range(2):  # fill the background lane
+        sched.submit("led" if k == 0 else "cache", 1, _blocker(starts[k], releases[k]), blockers[k], supersede=False)
+        assert starts[k].wait(_WAIT)
+    sink = Sink()
+
+    def fn(ctx: JobContext) -> None:
+        time.sleep(0.6 * HEARTBEAT_S)  # below the interval once running, but long after the submit
+        ctx.report(0.2, image=np.zeros((1, 1)))
+
+    sched.submit("mask", 2, fn, sink)
+    time.sleep(3 * HEARTBEAT_S)  # queued well past one interval
+    releases[0].set()
+    assert sink.done.wait(_WAIT)
+    ups = sink.updates()
+    assert ups[0].image is not None and ups[0].progress == 0.2, [(u.progress, u.image is None) for u in ups]
+    releases[1].set()
