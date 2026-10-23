@@ -145,6 +145,17 @@ MAX_PITCH_COARSEN = 16  # an ASM window adaptation never makes the pitch more th
 STEP_SKIP_MM = 1e-9  # a Debye centre this close to the leg end is not followed by an ASM leg
 INPUT_REPRESENTATIONS: tuple[Representation, ...] = ("plane", "sphere_quad", "sphere_exact")
 DROPPED_LEG_WARNINGS = ("pop_case_mismatch", "fresnel_invalid")
+SKIP_PHASE_RAD = 1e-2
+"""User/lead decision (W6): an ASM leg whose propagation phase ``k_m·|d|·(1 − cos θ)`` stays below this (≈ λ/600 of
+residual phase; θ from the windowed field's own band) is the identity and is skipped, unless a pilot waist lies
+inside it. The LED full tier's 0.16 µm pilot-waist-to-plane leg (3.3e-3 rad) is the case: 3.4e-4 rel L2."""
+ASTIG_SEPARATION_ZR = 1.0  # option (a): principal pilot waists farther apart than this × the larger zR
+SINGLE_ASM_ROUTE_NOTE = "단일 ASM 경로 (비점수차 확장 창)"
+SKIP_BOUND_RAD = 100.0 * SKIP_PHASE_RAD  # legs whose Nyquist-angle bound exceeds this are not band-checked (cost)
+ZOOM_CORE_MAX_FRACTION = 0.5
+"""Lead decision (W6): a Fresnel1 leg whose input is zero outside a centred core of at most this fraction of each axis
+(the pipeline's focus padding, e.g. a 512² core in 1564²) runs as ``Fresnel1(out_grid=…)`` from the core onto the pad
+path's own output grid: the same integral, 3.5e-7 from the padded complex64 FFT (pinned ≤ 1e-6 rel L2)."""
 
 
 def lit_phase_step(u: NDArray) -> float:
@@ -722,7 +733,9 @@ def _decimate(u: NDArray, r: int, n_new: int, axis: int) -> NDArray[np.complex12
     return np.fft.fftshift(out, axes=axis)
 
 
-def _fit_window(field: Field, pilot: PilotState, ds: float, n_max: int) -> tuple[Field, WaveWarning | None]:
+def _fit_window(
+    field: Field, pilot: PilotState, ds: float, n_max: int, pad: int = 1
+) -> tuple[Field, WaveWarning | None]:
     """Widen the window of a ``plane`` field so the beam at ``s + ds`` stays inside it (ASM leg).
 
     Per axis: zero padding at the same pitch; when that needs more than ``n_max`` samples, the pitch
@@ -736,6 +749,10 @@ def _fit_window(field: Field, pilot: PilotState, ds: float, n_max: int) -> tuple
     ``fresnel2.band_half_width_px`` (float64, noise-aware; shared with fresnel2's grids): the float32 marginal
     it replaced could not resolve
     a 1e-8 tail (float32 eps 1.2e-7) and read 35 px for a 45 px band (perf-fft repro).
+
+    A widened axis is rounded up to ``wave.fft.fast_pad_cells(N, pad)`` (``pad`` = the ASM leg's FFT padding) when
+    that stays within ``n_max`` (W6 perf-fft): 1566 cells at pad 2 were a 3132 = 2²·3³·29 FFT, 1568 is 3136 = 2⁶·7².
+    An axis that needs no widening keeps its grid.
     """
     inten = np.abs(field.u).astype(np.float64) ** 2
     if not inten.any():
@@ -761,6 +778,8 @@ def _fit_window(field: Field, pilot: PilotState, ds: float, n_max: int) -> tuple
             r = max(1, min(max(r_band, r_fit), r_nyquist, MAX_PITCH_COARSEN))
         want = 2 * math.ceil(need_px / r) + 2
         n_new = max(n_ax // r, min(n_max, want))
+        fast = wfft.fast_pad_cells(n_new, pad)
+        n_new = fast if fast <= n_max else n_new
         if r == 1:
             u = _centred_resize(u, n_new, axis)
         else:
@@ -777,6 +796,116 @@ def _fit_window(field: Field, pilot: PilotState, ds: float, n_max: int) -> tuple
     text = f"격자 조정: ASM 구간에서 빔이 창을 벗어남 ({'; '.join(changed)}; 최대 N {n_max})"
     new = dataclasses.replace(field, u=np.asarray(u, FIELD_DTYPE), dx=pitch[0], dy=pitch[1])
     return new, ("grid_promoted", text)
+
+
+def leg_phase_rad(field: Field, d: float, n_medium: float) -> float:
+    """Propagation phase ``k_m·|d|·(1 − cos θ)`` of a plane field over ``d`` (the ASM kernel's largest phase on the
+    field's band): ``sin θ = λ_m·B`` with ``B`` the per-axis half-band holding all but ``BAND_TAIL_REL`` of the power
+    (``fresnel2.band_half_width_px``). A Nyquist-angle bound above ``SKIP_BOUND_RAD`` is returned without the band
+    (no FFT for an ordinary leg); ``inf`` when the band reaches the evanescent cut-off."""
+    wl_m = field.wl0_mm / n_medium
+    k = 2.0 * math.pi / wl_m
+
+    def phase(s2: float) -> float:
+        return math.inf if s2 >= 1.0 else k * abs(d) * s2 / (1.0 + math.sqrt(1.0 - s2))  # 1 − cos θ, no cancellation
+
+    bound = phase((wl_m / (2.0 * field.dx)) ** 2 + (wl_m / (2.0 * field.dy)) ** 2)
+    if bound > SKIP_BOUND_RAD:
+        return bound
+    ny, nx = field.u.shape
+    bx = band_half_width_px(field.u, 1, BAND_TAIL_REL) / (nx * field.dx)
+    by = band_half_width_px(field.u, 0, BAND_TAIL_REL) / (ny * field.dy)
+    return min(bound, phase((wl_m * bx) ** 2 + (wl_m * by) ** 2))
+
+
+def _single_asm_fits(route, field: Field, pilot: PilotState, grid: GridSpec) -> bool:
+    """Option (a) (lead decision, W6): a concentric out-route of an astigmatic pilot runs as ONE ASM leg over the whole
+    segment when that leg needs no pitch coarsening and keeps the plane field sampled. Conditions:
+
+    - ``grid.auto_promote``; the route is ``concentric``; the pilot's principal axes are the grid axes and its waists
+      lie more than ``ASTIG_SEPARATION_ZR`` × the larger zR apart (the beam has no single sphere);
+    - one ``_fit_window`` over the segment keeps the pitch and is not capped at ``n_max``;
+    - the plane field's phase step at the beam edge, ``k0·|Re(Q⁻¹)_ii|·h_i·d_i``, stays ≤ ``NYQUIST_GRADIENT_LIMIT`` at
+      both ends (``h_i`` the support half-width holding all but ``WINDOW_TAIL_REL`` of the power, grown by the pilot
+      at the end), and the input plane field's measured lit step does too.
+
+    Otherwise the route's own legs run. Astigmatic test beam (x waist at 50 with zR 2, y waist at 80 with zR 20,
+    150 mm): 529 → 40 ms at equal energy, analytic rms 1.67e-4 → 1.57e-4 waves."""
+    if not grid.auto_promote or route.out_route != "concentric" or pilot.axes_angle_rad != 0.0:
+        return False
+    if not any(st.kind == "concentric" for st in route.steps):
+        return False
+    sw, zr = pilot.s_waist_mm, pilot.zR_mm
+    if not abs(sw[0] - sw[1]) > ASTIG_SEPARATION_ZR * max(zr):
+        return False
+    d = route.steps[-1].s_to_mm - route.steps[0].s_from_mm
+    plane = _to_plane(field)
+    inten = np.abs(plane.u).astype(np.float64) ** 2
+    if not inten.any() or lit_phase_step(plane.u) > NYQUIST_GRADIENT_LIMIT:
+        return False
+    wide, note = _fit_window(plane, pilot, d, grid.n_max, grid.pad)
+    if (wide.dx, wide.dy) != (plane.dx, plane.dy) or (note is not None and "창 제한" in note[1]):
+        return False
+    q_a = np.asarray(pilot.Q)
+    q_b = q_a + (d / pilot.n) * np.eye(2)
+    w_a, w_b = _beam_radii(q_a, pilot.wl0_mm), _beam_radii(q_b, pilot.wl0_mm)
+    for axis, i, pitch in ((1, 0, plane.dx), (0, 1, plane.dy)):
+        h = _tail_half_width_px(inten.sum(axis=1 - axis), WINDOW_TAIL_REL) * pitch
+        grow = w_b[i] / w_a[i] if math.isfinite(w_a[i]) and math.isfinite(w_b[i]) else math.inf
+        for q, hh in ((q_a, h), (q_b, h * grow)):
+            if pilot.k0_per_mm * abs(np.linalg.inv(q).real[i, i]) * hh * pitch > NYQUIST_GRADIENT_LIMIT:
+                return False
+    return True
+
+
+def _zero_border_zoom(field: Field, pad: int, d: float, medium: Medium) -> tuple[Field, tuple] | None:
+    """``(core, out_grid)`` for a Fresnel1 leg over ``d`` whose input is zero outside a centred core of at most
+    ``ZOOM_CORE_MAX_FRACTION`` per axis; ``out_grid`` is the padded path's output grid (shape and pitch
+    ``λ_m·|d|/(pad·N·dx)``). The core is a centred crop (pixel N//2 stays the axis), so its coordinates are the
+    input's; only zeros are dropped. None when the input fills its window."""
+    u = np.asarray(field.u)
+    ny, nx = u.shape
+    lit = u != 0
+    rows, cols = np.flatnonzero(lit.any(axis=1)), np.flatnonzero(lit.any(axis=0))
+    if rows.size == 0:
+        return None
+    size = []
+    for idx, n_ax in ((rows, ny), (cols, nx)):
+        c = n_ax // 2
+        half = max(c - int(idx[0]), int(idx[-1]) - c)
+        m = 2 * half + 1 + (n_ax % 2 == 0)  # even length when the axis is even: the crop keeps pixel n//2
+        if m > ZOOM_CORE_MAX_FRACTION * n_ax:
+            return None
+        size.append(m)
+    core_u = _centred_resize(_centred_resize(u, size[0], 0), size[1], 1)
+    core = dataclasses.replace(field, u=np.asarray(core_u, FIELD_DTYPE))
+    wl_m = field.wl0_mm / medium.n
+    out_grid = (
+        (ny, nx),
+        wl_m * abs(d) / (pad * nx * field.dx),
+        wl_m * abs(d) / (pad * ny * field.dy),
+    )
+    return core, out_grid
+
+
+def _skippable(field: Field, pilot: PilotState, a: float, b: float, medium: Medium) -> bool:
+    """A build's ASM leg ``a → b`` is the identity to ``SKIP_PHASE_RAD`` and crosses no pilot waist."""
+    if b == a or waist_in_span(pilot, a, b) or not np.abs(field.u).any():
+        return False
+    return leg_phase_rad(field, b - a, medium.n) < SKIP_PHASE_RAD
+
+
+def _identity_leg(field: Field, pilot: PilotState, d: float, medium: Medium) -> PropResult:
+    """A skipped leg: the same samples relabelled to ``s + d`` (field and pilot, frames along local z)."""
+    out = dataclasses.replace(field, n=medium.n, s_mm=field.s_mm + d, frame=field.frame.translated_along_z(d))
+    new_pilot = PilotState(
+        np.asarray(pilot.Q) + (d / medium.n) * np.eye(2),
+        pilot.s_mm + d,
+        medium.n,
+        pilot.wl0_um,
+        pilot.frame.translated_along_z(d),
+    )
+    return make_result(out, new_pilot, pilot, d, {"energy_ratio": 1.0})
 
 
 def _fresnel_input(field: Field, pilot: PilotState, d: float) -> tuple[Field, NDArray[np.float64], NDArray]:
@@ -860,7 +989,8 @@ class Pop4:
     """rca-mask C2 / R3b M1 / R3c F1: a bound leg plan ``(kind, s_from, s_to, pad, window)`` (the decisions a build
     call made, recorded with ``record``; ``window`` = an ASM leg's input ``(shape, dx, dy)`` after its window fit, a
     fresnel2 leg's realised ``(dx_waist, dy_waist, dx_out, dy_out)``, a caustic Debye leg's focal grid
-    ``(shape, dx_out, dy_out, N_wanted, fold)``, its fold warned again on replay), run as it is:
+    ``(shape, dx_out, dy_out, N_wanted, fold)``, its fold warned again on replay; kind ``"skip"``: an ASM leg the build
+    found below ``SKIP_PHASE_RAD``, run as the identity on its window), run as it is:
     no leg, alias or pad decision and no grid recompute (prof-mask fix A), so a replay keeps the build's legs, pads
     and grids."""
     record: list | None = dataclasses.field(default=None, compare=False)
@@ -886,6 +1016,8 @@ class Pop4:
 
     def _legs(self, route, field: Field, pilot: PilotState) -> list[tuple[str, float, float]]:
         legs = [(st.kind, st.s_from_mm, st.s_to_mm) for st in route.steps]
+        if _single_asm_fits(route, field, pilot, self.grid):  # option (a), lead decision (W6)
+            return [("asm", legs[0][1], legs[-1][2])]
         if route.out_route == "fresnel" and [k for k, _, _ in legs] == ["fresnel", "fresnel"]:
             (_, a, w), (_, _, b) = legs
             one_side = (w - a) * (b - w) <= 0.0 and not waist_in_span(pilot, a, b)
@@ -973,6 +1105,9 @@ class Pop4:
                 text = "동심 → ASM 전환: 창 확대가 상한 N에 막혀 전환 평면의 평면 필드가 π/2/px를 넘음"
                 warnings.append(("nyquist", text))
         seq = [(k, a, b, pad, None) for k, a, b in legs] if self.plan is None else list(self.plan)
+        if route.out_route == "concentric" and seq and all(row[0] in ("asm", "skip") for row in seq):
+            route_note = "concentric 경로 사용"  # the route's own note; option (a) ran no concentric leg
+            warnings = [(c, t.replace(route_note, SINGLE_ASM_ROUTE_NOTE)) for c, t in warnings]
         for kind, a, b, leg_pad, window in seq:
             d = b - a
             if d == 0.0:
@@ -982,15 +1117,17 @@ class Pop4:
                     kind = "asm"
                 else:
                     leg_pad = fresnel_leg_pad(cur, cur_pilot, d, pad)
-            if kind == "asm":
+            if kind in ("asm", "skip"):
                 f_in = _to_plane(cur)
                 if window is not None:  # a bound plan: the build's window, not one fitted to this input (R3b M1)
                     f_in = _onto_window(f_in, window, warnings, f"[asm {a:.6g}→{b:.6g} mm]")
                 elif self.grid.auto_promote:
-                    f_in, promoted = _fit_window(f_in, cur_pilot, d, self.grid.n_max)
+                    f_in, promoted = _fit_window(f_in, cur_pilot, d, self.grid.n_max, self.grid.pad)
                     if promoted is not None:
                         warnings.append(promoted)
                 window = (f_in.u.shape, f_in.dx, f_in.dy)
+                if self.plan is None and _skippable(f_in, cur_pilot, a, b, medium):
+                    kind = "skip"  # recorded in the plan: a replay follows the build's choice
             elif kind == "debye_caustic":
                 f_in = cur
                 window = window if window is not None else _caustic_grid(cur, self.grid.n_max)
@@ -1002,7 +1139,9 @@ class Pop4:
                 f_in = cur if cur.representation in ("plane", "sphere_exact") else _to_plane(cur)
             else:
                 f_in = _to_debye(cur, cur_pilot)
-            if kind == "debye_caustic":
+            if kind == "skip":
+                res = _identity_leg(f_in, cur_pilot, d, medium)
+            elif kind == "debye_caustic":
                 res = _caustic_debye(f_in, cur_pilot, d, medium, window)
             elif kind == "fresnel2" and window is not None:  # the build's waist and output grids (R3c F1)
                 dxw, dyw, dx2, dy2 = window
@@ -1022,8 +1161,13 @@ class Pop4:
                         f_in, cur_pilot, d, medium
                     )
             else:
-                prop = Fresnel1(pad=leg_pad) if kind == "fresnel" and leg_pad != pad else props[kind]
-                res = prop(f_in, cur_pilot, d, medium)
+                zoom = _zero_border_zoom(f_in, leg_pad, d, medium) if kind == "fresnel" else None
+                if zoom is not None:  # same leg, same output grid, from the nonzero core (W6 perf-fft)
+                    core, out_grid = zoom
+                    res = Fresnel1(pad=leg_pad, out_grid=out_grid)(core, cur_pilot, d, medium)
+                else:
+                    prop = Fresnel1(pad=leg_pad) if kind == "fresnel" and leg_pad != pad else props[kind]
+                    res = prop(f_in, cur_pilot, d, medium)
             if kind == "fresnel2":
                 waist_field = res.extras.get("waist")
                 if waist_field is not None:

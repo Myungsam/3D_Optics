@@ -239,10 +239,14 @@ def test_cached_scaled_dft_still_matches_the_direct_sum(n, m, alpha):
         np.testing.assert_allclose(scaled_dft(f.T, alpha, m, axis=0), want.T, rtol=0, atol=1e-10 * np.abs(want).max())
 
 
-def test_fresnel2_band_estimate_shares_the_step_one_chirp():
-    """fresnel2_grids pre-chirps the input exactly as step 1 does, so a call builds that chirp once."""
+def test_fresnel2_band_estimate_keeps_a_complex128_chirp_and_the_steps_run_in_step_dtype():
+    from optray.wave.propagators import fresnel2 as F
+
     f, p = _beam(-400.0, 0.2, 128, 0.02)
     wfft.kernel_cache.clear()
     fresnel2(f, p, 800.0, AIR)
-    keys = [k for k in wfft.kernel_cache._entries if k[0] == "fresnel2_pre"]
-    assert len(keys) == 2  # step 1 (shared with the band estimate) and step 2
+    pre = {k[-1]: wfft.kernel_cache._entries[k][0].dtype for k in wfft.kernel_cache._entries if k[0] == "fresnel2_pre"}
+    assert pre[np.dtype(np.complex128).str] == np.complex128  # the band estimate (fresnel2_grids)
+    assert pre[np.dtype(F.STEP_DTYPE).str] == F.STEP_DTYPE == np.complex64  # the steps
+    blue = [k for k in wfft.kernel_cache._entries if k[0] == "bluestein"]
+    assert blue and all(k[-1] == np.dtype(np.complex64).str for k in blue)

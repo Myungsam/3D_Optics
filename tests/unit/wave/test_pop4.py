@@ -403,9 +403,10 @@ def test_window_widening_coarsens_the_pitch_when_n_max_binds():
     the window (was energy 0.960 at n_max = 1024). At n_max = 96 even the ×16 limit does not fit: the window is
     capped, the grid warning says so and the segment reports energy_loss (E 0.975). (W5 P3b: the ×7 that passed
     here came from a float32 band estimate; with the concentric → ASM hand-off the ASM leg starts on a 3× coarser
-    pitch and fits down to n_max ≈ 200, losing 0.27 % at 128.)"""
+    pitch and fits down to n_max ≈ 200, losing 0.27 % at 128.) W6 option (a): up to n_max ≈ 874 the whole segment runs
+    as one widened ASM leg without coarsening, so the route's coarsening is checked at n_max = 600."""
     field, pilot = _astigmatic()
-    res = Pop4(grid=GridSpec(n_max=1024), theta_max_rad=ASTIG_THETA)(field, pilot, 150.0, AIR)
+    res = Pop4(grid=GridSpec(n_max=600), theta_max_rad=ASTIG_THETA)(field, pilot, 150.0, AIR)
     assert res.diagnostics["energy_ratio"] == pytest.approx(1.0, abs=TOL_POWER)
     rms, _ = _errors(res.field, 100.0, 70.0, 2.0, 20.0)
     assert rms <= TOL_RMS_WAVES
@@ -1102,3 +1103,271 @@ def test_lit_phase_step_equals_the_single_pass_value(shape, dtype):
         v = u.copy()
         v[ny // 2, :] *= np.exp(2.9j)
         assert lit_phase_step(v) == _lit_phase_step_reference(v)
+
+
+# --- W6 sub-tolerance ASM leg skip (user/lead decision: SKIP_PHASE_RAD = 1e-2, never across a waist) -----------
+
+LED_SKIP_REL_L2 = 5e-4  # LED full tier, skipped vs unskipped (measured 3.4e-4)
+
+
+def test_leg_phase_follows_the_gaussian_band():
+    from optray.wave.propagators.pop4 import leg_phase_rad
+
+    w0, n, dx = 0.05, 256, 0.004  # sin θ ≈ λ·B, B ≈ the 1e-6 tail of exp(−2π²w0²f²)
+    field, _ = _gaussian_input(0.0, w0, GAUSS_WL_UM, n, n * dx / 2, "plane")
+    wl = GAUSS_WL_UM * 1e-3
+    b_tail = math.sqrt(math.log(1e6) / 2.0) / (math.pi * w0)
+    for d in (1e-4, 1e-3):
+        phase = leg_phase_rad(field, d, 1.0)
+        want = 2 * math.pi / wl * d * (1 - math.sqrt(1 - 2 * (wl * b_tail) ** 2))
+        assert phase == pytest.approx(want, rel=0.25)
+        assert leg_phase_rad(field, -d, 1.0) == phase
+
+
+def test_long_legs_take_the_nyquist_bound_without_a_band_estimate(monkeypatch):
+    import optray.wave.propagators.pop4 as P
+
+    field, _ = _gaussian_input(0.0, 0.05, GAUSS_WL_UM, 256, 0.5, "plane")
+    monkeypatch.setattr(P, "band_half_width_px", lambda *a, **k: pytest.fail("band estimate on a long leg"))
+    assert P.leg_phase_rad(field, 50.0, 1.0) > P.SKIP_BOUND_RAD
+
+
+def test_no_skip_across_a_pilot_waist():
+    import optray.wave.propagators.pop4 as P
+
+    field, pilot = _gaussian_input(-1e-4, 0.5, GAUSS_WL_UM, 128, 2.0, "plane")  # waist 0.1 µm ahead
+    assert P.leg_phase_rad(field, 2e-4, 1.0) < P.SKIP_PHASE_RAD  # tiny phase, but the waist is inside
+    assert not P._skippable(field, pilot, -1e-4, 1e-4, AIR)
+    assert P._skippable(field, pilot, -1e-4, -0.5e-4, AIR)
+
+
+def _led_full_tier_replays():
+    import optray.sources.led_section as ls
+    from optray.contracts.engine_api import ENTRYPOINTS
+    from optray.contracts.source_imaging_types import LedSource, Spectrum
+    from optray.contracts.zmx_types import build_system, make_surface, paraxial_surface
+    from optray.glass.catalog import default_glass_provider
+
+    c = _AC["ac19"]
+    led = LedSource(
+        emitter_mm=tuple(c["led_emitter_mm"]),
+        spectrum=Spectrum(center_um=c["led_center_nm"] * 1e-3, fwhm_um=c["led_fwhm_nm"] * 1e-3),
+        pattern=c["led_pattern"],
+        pattern_param=1.0,
+        distance_mm=200.0,
+    )
+    lens = build_system(
+        [
+            make_surface(0, thickness=200.0),
+            paraxial_surface(1, 100.0, 200.0, aperture_radius_mm=5.0, is_stop=True),
+            make_surface(2),
+        ],
+        wavelengths_um=(c["led_center_nm"] * 1e-3,),
+    )
+    module, name = ENTRYPOINTS["wave_pipeline"].split(":")
+    fac = getattr(__import__(module, fromlist=[name]), name)
+    cache, plane = ls._build(lens, default_glass_provider(), led, 0.53, GridSpec(), False, None, fac)
+    na = ls.cone_na(lens, led)
+    out = []
+    for x in (0.0, 0.25):
+        r = cache.replay(ls.point_field(plane, led, 0.53, (x, 0.0), na=na)[0], 200.0)
+        out.append((np.asarray(r.u), [code for code, _ in cache.replay_warnings()]))
+    plans = [step.frozen(step.start, step.length).plan for step in cache.chain if hasattr(step, "frozen")]
+    return out, cache.at(200.0), plans
+
+
+@pytest.mark.slow
+def test_led_full_tier_skip_stays_within_5e_4_of_the_unskipped_path(monkeypatch):
+    import optray.wave.propagators.pop4 as P
+    from optray.wave import fft as wfft
+
+    skipped, at_s, plans = _led_full_tier_replays()
+    assert any(row[0] == "skip" for plan in plans if plan for row in plan)  # the build recorded it
+    np.testing.assert_array_equal(skipped[0][0], at_s.u)  # the replay follows the build's plan
+    monkeypatch.setattr(P, "SKIP_PHASE_RAD", 0.0)
+    wfft.kernel_cache.clear()
+    full, _, plans0 = _led_full_tier_replays()
+    assert not any(row[0] == "skip" for plan in plans0 if plan for row in plan)
+    for (u_skip, w_skip), (u_full, w_full) in zip(skipped, full, strict=True):
+        assert w_skip == w_full
+        a, b = u_full.astype(np.complex128), u_skip.astype(np.complex128)
+        assert np.linalg.norm(b - a) / np.linalg.norm(a) <= LED_SKIP_REL_L2
+
+
+# --- W6 option (a): one widened ASM leg for an astigmatic concentric route (lead decision) ---------------------
+
+
+@pytest.mark.parametrize("nx", [512, 1024])
+def test_astigmatic_route_runs_as_one_widened_asm_leg(nx):
+    from optray.wave.propagators.pop4 import SINGLE_ASM_ROUTE_NOTE
+
+    field, pilot = _astigmatic(nx=nx)
+    record = []
+    res = Pop4(theta_max_rad=ASTIG_THETA, record=record)(field, pilot, 150.0, AIR)
+    assert [row[0] for row in record] == ["asm"] and (record[0][1], record[0][2]) == (0.0, 150.0)
+    assert res.field.representation == "plane" and (res.field.dx, res.field.dy) == (field.dx, field.dy)
+    rms, worst = _errors(res.field, 100.0, 70.0, 2.0, 20.0)
+    assert rms <= TOL_RMS_WAVES and worst < ASTIG_MAX_REL
+    assert res.diagnostics["energy_ratio"] == pytest.approx(1.0, abs=TOL_POWER)
+    notes = [t for c, t in res.warnings if c == "fresnel_invalid"]
+    assert notes and all(SINGLE_ASM_ROUTE_NOTE in t and "concentric" not in t for t in notes)
+    assert ("grid_promoted" in [c for c, _ in res.warnings]) == (nx == 512)  # only a real widening warns
+    replay = Pop4(theta_max_rad=ASTIG_THETA, plan=tuple(record))(field, pilot, 150.0, AIR)  # a replay follows it
+    np.testing.assert_array_equal(replay.field.u, res.field.u)
+    assert [w for w in replay.warnings if w[0] == "fresnel_invalid"] == [
+        w for w in res.warnings if w[0] == "fresnel_invalid"
+    ]
+
+
+def test_astigmatic_route_is_kept_when_one_asm_leg_needs_a_coarser_pitch():
+    field, pilot = _astigmatic()
+    record = []
+    res = Pop4(grid=GridSpec(n_max=600), theta_max_rad=ASTIG_THETA, record=record)(field, pilot, 150.0, AIR)
+    assert [row[0] for row in record] == ["concentric", "asm", "concentric"]
+    assert any("concentric 경로 사용" in t for c, t in res.warnings if c == "fresnel_invalid")
+
+
+def test_rotated_astigmatic_pilot_keeps_the_route():
+    """The gate needs the pilot's principal axes on the grid axes (the widened window and the edge-phase check are
+    per grid axis): the same beam unrotated passes it, rotated by 0.3 rad it does not."""
+    from optray.wave.propagators.pop4 import _single_asm_fits
+
+    field, pilot = _astigmatic()
+    c, s_ = math.cos(0.3), math.sin(0.3)
+    rot = np.array([[c, -s_], [s_, c]])
+    rotated = PilotState(rot @ np.asarray(pilot.Q) @ rot.T, 0.0, 1.0, pilot.wl0_um, IDENTITY_FRAME)
+    assert rotated.axes_angle_rad != 0.0
+    assert _single_asm_fits(segment_route(pilot, 150.0, ASTIG_THETA), field, pilot, GridSpec())
+    route = segment_route(rotated, 150.0, ASTIG_THETA)
+    assert not _single_asm_fits(route, field, rotated, GridSpec())
+
+
+def test_stigmatic_beam_keeps_the_concentric_route():
+    """One sphere: the waists coincide, so the gate does not apply (the concentric scaled frame is the right tool)."""
+    from optray.wave.propagators.pop4 import _single_asm_fits
+
+    field, pilot = _gaussian_input(-200.0, 0.02, GAUSS_WL_UM, 256, 3.0, "plane")
+    route = segment_route(pilot, 150.0, ASTIG_THETA)
+    assert not _single_asm_fits(route, field, pilot, GridSpec())
+
+
+# --- W6 perf-fft: a widened ASM window gets a fast padded FFT length ------------------------------------------
+
+FAST_WINDOW_REL_L2 = 1e-3  # astigmatic route, fast vs exact window, common window (measured 4.6e-4 / 1.8e-4)
+
+
+def test_fit_window_rounds_a_widened_axis_to_a_fast_padded_length():
+    from scipy.fft import next_fast_len
+
+    field, pilot = _astigmatic()
+    mid = concentric(field, pilot, 48.0, AIR)
+    plane = _as_plane(mid.field)
+    wide, note = _fit_window(plane, mid.pilot, 52.0, 2048, pad=2)
+    assert note is not None and note[0] == "grid_promoted"
+    for axis in (0, 1):
+        n_new = wide.u.shape[axis]
+        if n_new != plane.u.shape[axis]:  # widened: its padded FFT length is fast
+            assert next_fast_len(2 * n_new) == 2 * n_new and n_new % 2 == 0
+    small, small_pilot = _gaussian_input(0.0, 0.1, GAUSS_WL_UM, 250, 1.0, "plane")  # ±10 w, zR 50 mm
+    same, none = _fit_window(small, small_pilot, 1.0, 2048, pad=2)  # nothing grows: grid kept, no warning
+    assert none is None and same.u.shape == small.u.shape == (250, 250)
+
+
+def test_fit_window_keeps_the_exact_count_when_the_fast_one_passes_n_max(monkeypatch):
+    import optray.wave.propagators.pop4 as P
+
+    field, pilot = _astigmatic()
+    mid = concentric(field, pilot, 48.0, AIR)
+    plane = _as_plane(mid.field)
+    exact, _ = _fit_window(plane, mid.pilot, 52.0, 2048, pad=2)
+    monkeypatch.setattr(P.wfft, "fast_pad_cells", lambda n, pad: n + 10_000)  # never within n_max
+    capped, _ = _fit_window(plane, mid.pilot, 52.0, 2048, pad=2)
+    assert all(c <= 2048 for c in capped.u.shape) and capped.u.shape[0] <= exact.u.shape[0]
+
+
+@pytest.mark.parametrize("nx", [512, 1024])
+def test_fast_window_route_matches_the_exact_window_route(monkeypatch, nx):
+    import optray.wave.propagators.pop4 as P
+
+    field, pilot = _astigmatic(nx=nx)
+    fast = Pop4(theta_max_rad=ASTIG_THETA)(field, pilot, 150.0, AIR)
+    monkeypatch.setattr(P.wfft, "fast_pad_cells", lambda n, pad: n)
+    exact = Pop4(theta_max_rad=ASTIG_THETA)(field, pilot, 150.0, AIR)
+    assert [c for c, _ in fast.warnings] == [c for c, _ in exact.warnings]
+    sh = tuple(min(a, b) for a, b in zip(fast.field.u.shape, exact.field.u.shape, strict=True))
+
+    def crop(u):
+        oy, ox = (u.shape[0] - sh[0]) // 2, (u.shape[1] - sh[1]) // 2
+        return u[oy : oy + sh[0], ox : ox + sh[1]].astype(np.complex128)
+
+    a, b = crop(exact.field.u), crop(fast.field.u)
+    assert np.linalg.norm(b - a) / np.linalg.norm(a) <= FAST_WINDOW_REL_L2
+    for res in (fast, exact):
+        rms, worst = _errors(res.field, 100.0, 70.0, 2.0, 20.0)
+        assert rms <= TOL_RMS_WAVES and worst < ASTIG_MAX_REL
+
+
+# --- W6 zero-border zoom: a Fresnel1 leg from its nonzero core onto the pad path's grid (lead decision) ---------
+
+ZOOM_REL_L2 = 1e-6  # zoom vs padded FFT on the same output grid (measured 3.5e-7 on the LED geometry)
+
+
+def _padded_fresnel_input(n_core=96, n_grid=320):
+    """A converging Gaussian (waist 60 mm ahead) on an n_core² core, zero-padded to n_grid² (pipeline focus padding)."""
+    field, pilot = _gaussian_input(-60.0, 0.05, GAUSS_WL_UM, n_core, 0.6, "plane")
+    big = np.zeros((n_grid, n_grid), FIELD_DTYPE)
+    o = n_grid // 2 - n_core // 2
+    big[o : o + n_core, o : o + n_core] = field.u
+    return dataclasses.replace(field, u=big), pilot
+
+
+def _fresnel_leg(field, pilot, d, monkeypatch=None, zoom=True):
+    import optray.wave.propagators.pop4 as P
+
+    if not zoom:
+        monkeypatch.setattr(P, "ZOOM_CORE_MAX_FRACTION", 0.0)
+    plan = (("fresnel", field.s_mm, field.s_mm + d, 2, None),)
+    return Pop4(theta_max_rad=0.001, plan=plan)(field, pilot, d, AIR)
+
+
+@pytest.mark.parametrize("d", [59.0, 40.0])
+def test_zero_border_zoom_equals_the_padded_fft_on_the_same_grid(monkeypatch, d):
+    field, pilot = _padded_fresnel_input()
+    zoomed = _fresnel_leg(field, pilot, d)
+    padded = _fresnel_leg(field, pilot, d, monkeypatch, zoom=False)
+    assert zoomed.field.u.shape == padded.field.u.shape
+    assert (zoomed.field.dx, zoomed.field.dy, zoomed.field.representation) == (
+        padded.field.dx,
+        padded.field.dy,
+        padded.field.representation,
+    )
+    a, b = padded.field.u.astype(np.complex128), zoomed.field.u.astype(np.complex128)
+    assert np.linalg.norm(b - a) / np.linalg.norm(a) <= ZOOM_REL_L2
+    assert zoomed.warnings == padded.warnings
+    assert zoomed.diagnostics["nyquist_ratio"] == pytest.approx(padded.diagnostics["nyquist_ratio"], rel=1e-12)
+
+
+def test_zero_border_zoom_needs_a_small_core():
+    from optray.wave.propagators.pop4 import _zero_border_zoom
+
+    field, _ = _padded_fresnel_input(n_core=200, n_grid=320)  # core 200/320 > 0.5 of the window
+    assert _zero_border_zoom(field, 2, 50.0, AIR) is None
+    small, _ = _padded_fresnel_input(n_core=96, n_grid=320)
+    core, grid = _zero_border_zoom(small, 2, 50.0, AIR)
+    assert core.u.shape[0] <= 160 and grid[0] == (320, 320)
+    assert np.sum(np.abs(core.u) ** 2) == pytest.approx(np.sum(np.abs(small.u) ** 2), rel=1e-12)  # only zeros left
+
+
+@pytest.mark.slow
+def test_led_full_tier_zero_border_zoom_stays_within_1e_6(monkeypatch):
+    import optray.wave.propagators.pop4 as P
+    from optray.wave import fft as wfft
+
+    zoomed, _, _ = _led_full_tier_replays()
+    monkeypatch.setattr(P, "ZOOM_CORE_MAX_FRACTION", 0.0)
+    wfft.kernel_cache.clear()
+    padded, _, _ = _led_full_tier_replays()
+    for (u_z, w_z), (u_p, w_p) in zip(zoomed, padded, strict=True):
+        assert w_z == w_p and u_z.shape == u_p.shape
+        a, b = u_p.astype(np.complex128), u_z.astype(np.complex128)
+        assert np.linalg.norm(b - a) / np.linalg.norm(a) <= ZOOM_REL_L2
