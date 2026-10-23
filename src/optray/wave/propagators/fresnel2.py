@@ -64,6 +64,7 @@ from optray.contracts.wave_types import (
     PropResult,
     WaveWarning,
 )
+from optray.wave import cancel as wcancel
 from optray.wave import fft as wfft
 from optray.wave.pilot import fresnel_eps_rad, waist_plane_s_mm
 from optray.wave.propagators._common import check_inputs, make_result
@@ -385,6 +386,7 @@ class TwoStepFresnel:
             field, pilot, d1, d2, (self.dx_waist_mm, self.dy_waist_mm), workers=self.workers
         )
         dx2, dy2 = self.dx_out_mm or dx2, self.dy_out_mm or dy2
+        wcancel.poll()  # before each of the two steps (I6 R2; reads the token only)
 
         if d1 == 0.0:
             x, y = _coords(u.shape, field.dx, field.dy)
@@ -397,6 +399,7 @@ class TwoStepFresnel:
             th = math.atan(2.0 * _rms_radius(u, field.dx, field.dy) / abs(d1))
             theta, eps_f = max(theta, th), max(eps_f, fresnel_eps_rad(n, field.wl0_um, d1, th))
 
+        wcancel.poll()
         if d2 == 0.0:
             x, y = _coords(u.shape, dxw, dyw)
             u2 = u_w * np.exp(0.5j * k0 * _quad(c2, x, y))

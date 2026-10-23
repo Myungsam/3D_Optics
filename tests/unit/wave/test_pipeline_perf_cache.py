@@ -790,3 +790,87 @@ def test_a_build_polls_its_token_between_every_heavy_call_and_stops_at_the_first
         with pytest.raises(CancelledError):
             pl.WavePipeline(la1131, glass, source, GRID).build_cache(cancel=Token(k))
         assert not any(after for _, after in heavy), (k, heavy)
+
+
+def _polled_build(build, token):
+    """Run ``build(token)`` with a token that records which function polled it (the caller of is_cancelled)."""
+    import sys
+
+    callers = []
+
+    class Token:
+        def is_cancelled(self):
+            frame = sys._getframe(1)
+            if frame.f_code.co_name == "poll":
+                frame = frame.f_back
+            callers.append(frame.f_code.co_qualname)
+            return token(len(callers))
+
+    return build(Token()), callers
+
+
+def test_the_build_scope_reaches_the_polls_inside_pop4_legs_and_propagators(glass, la1131):
+    """``build_cache`` runs in ``wave.cancel.scope(cancel)``: pop4 polls per leg, the two-step Fresnel per step, the
+    concentric transfer and the caustic Debye leg between their FFT stages; the build with a never-set token equals the
+    plain build bit for bit, and a token set at any poll ends the build with CancelledError."""
+    from concurrent.futures import CancelledError
+
+    laser = LaserSource(WL_UM, (1.0, 1.0), -10.0, (1.0, 1.0))
+    source5, grid5 = LaserSource(WL_UM, (5.0, 5.0), 0.0, (1.0, 1.0)), GridSpec(n=256, preview_n=128, n_max=1024)
+    given5 = _tem00_input(pl.WavePipeline(la1131, glass, source5, grid5).input_plane(preview=True), 5.0, 0.0)
+    builds = [
+        lambda tok: pl.WavePipeline(la1131, glass, laser, GRID).build_cache(cancel=tok),
+        lambda tok: pl.WavePipeline(_paraxial(100.0, 150.0), glass, laser, GRID).build_cache(cancel=tok),
+        lambda tok: pl.WavePipeline(la1131, glass, source5, grid5, input_field=given5).build_cache(tok, preview=True),
+    ]
+    seen = set()
+    for build in builds:
+        cache, callers = _polled_build(build, lambda k: False)
+        seen |= set(callers)
+        plain = build(None)
+        for s in (2.0, 30.0, 46.0, 99.0):
+            if plain.s_range()[0] <= s <= plain.s_range()[1]:
+                np.testing.assert_array_equal(cache.at(s).u, plain.at(s).u)
+        for k in (1, len(callers) // 2, len(callers)):
+            with pytest.raises(CancelledError):
+                _polled_build(build, lambda n, k=k: n >= k)
+    for poller in ("Pop4.__call__", "TwoStepFresnel.__call__", "ConcentricTransfer.__call__", "_caustic_debye"):
+        assert poller in seen, (poller, sorted(seen))
+
+
+@pytest.mark.perf
+@pytest.mark.parametrize("n", [512, 1024])
+@pytest.mark.parametrize("part", AC18["parts"])
+def test_a_cancelled_ac18_build_ends_within_the_cancel_deadline(glass, part, n):
+    """I6 R2: the AC-18 build (w0 1 mm, waist s = −50, no promotion) cancelled at 25/50/75 % of its own build time
+    ends (CancelledError) within CANCEL_DEADLINE_S of the cancel."""
+    from concurrent.futures import CancelledError
+
+    from optray.contracts.engine_api import CANCEL_DEADLINE_S
+
+    system = _load(part)
+    source = LaserSource(system.wavelengths_um[0], (1.0, 1.0), -50.0, (1.0, 1.0))
+    pipe = pl.WavePipeline(system, glass, source, GridSpec(n=n, preview_n=256, auto_promote=False))
+    t0 = time.perf_counter()
+    pipe.build_cache()
+    full = time.perf_counter() - t0
+
+    class Token:
+        def __init__(self):
+            self.set_at = []
+
+        def set(self):
+            self.set_at.append(time.perf_counter())
+
+        def is_cancelled(self):
+            return bool(self.set_at)
+
+    for frac in (0.25, 0.5, 0.75):
+        token = Token()
+        timer = threading.Timer(frac * full, token.set)
+        timer.start()
+        with pytest.raises(CancelledError):
+            pipe.build_cache(cancel=token)
+        late = time.perf_counter() - token.set_at[0]
+        timer.cancel()
+        assert late <= CANCEL_DEADLINE_S, f"{part} n {n} at {frac:.0%}: ended {late:.3f} s after the cancel"

@@ -272,6 +272,7 @@ from optray.geometry.frames import surface_frames, vertex_s_mm
 from optray.paraxial.parabasal import parabasal_matrices, tangent_bases
 from optray.trace.aiming import aim_chief_ray
 from optray.trace.tracer import trace
+from optray.wave import cancel as wcancel
 from optray.wave import fft as wfft
 from optray.wave.pilot import is_in, near_caustic_warning, segment_route, waist_plane_s_mm
 from optray.wave.pilot import propagate as propagate_pilot
@@ -1299,7 +1300,8 @@ class WavePipeline:
         return _Build(self, None, preview).input_plane()
 
     def build_cache(self, cancel: CancelToken | None = None, preview: bool = False) -> PipelineCache:
-        return _Build(self, cancel, preview).run()
+        with wcancel.scope(cancel):  # the long callees poll it between their steps (wave/cancel, I6 R2)
+            return _Build(self, cancel, preview).run()
 
 
 def _wavelength(source: Source) -> float:
