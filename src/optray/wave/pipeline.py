@@ -185,21 +185,27 @@ warning from a later part of the same segment (e.g. a Debye leg past the plane) 
 
 In-glass sections (W6 perf-cache)
 --------------------------------
-A plane inside an a2/a3 element lies in the glass gap after one of its surfaces. Its field is the element operator
-to that gap's entry plane (the plane through the surface's chief hit, ``out_s_mm`` = its label; one operator call per
-gap and tier, kept with its map), then one pop4 call in the gap's medium over the chief path to the plane, θ_max
-bound to the entry's a2 value as after any a2 element. The free gap is homogeneous, so the hop is the scalar wave
-solution (exact-sphere concentric transfer plus residual BL-ASM for these converging beams): it keeps the power
-exactly and adds the diffraction that the geometric a2 map to each plane left out (user decision 2026-10-23, on the
-lead's W6 proposal: a wave hop in the glass is the spec's "면별 파동 전파, 렌즈 내부 포함"). Against that former
-a2-to-the-plane section (AC-18 beam):
+A plane inside an a2/a3 element lies in the glass gap after one of its surfaces. Its field is the element operator to
+that gap's entry plane (the plane through the surface's chief hit, ``out_s_mm`` = its label; one operator call per gap
+and tier; the operator and its map are dropped once the entry is made, I6 R1 M4), then one pop4 call in the gap's medium
+over the chief path to the plane, θ_max bound to the entry's a2 value as after any a2 element. The free gap is
+homogeneous, so the hop is the scalar wave solution (exact-sphere concentric transfer plus residual BL-ASM for these
+converging beams): it keeps the power exactly and adds the diffraction that the geometric a2 map to each plane left out
+(user decision 2026-10-23, on the lead's W6 proposal: a wave hop in the glass is the spec's
+"면별 파동 전파, 렌즈 내부 포함"). Against that former a2-to-the-plane section (AC-18 beam):
 
 - LA1131 ≤ 4.2e-4 complex / 6.6e-6 intensity rel L2 and AL100200G ≤ 1.6e-3 / 3.1e-5, the same at 512² and 1024²,
   while each path changes by only 1e-5 between those grids: converged, so physics (diffraction).
-- 45-089 (its r = 1.25 mm apertures clip 0.5 % of the 1 mm beam on S1) ≤ 2.7e-2 / 6.8e-3. The difference sits in the
+- 45-089 (its r = 1.25 mm apertures clip 4.5 % of the 1 mm beam) ≤ 2.7e-2 / 6.8e-3. The difference sits in the
   diffraction of that hard clip edge, which neither path resolves: each changes by 1.2e-2 from 512² to 1024², all of
   it in that edge's region (the beam core within r = 1 mm agrees to 1e-4 at s = 0.985). That is edge sampling, shared
-  with any field behind a clipping aperture; a2 did not converge there either, so it is no fallback.
+  with any field behind a clipping aperture; a2 did not converge there either, so it is no fallback. Such sections
+  warn (user decision 2026-10-23): ``nyquist`` "[유리 내부 a→b mm] 구경 가장자리 회절 표본 부족: 구경에서 잘린 전력 X %,
+  격자 의존 오차 가능", once per section (and per replay) of a gap whose entry operator's apertures clip at least
+  ``EDGE_CLIP_WARN_REL`` (= ``ENERGY_LOSS_WARN_REL``, 1 %) of its input: the clip is ``1 − energy_ratio /
+  map_energy_ratio`` (v1.12, the map's numeric share left out). On the AC-18 beam 45-089 clips 4.5 % (warns), LA1131
+  and AL100200G 0 (their apertures are far outside the beam); LA1131 at w0 = 8 mm (AC-10's clipped case) clips 0.66 %
+  and stays silent, as its power checks do.
 - Steep residuals warn as on every free segment: the concentric leg's lit-pixel watch (N15) runs on the hop output.
 - Exit surface: the chain keeps the element operator (a single-surface a2 on a strong exit surface aliases, I3 R2 M1).
   The hop to the exit plane carried through that surface alone matches the chain's field after it to the same bound
@@ -210,7 +216,8 @@ first use (0.3-0.55 s at 512², 55-120 ms on the 256² preview), or ahead of it 
 which the session calls in the background after ``ready`` (not in the build: it would add an a2 call per gap to the
 AC-18 rebuild clock); a query waits only for its own gap's entry. The preview tier takes the same path. Surface
 planes (path 0) are the entry itself, as before. pop4's route note ``fresnel_invalid`` is left out of a hop's warnings
-(a section of the a2 path had none); a replay to an interior plane runs the entry operator's kept map and the hop on
+(a section of the a2 path had none); a replay to an interior plane runs the entry operator (made again on the
+first replay of the gap, which traces the build's map once and keeps it) and the hop on
 the plan of the ``at()`` call for that plane.
 
 Power ledger (I5 R3c F4, build side): every free segment and every operator whose span has no explicit aperture
@@ -272,6 +279,7 @@ from optray.geometry.frames import surface_frames, vertex_s_mm
 from optray.paraxial.parabasal import parabasal_matrices, tangent_bases
 from optray.trace.aiming import aim_chief_ray
 from optray.trace.tracer import trace
+from optray.wave import cancel as wcancel
 from optray.wave import fft as wfft
 from optray.wave.pilot import is_in, near_caustic_warning, segment_route, waist_plane_s_mm
 from optray.wave.pilot import propagate as propagate_pilot
@@ -309,6 +317,7 @@ FROZEN_QUERIES = 64  # frozen at()/replay calls and waist-anchor decisions kept 
 MASK_SLAB_RADII = 65  # medium_mask: sag samples per radius and ...
 MASK_SLAB_AZIMUTHS = 64  # ... azimuths over each face's disc for the glass's bounding cylinder
 MASK_CLEAR_MM = 0.1  # a plane farther than this from that cylinder skips the sag evaluation
+EDGE_CLIP_WARN_REL = ENERGY_LOSS_WARN_REL  # in-glass sections: an element aperture clipping this much warns
 TILT_SCREEN_RAD = 1e-3  # _tilt_note: a complex64 step this far below the limit is clean (its error is ~1e-5 rad)
 FRAME_MATCH_TOL = 1e-9  # field axes vs tangent_bases before the parabasal seed is passed
 ROUTE_RAYS = 41  # routing ray fan per axis over the unclipped element input support (pilot_m2)
@@ -623,7 +632,8 @@ class _Interior:
     prior: tuple[WaveWarning, ...] = ()  # warnings up to the element input, its grid adaptations included
     gaps: tuple[tuple[float, Medium], ...] = ()  # per glass gap: entry plane (a2 labelling) and medium
     hop: Callable[..., PropResult] | None = None
-    entries: dict = dataclasses.field(default_factory=dict)  # gap -> (entry operator, its build result, bound hop)
+    entries: dict = dataclasses.field(default_factory=dict)  # gap -> (entry-plane result, bound hop)
+    replay_ops: dict = dataclasses.field(default_factory=dict)  # gap -> entry operator of the replays (on first use)
     queried: OrderedDict = dataclasses.field(default_factory=OrderedDict)  # frozen hops per (gap, path), bounded
     lock: threading.Lock = dataclasses.field(default_factory=threading.Lock)
     gates: dict = dataclasses.field(default_factory=dict)  # gap -> the lock its entry is made under
@@ -634,9 +644,11 @@ class _Interior:
         i = max(j for j, (a, _) in enumerate(self.gaps) if a <= t + S_TOL_MM or j == 0)
         return i, t - self.gaps[i][0]
 
-    def entry(self, i: int) -> tuple[Callable[[Field, PilotState], PropResult], PropResult, Callable[..., PropResult]]:
-        """Gap ``i``'s entry operator, its result on the element input and the hop bound to it (made once, by the
-        first caller; the gaps of one element are made independently, so a query never waits for another gap)."""
+    def entry(self, i: int) -> tuple[PropResult, Callable[..., PropResult]]:
+        """Gap ``i``'s entry-plane result on the element input and the hop bound to it (made once, by the first
+        caller; the gaps of one element are made independently, so a query never waits for another gap). The entry
+        operator is dropped with its map once the entry is made (I6 R1 M4: ~55 MB per gap at 1024² that a section
+        never reads again); a replay makes its own (:meth:`replay_op`)."""
         with self.lock:
             hit = self.entries.get(i)
             if hit is not None:
@@ -652,37 +664,68 @@ class _Interior:
                 hop = self.hop
                 if theta is not None and getattr(hop, "theta_max_rad", 0.0) is None:
                     hop = replace(hop, theta_max_rad=float(theta))  # type: ignore[type-var]
-                hit = (op, res, hop)
+                hit = (res, hop)
                 with self.lock:
                     self.entries[i] = hit
             return hit
 
+    def replay_op(self, i: int) -> Callable[[Field, PilotState], PropResult]:
+        """Gap ``i``'s entry operator for replays, made on the first replay and kept: its first call traces the map
+        again, which is the build's map (the same input plane, grid, reference and pilot), so a replay equals one on
+        the build's own operator bit for bit."""
+        with self.lock:
+            op = self.replay_ops.get(i)
+            if op is None:
+                op = self.replay_ops[i] = self.build(self.gaps[i][0])
+            return op
+
     def section(self, s: float) -> tuple[PropResult, tuple[WaveWarning, ...]]:
         """The field on plane ``s`` and the warnings of the calls that made it (entry operator, hop)."""
         i, d = self.gap(s)
-        _, res, hop = self.entry(i)
+        res, hop = self.entry(i)
+        edge = self.edge_note(i, res)
         if abs(d) <= S_TOL_MM:
-            return res, res.warnings
+            return res, (*res.warnings, *edge)
         call, record = _recording(hop)
         out = call(res.field, res.pilot, d, self.gaps[i][1])
         if record is not None:
             est = out.diagnostics.get("debye_criterion_rad")
             frozen = replace(hop, debye_rad=0.0 if est is None else est, plan=tuple(record))  # type: ignore[type-var]
             _keep(self.queried, (i, d), frozen, self.lock)
-        return out, (*res.warnings, *_hop_warnings(out))
+        return out, (*res.warnings, *edge, *_hop_warnings(out))
+
+    def edge_note(self, i: int, res: PropResult) -> tuple[WaveWarning, ...]:
+        """``nyquist`` (one, for every section of gap ``i``) when the entry operator's apertures clip at least
+        ``EDGE_CLIP_WARN_REL`` of its input, ``1 − energy_ratio / map_energy_ratio`` (contract v1.12: the map's own
+        share left out): the hard edge's diffraction in the glass is under-sampled (module docstring, "In-glass
+        sections"). Values are unchanged."""
+        total, numeric = res.diagnostics.get("energy_ratio"), res.diagnostics.get("map_energy_ratio")
+        if total is None or not numeric:
+            return ()
+        clip = 1.0 - total / numeric
+        if not clip >= EDGE_CLIP_WARN_REL:
+            return ()
+        a = self.gaps[i][0]
+        b = self.gaps[i + 1][0] if i + 1 < len(self.gaps) else self.a2_s(self.hi)
+        text = (
+            f"[유리 내부 {a:.6g}→{b:.6g} mm] 구경 가장자리 회절 표본 부족: 구경에서 잘린 전력 {100.0 * clip:.2f} %, "
+            "격자 의존 오차 가능"
+        )
+        return (("nyquist", text),)
 
     def replay_entry(self, i: int, field: Field, pilot: PilotState, notes: list[WaveWarning]) -> PropResult:
-        """A replay's operator input ``field`` (the build's input pilot) to gap ``i``'s entry plane: the entry
-        operator's kept map, no trace."""
-        res = self.entry(i)[0](field, pilot)
+        """A replay's operator input ``field`` (the build's input pilot) to gap ``i``'s entry plane, on the replay
+        operator (:meth:`replay_op`)."""
+        res = self.replay_op(i)(field, pilot)
         notes.extend(res.warnings)
+        notes.extend(self.edge_note(i, res))  # the replay's own clip at the element's apertures
         return res
 
     def replay_hop(self, s: float, res: PropResult, ref: Field, notes: list[WaveWarning]) -> Field:
         """A replayed entry ``res`` to plane ``s``: the hop on the route and plan of the ``at()`` call for that plane
         (frozen); ``ref`` = ``at(s)``."""
         i, d = self.gap(s)
-        _, built, hop = self.entry(i)
+        built, hop = self.entry(i)
         if abs(d) <= S_TOL_MM:
             return res.field
         with self.lock:
@@ -1299,7 +1342,8 @@ class WavePipeline:
         return _Build(self, None, preview).input_plane()
 
     def build_cache(self, cancel: CancelToken | None = None, preview: bool = False) -> PipelineCache:
-        return _Build(self, cancel, preview).run()
+        with wcancel.scope(cancel):  # the long callees poll it between their steps (wave/cancel, I6 R2)
+            return _Build(self, cancel, preview).run()
 
 
 def _wavelength(source: Source) -> float:
@@ -1527,8 +1571,10 @@ class _Build:
             field = _as_sphere_quad(field, ref_q)
         if not fixed:
             field = self._fit_envelope(op, field, pilot)
+            self._check_cancel()
         shape, n_up = field.u.shape, 0
         fit = None if fixed else self._route_fit(op, field, pilot, m2_in)
+        self._check_cancel()  # the polls between a build's heavy calls touch no value (I6 R2: cancel ≤ 1 s)
         if fit is not None and (fit.m2 > M2_ROUTE_MIN or m2_in > 1.0):
             return self._apply_routed(op, field, pilot, call, fit, ref_q)
         res = call(field, pilot)
@@ -1567,6 +1613,7 @@ class _Build:
             refine = tuple(min(max(self.cap, n), n + 2 * math.ceil(0.5 * n * (ratio - 1.0))) for n in shape)
         if refine != shape:
             field = _refine(field, refine)  # type: ignore[arg-type]
+            self._check_cancel()
             self.warnings.append(
                 ("grid_promoted", f"면 {op.first}..{op.end}: 맞춤 구면 Nyquist 비 {ratio:.2f} → 격자 N {refine[1]}")
             )
@@ -1818,6 +1865,7 @@ class _Build:
             end = _relabel(res.field, res.pilot, hi)
             return _Segment(lo, hi, length, medium, analytic, start, end, prior=prior, analytic=True)
         field, focus_note = self._fit_fresnel_focus(field, pilot, length, bind, m)
+        self._check_cancel()
         call, record = _recording(prop)  # the leg plan as the build runs it (frozen for replay)
         res = call(field, pilot, length, medium)
         notes: list[WaveWarning] = [] if focus_note is None else [focus_note]
@@ -1834,6 +1882,7 @@ class _Build:
         diag = res.diagnostics
         if bind.get("theta_max_rad") is None and "theta_max_rad" in diag:
             bind = {**bind, "theta_max_rad": float(diag["theta_max_rad"])}
+        self._check_cancel()
         plan = getattr(prop, "handoff_plan", None)  # the build call's concentric → ASM hand-off
         if plan is not None and record is not None and all(leg[0] != "concentric" for leg in record):
             # no concentric leg ran: handoff_plan's answer without one (it would re-plan the legs to find that)
@@ -1847,6 +1896,7 @@ class _Build:
         seg = _Segment(lo, hi, length, medium, prop, (field, pilot), end, prior=prior, notes=tuple(notes))
         seg.end_warnings = res.warnings
         seg.keep(field, length, res, record, build=True)
+        self._check_cancel()
         self._waist(seg, res)
         return seg
 
@@ -1968,6 +2018,7 @@ class _Build:
             seed = (lambda i: mats[i - start_surface]) if self._seed_ok(f_in, op.first) else None
             routed_iris = op.kind == "aperture" and r_in is not p_in  # no power: the routing pilot passes it
             res, used, step, fit = self._apply(op, f_in, r_in if routed_iris else p_in, seed, m2)
+            self._check_cancel()
             chain += [seg, step]
             if op.end != op.first:  # element input: everything so far plus this element's grid adaptations
                 step.interior = self._interior(op, (used, p_in), seed, tuple(self.warnings))

@@ -72,6 +72,7 @@ from optray.contracts.wave_types import (
     PropResult,
     WaveWarning,
 )
+from optray.wave import cancel as wcancel
 from optray.wave import fft as wfft
 from optray.wave.pilot import fresnel_eps_rad
 from optray.wave.propagators._common import check_inputs, make_result
@@ -361,6 +362,7 @@ class ConcentricTransfer:
             lit_in, sin_theta = lit_phase_step(res), _sin_theta_max(res, du, dv, r1)
         else:
             spec, lit_in, sin_theta = _input_side(res, du, dv, r1, self.pad, self.workers)
+            wcancel.poll()  # between the input FFT and the residual ASM (I6 R2; reads the token only)
             out, lu, lv = _residual_asm(
                 spec, res.shape, du, dv, field.wl0_mm, n, ds / mu, ds / mv, self.limit, self.workers
             )

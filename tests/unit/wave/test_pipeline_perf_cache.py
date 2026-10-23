@@ -33,6 +33,8 @@ with (DATA / "ac_constants.toml").open("rb") as _fh:
 # promotion): (complex rel L2, intensity rel L2) bounds, numerics-only (no AC key). Measured 2026-10-23: LA1131
 # 4.1e-4 / 6.6e-6, AL100200G 1.6e-3 / 3.1e-5, 45-089 2.7e-2 / 6.8e-3 (w0 overfills its r = 1.25 mm). The gap is the
 # diffraction the geometric a2 map leaves out (a2 with rays at every pixel agrees with 128² rays to 1e-8 on LA1131).
+# 45-089's apertures clip 4.5 % of that beam: its in-glass sections carry the edge warning (EDGE_CLIP_WARN_REL; user
+# decision 2026-10-23), since the clip edge's diffraction is under-sampled (1.2e-2 grid dependence, 512² vs 1024²).
 IN_GLASS_BOUND = {"LA1131": (1e-3, 2e-5), "AL100200G": (3e-3, 1e-4), "45-089": (4e-2, 1.2e-2)}
 HOP_POWER_REL = 1e-6  # the hop is free propagation in one medium: it keeps the entry's power
 HOP_GRID_REL = 5e-5  # LA1131 hop at 512² vs 1024² (measured 1.0e-5; its distance to a2 is 4e-4 on both)
@@ -328,8 +330,9 @@ def test_each_glass_gap_takes_its_own_entry_once_even_from_two_threads(glass, mo
 
 
 def test_in_glass_replay_runs_the_kept_entry_map_and_the_frozen_hop(la1131, glass, monkeypatch):
-    """A replay to an interior plane: the source segment, the entry operator's kept map (no trace), the hop on the
-    plan of that plane's at() call; its own input gives at(s) bit for bit."""
+    """A replay to an interior plane: the source segment, the gap's replay operator (its map traced once, on the
+    gap's first replay, then kept), the hop on the plan of that plane's at() call; its own input gives at(s) bit for
+    bit."""
     cache, own = _c1(la1131, glass, LaserSource(WL_UM, (1.0, 1.0), -10.0, (1.0, 1.0)))
     traced = []
     real_map = inverse_aim.InverseAimOperator._map
@@ -345,16 +348,42 @@ def test_in_glass_replay_runs_the_kept_entry_map_and_the_frozen_hop(la1131, glas
         pops.append(self.plan is not None)
         return real_pop(self, *args, **kw)
 
-    for s in (2.67, 4.0):
+    for s, maps in ((2.67, [1]), (4.0, [])):
         ref = cache.at(s)
         monkeypatch.setattr(inverse_aim.InverseAimOperator, "_map", counting_map)
         monkeypatch.setattr(Pop4, "__call__", counting_pop)
         out = cache.replay(_tilted(own, 1e-5), s)
-        assert traced == [] and pops == [True, True], (s, traced, pops)
+        assert traced == maps and pops == [True, True], (s, traced, pops)
         np.testing.assert_array_equal(cache.replay(own, s).u, ref.u)
         assert (out.dx, out.u.shape) == (ref.dx, ref.u.shape)
         monkeypatch.undo()
         pops.clear()
+        traced.clear()
+
+
+def test_entry_operators_and_their_maps_are_not_kept_by_sections_and_replays_rebuild_them_bit_identically(glass):
+    """I6 R1 M4: the in-glass entry planes keep only their results; sections (warm included) hold no a2 map. A replay
+    makes the gap's operator again and traces the build's map: own input = at(s) and a tilted input gives the same
+    field before and after the operator is dropped and made again (a third operator, fresh map)."""
+    system = _load("45-089")
+    source = LaserSource(0.5876, (1.0, 1.0), -50.0, (1.0, 1.0))
+    grid = GridSpec(n=128, preview_n=64, auto_promote=False)
+    plane = pl.WavePipeline(system, glass, source, grid).input_plane()
+    given = _tem00_input(plane, 1.0, -50.0, source.wl_um)
+    cache = pl.WavePipeline(system, glass, source, grid, input_field=given).build_cache()
+    cache.warm_interiors()
+    piece = _interior(cache)
+    for s in (1.0, 2.5):
+        cache.at(s)
+    assert piece.replay_ops == {} and all(len(v) == 2 for v in piece.entries.values())
+    tilted = _tilted(given[0], 1e-4)
+    first = {s: (cache.replay(given[0], s).u.copy(), cache.replay(tilted, s).u.copy()) for s in (1.0, 2.5)}
+    assert sorted(piece.replay_ops) == [0, 1]
+    piece.replay_ops.clear()  # drop the replay operators and their maps: the next replay traces afresh
+    for s, (own_u, tilted_u) in first.items():
+        np.testing.assert_array_equal(own_u, cache.at(s).u)
+        np.testing.assert_array_equal(cache.replay(given[0], s).u, own_u)
+        np.testing.assert_array_equal(cache.replay(tilted, s).u, tilted_u)
 
 
 def _on_grid(a, b):
@@ -371,7 +400,7 @@ def _on_grid(a, b):
 def test_in_glass_sections_stay_within_the_pinned_bounds_of_the_a2_path(glass, part):
     """The AC-18 beam at [ac18].n (no promotion): every in-glass section against the former a2 trace to the same plane
     within ``IN_GLASS_BOUND`` (complex and intensity rel L2), the hop keeps the entry's power, and the sections warn
-    the same kinds as the a2 path did."""
+    the same kinds as the a2 path did, plus the one aperture-edge warning where the element clips (45-089 only)."""
     system = _load(part)
     source = LaserSource(system.wavelengths_um[0], (1.0, 1.0), -50.0, (1.0, 1.0))
     grid = GridSpec(n=int(AC18["n"]), preview_n=256, auto_promote=False)
@@ -390,8 +419,10 @@ def test_in_glass_sections_stay_within_the_pinned_bounds_of_the_a2_path(glass, p
             assert np.linalg.norm(b - a) / np.linalg.norm(a) <= tol, s
             ia, ib = np.abs(a) ** 2, np.abs(b) ** 2
             assert np.linalg.norm(ib - ia) / np.linalg.norm(ia) <= tol_i, s
-            assert pl._power(new) == pytest.approx(pl._power(piece.entry(i)[1].field), rel=HOP_POWER_REL)
-            kinds = {code for code, _ in cache.warnings_at(s)} - {code for code, _ in piece.prior}
+            assert pl._power(new) == pytest.approx(pl._power(piece.entry(i)[0].field), rel=HOP_POWER_REL)
+            edge = [w for w in cache.warnings_at(s) if "구경 가장자리 회절" in w[1]]
+            assert len(edge) == (1 if part == "45-089" else 0), (s, edge)
+            kinds = {code for code, _ in set(cache.warnings_at(s)) - set(edge)} - {code for code, _ in piece.prior}
             assert kinds == {code for code, _ in former.warnings}, s
 
 
@@ -737,3 +768,176 @@ def test_the_built_hand_off_equals_handoff_plan_on_every_segment(replay_cases, m
             assert seg.prop.handoff == again, (seg.lo, seg.hi)
             kinds |= {leg[0] for leg in seg.plans[(id(seg.start[0]), seg.length)].plan}
     assert "concentric" in kinds and kinds - {"concentric"}  # both branches ran
+
+
+# --- cancel polls between a build's heavy calls (I6 R2: a cancelled 1024² build ran on for > 2 s) ---------------------
+
+
+def test_a_build_polls_its_token_between_every_heavy_call_and_stops_at_the_first_cancelled_poll(
+    la1131, glass, monkeypatch
+):
+    """The build polls between its heavy calls (envelope, route fit, operator, Fresnel padding, segment call, hand-off,
+    waist call), not only between operators. A token set at its k-th poll ends the build there for every k: no later
+    operator or pop4 call starts. Polls touch no value (the uncancelled cache equals a plain build)."""
+    from concurrent.futures import CancelledError
+
+    source = LaserSource(WL_UM, (1.0, 1.0), -10.0, (1.0, 1.0))
+    heavy, state = [], {"cancelled": False}
+    real_pop, real_build = Pop4.__call__, pl._Build._operator
+
+    def pop(self, *args, **kw):
+        heavy.append(("pop4", state["cancelled"]))
+        return real_pop(self, *args, **kw)
+
+    def operator(self, *args, **kw):
+        op = real_build(self, *args, **kw)
+
+        def call(*a, **k):
+            heavy.append(("operator", state["cancelled"]))
+            return op(*a, **k)
+
+        return call
+
+    class Token:
+        def __init__(self, at):
+            self.at, self.polls = at, 0
+
+        def is_cancelled(self):
+            self.polls += 1
+            state["cancelled"] = self.at is not None and self.polls >= self.at
+            return state["cancelled"]
+
+    monkeypatch.setattr(Pop4, "__call__", pop)
+    monkeypatch.setattr(pl._Build, "_operator", operator)
+    plain = pl.WavePipeline(la1131, glass, source, GRID).build_cache(cancel=Token(None))
+    total = Token(None)
+    again = pl.WavePipeline(la1131, glass, source, GRID).build_cache(cancel=total)
+    np.testing.assert_array_equal(again.at(30.0).u, plain.at(30.0).u)
+    calls = sum(1 for _ in heavy) // 2
+    assert total.polls >= 8 and total.polls >= calls  # a poll per heavy call, not one per operator (was 3)
+    for k in range(1, total.polls + 1):
+        heavy.clear()
+        state["cancelled"] = False
+        with pytest.raises(CancelledError):
+            pl.WavePipeline(la1131, glass, source, GRID).build_cache(cancel=Token(k))
+        assert not any(after for _, after in heavy), (k, heavy)
+
+
+def _polled_build(build, token):
+    """Run ``build(token)`` with a token that records which function polled it (the caller of is_cancelled)."""
+    import sys
+
+    callers = []
+
+    class Token:
+        def is_cancelled(self):
+            frame = sys._getframe(1)
+            if frame.f_code.co_name == "poll":
+                frame = frame.f_back
+            callers.append(frame.f_code.co_qualname)
+            return token(len(callers))
+
+    return build(Token()), callers
+
+
+def test_the_build_scope_reaches_the_polls_inside_pop4_legs_and_propagators(glass, la1131):
+    """``build_cache`` runs in ``wave.cancel.scope(cancel)``: pop4 polls per leg, the two-step Fresnel per step, the
+    concentric transfer and the caustic Debye leg between their FFT stages; the build with a never-set token equals the
+    plain build bit for bit, and a token set at any poll ends the build with CancelledError."""
+    from concurrent.futures import CancelledError
+
+    laser = LaserSource(WL_UM, (1.0, 1.0), -10.0, (1.0, 1.0))
+    source5, grid5 = LaserSource(WL_UM, (5.0, 5.0), 0.0, (1.0, 1.0)), GridSpec(n=256, preview_n=128, n_max=1024)
+    given5 = _tem00_input(pl.WavePipeline(la1131, glass, source5, grid5).input_plane(preview=True), 5.0, 0.0)
+    builds = [
+        lambda tok: pl.WavePipeline(la1131, glass, laser, GRID).build_cache(cancel=tok),
+        lambda tok: pl.WavePipeline(_paraxial(100.0, 150.0), glass, laser, GRID).build_cache(cancel=tok),
+        lambda tok: pl.WavePipeline(la1131, glass, source5, grid5, input_field=given5).build_cache(tok, preview=True),
+    ]
+    seen = set()
+    for build in builds:
+        cache, callers = _polled_build(build, lambda k: False)
+        seen |= set(callers)
+        plain = build(None)
+        for s in (2.0, 30.0, 46.0, 99.0):
+            if plain.s_range()[0] <= s <= plain.s_range()[1]:
+                np.testing.assert_array_equal(cache.at(s).u, plain.at(s).u)
+        for k in (1, len(callers) // 2, len(callers)):
+            with pytest.raises(CancelledError):
+                _polled_build(build, lambda n, k=k: n >= k)
+    for poller in ("Pop4.__call__", "TwoStepFresnel.__call__", "ConcentricTransfer.__call__", "_caustic_debye"):
+        assert poller in seen, (poller, sorted(seen))
+
+
+@pytest.mark.perf
+@pytest.mark.parametrize("n", [512, 1024])
+@pytest.mark.parametrize("part", AC18["parts"])
+def test_a_cancelled_ac18_build_ends_within_the_cancel_deadline(glass, part, n):
+    """I6 R2: the AC-18 build (w0 1 mm, waist s = −50, no promotion) cancelled at 25/50/75 % of its own build time
+    ends (CancelledError) within CANCEL_DEADLINE_S of the cancel."""
+    from concurrent.futures import CancelledError
+
+    from optray.contracts.engine_api import CANCEL_DEADLINE_S
+
+    system = _load(part)
+    source = LaserSource(system.wavelengths_um[0], (1.0, 1.0), -50.0, (1.0, 1.0))
+    pipe = pl.WavePipeline(system, glass, source, GridSpec(n=n, preview_n=256, auto_promote=False))
+    t0 = time.perf_counter()
+    pipe.build_cache()
+    full = time.perf_counter() - t0
+
+    class Token:
+        def __init__(self):
+            self.set_at = []
+
+        def set(self):
+            self.set_at.append(time.perf_counter())
+
+        def is_cancelled(self):
+            return bool(self.set_at)
+
+    for frac in (0.25, 0.5, 0.75):
+        token = Token()
+        timer = threading.Timer(frac * full, token.set)
+        timer.start()
+        with pytest.raises(CancelledError):
+            pipe.build_cache(cancel=token)
+        late = time.perf_counter() - token.set_at[0]
+        timer.cancel()
+        assert late <= CANCEL_DEADLINE_S, f"{part} n {n} at {frac:.0%}: ended {late:.3f} s after the cancel"
+
+
+# --- in-glass aperture-edge warning (user decision 2026-10-23) ------------------------------------------------------
+
+
+@pytest.mark.parametrize("part", AC18["parts"])
+def test_in_glass_sections_warn_once_where_an_element_aperture_clips_the_beam(glass, part, monkeypatch):
+    """The AC-18 beam: 45-089's apertures clip 4.5 % (≥ EDGE_CLIP_WARN_REL) and each of its in-glass sections and
+    replays carries exactly one aperture-edge nyquist; LA1131 and AL100200G (clip 0) none. The fields are those of
+    the build without the warning, bit for bit."""
+    system = _load(part)
+    source = LaserSource(system.wavelengths_um[0], (1.0, 1.0), -50.0, (1.0, 1.0))
+    grid = GridSpec(n=256, preview_n=128, auto_promote=False)
+    plane = pl.WavePipeline(system, glass, source, grid).input_plane()
+    given = _tem00_input(plane, 1.0, -50.0, source.wl_um)
+    cache = pl.WavePipeline(system, glass, source, grid, input_field=given).build_cache()
+    piece = _interior(cache)
+    ends = [a for a, _ in piece.gaps] + [piece.a2_s(piece.hi)]
+    planes = [a + f * (b - a) for a, b in zip(ends, ends[1:], strict=False) for f in (0.0, 0.5, 0.9)]
+    expect = 1 if part == "45-089" else 0
+    fields = {}
+    for s in planes:
+        edge = [w for w in cache.warnings_at(s) if w[0] == "nyquist" and "구경 가장자리 회절 표본 부족" in w[1]]
+        assert len(edge) == expect, (s, edge)
+        out = cache.replay(given[0], s)
+        assert sum("구경 가장자리 회절" in t for _, t in cache.replay_warnings()) == expect, s
+        fields[s] = (np.asarray(cache.at(s).u).copy(), np.asarray(out.u).copy())
+    if expect:
+        clip = 1.0 - piece.entry(0)[0].diagnostics["energy_ratio"] / piece.entry(0)[0].diagnostics["map_energy_ratio"]
+        assert clip >= pl.EDGE_CLIP_WARN_REL
+    monkeypatch.setattr(pl, "EDGE_CLIP_WARN_REL", math.inf)  # no warning: the same fields
+    plain = pl.WavePipeline(system, glass, source, grid, input_field=given).build_cache()
+    for s, (at, rep) in fields.items():
+        np.testing.assert_array_equal(plain.at(s).u, at)
+        np.testing.assert_array_equal(plain.replay(given[0], s).u, rep)
+        assert not any("구경 가장자리" in t for _, t in plain.warnings_at(s))
