@@ -415,3 +415,25 @@ def test_emitter_size_cannot_be_zero(env):
         sb = _w(panel, name)
         sb.setValue(0.0)
         assert sb.value() > 0.0
+
+
+def test_refused_preset_reverts_combo_to_last_accepted_entry(qtbot):
+    """I6 R3 LOW-5: the combo must not keep showing a preset that was refused."""
+    good = SourcePreset("Good", LaserSource(wl_um=1.03, w0_mm=(3.0, 3.0), waist_s_mm=0.0, m2=(1.1, 1.1)), "prov A")
+    bad = SourcePreset("Bad", LaserSource(wl_um=1.03, w0_mm=(0.0, 3.0), waist_s_mm=0.0, m2=(1.1, 1.1)), "typo")
+    session = _CountingSession()
+    panel = SourcePanel(presets=[good, bad])
+    qtbot.addWidget(panel)
+    panel.set_session(session)
+    combo = _w(panel, "source_preset")
+    combo.setCurrentIndex(2)  # refused from Custom -> back to Custom
+    assert combo.currentIndex() == 0 and combo.toolTip() == ""
+    assert "Bad" in _w(panel, "source_error").text()
+    combo.setCurrentIndex(1)
+    assert combo.currentIndex() == 1
+    combo.setCurrentIndex(2)  # refused after an accepted preset -> back to it
+    assert combo.currentIndex() == 1 and combo.toolTip() == "prov A"
+    assert session.source == good.source and "Bad" in _w(panel, "source_error").text()
+    _w(panel, "laser_m2").setValue(2.0)  # an edit returns to Custom, which becomes the last accepted entry
+    combo.setCurrentIndex(2)
+    assert combo.currentIndex() == 0
