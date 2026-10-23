@@ -202,7 +202,7 @@ from optray.contracts.wave_types import (
 from optray.contracts.zmx_types import PARAXIAL_FOCAL_PARM, LensSystem
 from optray.imaging.accumulate import IntensityAccumulator
 from optray.sources.led import emission_weight, sample_spectrum
-from optray.wave.fft import fft_threads, fft_threads_scope
+from optray.wave.fft import fft_threads, fft_threads_scope, on_clear_caches
 
 __all__ = [
     "BATCH_POINTS",
@@ -639,6 +639,7 @@ def _band_cache_bytes() -> int:
         return sum(op.nbytes for op in _BAND_CACHE.values())
 
 
+@on_clear_caches  # wave.fft.clear_caches() (a session's close, cache drops) empties it too (I6 R1 M3)
 def _band_cache_clear() -> None:
     with _BAND_CACHE_LOCK:
         _BAND_CACHE.clear()

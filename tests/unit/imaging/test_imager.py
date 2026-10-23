@@ -1553,3 +1553,13 @@ def test_replays_in_flight_follow_a_budget_that_drops_mid_job(monkeypatch):
     assert probe.before <= 4 and probe.submitted_after > 0
     assert probe.after <= 2
     np.testing.assert_array_equal(rest[-1].image(), serial)
+
+
+def test_band_cache_is_emptied_by_the_fft_layer_clear():
+    # I6 R1 M1 follow-up: wave.fft.clear_caches() (a session's close) empties the imager's band-operator LRU too
+    from optray.wave.fft import clear_caches
+
+    imager._band_operator(64, 48, 0.01, 0.012)
+    assert imager._band_cache_bytes() > 0
+    clear_caches()
+    assert imager._band_cache_bytes() == 0 and not imager._BAND_CACHE
