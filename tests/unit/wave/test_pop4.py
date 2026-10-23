@@ -1249,3 +1249,59 @@ def test_stigmatic_beam_keeps_the_concentric_route():
     field, pilot = _gaussian_input(-200.0, 0.02, GAUSS_WL_UM, 256, 3.0, "plane")
     route = segment_route(pilot, 150.0, ASTIG_THETA)
     assert not _single_asm_fits(route, field, pilot, GridSpec())
+
+
+# --- W6 perf-fft: a widened ASM window gets a fast padded FFT length ------------------------------------------
+
+FAST_WINDOW_REL_L2 = 1e-3  # astigmatic route, fast vs exact window, common window (measured 4.6e-4 / 1.8e-4)
+
+
+def test_fit_window_rounds_a_widened_axis_to_a_fast_padded_length():
+    from scipy.fft import next_fast_len
+
+    field, pilot = _astigmatic()
+    mid = concentric(field, pilot, 48.0, AIR)
+    plane = _as_plane(mid.field)
+    wide, note = _fit_window(plane, mid.pilot, 52.0, 2048, pad=2)
+    assert note is not None and note[0] == "grid_promoted"
+    for axis in (0, 1):
+        n_new = wide.u.shape[axis]
+        if n_new != plane.u.shape[axis]:  # widened: its padded FFT length is fast
+            assert next_fast_len(2 * n_new) == 2 * n_new and n_new % 2 == 0
+    small, small_pilot = _gaussian_input(0.0, 0.1, GAUSS_WL_UM, 250, 1.0, "plane")  # ±10 w, zR 50 mm
+    same, none = _fit_window(small, small_pilot, 1.0, 2048, pad=2)  # nothing grows: grid kept, no warning
+    assert none is None and same.u.shape == small.u.shape == (250, 250)
+
+
+def test_fit_window_keeps_the_exact_count_when_the_fast_one_passes_n_max(monkeypatch):
+    import optray.wave.propagators.pop4 as P
+
+    field, pilot = _astigmatic()
+    mid = concentric(field, pilot, 48.0, AIR)
+    plane = _as_plane(mid.field)
+    exact, _ = _fit_window(plane, mid.pilot, 52.0, 2048, pad=2)
+    monkeypatch.setattr(P.wfft, "fast_pad_cells", lambda n, pad: n + 10_000)  # never within n_max
+    capped, _ = _fit_window(plane, mid.pilot, 52.0, 2048, pad=2)
+    assert all(c <= 2048 for c in capped.u.shape) and capped.u.shape[0] <= exact.u.shape[0]
+
+
+@pytest.mark.parametrize("nx", [512, 1024])
+def test_fast_window_route_matches_the_exact_window_route(monkeypatch, nx):
+    import optray.wave.propagators.pop4 as P
+
+    field, pilot = _astigmatic(nx=nx)
+    fast = Pop4(theta_max_rad=ASTIG_THETA)(field, pilot, 150.0, AIR)
+    monkeypatch.setattr(P.wfft, "fast_pad_cells", lambda n, pad: n)
+    exact = Pop4(theta_max_rad=ASTIG_THETA)(field, pilot, 150.0, AIR)
+    assert [c for c, _ in fast.warnings] == [c for c, _ in exact.warnings]
+    sh = tuple(min(a, b) for a, b in zip(fast.field.u.shape, exact.field.u.shape, strict=True))
+
+    def crop(u):
+        oy, ox = (u.shape[0] - sh[0]) // 2, (u.shape[1] - sh[1]) // 2
+        return u[oy : oy + sh[0], ox : ox + sh[1]].astype(np.complex128)
+
+    a, b = crop(exact.field.u), crop(fast.field.u)
+    assert np.linalg.norm(b - a) / np.linalg.norm(a) <= FAST_WINDOW_REL_L2
+    for res in (fast, exact):
+        rms, worst = _errors(res.field, 100.0, 70.0, 2.0, 20.0)
+        assert rms <= TOL_RMS_WAVES and worst < ASTIG_MAX_REL

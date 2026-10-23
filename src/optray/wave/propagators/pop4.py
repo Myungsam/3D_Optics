@@ -729,7 +729,9 @@ def _decimate(u: NDArray, r: int, n_new: int, axis: int) -> NDArray[np.complex12
     return np.fft.fftshift(out, axes=axis)
 
 
-def _fit_window(field: Field, pilot: PilotState, ds: float, n_max: int) -> tuple[Field, WaveWarning | None]:
+def _fit_window(
+    field: Field, pilot: PilotState, ds: float, n_max: int, pad: int = 1
+) -> tuple[Field, WaveWarning | None]:
     """Widen the window of a ``plane`` field so the beam at ``s + ds`` stays inside it (ASM leg).
 
     Per axis: zero padding at the same pitch; when that needs more than ``n_max`` samples, the pitch
@@ -743,6 +745,10 @@ def _fit_window(field: Field, pilot: PilotState, ds: float, n_max: int) -> tuple
     ``fresnel2.band_half_width_px`` (float64, noise-aware; shared with fresnel2's grids): the float32 marginal
     it replaced could not resolve
     a 1e-8 tail (float32 eps 1.2e-7) and read 35 px for a 45 px band (perf-fft repro).
+
+    A widened axis is rounded up to ``wave.fft.fast_pad_cells(N, pad)`` (``pad`` = the ASM leg's FFT padding) when
+    that stays within ``n_max`` (W6 perf-fft): 1566 cells at pad 2 were a 3132 = 2²·3³·29 FFT, 1568 is 3136 = 2⁶·7².
+    An axis that needs no widening keeps its grid.
     """
     inten = np.abs(field.u).astype(np.float64) ** 2
     if not inten.any():
@@ -768,6 +774,8 @@ def _fit_window(field: Field, pilot: PilotState, ds: float, n_max: int) -> tuple
             r = max(1, min(max(r_band, r_fit), r_nyquist, MAX_PITCH_COARSEN))
         want = 2 * math.ceil(need_px / r) + 2
         n_new = max(n_ax // r, min(n_max, want))
+        fast = wfft.fast_pad_cells(n_new, pad)
+        n_new = fast if fast <= n_max else n_new
         if r == 1:
             u = _centred_resize(u, n_new, axis)
         else:
@@ -831,7 +839,7 @@ def _single_asm_fits(route, field: Field, pilot: PilotState, grid: GridSpec) -> 
     inten = np.abs(plane.u).astype(np.float64) ** 2
     if not inten.any() or lit_phase_step(plane.u) > NYQUIST_GRADIENT_LIMIT:
         return False
-    wide, note = _fit_window(plane, pilot, d, grid.n_max)
+    wide, note = _fit_window(plane, pilot, d, grid.n_max, grid.pad)
     if (wide.dx, wide.dy) != (plane.dx, plane.dy) or (note is not None and "창 제한" in note[1]):
         return False
     q_a = np.asarray(pilot.Q)
@@ -1080,7 +1088,7 @@ class Pop4:
                 if window is not None:  # a bound plan: the build's window, not one fitted to this input (R3b M1)
                     f_in = _onto_window(f_in, window, warnings, f"[asm {a:.6g}→{b:.6g} mm]")
                 elif self.grid.auto_promote:
-                    f_in, promoted = _fit_window(f_in, cur_pilot, d, self.grid.n_max)
+                    f_in, promoted = _fit_window(f_in, cur_pilot, d, self.grid.n_max, self.grid.pad)
                     if promoted is not None:
                         warnings.append(promoted)
                 window = (f_in.u.shape, f_in.dx, f_in.dy)
