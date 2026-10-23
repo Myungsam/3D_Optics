@@ -194,7 +194,7 @@ def test_a_helper_error_reaches_the_caller() -> None:
 
 
 def test_helper_tasks_run_with_an_fft_budget_of_one() -> None:
-    """R8: a helper never splits work further (budget 1); the session caps the caller's own pool at 4 - 2."""
+    """R8: a helper never splits work further (budget 1); the session caps the caller's own pool at 4 - 1."""
     from optray.wave import fft as wave_fft
 
     seen: list[int] = []
@@ -297,7 +297,7 @@ def test_the_next_query_never_waits_for_a_failed_querys_running_helpers() -> Non
 
     class Leftover(FakeCache):
         def at(self, s_mm: float) -> Field:
-            assert started.acquire(timeout=5.0) and started.acquire(timeout=5.0)  # both helpers running
+            assert started.acquire(timeout=5.0)  # its helper is running
             raise CancelledError("section cancelled")
 
         def ideal_at(self, s_mm: float) -> np.ndarray:

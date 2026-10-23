@@ -8,17 +8,17 @@ cache (C6) returns a real sqrt(I) plane field, so ``|u|^2`` is its intensity. A 
 token goes to ``at`` / ``warnings_at`` (v1.12, CCR perf-session 1) of a cache whose methods take the
 keyword; a pre-v1.12 cache is called without it.
 
-``ideal_at`` and ``medium_mask`` run on ``SECTION_HELPER_THREADS`` (2) helper threads, each under
+``ideal_at`` then ``medium_mask`` run as one task on ``SECTION_HELPER_THREADS`` (1) helper thread, under
 ``wave.fft.fft_threads_scope(1)``, while the caller runs ``warnings_at`` / ``at``, so a section costs about
 its field query (a GSM cache's mode sum) instead of the sum of the four calls (W6 drain, GSM section p95).
 The calls and their arguments are unchanged, so the result is bit-identical; a helper's exception reaches
 the caller. R8: ``Session.section_at`` runs the caller under ``fft_threads_scope(SECTION_FFT_THREADS)`` = the
-interactive budget minus the helpers (4 - 2), so a query's own split work (a GSM mode pool) plus its 2
-helpers use at most 4 threads. A query whose ``warnings_at`` / ``at`` raises (a cancelled section) cancels its
-helpers that have not started and ignores the running ones. The persistent pool has room for two queries'
-helpers, so the next query never waits for those leftovers (I6 R2 L3); while they finish (one ``ideal_at`` /
-``medium_mask``, tens of ms) the lane may briefly run up to 2 threads over its budget. No thread outlives the
-pool.
+interactive budget minus the helper (4 - 1), so a query's own split work (a GSM mode pool of 3) plus its
+helper use at most 4 threads (one helper rather than two: a mode pool of 2 cost the GSM p95 ~25 %). A query
+whose ``warnings_at`` / ``at`` raises (a cancelled section) cancels its helper if it has not started and
+ignores it if it runs. The persistent pool has room for two queries' helpers, so the next query never waits
+for such a leftover (I6 R2 L3); while it finishes (one ``ideal_at`` + ``medium_mask``, tens of ms) the lane
+may briefly run 1 thread over its budget. No thread outlives the pool.
 
 ``led_section_result`` wraps one progressive LED image (``ProgressUpdate.image``) as a
 ``SectionResult``. An LED image has no ideal reference and no medium information, so ``ideal``
@@ -43,16 +43,17 @@ from optray.wave.metrics import iso11146_moments
 
 __all__ = ["SECTION_HELPER_THREADS", "build_section", "led_section_result"]
 
-SECTION_HELPER_THREADS = 2
-"""Threads that run ``ideal_at`` and ``medium_mask`` beside the caller's field query."""
+SECTION_HELPER_THREADS = 1
+"""Threads per query that run ``ideal_at`` and ``medium_mask`` beside the caller's field query."""
 
 _helpers = ThreadPoolExecutor(2 * SECTION_HELPER_THREADS, thread_name_prefix="optray-section")
-# room for a failed query's leftover helpers beside the next query's (module docstring, I6 R2 L3)
+# room for a failed query's leftover helper beside the next query's (module docstring, I6 R2 L3)
 
 
-def _helper(fn, s: float):
+def _helper(cache: FieldCache, s: float) -> tuple[NDArray[np.float64], NDArray[np.bool_]]:
     with fft_threads_scope(1):
-        return fn(s)
+        ideal = np.asarray(cache.ideal_at(s), dtype=np.float64)
+        return ideal, np.asarray(cache.medium_mask(s), dtype=np.bool_)
 
 
 def _radius(intensity: NDArray[np.float64], dx: float, dy: float) -> tuple[float, float]:
@@ -100,20 +101,17 @@ def build_section(
     s = min(max(s_req, lo, c_lo), hi, c_hi)
     clamped: tuple[WaveWarning, ...] = (("s_clamped", S_CLAMPED_WARNING),) if s != s_req else ()
     kw = {"cancel": cancel} if cancel is not None and _takes_cancel(type(cache)) else {}
-    ideal_job = _helpers.submit(_helper, cache.ideal_at, s)
-    medium_job = _helpers.submit(_helper, cache.medium_mask, s)
+    helper = _helpers.submit(_helper, cache, s)
     try:
         warnings = tuple(dict.fromkeys((*clamped, *cache.warnings_at(s, **kw))))
         field = cache.at(s, **kw)
-    except BaseException:  # a cancelled (or failed) query drops its helpers: not started ones never run
-        ideal_job.cancel()
-        medium_job.cancel()
+    except BaseException:  # a cancelled (or failed) query drops its helper: one not started never runs
+        helper.cancel()
         raise
     amp = np.abs(field.u).astype(np.float64)
     wave = amp * amp
     radius_wave = _radius(wave, field.dx, field.dy)
-    ideal = np.asarray(ideal_job.result(), dtype=np.float64)
-    medium = np.asarray(medium_job.result(), dtype=np.bool_)
+    ideal, medium = helper.result()
     return SectionResult(
         s_mm=s, generation=generation, wave=wave, ideal=ideal, medium_mask=medium, dx_mm=field.dx, dy_mm=field.dy,
         frame=field.frame, radius_wave_mm=radius_wave,
