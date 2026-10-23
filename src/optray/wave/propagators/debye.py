@@ -179,23 +179,32 @@ def _linear_pupil(field: Field, d_alpha: float, d_beta: float, R: float) -> NDAr
     The cell indices, the four corner weights and the masks depend on the grids and R only, so they are built
     once (with the interpolator's own index search) and cached in ``wave.fft.kernel_cache``; a call gathers the
     four corners and sums them in the interpolator's order: ``0 + Σ_c u[c]·(w_y·w_x)`` in complex128. Only the
-    samples inside the plane window with γ² > 0 are evaluated; the others are 0 in the interpolator path too.
+    samples inside the plane window with γ² > 0 are evaluated; the others are 0 in the interpolator path too. The
+    build searches, weighs and takes √J of those samples only (every step is per sample, so the bits are those of
+    the whole-grid build; W6 drain #3: 45-089 preview map 9.3 → ~4 ms).
     """
     ny, nx = field.u.shape
 
-    def build():
-        geometry = _pupil_geometry(field, d_alpha, d_beta, R)
+    def build():  # _pupil_geometry's points, then the index search and weights on the kept samples only
+        beta = (np.arange(ny) - ny // 2) * d_beta
+        alpha = (np.arange(nx) - nx // 2) * d_alpha
+        a2, b2 = np.meshgrid(alpha, beta)
+        g2 = 1.0 - a2**2 - b2**2
+        inside = g2 > 0.0
+        scale = math.copysign(abs(R), R) / np.sqrt(np.where(inside, g2, 1.0))
+        pts = np.stack(((b2 * scale).ravel(), (a2 * scale).ravel()))  # (y, x) rows, as _prepare_xi(...).T
         yc, xc = _plane_coords(field)
         rgi = RegularGridInterpolator((yc, xc), np.zeros((ny, nx)), bounds_error=False, fill_value=0.0)
-        xi = rgi._prepare_xi(geometry.pts)[0]
-        (iy, ix), (ty, tx) = rgi._find_indices(xi.T)
-        corners, weights = [], []
-        for cy, wy in ((iy, 1 - ty), (iy + 1, ty)):  # scipy's hypercube order: (i0, i1), (i0, i1+1), ...
-            for cx, wx in ((ix, 1 - tx), (ix + 1, tx)):
-                corners.append(cy * nx + cx)
-                weights.append(np.array([1.0]) * wy * wx)
-        keep = np.flatnonzero(~rgi._find_out_of_bounds(xi.T) & ~geometry.outside.ravel())
-        return keep, np.stack(corners)[:, keep], np.stack(weights)[:, keep], geometry.sqrt_jacobian.ravel()[keep]
+        keep = np.flatnonzero(~rgi._find_out_of_bounds(pts) & inside.ravel())
+        (iy, ix), (ty, tx) = rgi._find_indices(pts[:, keep])  # per sample: the same as a search over all
+        corners = np.empty((4, keep.size), iy.dtype)
+        weights = np.empty((4, keep.size))
+        wys, wxs = (1 - ty, ty), (1 - tx, tx)
+        for c, (dy, dx) in enumerate(((0, 0), (0, 1), (1, 0), (1, 1))):  # scipy's hypercube order
+            np.add((iy + dy) * nx, ix + dx, out=corners[c])
+            np.multiply(wys[dy], wxs[dx], out=weights[c])  # = scipy's 1.0·w_y·w_x (×1.0 is exact)
+        sqrt_jacobian = np.sqrt(energy_jacobian(a2.ravel()[keep], b2.ravel()[keep], R))
+        return keep, corners, weights, sqrt_jacobian
 
     key = ("debye_pupil_map", (ny, nx), float(field.dx), float(field.dy), float(d_alpha), float(d_beta), float(R))
     keep, corners, weights, sqrt_jacobian = wfft.kernel_cache.get(key, build)
