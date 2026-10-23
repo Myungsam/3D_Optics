@@ -35,6 +35,8 @@ _BUILTIN_PX = 512  # built-in masks fill a square window of this many pixels
 _USAF_GROUPS = 3  # consecutive groups on a built-in USAF target
 _USAF_G_MIN, _USAF_G_MAX = -2, 7
 _GRATING_PERIODS_DEFAULT = 8
+N_PERIODS_MAX = 128  # grating_mask uses 8 px/period: 128 periods = 1024^2 px (8 MB), cheap on the GUI thread
+_OUT_S_LIMIT_MM = 1e6  # the out_s spin range
 BUILTIN_USAF = "USAF 1951"
 BUILTIN_SIN_AMP = "격자 (진폭 정현)"
 BUILTIN_SIN_INT = "격자 (세기 정현)"
@@ -42,10 +44,12 @@ BUILTINS = (BUILTIN_USAF, BUILTIN_SIN_AMP, BUILTIN_SIN_INT)
 
 
 def build_builtin_mask(kind: str, width_mm: float, n_periods: int = _GRATING_PERIODS_DEFAULT) -> Mask:
-    """Built-in mask spanning ``width_mm``: a USAF target (finest 3 groups that fit) padded with clear
+    """Built-in mask spanning ``width_mm``: a USAF target (the coarsest run of 3 groups that fits) padded with clear
     background to a square window, or a sinusoidal grating of ``n_periods`` periods across the width."""
     if not width_mm > 0.0:
         raise ValueError(f"마스크 폭은 0보다 커야 합니다: {width_mm}")
+    if kind in (BUILTIN_SIN_AMP, BUILTIN_SIN_INT) and not 1 <= n_periods <= N_PERIODS_MAX:
+        raise ValueError(f"격자 주기 수는 1~{N_PERIODS_MAX} 범위여야 합니다: {n_periods}")
     if kind == BUILTIN_USAF:
         dx = width_mm / _BUILTIN_PX
         for g0 in range(_USAF_G_MIN, _USAF_G_MAX):
@@ -129,6 +133,15 @@ class _ImagePlot(pg.PlotWidget):
             self._shape = (ny, nx)
             self.autoRange()
 
+    def rescale(self, dx_mm: float, dy_mm: float) -> None:
+        """Change the physical pixel pitch of the shown image without touching its pixels."""
+        if self._shape is None:
+            return
+        ny, nx = self._shape
+        w, h = nx * dx_mm, ny * dy_mm
+        self._item.setRect(QtCore.QRectF(-w / 2, -h / 2, w, h))
+        self.autoRange()
+
     def image_shape(self) -> tuple[int, int] | None:
         return self._shape
 
@@ -145,6 +158,7 @@ class MaskTab(QtWidgets.QWidget):
         self._load_mask = load_mask
         self._session: SessionProtocol | None = None
         self._mask: Mask | None = None
+        self._mask_src: tuple[str, str] | None = None  # ("builtin", kind) | ("file", path); None = caller-built
         self._token = 0  # identifies the current job; callbacks of older jobs are ignored
         self._job_gen: int | None = None
         self._running = False
@@ -168,7 +182,8 @@ class MaskTab(QtWidgets.QWidget):
         self._builtin = QtWidgets.QComboBox()
         self._builtin.addItems(BUILTINS)
         self._periods = QtWidgets.QSpinBox()
-        self._periods.setRange(1, 512)
+        self._periods.setRange(1, N_PERIODS_MAX)
+        self._periods.setToolTip(f"최대 {N_PERIODS_MAX} 주기 (주기당 8 픽셀)")
         self._periods.setValue(_GRATING_PERIODS_DEFAULT)
         self._periods.setSuffix(" 주기")
         self._builtin_btn = QtWidgets.QPushButton("내장 마스크 생성")
@@ -227,6 +242,8 @@ class MaskTab(QtWidgets.QWidget):
         self._builtin.currentTextChanged.connect(lambda k: self._periods.setEnabled(k != BUILTIN_USAF))
         self._periods.setEnabled(self._builtin.currentText() != BUILTIN_USAF)
         self._out_s.valueChanged.connect(self._on_out_s_edited)
+        self._width.valueChanged.connect(self._on_width_changed)
+        self._periods.valueChanged.connect(self._on_periods_changed)
         self._image_plane_btn.clicked.connect(self.use_paraxial_image_plane)
         self._cancel_btn.clicked.connect(self.cancel)
         self._update_ready.connect(self._drain, QtCore.Qt.ConnectionType.QueuedConnection)
@@ -244,7 +261,8 @@ class MaskTab(QtWidgets.QWidget):
     # -- SessionPanel ---------------------------------------------------------
     def set_session(self, session: SessionProtocol) -> None:
         """Attach (or replace) the session; a job running on the previous one is cancelled."""
-        if self._running:
+        was_running = self._running
+        if was_running:
             self.cancel()
         self._invalidate_job()
         self._session = session
@@ -254,6 +272,8 @@ class MaskTab(QtWidgets.QWidget):
         self._progress.setValue(0)
         self._set_status("준비됨" if self._mask is not None else "마스크 파일을 여세요")
         self._refresh_enabled()
+        if was_running:  # listeners (status panel) must see the end of the job that was running
+            self.job_finished.emit(True)
 
     # -- public API (also used by tests) --------------------------------------
     @property
@@ -289,6 +309,7 @@ class MaskTab(QtWidgets.QWidget):
             self._set_status(f"내장 마스크 실패: {exc}", error=True)
             return False
         self.set_mask(mask)
+        self._mask_src = ("builtin", kind)
         return True
 
     def set_n_points(self, n: int) -> None:
@@ -297,11 +318,41 @@ class MaskTab(QtWidgets.QWidget):
     def set_mask(self, mask: Mask) -> None:
         """Use an already-built mask (e.g. a grating) instead of a file."""
         self._mask = mask
+        self._mask_src = None
         t = np.abs(np.asarray(mask.t)) ** 2
         self._mask_plot.set_image(t, mask.dx_mm, mask.dy_mm)
         self._path_edit.setText(mask.name)
         self._set_status(f"마스크 {t.shape[1]}×{t.shape[0]} 픽셀 준비됨")
         self._refresh_enabled()
+
+    def _on_width_changed(self, width_mm: float) -> None:
+        """The mask in use always follows the width box: built-ins are rebuilt, other masks rescaled."""
+        mask, src = self._mask, self._mask_src
+        if mask is None or self._running:
+            return
+        if src is not None and src[0] == "builtin":
+            if not self.build_builtin(src[1]):  # the old-scale mask must not stay in use
+                self._mask = None
+                self._refresh_enabled()
+            return
+        cur = mask.t.shape[1] * mask.dx_mm
+        f = width_mm / cur
+        if f == 1.0:
+            return
+        self._mask = dataclasses.replace(mask, dx_mm=mask.dx_mm * f, dy_mm=mask.dy_mm * f)
+        self._mask_plot.rescale(self._mask.dx_mm, self._mask.dy_mm)
+        self._set_status(f"마스크 폭 {width_mm:g} mm 로 조정됨")
+
+    def _on_periods_changed(self, _n: int) -> None:
+        src = self._mask_src
+        if (
+            self._mask is not None
+            and not self._running
+            and src is not None
+            and src[0] == "builtin"
+            and src[1] != BUILTIN_USAF
+        ):
+            self.build_builtin(src[1])
 
     def load_file(self, path: Path | str) -> bool:
         """Load an image through the injected loader. Returns False (and shows why) on failure."""
@@ -316,6 +367,7 @@ class MaskTab(QtWidgets.QWidget):
             return False
         self.set_mask(mask)
         self._path_edit.setText(str(p))
+        self._mask_src = ("file", str(p))
         return True
 
     def start(self) -> bool:
@@ -324,14 +376,15 @@ class MaskTab(QtWidgets.QWidget):
         if session is None or mask is None:
             return False
         self._invalidate_job()
-        if self._out_s_auto:  # the source or lens may have changed since the last run
-            self._apply_image_plane()
+        plane_note = ""
+        if self._out_s_auto and not self._apply_image_plane():  # source or lens may have changed
+            plane_note = "근축 상면을 알 수 없어 이전 값 사용 - "
         token = self._token
         self._running = True
         self._t_start = time.perf_counter()
         self._progress.setValue(0)
         self._image_plot.set_image(None, 1.0, 1.0)
-        self._set_status("계산 시작...")
+        self._set_status(f"{plane_note}계산 시작...")
         self._refresh_enabled()
 
         def on_progress(upd: ProgressUpdate) -> None:  # worker thread
@@ -346,6 +399,8 @@ class MaskTab(QtWidgets.QWidget):
                 self._running = False
                 self._set_status(f"시작 실패: {exc}", error=True)
                 self._refresh_enabled()
+                self.job_failed.emit(str(exc))
+                self.job_finished.emit(False)
             return False
         if token == self._token:
             self._job_gen = gen
@@ -386,7 +441,7 @@ class MaskTab(QtWidgets.QWidget):
             s = float(self._session.paraxial().image_s_mm)
         except Exception:  # no usable lens yet: keep the current value
             return False
-        if not np.isfinite(s):
+        if not np.isfinite(s) or abs(s) > _OUT_S_LIMIT_MM:
             return False
         self._out_s.blockSignals(True)
         self._out_s.setValue(s)
@@ -400,7 +455,13 @@ class MaskTab(QtWidgets.QWidget):
         """No final update arrived after a cancel request: give up on the job locally."""
         if not self._running:
             return
+        gen = self._job_gen
         self._invalidate_job()
+        if gen is not None:  # retry once: a stuck job must not keep burning background cores
+            try:
+                self._cancel_session_job(gen)
+            except Exception:  # best effort
+                pass
         self._finish(True, "취소됨 (세션 응답 없음)")
 
     def _invalidate_job(self) -> None:
