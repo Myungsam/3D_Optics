@@ -368,8 +368,15 @@ class SessionProtocol(Protocol):
         """Progressive Abbe mask imaging (first preview ≤ 0.2 s, done ≤ 30 s, AC-19)."""
         ...
 
-    def cancel(self, generation: Generation | None = None) -> None:
-        """Cancel one generation's background work, or all when None (≤ 1 s)."""
+    def cancel(self, generation: Generation | None = None, kind: ProgressKind | None = None) -> None:
+        """Cancel work of ``generation`` (``None``: every generation), narrowed to ``kind`` when given (≤ 1 s).
+
+        v1.12 (CCR perf-session 2). ``kind=None``: a given ``generation`` cancels that generation's background
+        jobs (LED and mask), never its laser cache build (R3a H1); ``generation=None`` cancels everything, the
+        build and in-flight sections included. ``kind="cache"``: the laser cache build of ``generation`` (its
+        status ends ``cancelled``; a published preview stays served) and that generation's in-flight sections.
+        ``kind="led"`` / ``"mask"``: only that job kind. A generation with no such work is a no-op. Never bumps
+        the generation."""
         ...
 
     def close(self) -> None: ...

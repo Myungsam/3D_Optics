@@ -100,6 +100,14 @@ masked field is carried there by ``propagator.asm`` (forward or backward) in the
   of a kind the build itself does not carry at ``out_s_mm`` (numbers ignored) means the tilted point broke
   the frozen grids. That point then gets a build of its own (exact, one build more). A ``nyquist`` note is
   added and ``MaskImageAccumulator.n_own_builds`` counts these points.
+- Replay windows (W6 perf-sources owns this design): ONE reference build per λ, its pilot spanning all of that
+  λ's tilts, is the tilt band; the own-build fallback above is the per-point escape. No band split or
+  ``replay_na`` hint (W6-C3) is needed while the fallback stays rare (0 own builds on AC-14/AC-19).
+- Threads (W6, prof-mask G): the replays of a λ run on ``REPLAY_THREADS`` pool threads (``replay_warnings`` are
+  per calling thread, contract v1.11), the next λ's reference build overlapping them. Point images, notes and
+  own-build counts are applied in point order, so the image and the warnings do not depend on thread timing.
+  Every task checks ``cancel`` before its replay or build, and the iterator checks it every ``POLL_S`` while it
+  waits, so a cancel ends the job within one replay.
 - Output grid rule (I5 rca-mask C3). A coherent image's intensity has twice its field's band, so it is
   under-sampled at the field's own pitch, and area-resampling it to another pitch blurs it (rel. L2 0.084 at
   19.53 → 20 µm). On the build/replay path every point's complex FIELD is therefore resampled band-limited
@@ -158,7 +166,7 @@ import re
 import threading
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator
-from concurrent.futures import CancelledError
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -208,6 +216,8 @@ __all__ = [
 ]
 
 BATCH_POINTS = 8  # replays per yielded full accumulator
+REPLAY_THREADS = 3  # Abbe points replayed in parallel (prof-mask G; R8 background <= 4 cores)
+POLL_S = 0.02  # the iterator checks cancel this often while it waits for a pool task
 FOURIER4F_BATCH_POINTS = 2048  # source points per fourier4f call / yield (y-invariant mask: 1D transforms)
 FOURIER4F_BATCH_POINTS_2D = 64  # the same for a 2D mask, so cancel is checked every few hundred ms
 FOURIER4F_GEOM_TOL = 1e-9  # relative to f1 + f2
@@ -542,7 +552,8 @@ def _flat_for_4f(source: Source, s_mask: float, shape: tuple[int, ...], dx: floa
 
 
 def _tilt(nu: F64, x: F64, y: F64) -> C128:
-    return np.exp(-2j * math.pi * (nu[0] * x + nu[1] * y))
+    """``exp(−2πi ν·r)`` on the (1, nx) × (ny, 1) axes, as the outer product of its two 1-D factors."""
+    return np.exp(-2j * math.pi * nu[1] * y) * np.exp(-2j * math.pi * nu[0] * x)
 
 
 # --- mask placement and output --------------------------------------------------------------------------
@@ -991,6 +1002,26 @@ def _build_input(
     return cache
 
 
+class _Stop:
+    """``CancelToken`` of the job's own work: the caller's ``cancel``, or the iterator closed (pool tasks stop)."""
+
+    def __init__(self, cancel: CancelToken | None) -> None:
+        self._cancel = cancel
+        self.closed = threading.Event()
+
+    def is_cancelled(self) -> bool:
+        return self.closed.is_set() or (self._cancel is not None and self._cancel.is_cancelled())
+
+
+def _wait(future: Future, stop: _Stop):  # type: ignore[type-arg]
+    """``future.result()``, checking ``stop`` every ``POLL_S`` while it runs (cancel latency ≤ one replay)."""
+    while True:
+        try:
+            return future.result(timeout=POLL_S)
+        except TimeoutError:
+            _check(stop)
+
+
 def _image_replay(
     system: LensSystem,
     glass: object,
@@ -1005,33 +1036,80 @@ def _image_replay(
     out: _Output,
     cancel: CancelToken | None,
 ) -> Iterator[ProgressiveAccumulator]:
-    _check(cancel)
+    stop = _Stop(cancel)
+    pool = ThreadPoolExecutor(REPLAY_THREADS, thread_name_prefix="abbe")
+    try:
+        yield from _image_replay_on(
+            system, glass, source, mask, t, s_mask, out_s_mm, grid, points, preview_wl, out, stop, pool
+        )
+    finally:
+        stop.closed.set()
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+def _image_replay_on(
+    system: LensSystem,
+    glass: object,
+    source: Source,
+    mask: Mask,
+    t: NDArray,
+    s_mask: float,
+    out_s_mm: float,
+    grid: GridSpec,
+    points: list[AbbePoints],
+    preview_wl: int,
+    out: _Output,
+    stop: _Stop,
+    pool: ThreadPoolExecutor,
+) -> Iterator[ProgressiveAccumulator]:
+    """The build + replay path (module docstring): the preview inline, then per λ the replays of its points on
+    ``pool`` (the next λ's reference build overlaps them), summed in point order."""
+    _check(stop)
     shared = grid.preview_n >= grid.n  # the preview tier is the full tier: one build serves both
     if not shared:  # the preview is the first point of the centre λ, with a pilot for that point only
         pv = points[preview_wl]
         first = AbbePoints(pv.wl_um, pv.nu[:1], pv.weight[:1])
-        cache, _ = _build(system, glass, source, mask, t, s_mask, pv.wl_um, grid, True, cancel, first)
+        cache, _ = _build(system, glass, source, mask, t, s_mask, pv.wl_um, grid, True, stop, first)
         f0 = cache.at(out_s_mm)
         yield out.preview_image(out.field_image(f0, True), out.preview_pitch(f0), cache.warnings_at(out_s_mm))
-    for p in [points[preview_wl], *points[:preview_wl], *points[preview_wl + 1 :]]:
-        _check(cancel)
-        cache, tier = _build(system, glass, source, mask, t, s_mask, p.wl_um, grid, False, cancel, p)
-        build_warnings = cache.warnings_at(out_s_mm)
+    order = [points[preview_wl], *points[:preview_wl], *points[preview_wl + 1 :]]
+
+    def build(p: AbbePoints) -> tuple[ReplayableFieldCache, _Tier, list[WaveWarning], Field]:
+        _check(stop)
+        cache, tier = _build(system, glass, source, mask, t, s_mask, p.wl_um, grid, False, stop, p)
+        return cache, tier, cache.warnings_at(out_s_mm), cache.at(out_s_mm)  # the λ's first point itself
+
+    pending = pool.submit(build, order[0])
+    for k, p in enumerate(order):
+        cache, tier, build_warnings, f0 = _wait(pending, stop)
+        if k + 1 < len(order):
+            _check(stop)
+            pending = pool.submit(build, order[k + 1])  # overlaps this λ's replays
         out.note(build_warnings)
-        f0 = cache.at(out_s_mm)  # the reference input is the λ's first point itself
         if shared:
             yield out.preview_image(out.field_image(f0, True), out.preview_pitch(f0), build_warnings)
             shared = False
-        reference = out.field_image(f0, False)
+        reference = out.field_image(f0, False)  # fixes the full pitch before any replay task needs it
+
+        def point(i: int, cache=cache, tier=tier, build_warnings=build_warnings, p=p):  # type: ignore[no-untyped-def]
+            field, notes, own = _replay_point(system, glass, cache, tier, p.nu[i], out_s_mm, build_warnings, stop)
+            return out.field_image(field, False), notes, own
+
+        tasks: dict[int, Future] = {}  # type: ignore[type-arg]
+        queued = 1  # point 0 is the reference
         for a in range(0, len(p.weight), BATCH_POINTS):
-            _check(cancel)
+            _check(stop)
+            while queued < min(a + 2 * BATCH_POINTS, len(p.weight)):  # this batch and the next: no idle pool at a yield
+                tasks[queued] = pool.submit(point, queued)
+                queued += 1
             img_sum, w_sum, count = 0.0, 0.0, 0
             for i in range(a, min(a + BATCH_POINTS, len(p.weight))):
                 if i == 0:
                     img = reference
                 else:
-                    field = _replay_point(system, glass, cache, tier, p.nu[i], out_s_mm, build_warnings, out, cancel)
-                    img = out.field_image(field, False)
+                    img, notes, own = _wait(tasks.pop(i), stop)
+                    out.own_builds += own
+                    out.note(notes)
                 img_sum, w_sum, count = img_sum + p.weight[i] * img, w_sum + float(p.weight[i]), count + 1
             yield out.add_on_grid(img_sum / w_sum if w_sum > 0.0 else img_sum, w_sum, count)  # type: ignore[arg-type]
 
@@ -1044,23 +1122,22 @@ def _replay_point(
     nu: F64,
     out_s_mm: float,
     build_warnings: list[WaveWarning],
-    out: _Output,
     cancel: CancelToken | None,
-) -> Field:
-    """One tilted Abbe point by replay: its field at ``out_s_mm``. A ``nyquist`` warning of a kind
-    (:func:`_kind`) the build itself does not carry at ``out_s_mm`` means the point broke the frozen grids. It
-    then gets a build of its own (exact for that point, one build more)."""
+) -> tuple[Field, list[WaveWarning], int]:
+    """One tilted Abbe point by replay: its field at ``out_s_mm``, its warnings and the own builds it took (0 or
+    1). A ``nyquist`` warning of a kind (:func:`_kind`) the build itself does not carry at ``out_s_mm`` means the
+    point broke the frozen grids. It then gets a build of its own (exact for that point, one build more).
+    Thread-safe: ``replay_warnings`` are the calling thread's (contract v1.11)."""
+    _check(cancel)
     u = _point_input(tier, nu)
     field = cache.replay(_input(tier, u)[0], out_s_mm)
     warnings = cache.replay_warnings()
     known = {_kind(w) for w in build_warnings}
     if not any(w[0] == "nyquist" and _kind(w) not in known for w in warnings):
-        out.note(warnings)
-        return field
+        return field, warnings, 0
     own = _build_input(system, glass, tier, u, False, cancel)
-    out.own_builds += 1
-    out.note([("nyquist", "Abbe 점이 replay 고정 격자를 벗어남 → 그 점만 단독 빌드"), *own.warnings_at(out_s_mm)])
-    return own.at(out_s_mm)
+    notes = [("nyquist", "Abbe 점이 replay 고정 격자를 벗어남 → 그 점만 단독 빌드"), *own.warnings_at(out_s_mm)]
+    return own.at(out_s_mm), notes, 1
 
 
 # --- entry point ----------------------------------------------------------------------------------------

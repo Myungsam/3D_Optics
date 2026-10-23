@@ -433,3 +433,50 @@ def test_concurrent_calls_match_serial_results():
         got = list(pool.map(lambda job: op(*job), jobs))
     for g, w in zip(got, want, strict=True):
         _assert_same(g, w)
+
+
+# --- map_energy_ratio (contract v1.12): the numeric map's power ratio, aperture clipping excluded ------------------
+
+MAP_RATIO_TOL_REL = 1e-6  # float32 field round-off of the sums
+
+
+def _power(u):
+    return float(np.sum(np.abs(u.astype(np.complex128)) ** 2))
+
+
+def test_map_energy_ratio_without_apertures_is_the_total_ratio():
+    """v1.12: a phase screen without apertures keeps the power; the map ratio is the total ratio (1)."""
+    system = _system(make_surface(1, curv=0.02, **GLASS))
+    glass = default_glass_provider()
+    chief, field, pilot, _, _ = _gaussian(system, glass, 128, 0.1, 2.0)
+    res = _operator(system, glass, chief)(field, pilot)
+    total = _power(res.field.u) / _power(field.u)
+    assert res.diagnostics["map_energy_ratio"] == pytest.approx(total, rel=MAP_RATIO_TOL_REL)
+    assert res.diagnostics["map_energy_ratio"] == pytest.approx(1.0, rel=MAP_RATIO_TOL_REL)
+
+
+def test_map_energy_ratio_excludes_the_aperture_clip():
+    """v1.12: a decentred r = 1.5 mm aperture clips most of a w = 2 mm beam (physical, D20); the map ratio
+    leaves the clip out and stays 1, the field keeps the clip."""
+    ap = Aperture("circ", 0.0, 1.5, 1.5, 0.5, 0.0, False)
+    system = _system(make_surface(1, curv=0.02, apertures=(ap,), **GLASS))
+    glass = default_glass_provider()
+    chief, field, pilot, _, _ = _gaussian(system, glass, 128, 0.1, 2.0)
+    res = _operator(system, glass, chief)(field, pilot)
+    assert _power(res.field.u) / _power(field.u) < 0.9  # premise: the aperture clips
+    assert res.diagnostics["map_energy_ratio"] == pytest.approx(1.0, rel=MAP_RATIO_TOL_REL)
+
+
+def test_map_energy_ratio_shows_the_missed_points():
+    """v1.12: points of the input plane whose ray misses the surface (a R = 5 mm sphere under a ±6.4 mm window)
+    are zero in the field; that numeric loss is the map ratio, the input power outside the surface's reach."""
+    c = 0.2
+    system = _system(make_surface(1, curv=c, **GLASS))
+    glass = default_glass_provider()
+    chief, field, pilot, x, y = _gaussian(system, glass, 128, 0.1, 100.0)
+    res = _operator(system, glass, chief)(field, pilot)
+    reach = np.hypot(x, y) < 1.0 / c
+    expected = _power(field.u[reach]) / _power(field.u)
+    assert expected < 0.9  # premise: rays miss
+    assert res.diagnostics["map_energy_ratio"] == pytest.approx(expected, rel=1e-3)
+    assert res.diagnostics["map_energy_ratio"] == pytest.approx(_power(res.field.u) / _power(field.u), rel=1e-6)

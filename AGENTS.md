@@ -52,6 +52,9 @@ Zemax `.zmx` 렌즈 파일을 읽어 가상 광원(레이저, LED)에 대해 **�
 - 계약(`src/optray/contracts/`)은 lead만 고친다. 바꾸면 `scripts/contracts_snapshot.py --write`로 snapshot을 갱신한다. lane은 `ccr/<lane>.md`로 요청한다.
 - 버그 수정은 재현 테스트(red) 먼저. skip/xfail 금지.
 - 사용자 결정(2026-10-22): 대체 유리 6종(BAFN11→Hoya BAF11, SK5→N-SK5, FD10→E-FD10, ECO550_E/ECO550M→ECO550, VIG06→Vitron IG6, 모두 proxy), PTFE 거부 → 아카이브 ok 6,334 / 거부 166. BD-2는 원본(3–14 µm) 유지, 알려진 범위 오류 78건은 `tests/data/ac01_known_range_errors.csv`. AC-11은 w = 1 mm 유지, 파동 반경의 BFL±zR 평면만 ±3%(`[ac11].tol_rel_wave_focus_pm_zR`; LA1131 실제 구면수차로 초점 22 µm 이동), 나머지는 ±2%. LED 발광면은 모든 모듈에서 **직사각형**(emitter_mm = x/y 전체 크기; 마스크 결상의 Abbe 광원도 직사각형, AC-15 Hopkins/점 개수는 이에 맞춰 수정).
+- 사용자 결정(2026-10-23):
+  - **렌즈 내부 단면**은 유리 간격 입사면까지 a2를 계산한 뒤 같은 매질에서 파동 전파(hop)한다. 회절이 반영되고, 기하 a2 단면과의 차이(LA1131 ≈ 4e-4, AL100200G ≈ 1.6e-3, 45-089 ≈ 2.7e-2 complex rel L2)는 물리로 본다. 렌즈별 상한은 테스트에 고정한다.
+  - **LED 미소 구간 생략**: 위상 효과가 1e-2 rad 미만인 ASM 구간은 건너뛴다(LED 전체 단면 rel L2 ≈ 3.4e-4, 테스트 상한 5e-4). 경고는 바뀌지 않고, waist를 지나는 구간은 생략하지 않는다.
 - Zemax 규약: SCBD 면 뒤 좌표는 `keep`; PARAXIAL f>0은 진행 방향과 무관하게 수렴; COORDBRK는 앞 매질을 유지; 거울 뒤 횡단 기저 x′=reflect(x), y′=z′×x′.
 
 ### ZMX 파일 사실 (2026-10-21, 6,500개 전수 조사)

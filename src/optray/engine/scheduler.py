@@ -1,9 +1,12 @@
 """Job scheduler for the engine session (plan §2(c) thread policy). No Qt.
 
-One ``ThreadPoolExecutor`` serves two lanes: ``interactive`` (1 thread, ``scipy.fft`` workers = 6)
-for z queries and cache rebuilds and ``background`` (2 threads, workers = 1) for LED and mask
-accumulation. Background jobs yield at ``JobContext.checkpoint()`` while interactive work is
-queued or running (bounded, see below).
+One ``ThreadPoolExecutor`` serves two lanes: ``interactive`` (1 thread) for z queries and cache
+rebuilds and ``background`` (2 threads) for LED and mask accumulation and cache warming. R8: each lane
+has a budget of ``LANE_THREAD_BUDGET`` threads (2 lanes × 4 ≤ 8 cores) and a job runs under
+``wave.fft.fft_threads_scope(job_fft_threads(lane))`` (lane budget / lane threads: interactive 4,
+background 2), which bounds ``thread_map`` and the batch FFT split inside it (scipy.fft workers > 1
+gain nothing on this build, prof-led, so parallel work means threads). Background jobs yield at
+``JobContext.checkpoint()`` while interactive work is queued or running (bounded, see below).
 
 A job is ``fn(ctx)``. It reports progress through ``ctx.report`` and polls ``ctx.token`` (and calls
 ``ctx.checkpoint()``) at sample boundaries. The scheduler adds:
@@ -15,7 +18,8 @@ A job is ``fn(ctx)``. It reports progress through ``ctx.report`` and polls ``ctx
   moment the job is cancelled, or an error update when ``fn`` raises (see :func:`is_error`).
   Cancelling queues the terminal update at once (well inside ``CANCEL_DEADLINE_S``) and every
   later update of that job is dropped, so nothing arrives after the terminal update;
-- supersession: ``submit`` cancels earlier jobs of the same kind; ``cancel`` selects by generation
+- supersession: ``submit`` cancels earlier jobs of the same kind (unless ``supersede=False``, for a
+  helper job that must not stop the job it follows); ``cancel`` selects by generation
   and/or kind (no arguments cancels everything).
 
 Delivery. A job's updates go through a per-job FIFO and are delivered **outside** the job lock by
@@ -64,11 +68,19 @@ from optray.contracts.engine_api import (
     ProgressUpdate,
 )
 from optray.contracts.wave_types import WaveWarning
+from optray.wave.fft import fft_threads_scope
 
 Lane = Literal["interactive", "background"]
 
 LANE_THREADS: dict[Lane, int] = {"interactive": 1, "background": 2}
-LANE_FFT_WORKERS: dict[Lane, int] = {"interactive": 6, "background": 1}
+LANE_THREAD_BUDGET: dict[Lane, int] = {"interactive": 4, "background": 4}
+"""Threads a lane may use at once (R8: 2 lanes × 4 ≤ 8 cores), shared by its concurrent jobs."""
+
+
+def job_fft_threads(lane: Lane) -> int:
+    """``wave.fft.fft_threads`` budget of one job of ``lane``: the lane budget over its concurrent jobs."""
+    return max(1, LANE_THREAD_BUDGET[lane] // LANE_THREADS[lane])
+
 
 ERROR_PREFIX = "error: "
 """Message prefix of the terminal update of a job that raised (no error field in the contract)."""
@@ -91,7 +103,9 @@ __all__ = [
     "JobContext",
     "Lane",
     "Scheduler",
+    "Token",
     "is_error",
+    "job_fft_threads",
 ]
 
 
@@ -100,7 +114,9 @@ def is_error(upd: ProgressUpdate) -> bool:
     return upd.failed  # contract v1.6; the message still starts with ERROR_PREFIX for logs
 
 
-class _Token:
+class Token:
+    """Cancel token of a job (``CancelToken``); ``set`` cancels."""
+
     def __init__(self) -> None:
         self._event = threading.Event()
 
@@ -118,7 +134,7 @@ class Job:
         self.kind = kind
         self.lane = lane
         self.generation = generation
-        self.token = _Token()
+        self.token = Token()
         self._on_progress = on_progress
         self._lock = threading.Lock()  # guards the state below; never held while a callback runs
         self._terminal = False
@@ -127,7 +143,10 @@ class Job:
         self._n_done = 0
         self._n_total = 0
         self._image: NDArray[np.float64] | None = None
-        self._warnings: tuple[WaveWarning, ...] = ()  # accumulated, de-duplicated, arrival order
+        self._warnings: tuple[WaveWarning, ...] = ()  # job-wide + current tier, de-duplicated, arrival order
+        self._job_warnings: tuple[WaveWarning, ...] = ()  # reported before the first preview update
+        self._tier_warnings: tuple[WaveWarning, ...] = ()  # of the current tier (reset at preview -> full)
+        self._tier: Literal["preview", "full"] | None = None
         self._dx = 0.0
         self._dy = 0.0
         self._is_preview = False
@@ -204,7 +223,15 @@ class Job:
         with self._lock:
             if self._terminal:
                 return
-            self._warnings = tuple(dict.fromkeys((*self._warnings, *warnings)))
+            if is_preview:
+                self._tier = "preview"
+            elif self._tier == "preview":  # the first full-tier update: the preview's warnings no longer apply
+                self._tier, self._tier_warnings = "full", ()
+            if self._tier is None:
+                self._job_warnings = tuple(dict.fromkeys((*self._job_warnings, *warnings)))
+            else:
+                self._tier_warnings = tuple(dict.fromkeys((*self._tier_warnings, *warnings)))
+            self._warnings = tuple(dict.fromkeys((*self._job_warnings, *self._tier_warnings)))
             self._progress = min(1.0, max(self._progress, float(progress)))
             self._n_done, self._n_total = n_done, n_total
             if image is not None:
@@ -256,7 +283,7 @@ class JobContext:
         self.token = job.token
         self.generation = job.generation
         self.kind = job.kind
-        self.fft_workers = LANE_FFT_WORKERS[job.lane]
+        self.fft_threads = job_fft_threads(job.lane)
 
     def report(
         self,
@@ -273,7 +300,9 @@ class JobContext:
     ) -> None:
         """Send a progress update (progress is clamped monotone). Dropped after cancel. ``warnings`` join
         the job's de-duplicated list (arrival order), which rides on every later update, the heartbeats
-        and the terminal update included (contract v1.10 ``ProgressUpdate.warnings``)."""
+        and the terminal update included (contract v1.10 ``ProgressUpdate.warnings``), per tier: warnings
+        reported before the first ``is_preview`` update are job-wide; those of the preview tier stop at
+        the first full-tier (``is_preview=False``) update after it, which starts the full tier's list."""
         self._job._report(progress, n_done, n_total, image, dx_mm, dy_mm, is_preview, message, warnings)
 
     def checkpoint(self) -> bool:
@@ -312,13 +341,14 @@ class Scheduler:
         on_progress: ProgressCallback,
         *,
         lane: Lane = "background",
+        supersede: bool = True,
     ) -> Job:
-        """Queue a job. Earlier live jobs of the same kind are cancelled first."""
+        """Queue a job. Earlier live jobs of the same kind are cancelled first (``supersede``)."""
         job = Job(kind, lane, generation, on_progress)
         with self._cond:
             if self._closed:
                 raise RuntimeError("scheduler is shut down")
-            stale = [j for j in self._jobs if j.kind == kind]
+            stale = [j for j in self._jobs if j.kind == kind] if supersede else []
             self._jobs.append(job)
             self._pending[lane].append((job, fn))
         for j in stale:
@@ -402,7 +432,8 @@ class Scheduler:
     def _run(self, job: Job, fn: Callable[[JobContext], None]) -> None:
         try:
             if not job.cancelled:
-                fn(JobContext(job, self))
+                with fft_threads_scope(job_fft_threads(job.lane)):
+                    fn(JobContext(job, self))
         except BaseException as exc:  # report, never crash the pool thread
             error = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
             job._finish(cancelled=job.cancelled, error=error)

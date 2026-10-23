@@ -71,6 +71,9 @@ Diagnostics and warnings
 ------------------------
 - ``energy_ratio`` = Σ|u_out|²/Σ|u_in|² (apertures included). The map alone (holes, power landing
   outside the output window) may change it by at most ``ENERGY_LOSS_WARN_REL``, else ``energy_loss``.
+- ``map_energy_ratio`` (contract v1.12) = that map-alone ratio, Σ|u_in(x_in)|²·|det J|^(−1)·soft²/Σ|u_in|²:
+  the output power the call would have without its apertures (D20 clipping excluded), for the build's
+  loss ledger. It is the call's own (it depends on ``u``), computed from the cached map weight.
 - A chief ray blocked by an aperture of the span is accepted (central obscurations need it): the
   factory re-traces it without apertures and every call warns ``energy_loss``; so does a beam whose
   power through the apertures is below ``BLOCKED_POWER_REL`` of the input.
@@ -673,6 +676,7 @@ class InverseAimOperator:
             ratio = float(np.sum(amp_out**2)) / p_in
             diagnostics["energy_ratio"] = ratio
             map_ratio = float(np.sum(np.abs(u_samp) ** 2 * m.weight2)) / p_in
+            diagnostics["map_energy_ratio"] = map_ratio
             if abs(map_ratio - 1.0) > ENERGY_LOSS_WARN_REL:
                 text = f"면 {span} a2 사상 손실 (구멍, 창 밖): P = {map_ratio:.4f} (허용 ±{ENERGY_LOSS_WARN_REL:g})"
                 warnings.append(("energy_loss", text))

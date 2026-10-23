@@ -10,7 +10,8 @@ import pytest
 
 from optray.contracts.engine_api import CANCEL_DEADLINE_S, HEARTBEAT_S, ProgressUpdate
 from optray.engine import scheduler as sch
-from optray.engine.scheduler import LANE_FFT_WORKERS, LANE_THREADS, JobContext, Scheduler
+from optray.engine.scheduler import LANE_THREAD_BUDGET, LANE_THREADS, JobContext, Scheduler, job_fft_threads
+from optray.wave import fft as wave_fft
 
 _WAIT = 10.0  # generous condition timeout; never a pass criterion
 _SHORT_SHUTDOWN_S = 0.2  # shutdown timeout for the uncooperative-job test (well under _WAIT)
@@ -59,7 +60,16 @@ def _blocker(started: threading.Event, release: threading.Event):
 
 def test_lane_policy():
     assert LANE_THREADS == {"interactive": 1, "background": 2}
-    assert LANE_FFT_WORKERS == {"interactive": 6, "background": 1}
+    assert LANE_THREAD_BUDGET == {"interactive": 4, "background": 4}
+    assert (job_fft_threads("interactive"), job_fft_threads("background")) == (4, 2)
+
+
+def test_lane_policy_stays_within_eight_cores():
+    """R8: 2 lanes x 4 threads; every running job of a lane at its full budget stays within the lane's share."""
+    assert sum(LANE_THREAD_BUDGET.values()) <= 8
+    for lane, budget in LANE_THREAD_BUDGET.items():
+        assert LANE_THREADS[lane] * job_fft_threads(lane) <= budget
+        assert job_fft_threads(lane) <= wave_fft.FFT_THREADS_DEFAULT
 
 
 def test_normal_job_reports_generation_and_final_done(sched):
@@ -322,13 +332,36 @@ def test_checkpoint_returns_when_cancelled(sched):
     assert result == [True]
 
 
-def test_context_exposes_lane_fft_workers(sched):
+def test_context_exposes_the_jobs_fft_thread_budget(sched):
     seen: dict[str, int] = {}
     s1, s2 = Sink(), Sink()
-    sched.submit("cache", 1, lambda ctx: seen.__setitem__("i", ctx.fft_workers), s1, lane="interactive")
-    sched.submit("led", 1, lambda ctx: seen.__setitem__("b", ctx.fft_workers), s2)
+    sched.submit("cache", 1, lambda ctx: seen.__setitem__("i", ctx.fft_threads), s1, lane="interactive")
+    sched.submit("led", 1, lambda ctx: seen.__setitem__("b", ctx.fft_threads), s2)
     assert s1.done.wait(_WAIT) and s2.done.wait(_WAIT)
-    assert seen == {"i": 6, "b": 1}
+    assert seen == {"i": 4, "b": 2}
+
+
+def test_jobs_run_inside_their_lanes_fft_thread_budget(sched):
+    """R8: a job runs under ``wave.fft.fft_threads_scope(job_fft_threads(lane))``, so ``fft_threads()`` (and with it
+    ``thread_map`` and the batch FFT split) inside the job is the scheduler's value; the pool thread is back at the
+    default afterwards."""
+    seen: dict[str, tuple[int, int]] = {}
+
+    def probe(key: str):
+        return lambda ctx: seen.__setitem__(key, (wave_fft.fft_threads(), ctx.fft_threads))
+
+    s1, s2 = Sink(), Sink()
+    sched.submit("cache", 1, probe("i"), s1, lane="interactive")
+    sched.submit("led", 1, probe("b"), s2)
+    assert s1.done.wait(_WAIT) and s2.done.wait(_WAIT)
+    assert seen == {"i": (4, 4), "b": (2, 2)}
+    s3 = Sink()
+    sched.submit("cache", 2, lambda ctx: None, s3, lane="interactive")
+    assert s3.done.wait(_WAIT)
+    after: list[int] = []
+    with wave_fft.fft_threads_scope(3):  # the job's scope never leaks into the pool thread
+        sched._pool.submit(lambda: after.append(wave_fft.fft_threads())).result(_WAIT)
+    assert after == [wave_fft.FFT_THREADS_DEFAULT]
 
 
 def test_shutdown_cancels_live_jobs_and_rejects_new_ones():
@@ -675,3 +708,63 @@ def test_report_warnings_ride_on_every_later_update_including_the_terminal(sched
         assert all(u.warnings == (_W1, _W2) for u in ups[2:]), [u.warnings for u in ups]
         last = ups[-1]
         assert last.done and (last.cancelled, last.failed) == (ending == "cancelled", ending == "failed")
+
+
+_W3 = ("energy_loss", "preview-only spill")
+
+
+def test_full_tier_updates_drop_the_preview_tiers_warnings(sched):
+    """R3a carry-over (perf-sources): warnings reset per tier. Warnings reported before the first preview
+    update (a job-wide note, e.g. the session's s_clamped) ride on every update; the preview's own ride on
+    the preview updates only; from the first full-tier update on, only the full tier's are added."""
+    sink = Sink()
+    img = np.ones((2, 2))
+
+    def fn(ctx: JobContext) -> None:
+        ctx.report(0.0, warnings=(_W2,))  # job-wide, before any tier
+        ctx.report(0.05, image=img, is_preview=True, warnings=(_W3,))
+        ctx.report(0.1, is_preview=True)
+        ctx.report(0.5, image=img, is_preview=False, warnings=(_W1,))
+        ctx.report(0.9, image=img, is_preview=False)
+
+    sched.submit("led", 1, fn, sink)
+    assert sink.done.wait(_WAIT)
+    ups = sink.updates()
+    assert [u.warnings for u in ups] == [(_W2,), (_W2, _W3), (_W2, _W3), (_W2, _W1), (_W2, _W1), (_W2, _W1)]
+    assert ups[-1].done and not ups[-1].is_preview
+
+
+def test_a_job_cancelled_in_its_preview_keeps_the_preview_warnings(sched):
+    sink = Sink()
+    started, release = threading.Event(), threading.Event()
+
+    def fn(ctx: JobContext) -> None:
+        ctx.report(0.05, image=np.ones((2, 2)), is_preview=True, warnings=(_W3,))
+        started.set()
+        while not release.wait(0.005):
+            if ctx.token.is_cancelled():
+                return
+
+    sched.submit("led", 1, fn, sink)
+    assert started.wait(_WAIT)
+    sched.cancel(1)
+    assert sink.done.wait(_WAIT)
+    release.set()
+    last = sink.updates()[-1]
+    assert last.cancelled and last.warnings == (_W3,)
+
+
+def test_submit_without_supersede_leaves_same_kind_jobs_running(sched):
+    """A helper job (the session's interior warming, kind "cache") must not cancel the build it follows; a later
+    superseding submit still cancels both."""
+    started, release = threading.Event(), threading.Event()
+    first, helper, newer = Sink(), Sink(), Sink()
+    sched.submit("cache", 1, _blocker(started, release), first, lane="interactive")
+    assert started.wait(_WAIT)
+    helper_started = threading.Event()
+    sched.submit("cache", 1, _blocker(helper_started, release), helper, supersede=False)
+    assert helper_started.wait(_WAIT)
+    assert not first.done.is_set()
+    sched.submit("cache", 2, lambda ctx: None, newer, lane="interactive")
+    assert first.done.wait(_WAIT) and helper.done.wait(_WAIT) and newer.done.wait(_WAIT)
+    assert first.updates()[-1].cancelled and helper.updates()[-1].cancelled

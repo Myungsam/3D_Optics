@@ -19,7 +19,12 @@
   the edge does not ring; without it a Lambertian fills the whole square window (46 % of ``|u|²`` outside
   the cone on LA1131 at 50 mm) and the window's hard edge diffracts.
 - ``J_eff`` (2×2) is the finite difference of the ``|U|²`` centroids of the patch centre and of the
-  points shifted by ``δ = patch/4`` along x and y (3 replays per patch and wavelength, at ``s``).
+  points shifted by ``δ = patch/4`` along x and y (2 replays more, at ``s``), measured per patch at the
+  centre wavelength only (W6 perf, prof-led C2). At another wavelength a patch takes its centre-λ J plus the
+  chromatic change ``J_ref(λ) − J_ref(λ_c)`` measured on the reference patch (the one nearest the axis),
+  so lateral colour stays in, at 1 replay per (patch, λ) instead of 3.
+- The on-axis patch's field is the build's own ``cache.at(s)``: its point IS the build's input, so this is
+  its replay without the replay.
 - The kernel is the patch's emitter samples mapped forward by ``J_eff`` and bilinearly splatted
   (``sources.led.splat_kernel``): no division by det J, so ``J_eff → 0`` (pupil image) gives a delta.
 - ``|U_p|²`` is put on the requested grid by ``resample_to_grid`` (C3) before the convolution, so the
@@ -38,9 +43,24 @@ model of plan M5 (emitter at ``s = −distance_mm`` lighting the lens); ``"kohle
 
 Progressive form (C5): :func:`led_section_iter` first yields a preview accumulator (preview grid, the
 whole emitter as one patch, the centre wavelength) and then the full one after every (patch, λ) batch,
-wavelengths centre-out, patches centre-out. ``cancel`` is checked per batch and before each pipeline
-build; a cancelled run raises ``concurrent.futures.CancelledError`` like ``WavePipeline.build_cache``.
-:func:`led_section` returns the final full image (it skips the preview, which does not change it).
+wavelengths centre-out, patches centre-out. :func:`led_section` returns the final full image (it skips the
+preview, which does not change it).
+
+- Preview tier (AC-19 ≤ 0.2 s, prof-led C2): one preview build, ``cache.at(s)`` and the paraxial ``J_eff`` of
+  :func:`paraxial_j` (no replay). Where that has no answer (mirrors, COORDBRK, decentres) J is measured as in
+  the full tier.
+- Full tier: per λ one build task (the reference patch: ``at(s)`` and its two J replays, which also record the
+  frozen plan) and one task per other patch, on a pool of ``LED_POOL_THREADS`` threads (``replay_warnings`` are
+  per calling thread, contract v1.11). The next λ's build runs while this λ's patches do. Results are added in
+  the serial order, so the image does not depend on the thread timing.
+- ``cancel`` is checked before every build and replay, and while the iterator waits for a task (every
+  ``POLL_S``), so a cancel ends the iterator within one replay; a cancelled run raises
+  ``concurrent.futures.CancelledError`` like ``WavePipeline.build_cache``. Closing the iterator early stops its
+  pool tasks the same way.
+
+Output grid: when ``grid.dx_mm`` is None the pitch is the first field's (``× preview_n/n`` on the preview
+tier, so both tiers share one window), coarsened if needed so the window holds
+``WINDOW_MARGIN·(|J|·emitter + D4σ)`` of the point image (:func:`_output_grid`).
 
 Warnings: the yielded :class:`LedAccumulator` carries ``warnings`` (contract v1.10), the de-duplicated
 ``WaveWarning`` list of its tier: each build's ``warnings_at(s)``, every ``replay_warnings()`` (e.g.
@@ -52,21 +72,22 @@ module's own ``energy_loss`` notes:
   The cap stays because NA > 0.5 is outside the scalar paraxial-pilot model the pipeline routes with
   (``na_gt_0p5``), not because of sampling (``sphere_exact`` removes the curvature);
 - the kernel spill (I5 R1 L1): a patch image ``J_eff``·patch wider than the n × n grid falls partly off
-  it; ``splat_kernel`` renormalises the rest, and the note gives the fraction that fell off.
+  it; ``splat_kernel`` renormalises the rest, and the note gives the fraction that fell off. It is noted once
+  per tier, at the first patch that spills (the patches of a tier share one size).
 
 The internal pipeline grid is ``grid.n`` (``preview_n``) samples with the pitch chosen by the pipeline
 from the point source's cone (``na`` below) and ``auto_promote`` on: the requested ``dx_mm``/``dy_mm``
-belong to the output section, not to the input plane. When ``grid.dx_mm`` is None the output keeps the
-pitch of the first computed patch field.
+belong to the output section, not to the input plane.
 """
 
 from __future__ import annotations
 
 import importlib
 import math
+import threading
 from collections import deque
 from collections.abc import Callable, Iterator
-from concurrent.futures import CancelledError
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from dataclasses import replace
 
 import numpy as np
@@ -101,6 +122,10 @@ DELTA_PER_PATCH = 0.25  # J_eff finite-difference step δ = patch size / 4 (RC-5
 GAUSS_CONE_WIDTHS = 3.0  # a Gaussian pattern's cone is kept to 3θ (intensity tail exp(−18))
 LED_MAX_NA = 0.5  # cap of the point cone (a Lambertian fills the hemisphere; the lens rim usually binds first)
 CONE_TAPER = 0.2  # raised-cosine roll-off of the cone edge, as a fraction of the cone radius (inside the 1.25·a window)
+LED_POOL_THREADS = 3  # full-tier patch replays in parallel (prof-led C2: 2.47x at 3 threads; R8 background <= 4 cores)
+POLL_S = 0.02  # the iterator checks cancel this often while it waits for a pool task
+WINDOW_MARGIN = 1.05  # output window >= this x (|J|·emitter + D4σ of the point image) when the grid has no pitch
+S_TOL_MM = 1e-9  # planes this close are the same (paraxial J)
 
 F64 = NDArray[np.float64]
 Factory = Callable[..., object]
@@ -179,14 +204,11 @@ def cone_kept_fraction(system: LensSystem, led: LedSource) -> float:
     return power(LED_MAX_NA) / power(na_a)
 
 
-def _plane_points(plane: InputPlane) -> tuple[F64, F64, F64, F64]:
-    """Local x, y grids of the plane, their global points ``P`` (ny, nx, 3) and the frame matrix."""
-    ny, nx = plane.shape
-    x = (np.arange(nx) - nx // 2) * plane.dx_mm
-    y = (np.arange(ny) - ny // 2) * plane.dy_mm
-    m = np.asarray(plane.frame.matrix, dtype=np.float64)
-    p = m[:3, 3] + x[None, :, None] * m[:3, 0] + y[:, None, None] * m[:3, 1]
-    return x, y, p, m
+def _offsets(x: F64, y: F64, m: F64, base: F64) -> tuple[F64, F64, F64]:
+    """Global components of ``P − base`` for the plane points ``P = O + x·e_x + y·e_y`` (frame matrix ``m``),
+    each an (ny, nx) outer sum of 1-D terms (no (ny, nx, 3) array)."""
+    o = m[:3, 3] - base
+    return tuple(o[c] + y[:, None] * m[c, 1] + x[None, :] * m[c, 0] for c in range(3))  # type: ignore[return-value]
 
 
 def point_field(
@@ -202,7 +224,10 @@ def point_field(
     ``na`` confines the field to the cone disc ``r ≤ a = r0·tan(asin(na))`` about the plane origin with a
     raised-cosine roll-off to ``(1 + CONE_TAPER)·a`` (module docstring); None keeps the whole window.
     """
-    x, y, p, m = _plane_points(plane)
+    ny, nx = plane.shape
+    x = (np.arange(nx) - nx // 2) * plane.dx_mm
+    y = (np.arange(ny) - ny // 2) * plane.dy_mm
+    m = np.asarray(plane.frame.matrix, dtype=np.float64)
     ez, origin = m[:3, 2], m[:3, 3]
     axial = np.array([0.0, 0.0, -led.distance_mm])
     r0 = float(np.linalg.norm(origin - axial))
@@ -210,27 +235,31 @@ def point_field(
         raise ValueError("the input plane passes through the emitter")
     centre = origin - r0 * ez
     point = np.array([xy_mm[0], xy_mm[1], -led.distance_mm])
-    d = p - point
-    rho = np.linalg.norm(d, axis=-1)
-    rho_c = np.linalg.norm(p - centre, axis=-1)
-    ahead = d[..., 2] > 0.0
-    dz = np.where(ahead, d[..., 2], 1.0)
-    weight = emission_weight(led, d[..., 0] / dz, d[..., 1] / dz)
-    oblique = np.clip((d @ ez) / rho, 0.0, None)
+    dx, dy, dz = _offsets(x, y, m, point)  # d = P − E
+    ce = centre - point
+    rho = np.sqrt(dx * dx + dy * dy + dz * dz)
+    rho_c = np.sqrt((dx - ce[0]) ** 2 + (dy - ce[1]) ** 2 + (dz - ce[2]) ** 2)
+    ahead = dz > 0.0
+    dz_ahead = np.where(ahead, dz, 1.0)
+    weight = emission_weight(led, dx / dz_ahead, dy / dz_ahead)
+    oblique = np.clip((dx * ez[0] + dy * ez[1] + dz * ez[2]) / rho, 0.0, None)
     amp = np.where(ahead, np.sqrt(weight * oblique) * (r0 / rho), 0.0)
     if na is not None:
         a = r0 * math.tan(math.asin(min(na, 1.0 - 1e-12)))
         t = (np.hypot(x[None, :], y[:, None]) - a) / (CONE_TAPER * a)
         amp = amp * np.where(t <= 0.0, 1.0, 0.5 * (1.0 + np.cos(np.pi * np.clip(t, 0.0, 1.0))))
-    # ρ − ρ_C without cancellation: (|P−E|² − |P−C|²)/(ρ + ρ_C) = (C − E)·(2P − E − C)/(ρ + ρ_C)
-    diff = ((2.0 * p - point - centre) @ (centre - point)) / (rho + rho_c)
-    k0 = 2.0 * math.pi / (wl_um * 1e-3)
-    u = (amp * np.exp(-1j * k0 * plane.n * diff)).astype(FIELD_DTYPE)
+    # ρ − ρ_C without cancellation: (|P−E|² − |P−C|²)/(ρ + ρ_C) = (2(P − E)·(C − E) − |C − E|²)/(ρ + ρ_C)
+    diff = (2.0 * (dx * ce[0] + dy * ce[1] + dz * ce[2]) - float(ce @ ce)) / (rho + rho_c)
+    phase = (2.0 * math.pi / (wl_um * 1e-3) * plane.n) * diff
+    u = np.empty(plane.shape, FIELD_DTYPE)
+    u.real = amp * np.cos(phase)
+    u.imag = -amp * np.sin(phase)  # D18: exp(−i·k0·n·(ρ − ρ_C))
     field = Field(u, plane.dx_mm, plane.dy_mm, wl_um, plane.n, plane.s_mm, "sphere_exact", None, (r0, r0), plane.frame)
 
     inten = amp * amp
     total = float(inten.sum())
-    w2 = 2.0 * float((inten * (x[None, :] ** 2 + y[:, None] ** 2)).sum()) / total if total > 0.0 else plane.dx_mm**2
+    moment = float(inten.sum(axis=0) @ (x * x)) + float(inten.sum(axis=1) @ (y * y))
+    w2 = 2.0 * moment / total if total > 0.0 else plane.dx_mm**2
     q_inv = plane.n / r0 - 1j * (wl_um * 1e-3) / (math.pi * max(w2, plane.dx_mm * plane.dy_mm))
     pilot = PilotState(np.eye(2, dtype=np.complex128) / q_inv, plane.s_mm, plane.n, wl_um, plane.frame)
     return field, pilot
@@ -239,16 +268,27 @@ def point_field(
 # --- one patch -------------------------------------------------------------------------------------
 
 
-def centroid(field: Field) -> tuple[float, float] | None:
-    """``|u|²`` centroid (x, y) in the field's frame; None for a dark field."""
-    inten = np.abs(field.u.astype(np.complex128)) ** 2
-    total = float(inten.sum())
-    if not total > 0.0:
-        return None
+def _intensity(field: Field) -> F64:
+    """``|u|²`` in float64 (no complex128 copy of the field)."""
+    re, im = field.u.real.astype(np.float64), field.u.imag.astype(np.float64)
+    return re * re + im * im
+
+
+def _marginals(field: Field) -> tuple[F64, F64, F64, F64, float]:
+    """x, y coordinates of the field's grid, the ``|u|²`` marginals along them and the total."""
+    inten = _intensity(field)
     ny, nx = inten.shape
     x = (np.arange(nx) - nx // 2) * field.dx
     y = (np.arange(ny) - ny // 2) * field.dy
-    return float(inten.sum(axis=0) @ x) / total, float(inten.sum(axis=1) @ y) / total
+    return x, y, inten.sum(axis=0), inten.sum(axis=1), float(inten.sum())
+
+
+def centroid(field: Field) -> tuple[float, float] | None:
+    """``|u|²`` centroid (x, y) in the field's frame; None for a dark field."""
+    x, y, mx, my, total = _marginals(field)
+    if not total > 0.0:
+        return None
+    return float(mx @ x) / total, float(my @ y) / total
 
 
 def measure_j_eff(
@@ -261,19 +301,26 @@ def measure_j_eff(
     s_mm: float,
     notes: list[WaveWarning] | None = None,
     na: float | None = None,
+    *,
+    f0: Field | None = None,
+    cancel: CancelToken | None = None,
 ) -> tuple[Field, NDArray[np.float64]]:
     """The patch-centre field at ``s_mm`` and ``J_eff = ∂centroid/∂(x_p, y_p)`` from two more replays at
     ``δ = DELTA_PER_PATCH``·patch size per axis. A zero-size axis or a dark field gives a zero column.
     Each replay's ``replay_warnings()`` is appended to ``notes`` when given; ``na`` is the point fields'
-    cone (:func:`point_field`)."""
+    cone (:func:`point_field`). ``f0``, when given, is the patch-centre field already at ``s_mm`` (the
+    on-axis patch: the build's own ``cache.at(s_mm)``, identical to its replay), so only the two shifted
+    points are replayed; ``cancel`` is checked before every replay."""
 
     def replay(xy: tuple[float, float]) -> Field:
+        _check_cancel(cancel)
         out = cache.replay(point_field(plane, led, wl_um, xy, na=na)[0], s_mm)
         if notes is not None:
             notes.extend(cache.replay_warnings())
         return out
 
-    f0 = replay(centre)
+    if f0 is None:
+        f0 = replay(centre)
     c0 = centroid(f0)
     j = np.zeros((2, 2))
     for axis in (0, 1):
@@ -293,6 +340,87 @@ def _convolve(image: F64, kernel: F64) -> F64:
     shape = (2 * ny, 2 * nx)
     full = sfft.irfft2(sfft.rfft2(image, shape) * sfft.rfft2(kernel, shape), shape)
     return np.clip(full[ny // 2 : ny // 2 + ny, nx // 2 : nx // 2 + nx], 0.0, None)
+
+
+# --- the preview tier's paraxial J and the output window ---------------------------------------------
+
+
+def _abcd_to(elements: list, d0: float, n0: float, s_mm: float) -> F64 | None:
+    """Reduced 2×2 (``[y, n·θ]``) from the emitter plane ``d0`` before SURF 1 to the plane ``s_mm`` (post-surface
+    at a vertex), from ``element_matrices`` rows; None past the last element."""
+    m = np.array([[1.0, (d0 + min(s_mm, 0.0)) / n0], [0.0, 1.0]])
+    if s_mm <= 0.0:
+        return m
+    for k, (name, mat, s0) in enumerate(elements):
+        if s0 > s_mm + S_TOL_MM:
+            return m
+        if name.startswith("S"):
+            m = np.asarray(mat, dtype=np.float64) @ m
+            continue
+        end = elements[k + 1][2] if k + 1 < len(elements) else math.inf
+        frac = 1.0 if s_mm >= end - S_TOL_MM else (s_mm - s0) / (end - s0)
+        m = np.array([[1.0, frac * mat[0][1]], [0.0, 1.0]]) @ m
+        if frac < 1.0:
+            return m
+    return m if s_mm <= elements[-1][2] + S_TOL_MM else None
+
+
+def paraxial_j(
+    system: LensSystem, glass: GlassProvider, led: LedSource, wl_um: float, s_mm: float
+) -> NDArray[np.float64] | None:
+    """``J_eff`` of the preview tier from the paraxial system (prof-led C2: no replays): per axis the height at
+    ``s_mm`` of the ray from an emitter point at unit height that carries the centroid of its light,
+    ``A − B·A_L/B_L``, ``L`` the limiting surface (the stop when it has a clipping aperture, else the first
+    beam-bounding surface of :func:`_first_rim`, else SURF 1). A Gaussian pattern with no clipping stop keeps
+    its axis-parallel mean ray, ``A``. None (measure J by replay instead) for mirrors, COORDBRK, decentred
+    surfaces, a plane past the image surface or an emitter conjugate to ``L`` (``B_L = 0``)."""
+    surfaces = system.surfaces
+    if any(s.is_mirror or s.kind == "COORDBRK" or s.before is not None or s.after is not None for s in surfaces):
+        return None
+    vs = [0.0]
+    for s in surfaces[1:-1]:
+        vs.append(vs[-1] + abs(s.thickness))
+    stop = next((k for k in range(1, len(surfaces)) if surfaces[k].is_stop and surfaces[k].apertures), None)
+    if stop is not None:
+        s_lim: float | None = vs[stop - 1]
+    elif led.pattern == "gaussian":
+        s_lim = None
+    else:
+        rim = _first_rim(system)
+        s_lim = 0.0 if rim is None else rim[1]
+    n0 = float(glass.indices(system, wl_um)[0])
+    j = np.zeros((2, 2))
+    for axis, name in ((0, "x"), (1, "y")):
+        elements = _resolve("element_matrices")(system, wl_um, glass, name)
+        m = _abcd_to(elements, led.distance_mm, n0, s_mm)
+        if m is None:
+            return None
+        if s_lim is None:
+            j[axis, axis] = m[0, 0]
+            continue
+        lim = _abcd_to(elements, led.distance_mm, n0, s_lim)  # a surface's own power leaves the height row alone
+        if lim is None or abs(lim[0, 1]) <= S_TOL_MM:
+            return None
+        j[axis, axis] = m[0, 0] - m[0, 1] * lim[0, 0] / lim[0, 1]
+    return j
+
+
+def _output_grid(grid: GridSpec, field: Field, j: NDArray[np.float64], led: LedSource, preview: bool) -> GridSpec:
+    """The output grid: ``grid`` when it fixes the pitch, else the first field's pitch (``× preview_n/n`` on the
+    preview tier, so both tiers share the ``grid.n`` window), coarsened when needed so the window holds
+    ``WINDOW_MARGIN·(|J|·emitter + D4σ)`` of the point image (prof-led side finding 1: a 0.95 mm window for a 1 mm
+    image cut the edge patches and spilled the kernel)."""
+    if grid.dx_mm is not None:
+        return grid
+    scale = grid.preview_n / grid.n if preview else 1.0
+    x, y, mx, my, total = _marginals(field)
+    pitch = []
+    for k, (c, marg, d) in enumerate(((x, mx, field.dx), (y, my, field.dy))):
+        mean = float(marg @ c) / total if total > 0.0 else 0.0
+        d4s = 4.0 * math.sqrt(max(float(marg @ (c - mean) ** 2) / total, 0.0)) if total > 0.0 else 0.0
+        extent = abs(j[k, 0]) * led.emitter_mm[0] + abs(j[k, 1]) * led.emitter_mm[1] + d4s
+        pitch.append(max(d * scale, WINDOW_MARGIN * extent / grid.n))
+    return replace(grid, dx_mm=pitch[0], dy_mm=pitch[1])
 
 
 # --- the iterator ----------------------------------------------------------------------------------
@@ -358,47 +486,165 @@ def _led_iter(
     resample = resample if resample is not None else _resolve("resample_to_grid")
     wls, wts = sample_spectrum(led.spectrum)
     order = np.argsort(np.abs(wls - led.spectrum.center_um), kind="stable")
-    stages: list[tuple[bool, tuple[int, int], list[tuple[float, float]]]] = []
-    if preview:
-        stages.append((True, (1, 1), [(led.spectrum.center_um, 1.0)]))
-    stages.append((False, patches, [(float(wls[i]), float(wts[i])) for i in order]))
-    target = grid
+    spectrum = [(float(wls[i]), float(wts[i])) for i in order]
     na = cone_na(system, led)
     kept = cone_kept_fraction(system, led)
     cap_note: WaveWarning = (
         "energy_loss",
         f"LED 원뿔 NA {_accepted_na(system, led):.3g} → {LED_MAX_NA:g} 제한: 계가 받는 빛의 {kept:.1%}만 계산",
     )
-    for is_preview, counts, spectrum in stages:
-        tier = "preview" if is_preview else "full"
-        plist = _centre_out(make_patches(led, counts))
-        size = patch_size_mm(led, counts)
-        acc: LedAccumulator | None = None
-        notes: list[WaveWarning] = [cap_note] if kept < 1.0 - ENERGY_LOSS_WARN_REL else []
-        for wl, w_wl in spectrum:
-            _check_cancel(cancel)
-            cache, plane = _build(system, glass, led, wl, grid, is_preview, cancel, factory)
-            notes.extend(cache.warnings_at(s_mm))
-            for patch in plist:
-                _check_cancel(cancel)
-                field, j = measure_j_eff(cache, plane, led, wl, patch.center_mm, size, s_mm, notes, na)
-                if target.dx_mm is None:  # keep the first field's pitch (the preview tier's when it runs first)
-                    scale = grid.preview_n / grid.n if is_preview else 1.0
-                    target = replace(grid, dx_mm=field.dx * scale, dy_mm=field.dy * scale)
-                out = resample(field, target, tier=tier)
-                image = np.abs(np.asarray(out.u, dtype=np.complex128)) ** 2  # type: ignore[attr-defined]
-                kernel, lost = splat_kernel(size, j, image.shape[0], out.dx, out.dy, return_lost=True)  # type: ignore[attr-defined,misc]
-                if lost > ENERGY_LOSS_WARN_REL:
-                    notes.append(
-                        ("energy_loss", f"LED 커널이 격자 밖으로 {lost:.1%} 넘침 (패치 상이 창보다 큼, 재정규화)")
-                    )
-                if acc is None:
-                    n_total = len(plist) * len(spectrum)
-                    acc = LedAccumulator(n_total, out.dx, out.dy, is_preview=is_preview)  # type: ignore[attr-defined]
-                acc.note(notes)
-                notes.clear()
-                acc.add(_convolve(image, kernel), patch.weight * w_wl)
-                yield acc
+    cap = [cap_note] if kept < 1.0 - ENERGY_LOSS_WARN_REL else []
+    stop = _Stop(cancel)
+    pool = ThreadPoolExecutor(LED_POOL_THREADS, thread_name_prefix="led-section")
+    target = None if grid.dx_mm is None else grid
+    try:
+        if preview:  # prof-led C2: build + cache.at(s) + paraxial J, no replay
+            wl0 = led.spectrum.center_um
+            _check_cancel(stop)
+            cache, plane = _build(system, glass, led, wl0, grid, True, stop, factory)
+            notes = [*cap, *cache.warnings_at(s_mm)]
+            j = paraxial_j(system, glass, led, wl0, s_mm)
+            if j is None:
+                field, j = measure_j_eff(
+                    cache, plane, led, wl0, (0.0, 0.0), led.emitter_mm, s_mm, notes, na, cancel=stop
+                )
+            else:
+                field = cache.at(s_mm)  # the whole-emitter patch's centre is the build's own on-axis point
+            if target is None:
+                target = _output_grid(grid, field, j, led, True)
+            image, lost, dx, dy = _patch_image(field, j, led.emitter_mm, target, "preview", resample)
+            acc = LedAccumulator(1, dx, dy, is_preview=True)
+            acc.note([*notes, *_spill(lost)])
+            acc.add(image, 1.0)
+            yield acc
+        yield from _full_tier(
+            system, glass, led, s_mm, grid, target, patches, spectrum, cap, na, stop, pool, factory, resample
+        )
+    finally:
+        stop.closed.set()
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+def _spill(lost: float) -> list[WaveWarning]:
+    if lost > ENERGY_LOSS_WARN_REL:
+        return [("energy_loss", f"LED 커널이 격자 밖으로 {lost:.1%} 넘침 (패치 상이 창보다 큼, 재정규화)")]
+    return []
+
+
+def _patch_image(
+    field: Field, j: NDArray[np.float64], size: tuple[float, float], target: GridSpec, tier: str, resample: Resample
+) -> tuple[F64, float, float, float]:
+    """``|U_p|²`` on the output grid convolved with the patch kernel; the kernel's spill and the output pitch."""
+    out = resample(field, target, tier=tier)
+    image = np.abs(np.asarray(out.u, dtype=np.complex128)) ** 2  # type: ignore[attr-defined]
+    kernel, lost = splat_kernel(size, j, image.shape[0], out.dx, out.dy, return_lost=True)  # type: ignore[attr-defined,misc]
+    return _convolve(image, kernel), lost, out.dx, out.dy  # type: ignore[attr-defined]
+
+
+class _Stop:
+    """``CancelToken`` of the iterator's work: the caller's ``cancel``, or the iterator closed (pool tasks stop)."""
+
+    def __init__(self, cancel: CancelToken | None) -> None:
+        self._cancel = cancel
+        self.closed = threading.Event()
+
+    def is_cancelled(self) -> bool:
+        return self.closed.is_set() or (self._cancel is not None and self._cancel.is_cancelled())
+
+
+def _wait(future: Future, stop: _Stop):  # type: ignore[type-arg]
+    """``future.result()``, checking ``stop`` every ``POLL_S`` while it runs (cancel latency ≤ one replay)."""
+    while True:
+        try:
+            return future.result(timeout=POLL_S)
+        except TimeoutError:
+            _check_cancel(stop)
+
+
+def _full_tier(
+    system: LensSystem,
+    glass: GlassProvider,
+    led: LedSource,
+    s_mm: float,
+    grid: GridSpec,
+    target: GridSpec | None,
+    patches: tuple[int, int],
+    spectrum: list[tuple[float, float]],
+    cap: list[WaveWarning],
+    na: float,
+    stop: _Stop,
+    pool: ThreadPoolExecutor,
+    factory: Factory,
+    resample: Resample,
+) -> Iterator[LedAccumulator]:
+    """The full tier (module docstring, "Full tier"): per λ one build task (the reference patch's field and J,
+    which also records the frozen plan before the patch replays start), then one task per other patch on the
+    pool; the next λ's build runs while this λ's patches do. Results are added in the serial order."""
+    plist = _centre_out(make_patches(led, patches))
+    size = patch_size_mm(led, patches)
+    ref = plist[0]
+    on_axis = ref.center_mm == (0.0, 0.0)
+
+    def build(wl: float) -> tuple[ReplayableFieldCache, InputPlane, list[WaveWarning], Field, NDArray[np.float64]]:
+        _check_cancel(stop)
+        cache, plane = _build(system, glass, led, wl, grid, False, stop, factory)
+        notes = list(cache.warnings_at(s_mm))
+        f0 = cache.at(s_mm) if on_axis else None  # the build's own input: identical to its replay
+        field, j = measure_j_eff(cache, plane, led, wl, ref.center_mm, size, s_mm, notes, na, f0=f0, cancel=stop)
+        return cache, plane, notes, field, j
+
+    def patch_image(
+        out: GridSpec,
+        cache: ReplayableFieldCache,
+        plane: InputPlane,
+        wl: float,
+        centre: tuple[float, float],
+        j: NDArray[np.float64] | None,
+        field: Field | None = None,
+    ) -> tuple[F64, float, float, float, NDArray[np.float64], list[WaveWarning]]:
+        """One patch on the output grid ``out``: ``field``/``j`` given (the reference patch), ``j`` given (one
+        replay of the patch centre) or neither (centre + two J replays, :func:`measure_j_eff`)."""
+        notes: list[WaveWarning] = []
+        if j is None:
+            field, j = measure_j_eff(cache, plane, led, wl, centre, size, s_mm, notes, na, cancel=stop)
+        elif field is None:
+            _check_cancel(stop)
+            field = cache.replay(point_field(plane, led, wl, centre, na=na)[0], s_mm)
+            notes.extend(cache.replay_warnings())
+        return (*_patch_image(field, j, size, out, "full", resample), j, notes)
+
+    acc: LedAccumulator | None = None
+    j_first: list[NDArray[np.float64]] = []  # J of every patch at the first (centre) λ
+    spilled = False
+    pending = pool.submit(build, spectrum[0][0])
+    for k, (wl, w_wl) in enumerate(spectrum):
+        cache, plane, build_notes, field, j_ref = _wait(pending, stop)
+        if k + 1 < len(spectrum):
+            _check_cancel(stop)
+            pending = pool.submit(build, spectrum[k + 1][0])  # overlaps this λ's patches
+        if target is None:
+            target = _output_grid(grid, field, j_ref, led, False)
+        tasks = [pool.submit(patch_image, target, cache, plane, wl, ref.center_mm, j_ref, field)]
+        for i, patch in enumerate(plist[1:], start=1):
+            # J once per patch at the centre λ, moved by the reference patch's measured chromatic change
+            j = None if k == 0 else j_first[i] + (j_ref - j_first[0])
+            tasks.append(pool.submit(patch_image, target, cache, plane, wl, patch.center_mm, j))
+        for i, (patch, task) in enumerate(zip(plist, tasks, strict=True)):
+            _check_cancel(stop)
+            image, lost, dx, dy, j, notes = _wait(task, stop)
+            if k == 0:
+                j_first.append(j)
+            if i == 0:
+                notes = [*build_notes, *notes]
+            if not spilled and lost > ENERGY_LOSS_WARN_REL:  # one spill note per tier (I5 R1 LOW: not per patch)
+                notes = [*notes, *_spill(lost)]
+                spilled = True
+            if acc is None:
+                acc = LedAccumulator(len(plist) * len(spectrum), dx, dy, is_preview=False)
+                acc.note(cap)
+            acc.note(notes)
+            acc.add(image, patch.weight * w_wl)
+            yield acc
 
 
 def led_section_iter(

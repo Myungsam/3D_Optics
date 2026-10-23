@@ -277,7 +277,8 @@ def test_representation_and_wave_literals():
     assert set(typing.get_args(wt.SurfaceModel)) == {"ray", "hybrid", "thin"}
     assert set(typing.get_args(wt.PopCase)) == {"in_in", "in_out", "out_in", "out_out"}
     keys = typing.get_args(wt.DiagnosticKey)
-    assert len(keys) == 14 and len(set(keys)) == 14
+    assert len(keys) == 15 and len(set(keys)) == 15
+    assert "map_energy_ratio" in keys  # v1.12
     asm_keys = {"band_limit_fx_per_mm", "band_limit_fy_per_mm", "nyquist_fx_per_mm", "nyquist_fy_per_mm", "pad"}
     assert asm_keys <= set(keys)
     assert "s_clamped" in typing.get_args(wt.WarningCode) and len(typing.get_args(wt.WarningCode)) == 13
@@ -573,6 +574,9 @@ KO = inspect.Parameter.KEYWORD_ONLY
         (ea.LensIndex, "search", [("term", PK, E), ("limit", PK, 50)]),
         (ea.OpenLensIndexFn, "__call__", [("data_root", PK, E)]),
         (ea.SessionProtocol, "section_at", [("s_mm", PK, E), ("tier", KO, "auto")]),
+        (ea.SessionProtocol, "cancel", [("generation", PK, None), ("kind", PK, None)]),  # v1.12 kind-scoped
+        (wt.FieldCache, "at", [("s_mm", PK, E), ("cancel", KO, None)]),  # v1.12 per-query cancel
+        (wt.FieldCache, "warnings_at", [("s_mm", PK, E), ("cancel", KO, None)]),  # v1.12
         (ea.SessionProtocol, "side_view",
          [("n_rays", PK, 11), ("fields", KO, ((0.0, 0.0),)), ("fan", KO, "meridional"), ("plane", KO, "yz")]),
     ],
@@ -599,8 +603,9 @@ def test_surface_operator_factory_has_jacobian_seed():
 
 
 def test_field_cache_methods():
-    for name in ("at", "medium_mask", "ideal_at"):
+    for name in ("medium_mask", "ideal_at"):
         assert [p[0] for p in _params(wt.FieldCache, name)] == ["s_mm"]
+    assert [p[0] for p in _params(wt.FieldCache, "at")] == ["s_mm", "cancel"]  # v1.12
 
 
 def test_field_and_source_fields():
