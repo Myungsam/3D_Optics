@@ -200,3 +200,98 @@ def test_led_cancel_does_not_touch_a_mask_job(panel):
         assert not any(u.cancelled for u in mask)
     finally:
         session.close()
+
+
+# -- I6 R2 M1: a job of an older generation is dropped; Cancel acts on what the panel shows ------------
+
+
+def test_job_of_an_older_generation_is_dropped_on_poll_and_cancel_targets_the_cache(panel):
+    s = _Session(CacheStatus(1, "ready", "", 1.0))
+    panel.set_session(s)
+    panel.report_progress(_update(gen=1))
+    assert panel.can_cancel and "LED section" in panel.job_label.text()
+    s.generation = 2  # LED -> laser: the setter superseded the LED job, its terminal never arrived
+    s.status = CacheStatus(2, "building_full", "", 0.1)
+    panel.poll()
+    assert panel.job_label.text() == "" and panel.bar.isHidden()
+    panel.cancel_button.click()
+    assert s.cancelled == [(2, "cache")]
+
+
+def test_stale_job_is_not_cancelled_even_before_the_next_poll(panel):
+    s = _Session(CacheStatus(1, "ready", "", 1.0))
+    panel.set_session(s)
+    panel.report_progress(_update(gen=1))
+    s.generation = 2
+    panel.cancel()  # no poll in between: the stale LED job must not be the target
+    assert s.cancelled == []
+
+
+# -- I6 R2 M2: one job per kind ----------------------------------------------------------------
+
+
+def test_jobs_are_tracked_per_kind_and_a_terminal_clears_only_its_own(panel):
+    s = _Session(CacheStatus(3, "ready", "", 1.0))
+    panel.set_session(s)
+    panel.report_progress(_update(kind="led"))
+    panel.report_progress(_update(kind="mask", n_done=2, n_total=5, progress=0.4))
+    assert "Mask imaging 2/5" in panel.job_label.text() and "+1 more" in panel.job_label.text()
+    panel.cancel()
+    assert s.cancelled == [(3, "mask")]  # the newest job is the one shown
+    panel.report_progress(_update(kind="mask", done=True, cancelled=True))
+    assert "LED section" in panel.job_label.text() and panel.can_cancel  # the LED job survives
+    panel.cancel()
+    assert s.cancelled[-1] == (3, "led")
+    panel.report_progress(_update(kind="led", done=True, progress=1.0))
+    assert panel.job_label.text() == "LED section done" and not panel.can_cancel
+
+
+def test_mask_progress_signal_reaches_the_status_strip_through_main_window(qtbot):
+    from functools import partial
+
+    from PySide6 import QtCore, QtWidgets
+
+    from optray.engine.mock import MockSession
+    from optray.gui.main_window import MainWindow
+
+    class MaskLike(QtWidgets.QWidget):
+        progress_updated = QtCore.Signal(object)
+
+        def set_session(self, session) -> None:
+            pass
+
+    session = MockSession(step_s=0)
+    try:
+        w = MainWindow(session, {"mask_tab": partial(MaskLike)})
+        qtbot.addWidget(w)
+        w.panels["mask_tab"].progress_updated.emit(_update(kind="mask", gen=session.generation))
+        qtbot.waitUntil(lambda: "Mask imaging" in w.status_panel.job_label.text(), timeout=2000)
+        assert w.status_panel.can_cancel
+    finally:
+        session.close()
+
+
+def test_real_session_led_to_laser_switch_drops_the_led_job(panel, qtbot):
+    from pathlib import Path
+
+    from optray.contracts.source_imaging_types import LaserSource, LedSource, Spectrum
+    from optray.engine.session import Session
+    from optray.gui.led_feed import LedFeed
+
+    lens = Path(__file__).resolve().parents[2] / "data" / "zmx" / "LA1131.zmx"
+    session = Session()
+    feed = LedFeed(parent=None)
+    try:
+        session.open_lens(lens)
+        session.set_source(LedSource((1.0, 1.0), Spectrum(0.53, 0.03), "lambertian", 1.0, 40.0))
+        panel.set_session(session)
+        feed.set_session(session)
+        feed.progress_updated.connect(panel.report_progress)
+        feed.request(0.0)
+        qtbot.waitUntil(lambda: "LED section" in panel.job_label.text(), timeout=20000)
+        session.set_source(LaserSource(0.6328, (1.0, 1.0), -100.0, (1.0, 1.0)))
+        panel.poll()
+        assert "LED section" not in panel.job_label.text()
+        session.cancel()
+    finally:
+        session.close()

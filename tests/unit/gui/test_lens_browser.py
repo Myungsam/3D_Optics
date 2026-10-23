@@ -157,3 +157,25 @@ def test_search_of_large_index_is_fast(make):
     edit.setText("P0649")
     assert time.perf_counter() - t0 < 0.5
     assert len(_parts(p)) == 10
+
+
+def test_unopenable_index_shows_its_reason(qtbot):
+    from optray.gui.app import _EmptyIndex
+
+    browser = LensBrowser(lens_index=_EmptyIndex("FileNotFoundError: manifest.csv"))
+    qtbot.addWidget(browser)
+    assert browser._status.text() == "렌즈 목록을 열 수 없음: FileNotFoundError: manifest.csv"
+    browser._edit.setText("LA1131")
+    assert "manifest.csv" in browser._status.text()
+
+
+def test_default_extras_with_missing_archive_carries_the_error(qtbot, monkeypatch):
+    from optray.gui import app
+
+    def boom(_root):
+        raise FileNotFoundError("no manifest")
+
+    real = app._resolve
+    monkeypatch.setattr(app, "_resolve", lambda key: boom if key == "lens_index" else real(key))
+    extras = app.default_extras()
+    assert "no manifest" in extras["lens_browser"]["lens_index"].error
