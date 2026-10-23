@@ -13,7 +13,13 @@ ccr/fix-ac-misc.md.
 
 Clocks (A11, ``[perf].rebuild_clock``): the rebuild clocks start at the ``set_source`` call and are
 cumulative; both come from ``scripts/bench_realtime.py::time_rebuild_clocks`` (one definition for the
-bench and this file). The default beam (w0 = ENPD/2) is reported as info rows, not gated.
+bench and this file). A11 ``[perf].rebuild_clock``: "t0 = setter call; preview = first CacheStatus in {preview_ready, building_full,
+ready} of that generation; full = ready of that generation (cumulative, includes the preview tier)". The clock is
+cold-cache by definition: ``optray.wave.fft.clear_caches()`` runs right before the timed setter (outside the
+clock). A user changing w0 has no beam-dependent Debye kernels cached, whereas an earlier rebuild in the same
+process leaves them warm, so without the clear the result depended on test order (45-089: 0.215 s cold vs the
+0.2 s preview limit).
+The default beam (w0 = ENPD/2) is reported as info rows, not gated.
 """
 
 from __future__ import annotations
@@ -232,8 +238,11 @@ def ready_session_name(session) -> str:
 
 def _rebuild_after_source_change(session, w0_mm: float) -> tuple[float, float]:
     """Change the laser; return (seconds to a usable preview, seconds to the full cache), both from the setter
-    call (``[perf].rebuild_clock``)."""
+    call, cold FFT caches (module docstring)."""
+    from optray.wave.fft import clear_caches
+
     source = _laser(C["m2"], w0_mm=w0_mm)
+    clear_caches()
     return _bench_module().time_rebuild_clocks(lambda: session.set_source(source), session.cache_status)
 
 
@@ -273,6 +282,9 @@ def test_default_beam_rows_are_reported_not_gated(bench, part):
         result = session.open_lens(_DATA / "zmx" / f"{part}.zmx")
         assert result.ok, f"{part}: {result.message}"
         grid = GridSpec(n=N_FULL, preview_n=N_PREVIEW, auto_promote=False)
+        from optray.wave.fft import clear_caches
+
+        clear_caches()
         t_preview, t_full = _bench_module().time_rebuild_clocks(lambda: session.set_grid(grid), session.cache_status)
         _warm_up(session)
         p95 = _percentile(_timed_pass(session, 2018), 95)

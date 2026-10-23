@@ -422,6 +422,9 @@ class SessionProvider:
         w0 = self._base.w0_mm  # type: ignore[attr-defined]
         src = dataclasses.replace(self._base, w0_mm=(w0[0] * scale, w0[1] * scale))
         ses = self._session
+        from optray.wave.fft import clear_caches
+
+        clear_caches()  # cold FFT caches before the setter, as the AC-18 clock (kernels of an earlier rebuild are warm)
         return time_rebuild_clocks(
             lambda: ses.set_source(src),  # type: ignore[attr-defined]
             ses.cache_status,  # type: ignore[attr-defined]

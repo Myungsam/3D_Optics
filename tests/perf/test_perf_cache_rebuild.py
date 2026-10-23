@@ -9,6 +9,13 @@ Every test carries ``perf`` (wall-clock asserts). Limits come from ``tests/data/
 - ``test_in_glass_*``: ``section_at`` at random s inside the glass gaps (the slow in-glass queries), both tiers.
 - ``test_gsm_*``: ``section_at`` on a cache of the M2 = ``[perf].gsm_m2`` laser (9 Hermite-Gauss modes).
 
+Rebuild clock: "t0 = setter call; preview = first CacheStatus in {preview_ready, building_full,
+ready} of that generation; full = ready of that generation (cumulative, includes the preview tier)". The clock is
+cold-cache by definition: ``optray.wave.fft.clear_caches()`` runs right before the timed setter (outside the
+clock). A user changing w0 has no beam-dependent Debye kernels cached, whereas an earlier rebuild in the same
+process leaves them warm, so without the clear the result depended on test order (45-089: 0.215 s cold vs the
+0.2 s preview limit).
+
 The clocks and the glass-gap positions come from ``scripts/bench_realtime.py`` so the bench and these tests
 share one definition.
 """
@@ -137,11 +144,14 @@ def _min_p95(session, positions_of_pass, tier: str) -> float:
 def test_rebuild_clocks_within_limits(make_session, part):
     """Preview (256^2) and full (512^2) clocks of one rebuild, cumulative from the setter call."""
     session = make_session(part)
+    from optray.wave.fft import clear_caches
+
     clock = _bench_module().time_rebuild_clocks
     wl = session.source.wl_um
     previews, fulls = [], []
     for k in range(N_REBUILDS):
         source = _laser(wl, w0_mm=_W0_MM * (0.8, 1.2, 0.9)[k % 3])  # a different source every time
+        clear_caches()  # cold FFT caches, outside the clock (module docstring)
         t_preview, t_full = clock(lambda src=source: session.set_source(src), session.cache_status)
         previews.append(t_preview)
         fulls.append(t_full)
