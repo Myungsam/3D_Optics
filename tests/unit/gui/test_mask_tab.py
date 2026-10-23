@@ -652,3 +652,61 @@ def test_watchdog_retries_cancel_once(qtbot, monkeypatch):
     assert len(cancels) == 2 and cancels[0] == cancels[1] and cancels[0][1] == "mask"
     MockSession.cancel(s)
     s.close()
+
+
+# -- progress_updated (status panel feed) ---------------------------------------------------------
+def test_progress_updated_streams_mask_updates_ending_terminal(tab, qtbot):
+    tab.load_file("a.png")
+    seen: list[ProgressUpdate] = []
+    tab.progress_updated.connect(seen.append)
+    with qtbot.waitSignal(tab.job_finished, timeout=10_000):
+        tab.start()
+    assert seen and all(u.kind == "mask" for u in seen)
+    assert seen[-1].done and not seen[-1].cancelled and not seen[-1].failed
+    assert [u.done for u in seen[:-1]] == [False] * (len(seen) - 1)
+
+
+def test_progress_updated_includes_heartbeats_without_image(tab, qtbot, session):
+    tab.load_file("a.png")
+    tab._running = True
+    tab._t_start = time.perf_counter()
+    seen: list[ProgressUpdate] = []
+    tab.progress_updated.connect(seen.append)
+    g = session.generation
+    tab._post(tab._token, ProgressUpdate("mask", g, 0.3, 2, 5, None, 0.0, 0.0, True, False))
+    qtbot.waitUntil(lambda: len(seen) == 1, timeout=2_000)
+    assert seen[0].progress == 0.3
+
+
+def test_progress_updated_cleared_on_session_swap(qtbot):
+    s1, s2 = MockSession(step_s=0.2), MockSession(step_s=0.0)
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    w.set_session(s1)
+    w.load_file("a.png")
+    w.start()
+    qtbot.waitUntil(lambda: w._progress.value() > 0, timeout=5_000)
+    seen: list[ProgressUpdate] = []
+    w.progress_updated.connect(seen.append)
+    w.set_session(s2)
+    assert seen and seen[-1].kind == "mask" and seen[-1].done and seen[-1].cancelled
+    s1.close()
+    s2.close()
+
+
+def test_progress_updated_reports_cancel_and_failed_start(qtbot, session):
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    w.set_session(session)
+    w.load_file("a.png")
+    seen: list[ProgressUpdate] = []
+    w.progress_updated.connect(seen.append)
+
+    def boom(*a, **k):
+        raise RuntimeError("x")
+
+    orig, session.start_mask_imaging = session.start_mask_imaging, boom
+    w.start()
+    assert seen[-1].failed and seen[-1].done and seen[-1].kind == "mask"
+    session.start_mask_imaging = orig
+    session.close()
