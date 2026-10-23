@@ -989,3 +989,44 @@ def test_route_fit_equals_the_sphere_cosines_objective_bit_for_bit():
         for probe in [c, c * 0.9, np.zeros(2), rng.normal(0.0, 0.1, 2)]:
             assert seen[0](probe) == want(probe)
         assert got is not None
+
+
+def test_a_token_set_during_warm_stops_the_running_entry_and_stores_nothing(glass):
+    """warm_interiors runs each gap's entry in ``wave.cancel.scope(token)``: a token set at the k-th poll of a running
+    entry (the a2 operator's Newton/aperture/apply polls) stops it there; no entry is stored, the next gap is skipped,
+    and a later at(s) makes its own, equal to a fresh cache's."""
+    from optray.wave import fft as wfft
+
+    system = _load("45-089")
+    source = LaserSource(0.5876, (1.0, 1.0), -50.0, (1.0, 1.0))
+    grid = GridSpec(n=128, preview_n=64, auto_promote=False)
+    fresh = pl.WavePipeline(system, glass, source, grid).build_cache()
+    want = {s: np.asarray(fresh.at(s).u).copy() for s in (1.0, 2.5)}
+
+    class Token:
+        def __init__(self, at, piece=None):
+            self.at, self.piece, self.polls, self.gap0_done_at = at, piece, 0, None
+
+        def is_cancelled(self):
+            self.polls += 1
+            if self.piece is not None and self.gap0_done_at is None and 0 in self.piece.entries:
+                self.gap0_done_at = self.polls  # the first poll after gap 0's entry was stored
+            return self.at is not None and self.polls >= self.at
+
+    probe = pl.WavePipeline(system, glass, source, grid).build_cache()
+    full = Token(None, _interior(probe))
+    with wfft.fft_threads_scope(1):  # serial gap tasks: gap 0's polls come first
+        probe.warm_interiors(full)
+    gap0 = full.gap0_done_at - 1  # polls up to and including gap 0's entry (its pre-start check is poll 1)
+    assert gap0 > 5 and sorted(_interior(probe).entries) == [0, 1]
+    for k in (2, gap0 // 2, gap0):
+        cache = pl.WavePipeline(system, glass, source, grid).build_cache()
+        token = Token(k)
+        with wfft.fft_threads_scope(1):
+            cache.warm_interiors(token)
+        piece = _interior(cache)
+        assert token.polls == k + 1, k  # stopped at its k-th poll; gap 1's pre-start check skipped it
+        assert piece.entries == {} and piece.replay_ops == {}, k
+        for s, u in want.items():
+            np.testing.assert_array_equal(cache.at(s).u, u)
+        assert sorted(piece.entries) == [0, 1]

@@ -1139,10 +1139,10 @@ class PipelineCache:
 
     def warm_interiors(self, cancel: CancelToken | None = None) -> None:
         """Make every in-glass entry plane now (one task per glass gap on ``wave.fft.thread_map``: at most the caller's
-        ``fft_threads()`` at once, each task on a budget of 1; returns when all are made or skipped because ``cancel``
-        was set before the gap started), so the first section in each gap costs one hop (module docstring, "In-glass
-        sections"). For the session's background after ``ready``; queries meanwhile wait only for their own gap's
-        entry. Kept entries are not made again."""
+        ``fft_threads()`` at once, each task on a budget of 1; returns when all are made or ``cancel`` is set: a gap
+        not started is skipped and a running one stops at its next poll with nothing stored), so the first section in
+        each gap costs one hop (module docstring, "In-glass sections"). For the session's background after ``ready``;
+        queries meanwhile wait only for their own gap's entry. Kept entries are not made again."""
         gaps = [(piece, i) for piece in self._pieces if isinstance(piece, _Interior) for i in range(len(piece.gaps))]
         wfft.thread_map(lambda gap: _warm(gap[0], gap[1], cancel), gaps)
 
@@ -2168,13 +2168,15 @@ class _Build:
 
 
 def _warm(piece: _Interior, i: int, cancel: CancelToken | None) -> None:
-    """Make gap ``i``'s entry plane unless ``cancel`` is set (:meth:`PipelineCache.warm_interiors`). A failure is left
-    to the query, which makes the entry again and raises."""
+    """Make gap ``i``'s entry plane unless ``cancel`` is set (:meth:`PipelineCache.warm_interiors`). The entry runs in
+    ``wave.cancel.scope(cancel)``, so a token set meanwhile stops it at its next poll; nothing is stored then, and the
+    first query of the gap makes the entry itself. A failure is likewise left to the query, which raises."""
     if cancel is not None and cancel.is_cancelled():
         return
     try:
-        piece.entry(i)
-    except Exception:  # noqa: BLE001 - the query that needs this entry reports it
+        with wcancel.scope(cancel):
+            piece.entry(i)
+    except Exception:  # noqa: BLE001 - CancelledError, or a failure the query that needs this entry reports
         return
 
 
