@@ -34,8 +34,7 @@ _OUT_S_MM = 200.0
 # Recording waits are generous so a loaded machine still yields a recording; the real time limits are
 # asserted from the recorded timestamps in the perf tests.
 _RECORD_TIMEOUT_FACTOR = 4.0
-_FIRST_IMAGE_WAIT_S = 5.0
-_QUIET_PERIOD_S = 0.2  # after a cancelled-done update, anything arriving is an update after done
+_FIRST_IMAGE_WAIT_S = 30.0  # hang guard only (loaded machines, -n 2/3)
 _KINDS = ["led", "mask"]
 
 pytestmark = [pytest.mark.ac("AC-19")]
@@ -173,7 +172,7 @@ def cancel_jobs() -> dict[str, _CancelJob]:
             if not rec.finished.wait(timeout=_RECORD_TIMEOUT_FACTOR * _C["max_cancel_s"]):
                 session.cancel()
                 pytest.fail(f"{which}: cancel(gen) produced no done update")
-            time.sleep(_QUIET_PERIOD_S)
+            session.close()  # joins the worker (scheduler shutdown waits for running jobs): nothing can arrive later
             out[which] = _CancelJob(t_cancel=t_cancel, gen=gen, settled=rec.snapshot())
         finally:
             session.close()

@@ -218,9 +218,9 @@ def test_section_at_p95_latency_within_limit(bench, ready_session):
 @pytest.mark.parametrize("ready_session", PARTS, indirect=True)
 def test_section_at_median_latency_within_limit(bench, ready_session):
     session = ready_session
+    # A11 (w6-lanes.md): "p95 <= 0.2 s, median <= 0.12 s, min over 3 passes": median per pass, minimum over passes
     _warm_up(session)
-    times = _timed_pass(session, 1018)
-    median = _percentile(times, 50)
+    median = min(_percentile(_timed_pass(session, 1018 + k), 50) for k in range(N_P95_PASSES))
     bench("section_at", ready_session_name(session), "median_s", median, C["max_median_s"])
     assert median <= C["max_median_s"], f"median {median:.4f} s > {C['max_median_s']} s"
 
