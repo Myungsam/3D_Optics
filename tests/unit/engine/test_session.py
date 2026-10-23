@@ -1587,25 +1587,48 @@ def _wait_for(pred, what: str) -> None:
         time.sleep(0.002)
 
 
+WARM_DELAY_TEST_S = 0.02
+
+
 @pytest.fixture
-def warm_fake(fake):
+def warm_fake(fake, monkeypatch):
     fake.warm_gate = threading.Event()
     fake.warm_gate.set()
+    monkeypatch.setattr(session_mod, "WARM_DELAY_S", WARM_DELAY_TEST_S)  # keep the tests quick
     return fake
 
 
-def test_both_tiers_are_warmed_after_the_full_build_without_any_query(sess, warm_fake):
-    """The full tier is warmed after ready; the preview, published first, is warmed too, but only after the full
-    build has finished (R8: no warming during a build), so it never slows the full tier."""
+def test_only_the_full_tier_is_warmed_after_ready_without_any_query(sess, warm_fake):
+    """The full tier is warmed after ready; the preview never is (its first in-glass hit is 55-120 ms, while a preview
+    warm ran into the full build and the next rebuild: rebuild clock x1.2-2.5, perf-session warm A/B)."""
     sess.set_system(_thin_lens())
     warm_fake.calls.clear()
     gen = sess.set_source(_laser())
     _wait_state(sess, ("ready",), gen)
-    _wait_for(
-        lambda: sorted(c for c in _warm_events(warm_fake) if c[0] == "warmed") == [("warmed", False), ("warmed", True)],
-        "both tiers warmed",
-    )
+    _wait_for(lambda: ("warmed", False) in warm_fake.calls, "the full tier warmed")
+    time.sleep(0.05)
+    assert [c for c in _warm_events(warm_fake) if c[0] == "warm"] == [("warm", False)]  # no preview warm
     assert not [c for c in warm_fake.calls if c[0] == "at"]  # nothing was queried
+
+
+def test_the_warm_waits_its_delay_after_ready_and_a_setter_inside_it_skips_it(sess, warm_fake, monkeypatch):
+    """WARM_DELAY_S: a setter right after ready (a slider drag, a source edit) cancels the warm before it starts, so
+    a warm never competes with the rebuild that follows it closely."""
+    monkeypatch.setattr(session_mod, "WARM_DELAY_S", 0.3)
+    sess.set_system(_thin_lens())
+    _wait_state(sess, ("ready",), sess.generation)
+    time.sleep(0.5)
+    warm_fake.calls.clear()
+    warm_fake.warm_started.clear()
+    gen = sess.set_source(_laser(w0=1.5))
+    _wait_state(sess, ("ready",), gen)
+    sess.set_source(_laser(w0=2.0))  # inside the delay of gen's warm
+    _wait_state(sess, ("ready",), sess.generation)
+    t_ready = time.monotonic()
+    assert warm_fake.warm_started.wait(WAIT_S)
+    assert time.monotonic() - t_ready >= 0.2  # the newest warm waited (most of) its delay
+    time.sleep(0.05)
+    assert [c for c in _warm_events(warm_fake) if c[0] == "warm"] == [("warm", False)]  # gen's warm was skipped
 
 
 def test_warming_never_delays_the_preview_or_ready_and_waits_for_the_full_build(sess, warm_fake):
@@ -1638,7 +1661,7 @@ def _blocked_warm_after_ready(s: Session, fake: _FakeFactory) -> int:
     """A ready generation whose full-tier warm is running and blocked on the gate."""
     s.set_system(_thin_lens())
     _wait_state(s, ("ready",), s.generation)
-    _wait_for(lambda: len([c for c in _warm_events(fake) if c[0] == "warmed"]) == 2, "first warm")
+    _wait_for(lambda: ("warmed", False) in fake.calls, "first warm")
     fake.warm_gate.clear()
     fake.warm_started.clear()
     fake.calls.clear()

@@ -35,13 +35,15 @@ State rules:
   preview losing the GIL to the full build). ``preview_n == n`` builds the full tier once
   (``building_preview`` -> ``ready``), which then serves every tier. No cache is built without a lens or
   a source, or for an LED source (state ``idle``; LED sections are ``start_led_section``).
-- Warming (perf-cache 3648dec): after a tier publishes, a cache with ``warm_interiors`` (PipelineCache;
+- Warming (perf-cache 3648dec): after the full tier's ``ready`` (never after ``preview_ready``: a preview
+  warm ran into the full build and the next rebuild), a cache with ``warm_interiors`` (PipelineCache;
   GsmCache and fakes have none and are skipped) makes its in-glass entry planes in a background-lane job
-  of kind ``"cache"`` that does not supersede the build. The job first waits at its checkpoint while the
-  build runs (R8: no warming during a build; the preview tier is warmed after the full build ends), and
-  its token is the job's plus the tier's build token, so a bump, ``cancel(gen | None, "cache")``,
-  ``cancel()`` and ``close()`` stop it; ``cancel(gen)`` (LED / mask) does not. It never delays a
-  publish and is not part of the rebuild clock.
+  of kind ``"cache"`` that does not supersede the build. The job waits at its checkpoint while a build
+  runs, then ``WARM_DELAY_S``, and starts only if no setter came meanwhile: an entry already being made
+  cannot be interrupted, so a warm started right before a setter would compete with the next build
+  (rebuild clock x1.2-2.5 in the W6 warm A/B). Its token is the job's plus the tier's build token, so a
+  bump, ``cancel(gen | None, "cache")``, ``cancel()`` and ``close()`` stop it before the next gap;
+  ``cancel(gen)`` (LED / mask) does not. It never delays a publish.
 - ``section_at`` serves the newest cache of the current generation; while none exists yet it waits
   up to ``SECTION_WAIT_S`` for the preview (``TimeoutError`` after that), and it raises
   ``RuntimeError`` when the build failed or was cancelled. The wait is for non-GUI callers (AC tests,
@@ -201,6 +203,9 @@ _ONE_BUILD: tuple[_BuildStep, ...] = ((False, "building_preview", "full (preview
 GSM_PREVIEW_MODES = 1
 """Modes of the GSM preview tier: the embedded Gaussian, no replay per section; the modes are the full tier's."""
 
+WARM_DELAY_S = 0.3
+"""Wait after ``ready`` before warming; a setter inside it skips the warm (a slider drag never warms)."""
+
 _import_module = importlib.import_module
 
 
@@ -335,10 +340,16 @@ def _ignore(_: ProgressUpdate) -> None:
 
 
 def _warm_job(warm: Callable[[CancelToken], None], tier: _TierToken, ctx: JobContext) -> None:
-    """Background job: wait out the build (checkpoint), then ``warm_interiors`` under the job and tier tokens."""
+    """Background job: wait out any build (checkpoint) and ``WARM_DELAY_S``, then ``warm_interiors`` under the job and
+    tier tokens unless they were set meanwhile."""
     if ctx.checkpoint():
         return
     token = _AnyToken(ctx.token, tier)
+    deadline = time.monotonic() + WARM_DELAY_S
+    while (rest := deadline - time.monotonic()) > 0.0:
+        if token.is_cancelled():
+            return
+        time.sleep(min(rest, 0.01))
     if not token.is_cancelled():
         warm(token)
 
@@ -396,7 +407,7 @@ def _build_job(
         status = CacheStatus(gen, built, built_msg, time.perf_counter() - t0)
         if not _publish(ref, status, on_status, cache, preview, token):
             return
-        warm = getattr(cache, "warm_interiors", None)
+        warm = None if preview else getattr(cache, "warm_interiors", None)
         sess = ref()
         if warm is not None and sess is not None:
             sess._submit_warm(gen, warm, token)
