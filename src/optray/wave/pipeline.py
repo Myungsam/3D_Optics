@@ -272,6 +272,7 @@ from optray.geometry.frames import surface_frames, vertex_s_mm
 from optray.paraxial.parabasal import parabasal_matrices, tangent_bases
 from optray.trace.aiming import aim_chief_ray
 from optray.trace.tracer import trace
+from optray.wave import fft as wfft
 from optray.wave.pilot import is_in, near_caustic_warning, segment_route, waist_plane_s_mm
 from optray.wave.pilot import propagate as propagate_pilot
 from optray.wave.pilot_m2 import M2_ROUTE_MIN, RouteFit, fit_route, nyquist_ratio, sphere_cosines
@@ -998,20 +999,13 @@ class PipelineCache:
         return out
 
     def warm_interiors(self, cancel: CancelToken | None = None) -> None:
-        """Make every in-glass entry plane now (one thread per glass gap; returns when all are made or ``cancel`` was
-        set before a gap started), so the first section in each gap costs one hop (module docstring, "In-glass
+        """Make every in-glass entry plane now (one task per glass gap on ``wave.fft.thread_map``: at most the caller's
+        ``fft_threads()`` at once, each task on a budget of 1; returns when all are made or skipped because ``cancel``
+        was set before the gap started), so the first section in each gap costs one hop (module docstring, "In-glass
         sections"). For the session's background after ``ready``; queries meanwhile wait only for their own gap's
         entry. Kept entries are not made again."""
-        jobs = [
-            threading.Thread(target=_warm, args=(piece, i, cancel), daemon=True)
-            for piece in self._pieces
-            if isinstance(piece, _Interior)
-            for i in range(len(piece.gaps))
-        ]
-        for job in jobs:
-            job.start()
-        for job in jobs:
-            job.join()
+        gaps = [(piece, i) for piece in self._pieces if isinstance(piece, _Interior) for i in range(len(piece.gaps))]
+        wfft.thread_map(lambda gap: _warm(gap[0], gap[1], cancel), gaps)
 
     def replay_warnings(self) -> list[WaveWarning]:
         """The warnings of the CALLING THREAD's most recent :meth:`replay` on this cache (contract v1.9 C2: "the most

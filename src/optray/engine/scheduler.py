@@ -1,12 +1,12 @@
 """Job scheduler for the engine session (plan §2(c) thread policy). No Qt.
 
-One ``ThreadPoolExecutor`` serves two lanes: ``interactive`` (1 thread, ``scipy.fft`` workers = 4)
-for z queries and cache rebuilds and ``background`` (2 threads, workers = 1) for LED and mask
-accumulation. A job runs inside its lane's ``scipy.fft.set_workers`` context, which the wave layer
-reads (``wave.fft.workers``, F-asm-8); every lane thread at full FFT width stays within 8 cores (R8).
-Measured here, FFT workers > 1 gain nothing (prof-led), so parallel work means threads within that
-budget. Background jobs yield at ``JobContext.checkpoint()`` while interactive work is queued or
-running (bounded, see below).
+One ``ThreadPoolExecutor`` serves two lanes: ``interactive`` (1 thread) for z queries and cache
+rebuilds and ``background`` (2 threads) for LED and mask accumulation and cache warming. R8: each lane
+has a budget of ``LANE_THREAD_BUDGET`` threads (2 lanes × 4 ≤ 8 cores) and a job runs under
+``wave.fft.fft_threads_scope(job_fft_threads(lane))`` (lane budget / lane threads: interactive 4,
+background 2), which bounds ``thread_map`` and the batch FFT split inside it (scipy.fft workers > 1
+gain nothing on this build, prof-led, so parallel work means threads). Background jobs yield at
+``JobContext.checkpoint()`` while interactive work is queued or running (bounded, see below).
 
 A job is ``fn(ctx)``. It reports progress through ``ctx.report`` and polls ``ctx.token`` (and calls
 ``ctx.checkpoint()``) at sample boundaries. The scheduler adds:
@@ -18,7 +18,8 @@ A job is ``fn(ctx)``. It reports progress through ``ctx.report`` and polls ``ctx
   moment the job is cancelled, or an error update when ``fn`` raises (see :func:`is_error`).
   Cancelling queues the terminal update at once (well inside ``CANCEL_DEADLINE_S``) and every
   later update of that job is dropped, so nothing arrives after the terminal update;
-- supersession: ``submit`` cancels earlier jobs of the same kind; ``cancel`` selects by generation
+- supersession: ``submit`` cancels earlier jobs of the same kind (unless ``supersede=False``, for a
+  helper job that must not stop the job it follows); ``cancel`` selects by generation
   and/or kind (no arguments cancels everything).
 
 Delivery. A job's updates go through a per-job FIFO and are delivered **outside** the job lock by
@@ -56,7 +57,6 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Literal
 
 import numpy as np
-import scipy.fft
 from numpy.typing import NDArray
 
 from optray.contracts.engine_api import (
@@ -68,12 +68,19 @@ from optray.contracts.engine_api import (
     ProgressUpdate,
 )
 from optray.contracts.wave_types import WaveWarning
+from optray.wave.fft import fft_threads_scope
 
 Lane = Literal["interactive", "background"]
 
 LANE_THREADS: dict[Lane, int] = {"interactive": 1, "background": 2}
-LANE_FFT_WORKERS: dict[Lane, int] = {"interactive": 4, "background": 1}
-"""``scipy.fft`` workers of a job thread per lane (R8: Σ threads × workers ≤ 8 cores)."""
+LANE_THREAD_BUDGET: dict[Lane, int] = {"interactive": 4, "background": 4}
+"""Threads a lane may use at once (R8: 2 lanes × 4 ≤ 8 cores), shared by its concurrent jobs."""
+
+
+def job_fft_threads(lane: Lane) -> int:
+    """``wave.fft.fft_threads`` budget of one job of ``lane``: the lane budget over its concurrent jobs."""
+    return max(1, LANE_THREAD_BUDGET[lane] // LANE_THREADS[lane])
+
 
 ERROR_PREFIX = "error: "
 """Message prefix of the terminal update of a job that raised (no error field in the contract)."""
@@ -98,6 +105,7 @@ __all__ = [
     "Scheduler",
     "Token",
     "is_error",
+    "job_fft_threads",
 ]
 
 
@@ -275,7 +283,7 @@ class JobContext:
         self.token = job.token
         self.generation = job.generation
         self.kind = job.kind
-        self.fft_workers = LANE_FFT_WORKERS[job.lane]
+        self.fft_threads = job_fft_threads(job.lane)
 
     def report(
         self,
@@ -333,13 +341,14 @@ class Scheduler:
         on_progress: ProgressCallback,
         *,
         lane: Lane = "background",
+        supersede: bool = True,
     ) -> Job:
-        """Queue a job. Earlier live jobs of the same kind are cancelled first."""
+        """Queue a job. Earlier live jobs of the same kind are cancelled first (``supersede``)."""
         job = Job(kind, lane, generation, on_progress)
         with self._cond:
             if self._closed:
                 raise RuntimeError("scheduler is shut down")
-            stale = [j for j in self._jobs if j.kind == kind]
+            stale = [j for j in self._jobs if j.kind == kind] if supersede else []
             self._jobs.append(job)
             self._pending[lane].append((job, fn))
         for j in stale:
@@ -423,7 +432,7 @@ class Scheduler:
     def _run(self, job: Job, fn: Callable[[JobContext], None]) -> None:
         try:
             if not job.cancelled:
-                with scipy.fft.set_workers(LANE_FFT_WORKERS[job.lane]):
+                with fft_threads_scope(job_fft_threads(job.lane)):
                     fn(JobContext(job, self))
         except BaseException as exc:  # report, never crash the pool thread
             error = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__

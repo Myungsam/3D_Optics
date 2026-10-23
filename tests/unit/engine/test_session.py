@@ -41,6 +41,7 @@ from optray.contracts.source_imaging_types import (
 )
 from optray.contracts.wave_types import Field, FieldCache, GridSpec, WavePipeline
 from optray.contracts.zmx_types import build_system, make_surface, paraxial_surface
+from optray.engine import scheduler as scheduler_mod
 from optray.engine import session as session_mod
 from optray.engine.session import Session
 from optray.geometry.frames import vertex_s_mm
@@ -112,6 +113,20 @@ class _FakeCache:
         return self._range
 
 
+class _WarmCache(_FakeCache):
+    """A cache with ``warm_interiors`` (PipelineCache, perf-cache 3648dec): blocks on ``factory.warm_gate``."""
+
+    def warm_interiors(self, cancel=None) -> None:
+        f = self._factory
+        f.calls.append(("warm", self.is_preview))
+        f.warm_started.set()
+        while not f.warm_gate.wait(0.005):
+            if cancel is not None and cancel.is_cancelled():
+                f.calls.append(("warm_cancelled", self.is_preview))
+                return
+        f.calls.append(("warmed", self.is_preview))
+
+
 class _FakePipeline:
     def __init__(self, factory: _FakeFactory, system, glass, source, grid, surface_model) -> None:
         self.factory, self.system, self.source, self.grid, self.surface_model = (
@@ -131,7 +146,8 @@ class _FakePipeline:
         if f.error is not None:
             raise f.error
         rng = f.s_range or (-1e3, vertex_s_mm(self.system)[-1])
-        return _FakeCache(self.source, self.grid, preview, rng, f, cancel)
+        kind = _WarmCache if f.warm_gate is not None else _FakeCache
+        return kind(self.source, self.grid, preview, rng, f, cancel)
 
 
 class _FakeFactory:
@@ -156,6 +172,8 @@ class _FakeFactory:
         self.at_gate.set()
         self.at_started = threading.Event()
         self.query_tokens: list = []  # the per-query token of every at() (v1.12)
+        self.warm_gate: threading.Event | None = None  # set: caches get warm_interiors (blocks until the gate)
+        self.warm_started = threading.Event()
 
     def __call__(self, system, glass, source, grid, surface_model="ray") -> WavePipeline:
         p = _FakePipeline(self, system, glass, source, grid, surface_model)
@@ -1553,3 +1571,134 @@ def test_cancel_none_also_keeps_a_published_preview_served(sess, fake):
     _wait_state(sess, ("cancelled",), gen)
     assert sess.section_at(10.0).is_preview
     fake.full_gate.set()
+
+
+# --- perf-cache 3648dec: in-glass entry planes warmed in the background after a tier publishes ---------------
+
+
+def _warm_events(fake: _FakeFactory) -> list[tuple]:
+    return [c for c in fake.calls if c[0] in ("warm", "warmed", "warm_cancelled")]
+
+
+def _wait_for(pred, what: str) -> None:
+    deadline = time.monotonic() + WAIT_S
+    while not pred():
+        assert time.monotonic() < deadline, what
+        time.sleep(0.002)
+
+
+@pytest.fixture
+def warm_fake(fake):
+    fake.warm_gate = threading.Event()
+    fake.warm_gate.set()
+    return fake
+
+
+def test_both_tiers_are_warmed_after_the_full_build_without_any_query(sess, warm_fake):
+    """The full tier is warmed after ready; the preview, published first, is warmed too, but only after the full
+    build has finished (R8: no warming during a build), so it never slows the full tier."""
+    sess.set_system(_thin_lens())
+    warm_fake.calls.clear()
+    gen = sess.set_source(_laser())
+    _wait_state(sess, ("ready",), gen)
+    _wait_for(
+        lambda: sorted(c for c in _warm_events(warm_fake) if c[0] == "warmed") == [("warmed", False), ("warmed", True)],
+        "both tiers warmed",
+    )
+    assert not [c for c in warm_fake.calls if c[0] == "at"]  # nothing was queried
+
+
+def test_warming_never_delays_the_preview_or_ready_and_waits_for_the_full_build(sess, warm_fake):
+    sess.set_system(_thin_lens())
+    _wait_state(sess, ("ready",), sess.generation)
+    warm_fake.warm_gate.clear()  # every warm blocks
+    warm_fake.full_gate.clear()
+    warm_fake.calls.clear()
+    warm_fake.warm_started.clear()
+    seen: list[str] = []
+    done = threading.Event()
+
+    def on_status(st: CacheStatus) -> None:
+        seen.append(st.state)
+        if st.state == "ready":
+            done.set()
+
+    gen = sess.rebuild_cache(on_status)
+    _wait_state(sess, ("building_full",), gen)
+    time.sleep(0.05)  # give a misplaced preview warm the chance to start
+    assert not warm_fake.warm_started.is_set()  # no warming while the full tier builds
+    warm_fake.full_gate.set()
+    assert done.wait(WAIT_S)  # ready is published although every warm blocks
+    assert seen == ["building_preview", "preview_ready", "building_full", "ready"]
+    assert warm_fake.warm_started.wait(WAIT_S)
+    warm_fake.warm_gate.set()
+
+
+def _blocked_warm_after_ready(s: Session, fake: _FakeFactory) -> int:
+    """A ready generation whose full-tier warm is running and blocked on the gate."""
+    s.set_system(_thin_lens())
+    _wait_state(s, ("ready",), s.generation)
+    _wait_for(lambda: len([c for c in _warm_events(fake) if c[0] == "warmed"]) == 2, "first warm")
+    fake.warm_gate.clear()
+    fake.warm_started.clear()
+    fake.calls.clear()
+    gen = s.rebuild_cache()
+    _wait_state(s, ("ready",), gen)
+    assert fake.warm_started.wait(WAIT_S)
+    return gen
+
+
+@pytest.mark.parametrize("action", ["set_source", "cancel_cache", "cancel_all"])
+def test_a_bump_or_a_cache_cancel_stops_the_warming(sess, warm_fake, action):
+    gen = _blocked_warm_after_ready(sess, warm_fake)
+    if action == "set_source":
+        sess.set_source(_laser(w0=2.0))
+    elif action == "cancel_cache":
+        sess.cancel(gen, "cache")
+    else:
+        sess.cancel()
+    _wait_for(lambda: ("warm_cancelled", False) in warm_fake.calls, "the running warm saw its token")
+    warm_fake.warm_gate.set()
+    _wait_state(sess, ("ready",), sess.generation)
+    assert sess.section_at(10.0).generation == sess.generation  # a cancel leaves the cache itself served
+
+
+def test_a_background_cancel_of_the_generation_leaves_the_warming_alone(sess, warm_fake):
+    gen = _blocked_warm_after_ready(sess, warm_fake)
+    sess.cancel(gen)  # LED / mask only
+    time.sleep(0.05)
+    assert not [c for c in warm_fake.calls if c[0] == "warm_cancelled"]
+    warm_fake.warm_gate.set()
+    _wait_for(lambda: ("warmed", False) in warm_fake.calls, "the warm finished")
+
+
+def test_close_returns_promptly_while_warming(warm_fake):
+    s = Session(pipeline_factory=warm_fake)
+    _blocked_warm_after_ready(s, warm_fake)
+    t0 = time.monotonic()
+    s.close()
+    assert time.monotonic() - t0 < scheduler_mod.SHUTDOWN_TIMEOUT_S  # the warm saw the token: nothing abandoned
+    assert ("warm_cancelled", False) in warm_fake.calls
+    warm_fake.warm_gate.set()
+
+
+def test_a_cache_without_warm_interiors_gets_no_warm_job(lens_sess, fake):
+    """GsmCache and plain fakes have no ``warm_interiors``: nothing is submitted for them."""
+    assert not [j for j in lens_sess._scheduler._jobs if j.lane == "background"]
+
+
+def test_the_real_pipeline_cache_has_its_glass_entries_made_after_ready_without_a_query():
+    from optray.wave.pipeline import _Interior
+
+    s = Session()
+    try:
+        s.set_grid(GridSpec(n=64, preview_n=32, auto_promote=False))
+        assert s.open_lens(LA1131).ok
+        gen = s.set_source(LaserSource(wl_um=0.5876, w0_mm=(1.0, 1.0), waist_s_mm=0.0, m2=(1.0, 1.0)))
+        _wait_state(s, ("ready",), gen)
+        interiors = [p for p in s._full._pieces if isinstance(p, _Interior)]
+        assert interiors and all(p.gaps for p in interiors)
+        _wait_for(lambda: all(len(p.entries) == len(p.gaps) for p in interiors), "every glass entry plane made")
+        assert not s._sections  # no section was asked for
+    finally:
+        s.close()
