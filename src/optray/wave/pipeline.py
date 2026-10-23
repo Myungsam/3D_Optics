@@ -1834,8 +1834,12 @@ class _Build:
         diag = res.diagnostics
         if bind.get("theta_max_rad") is None and "theta_max_rad" in diag:
             bind = {**bind, "theta_max_rad": float(diag["theta_max_rad"])}
-        plan = getattr(prop, "handoff_plan", None)
-        plan = None if plan is None else plan(field, pilot, length)  # the build call's concentric → ASM hand-off
+        plan = getattr(prop, "handoff_plan", None)  # the build call's concentric → ASM hand-off
+        if plan is not None and record is not None and all(leg[0] != "concentric" for leg in record):
+            # no concentric leg ran: handoff_plan's answer without one (it would re-plan the legs to find that)
+            plan = (None, None, False) if prop.grid.auto_promote else None  # type: ignore[attr-defined]
+        elif plan is not None:
+            plan = plan(field, pilot, length)
         prop = replace(self.pop4, **bind)  # type: ignore[type-var]
         if plan is not None:
             prop = replace(prop, handoff=plan)  # frozen for at() and replay (arch-caustic P2 risk)

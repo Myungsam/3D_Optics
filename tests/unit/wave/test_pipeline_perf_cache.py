@@ -722,3 +722,18 @@ def test_queries_of_different_planes_do_not_wait_for_each_other(dedup_cache, mon
     release.set()
     for t in threads:
         t.join(10.0)
+
+
+def test_the_built_hand_off_equals_handoff_plan_on_every_segment(replay_cases, memo_cases, glass, la1131):
+    """The build takes a segment's concentric → ASM hand-off from its recorded legs when no concentric leg ran (the
+    answer handoff_plan gives then) and asks handoff_plan otherwise: equal to handoff_plan on every segment of the
+    replay cases, the memo cases (routed caustic build, PARAXIAL focus) and a promoted plane wave."""
+    caches = [c for c, _ in replay_cases] + [c for c, _, _ in memo_cases]
+    caches.append(pl.WavePipeline(la1131, glass, PlaneWaveSource(WL_UM, 8.0), GridSpec(n=128, n_max=512)).build_cache())
+    kinds = set()
+    for cache in caches:
+        for seg in _segments(cache):
+            again = seg.prop.handoff_plan(seg.start[0], seg.start[1], seg.length)
+            assert seg.prop.handoff == again, (seg.lo, seg.hi)
+            kinds |= {leg[0] for leg in seg.plans[(id(seg.start[0]), seg.length)].plan}
+    assert "concentric" in kinds and kinds - {"concentric"}  # both branches ran
