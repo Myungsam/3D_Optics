@@ -33,6 +33,8 @@ with (DATA / "ac_constants.toml").open("rb") as _fh:
 # promotion): (complex rel L2, intensity rel L2) bounds, numerics-only (no AC key). Measured 2026-10-23: LA1131
 # 4.1e-4 / 6.6e-6, AL100200G 1.6e-3 / 3.1e-5, 45-089 2.7e-2 / 6.8e-3 (w0 overfills its r = 1.25 mm). The gap is the
 # diffraction the geometric a2 map leaves out (a2 with rays at every pixel agrees with 128² rays to 1e-8 on LA1131).
+# 45-089's apertures clip 4.5 % of that beam: its in-glass sections carry the edge warning (EDGE_CLIP_WARN_REL; user
+# decision 2026-10-23), since the clip edge's diffraction is under-sampled (1.2e-2 grid dependence, 512² vs 1024²).
 IN_GLASS_BOUND = {"LA1131": (1e-3, 2e-5), "AL100200G": (3e-3, 1e-4), "45-089": (4e-2, 1.2e-2)}
 HOP_POWER_REL = 1e-6  # the hop is free propagation in one medium: it keeps the entry's power
 HOP_GRID_REL = 5e-5  # LA1131 hop at 512² vs 1024² (measured 1.0e-5; its distance to a2 is 4e-4 on both)
@@ -371,7 +373,7 @@ def _on_grid(a, b):
 def test_in_glass_sections_stay_within_the_pinned_bounds_of_the_a2_path(glass, part):
     """The AC-18 beam at [ac18].n (no promotion): every in-glass section against the former a2 trace to the same plane
     within ``IN_GLASS_BOUND`` (complex and intensity rel L2), the hop keeps the entry's power, and the sections warn
-    the same kinds as the a2 path did."""
+    the same kinds as the a2 path did, plus the one aperture-edge warning where the element clips (45-089 only)."""
     system = _load(part)
     source = LaserSource(system.wavelengths_um[0], (1.0, 1.0), -50.0, (1.0, 1.0))
     grid = GridSpec(n=int(AC18["n"]), preview_n=256, auto_promote=False)
@@ -391,7 +393,9 @@ def test_in_glass_sections_stay_within_the_pinned_bounds_of_the_a2_path(glass, p
             ia, ib = np.abs(a) ** 2, np.abs(b) ** 2
             assert np.linalg.norm(ib - ia) / np.linalg.norm(ia) <= tol_i, s
             assert pl._power(new) == pytest.approx(pl._power(piece.entry(i)[1].field), rel=HOP_POWER_REL)
-            kinds = {code for code, _ in cache.warnings_at(s)} - {code for code, _ in piece.prior}
+            edge = [w for w in cache.warnings_at(s) if "구경 가장자리 회절" in w[1]]
+            assert len(edge) == (1 if part == "45-089" else 0), (s, edge)
+            kinds = {code for code, _ in set(cache.warnings_at(s)) - set(edge)} - {code for code, _ in piece.prior}
             assert kinds == {code for code, _ in former.warnings}, s
 
 
@@ -874,3 +878,39 @@ def test_a_cancelled_ac18_build_ends_within_the_cancel_deadline(glass, part, n):
         late = time.perf_counter() - token.set_at[0]
         timer.cancel()
         assert late <= CANCEL_DEADLINE_S, f"{part} n {n} at {frac:.0%}: ended {late:.3f} s after the cancel"
+
+
+# --- in-glass aperture-edge warning (user decision 2026-10-23) ------------------------------------------------------
+
+
+@pytest.mark.parametrize("part", AC18["parts"])
+def test_in_glass_sections_warn_once_where_an_element_aperture_clips_the_beam(glass, part, monkeypatch):
+    """The AC-18 beam: 45-089's apertures clip 4.5 % (≥ EDGE_CLIP_WARN_REL) and each of its in-glass sections and
+    replays carries exactly one aperture-edge nyquist; LA1131 and AL100200G (clip 0) none. The fields are those of
+    the build without the warning, bit for bit."""
+    system = _load(part)
+    source = LaserSource(system.wavelengths_um[0], (1.0, 1.0), -50.0, (1.0, 1.0))
+    grid = GridSpec(n=256, preview_n=128, auto_promote=False)
+    plane = pl.WavePipeline(system, glass, source, grid).input_plane()
+    given = _tem00_input(plane, 1.0, -50.0, source.wl_um)
+    cache = pl.WavePipeline(system, glass, source, grid, input_field=given).build_cache()
+    piece = _interior(cache)
+    ends = [a for a, _ in piece.gaps] + [piece.a2_s(piece.hi)]
+    planes = [a + f * (b - a) for a, b in zip(ends, ends[1:], strict=False) for f in (0.0, 0.5, 0.9)]
+    expect = 1 if part == "45-089" else 0
+    fields = {}
+    for s in planes:
+        edge = [w for w in cache.warnings_at(s) if w[0] == "nyquist" and "구경 가장자리 회절 표본 부족" in w[1]]
+        assert len(edge) == expect, (s, edge)
+        out = cache.replay(given[0], s)
+        assert sum("구경 가장자리 회절" in t for _, t in cache.replay_warnings()) == expect, s
+        fields[s] = (np.asarray(cache.at(s).u).copy(), np.asarray(out.u).copy())
+    if expect:
+        clip = 1.0 - piece.entry(0)[1].diagnostics["energy_ratio"] / piece.entry(0)[1].diagnostics["map_energy_ratio"]
+        assert clip >= pl.EDGE_CLIP_WARN_REL
+    monkeypatch.setattr(pl, "EDGE_CLIP_WARN_REL", math.inf)  # no warning: the same fields
+    plain = pl.WavePipeline(system, glass, source, grid, input_field=given).build_cache()
+    for s, (at, rep) in fields.items():
+        np.testing.assert_array_equal(plain.at(s).u, at)
+        np.testing.assert_array_equal(plain.replay(given[0], s).u, rep)
+        assert not any("구경 가장자리" in t for _, t in plain.warnings_at(s))
