@@ -564,3 +564,36 @@ def test_memos_stay_within_the_byte_budget_and_light_modes_replay_plainly(monkey
     assert sorted(cache._memos) == [1] and cache._plain == set(range(2, len(cache.modes)))
     with_memo = [m for _, m in _FillingMemoCache.calls]
     assert with_memo.count(True) == 2  # the second query used the two memos the first one kept, then mode 2 dropped
+
+
+def _ideal_wave5(cache, s_mm):
+    """The wave-5 ``GsmCache.ideal_at`` (order-3 ``map_coordinates`` on mgrid coordinates): the oracle."""
+    from scipy.ndimage import map_coordinates  # noqa: PLC0415
+
+    pilot_i = np.asarray(cache.base.ideal_at(s_mm), dtype=np.float64)
+    ny, nx = pilot_i.shape
+    row, col = np.mgrid[0:ny, 0:nx].astype(np.float64)
+    cy, cx = ny // 2, nx // 2
+    src = (cy + (row - cy) / math.sqrt(cache.m2[1]), cx + (col - cx) / math.sqrt(cache.m2[0]))
+    out = np.clip(map_coordinates(pilot_i, src, order=3, mode="nearest"), 0.0, None)
+    total = float(out.sum())
+    return out * (float(pilot_i.sum()) / total) if total > 0.0 else out
+
+
+@pytest.mark.parametrize("part", ["LA1131", "45-089", "AL100200G"])
+@pytest.mark.parametrize("preview", [True, False])
+def test_ideal_stretch_matches_the_wave5_map_coordinates_form(part, preview, glass):
+    # lead-approved W6 numeric change: affine_transform instead of map_coordinates, <= 1e-12 of the peak
+    from pathlib import Path  # noqa: PLC0415
+
+    from optray.zmx.load import load_zmx  # noqa: PLC0415
+
+    system = load_zmx(Path(__file__).resolve().parents[2] / "data" / "zmx" / f"{part}.zmx").system
+    wl = system.wavelengths_um[system.primary_wl_index]
+    laser = LaserSource(wl, (1.0, 1.0), -50.0, (1.2, 1.5))  # anisotropic: the two axes stretch differently
+    cache = GsmPipeline(system, glass, laser, REAL_GRID).build_cache(preview=preview)
+    lo, hi = cache.s_range()
+    for s in (lo + 0.3 * (hi - lo), hi):
+        got, ref = cache.ideal_at(s), _ideal_wave5(cache, s)
+        assert got.shape == ref.shape
+        assert np.max(np.abs(got - ref)) <= 1e-12 * np.max(ref)
