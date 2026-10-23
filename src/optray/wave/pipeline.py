@@ -798,6 +798,7 @@ class PipelineCache:
         self.chain: tuple[_Segment | _OpStep, ...] = ()  # the frozen build, source to image (replay)
         self._lru: OrderedDict[float, tuple[Field, PilotState, tuple[WaveWarning, ...]]] = OrderedDict()
         self._lock = threading.Lock()
+        self._running: dict[float, threading.Event] = {}  # planes being evaluated now (_query: one evaluation each)
         self._replay_local = threading.local()  # per thread: the warnings of its last replay (R3b LOW 10)
         self.section_grid: tuple[tuple[int, int], float, float] | None = None  # WavePipeline.section_grid
 
@@ -925,20 +926,34 @@ class PipelineCache:
         return lo if abs(s_mm - lo) <= S_TOL_MM else hi if abs(s_mm - hi) <= S_TOL_MM else float(s_mm)
 
     def _query(self, s_mm: float) -> tuple[Field, PilotState, tuple[WaveWarning, ...]]:
+        """The LRU entry of the snapped plane, evaluated once: a caller that finds the same plane being evaluated
+        by another thread waits for it and takes the LRU hit; when that evaluation raised (or the entry is gone
+        again), it evaluates itself."""
         s = self._snap(s_mm)
         key = s
-        with self._lock:
-            hit = self._lru.get(key)
-            if hit is not None:
-                self._lru.move_to_end(key)
-                return hit
-        field, pilot, warnings = self._evaluate(s)
-        here = tuple(w for label, w in self.located if label <= s + S_TOL_MM)
-        value = (field, pilot, (*here, *warnings))
-        with self._lock:
-            self._lru[key] = value
-            while len(self._lru) > LRU_QUERIES:
-                self._lru.popitem(last=False)
+        while True:
+            with self._lock:
+                hit = self._lru.get(key)
+                if hit is not None:
+                    self._lru.move_to_end(key)
+                    return hit
+                running = self._running.get(key)
+                if running is None:
+                    running = self._running[key] = threading.Event()
+                    break
+            running.wait()
+        try:
+            field, pilot, warnings = self._evaluate(s)
+            here = tuple(w for label, w in self.located if label <= s + S_TOL_MM)
+            value = (field, pilot, (*here, *warnings))
+            with self._lock:
+                self._lru[key] = value
+                while len(self._lru) > LRU_QUERIES:
+                    self._lru.popitem(last=False)
+        finally:
+            with self._lock:
+                del self._running[key]
+            running.set()
         return value
 
     def _piece(self, s: float) -> tuple[Piece, bool]:

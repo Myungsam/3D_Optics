@@ -7,6 +7,7 @@ section are pinned here (wave/pipeline.py, "In-glass sections")."""
 import dataclasses
 import math
 import threading
+import time
 import tomllib
 from pathlib import Path
 
@@ -637,3 +638,87 @@ def test_medium_mask_skips_planes_clear_of_the_glass_with_the_same_mask(glass, p
         np.testing.assert_array_equal(mask, cache.medium_mask(float(s)), err_msg=f"s = {s}")
     assert any(m.any() for m in fast)  # premise: some planes cut the glass
     assert skipped > 0.6 * 120 * len(cache._gaps)
+
+
+# --- in-flight dedup in _query (perf-session: build_section fans ideal_at / medium_mask out to helpers) --------------
+
+
+def _slow_evaluate(monkeypatch, calls, release, fail_first=False):
+    real = pl.PipelineCache._evaluate
+
+    def evaluate(self, s):
+        calls.append(s)
+        release.wait(5.0)
+        if fail_first and len(calls) == 1:
+            raise RuntimeError("evaluation failed")
+        return real(self, s)
+
+    monkeypatch.setattr(pl.PipelineCache, "_evaluate", evaluate)
+
+
+@pytest.fixture(scope="module")
+def dedup_cache(glass, la1131):
+    laser = LaserSource(WL_UM, (1.0, 1.0), -10.0, (1.0, 1.0))
+    return pl.WavePipeline(la1131, glass, laser, GRID).build_cache(preview=True)
+
+
+def _run(targets):
+    threads = [threading.Thread(target=t) for t in targets]
+    for t in threads:
+        t.start()
+    return threads
+
+
+def test_concurrent_queries_of_one_plane_evaluate_it_once(dedup_cache, monkeypatch):
+    """Callers of a plane that is being evaluated wait for it and take the same LRU value (at, ideal_at,
+    medium_mask, warnings_at together); the result equals a plain evaluation bit for bit."""
+    cache, s = dedup_cache, 31.25
+    want = cache._evaluate(s)
+    calls, release, got = [], threading.Event(), []
+    _slow_evaluate(monkeypatch, calls, release)
+    threads = _run(
+        [lambda: got.append(cache.at(s)), lambda: got.append(cache.at(s)), lambda: cache.ideal_at(s)]
+        + [lambda: cache.medium_mask(s), lambda: cache.warnings_at(s)]
+    )
+    time.sleep(0.2)
+    release.set()
+    for t in threads:
+        t.join(10.0)
+    assert calls == [s]
+    assert got[0] is got[1]
+    np.testing.assert_array_equal(got[0].u, want[0].u)
+
+
+def test_a_waiter_evaluates_itself_when_the_evaluation_raises(dedup_cache, monkeypatch):
+    cache, s = dedup_cache, 33.5
+    calls, release, outcome = [], threading.Event(), []
+
+    def query():
+        try:
+            outcome.append(cache.at(s))
+        except RuntimeError as exc:
+            outcome.append(exc)
+
+    _slow_evaluate(monkeypatch, calls, release, fail_first=True)
+    threads = _run([query, query])
+    time.sleep(0.2)
+    release.set()
+    for t in threads:
+        t.join(10.0)
+    assert not any(t.is_alive() for t in threads)
+    assert calls == [s, s] and sum(isinstance(o, RuntimeError) for o in outcome) == 1
+    assert cache._running == {}
+
+
+def test_queries_of_different_planes_do_not_wait_for_each_other(dedup_cache, monkeypatch):
+    cache = dedup_cache
+    calls, release = [], threading.Event()
+    _slow_evaluate(monkeypatch, calls, release)
+    threads = _run([lambda: cache.at(35.0), lambda: cache.at(36.0)])
+    deadline = time.monotonic() + 5.0
+    while len(calls) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert sorted(calls) == [35.0, 36.0]  # both evaluating at once
+    release.set()
+    for t in threads:
+        t.join(10.0)
