@@ -61,15 +61,16 @@ def _blocker(started: threading.Event, release: threading.Event):
 def test_lane_policy():
     assert LANE_THREADS == {"interactive": 1, "background": 2}
     assert LANE_THREAD_BUDGET == {"interactive": 4, "background": 4}
-    assert (job_fft_threads("interactive"), job_fft_threads("background")) == (4, 2)
+    assert [job_fft_threads("background", k) for k in (1, 2)] == [4, 2]
+    assert job_fft_threads("interactive", 1) == 4
 
 
 def test_lane_policy_stays_within_eight_cores():
-    """R8: 2 lanes x 4 threads; every running job of a lane at its full budget stays within the lane's share."""
+    """R8: 2 lanes x 4 threads; a lane full of jobs at their fair share stays within the lane's budget."""
     assert sum(LANE_THREAD_BUDGET.values()) <= 8
     for lane, budget in LANE_THREAD_BUDGET.items():
-        assert LANE_THREADS[lane] * job_fft_threads(lane) <= budget
-        assert job_fft_threads(lane) <= wave_fft.FFT_THREADS_DEFAULT
+        assert LANE_THREADS[lane] * job_fft_threads(lane, LANE_THREADS[lane]) <= budget
+        assert job_fft_threads(lane, 1) <= wave_fft.FFT_THREADS_DEFAULT
 
 
 def test_normal_job_reports_generation_and_final_done(sched):
@@ -338,11 +339,11 @@ def test_context_exposes_the_jobs_fft_thread_budget(sched):
     sched.submit("cache", 1, lambda ctx: seen.__setitem__("i", ctx.fft_threads), s1, lane="interactive")
     sched.submit("led", 1, lambda ctx: seen.__setitem__("b", ctx.fft_threads), s2)
     assert s1.done.wait(_WAIT) and s2.done.wait(_WAIT)
-    assert seen == {"i": 4, "b": 2}
+    assert seen == {"i": 4, "b": 4}  # a lone background job gets the lane's whole budget
 
 
 def test_jobs_run_inside_their_lanes_fft_thread_budget(sched):
-    """R8: a job runs under ``wave.fft.fft_threads_scope(job_fft_threads(lane))``, so ``fft_threads()`` (and with it
+    """R8: a job runs under ``wave.fft.fft_threads_scope`` of its share, so ``fft_threads()`` (and with it
     ``thread_map`` and the batch FFT split) inside the job is the scheduler's value; the pool thread is back at the
     default afterwards."""
     seen: dict[str, tuple[int, int]] = {}
@@ -354,7 +355,7 @@ def test_jobs_run_inside_their_lanes_fft_thread_budget(sched):
     sched.submit("cache", 1, probe("i"), s1, lane="interactive")
     sched.submit("led", 1, probe("b"), s2)
     assert s1.done.wait(_WAIT) and s2.done.wait(_WAIT)
-    assert seen == {"i": (4, 4), "b": (2, 2)}
+    assert seen == {"i": (4, 4), "b": (4, 4)}
     s3 = Sink()
     sched.submit("cache", 2, lambda ctx: None, s3, lane="interactive")
     assert s3.done.wait(_WAIT)
@@ -768,3 +769,57 @@ def test_submit_without_supersede_leaves_same_kind_jobs_running(sched):
     sched.submit("cache", 2, lambda ctx: None, newer, lane="interactive")
     assert first.done.wait(_WAIT) and helper.done.wait(_WAIT) and newer.done.wait(_WAIT)
     assert first.updates()[-1].cancelled and helper.updates()[-1].cancelled
+
+
+def test_background_jobs_share_the_lane_budget_dynamically(sched):
+    """Abbe miss (W6 drain): a lone background job gets the lane's 4 threads; when a second starts, the two
+    converge to 2 each at their checkpoints (the newcomer takes what the other leaves, at least 1), never both
+    4; when one ends the other gets 4 back at its next checkpoint."""
+    seen: dict[str, list[int]] = {"a": [], "b": []}
+    b_started, b_release, a_release = threading.Event(), threading.Event(), threading.Event()
+    lock = threading.Lock()
+
+    def note(key: str) -> None:
+        with lock:
+            seen[key].append(wave_fft.fft_threads())
+
+    def job_a(ctx: JobContext) -> None:
+        note("a")
+        b_started.wait(_WAIT)
+        while not a_release.is_set():
+            if ctx.checkpoint():
+                return
+            note("a")
+            time.sleep(0.005)
+
+    def job_b(ctx: JobContext) -> None:
+        note("b")
+        b_started.set()
+        while not b_release.is_set():
+            if ctx.checkpoint():
+                return
+            note("b")
+            time.sleep(0.005)
+
+    sa, sb = Sink(), Sink()
+    sched.submit("led", 1, job_a, sa)
+    deadline = time.monotonic() + _WAIT
+    while not seen["a"] and time.monotonic() < deadline:
+        time.sleep(0.002)
+    sched.submit("mask", 1, job_b, sb)
+    deadline = time.monotonic() + _WAIT
+    while not (seen["a"][-1:] == [2] and seen["b"][-1:] == [2]) and time.monotonic() < deadline:
+        time.sleep(0.005)
+    with lock:
+        assert seen["a"][0] == 4  # alone
+        assert seen["b"][0] < 4  # never both at 4
+        assert seen["a"][-1] == 2 and seen["b"][-1] == 2
+    b_release.set()
+    assert sb.done.wait(_WAIT)
+    deadline = time.monotonic() + _WAIT
+    while seen["a"][-1] != 4 and time.monotonic() < deadline:
+        time.sleep(0.005)
+    assert seen["a"][-1] == 4  # the survivor takes the lane back at its next checkpoint
+    a_release.set()
+    assert sa.done.wait(_WAIT)
+    assert sched._held == {}  # nothing held after the jobs end
