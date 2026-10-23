@@ -306,6 +306,9 @@ CLIP_AZIMUTHS = 32  # ... times this many azimuths
 S_TOL_MM = 1e-9  # labels this close are the same plane
 LRU_QUERIES = 8  # at/ideal_at/medium_mask of the last planes
 FROZEN_QUERIES = 64  # frozen at()/replay calls and waist-anchor decisions kept per segment
+MASK_SLAB_RADII = 65  # medium_mask: sag samples per radius and ...
+MASK_SLAB_AZIMUTHS = 64  # ... azimuths over each face's disc for the glass's bounding cylinder
+MASK_CLEAR_MM = 0.1  # a plane farther than this from that cylinder skips the sag evaluation
 TILT_SCREEN_RAD = 1e-3  # _tilt_note: a complex64 step this far below the limit is clean (its error is ~1e-5 rad)
 FRAME_MATCH_TOL = 1e-9  # field axes vs tangent_bases before the parabasal seed is passed
 ROUTE_RAYS = 41  # routing ray fan per axis over the unclipped element input support (pilot_m2)
@@ -784,6 +787,7 @@ class PipelineCache:
         self._range = s_range
         self._power = source_power
         self._gaps = glass_gaps
+        self._slabs: dict[int, tuple] = {}  # medium_mask: each glass gap's bounding cylinder (``_slab``)
         self._surfaces = surfaces
         self.warnings = warnings
         self.waist_s_mm = waist_s_mm
@@ -794,6 +798,7 @@ class PipelineCache:
         self.chain: tuple[_Segment | _OpStep, ...] = ()  # the frozen build, source to image (replay)
         self._lru: OrderedDict[float, tuple[Field, PilotState, tuple[WaveWarning, ...]]] = OrderedDict()
         self._lock = threading.Lock()
+        self._running: dict[float, threading.Event] = {}  # planes being evaluated now (_query: one evaluation each)
         self._replay_local = threading.local()  # per thread: the warnings of its last replay (R3b LOW 10)
         self.section_grid: tuple[tuple[int, int], float, float] | None = None  # WavePipeline.section_grid
 
@@ -824,16 +829,81 @@ class PipelineCache:
 
     def medium_mask(self, s_mm: float) -> NDArray[np.bool_]:
         field = self.at(s_mm)
-        x, y = _coords(field.u.shape, field.dx, field.dy)
-        ex, ey, _, o = _axes(field.frame)
-        pts = o + x[..., None] * ex + y[..., None] * ey  # (ny, nx, 3) global
+        ex, ey, ez, o = _axes(field.frame)
         mask = np.zeros(field.u.shape, dtype=bool)
+        pts = None
         for gap in self._gaps:
+            if self._misses(gap, ez, o):
+                continue  # the plane cannot cut this glass: no pixel of it is inside (the same all-False mask)
+            if pts is None:
+                x, y = _coords(field.u.shape, field.dx, field.dy)
+                pts = o + x[..., None] * ex + y[..., None] * ey  # (ny, nx, 3) global
             with np.errstate(invalid="ignore"):
                 after = self._side(gap.frame_k, self._surfaces[gap.k], pts, gap.radius_k) * gap.sign_k >= 0.0
                 before = self._side(gap.frame_j, self._surfaces[gap.j], pts, gap.radius_j) * gap.sign_j <= 0.0
             mask |= after & before
         return mask
+
+    def _misses(self, gap: _GlassGap, normal: F64, origin: F64) -> bool:
+        """True when the plane through ``origin`` with unit ``normal`` lies clear of the glass ``gap`` by more than
+        ``MASK_CLEAR_MM`` (its bounding cylinder, :meth:`_slab`), so the mask needs no sag evaluation there."""
+        slab = self._slabs.get(id(gap))
+        if slab is None:
+            slab = self._slabs[id(gap)] = self._slab(gap) or ()
+        if not slab:
+            return False
+        o, u, t0, t1, radius = slab
+        c = float(normal @ u)
+        reach = radius * math.sqrt(max(0.0, 1.0 - c * c))
+        h = float(normal @ (o - origin))
+        lo, hi = h + min(c * t0, c * t1) - reach, h + max(c * t0, c * t1) + reach
+        return lo > MASK_CLEAR_MM or hi < -MASK_CLEAR_MM
+
+    def _slab(self, gap: _GlassGap) -> tuple[F64, F64, float, float, float] | None:
+        """A finite cylinder holding the glass of ``gap``: axis origin and direction (surface k's frame), axial range
+        and radius; None (no shortcut) unless both semi-diameters are finite and the two surface axes are parallel.
+        The axial range comes from each face's sag over its disc (a polar sample grid) widened by the largest
+        sampled slope times the sample spacing; points between the faces lie on the glass side of both."""
+        if not (math.isfinite(gap.radius_k) and math.isfinite(gap.radius_j)):
+            return None
+        o_k, u = gap.frame_k[:3, 3], gap.frame_k[:3, 2]
+        o_j, u_j = gap.frame_j[:3, 3], gap.frame_j[:3, 2]
+        along = float(u @ u_j)
+        if abs(abs(along) - 1.0) > FRAME_MATCH_TOL:
+            return None
+        bounds = []
+        for surface, radius in ((self._surfaces[gap.k], gap.radius_k), (self._surfaces[gap.j], gap.radius_j)):
+            rho = np.linspace(0.0, radius, MASK_SLAB_RADII)[:, None]
+            phi = np.linspace(0.0, 2.0 * math.pi, MASK_SLAB_AZIMUTHS, endpoint=False)[None, :]
+            with np.errstate(invalid="ignore", divide="ignore"):
+                z, dzx, dzy = (
+                    np.asarray(v, dtype=np.float64)
+                    for v in _resolve(f"sag.{surface.kind}")(surface, rho * np.cos(phi), rho * np.sin(phi))
+                )
+            if not (np.all(np.isfinite(z)) and np.all(np.isfinite(dzx)) and np.all(np.isfinite(dzy))):
+                return None
+            slack = (
+                float(np.max(np.hypot(dzx, dzy)))
+                * radius
+                * (2.0 * math.pi / MASK_SLAB_AZIMUTHS + 1.0 / (MASK_SLAB_RADII - 1))
+            )
+            bounds.append((float(z.min()) - slack, float(z.max()) + slack))
+        (zk_lo, zk_hi), (zj_lo, zj_hi) = bounds
+        lo, hi = -math.inf, math.inf
+        if gap.sign_k > 0.0:  # (z_k − sag_k)·sign_k ≥ 0
+            lo = zk_lo
+        else:
+            hi = zk_hi
+        shift = float((o_j - o_k) @ u)  # z_k = shift + along·z_j on parallel axes
+        if gap.sign_j > 0.0:  # (z_j − sag_j)·sign_j ≤ 0: z_j ≤ max sag_j
+            ends = (shift + along * zj_hi,)
+            hi, lo = (min(hi, ends[0]), lo) if along > 0.0 else (hi, max(lo, ends[0]))
+        else:  # z_j ≥ min sag_j
+            ends = (shift + along * zj_lo,)
+            lo, hi = (max(lo, ends[0]), hi) if along > 0.0 else (lo, min(hi, ends[0]))
+        if not (math.isfinite(lo) and math.isfinite(hi)) or hi < lo:
+            return None
+        return o_k, u, lo, hi, gap.radius_k
 
     @staticmethod
     def _side(m: F64, surface: Surface, pts: F64, radius: float) -> F64:
@@ -856,20 +926,34 @@ class PipelineCache:
         return lo if abs(s_mm - lo) <= S_TOL_MM else hi if abs(s_mm - hi) <= S_TOL_MM else float(s_mm)
 
     def _query(self, s_mm: float) -> tuple[Field, PilotState, tuple[WaveWarning, ...]]:
+        """The LRU entry of the snapped plane, evaluated once: a caller that finds the same plane being evaluated
+        by another thread waits for it and takes the LRU hit; when that evaluation raised (or the entry is gone
+        again), it evaluates itself."""
         s = self._snap(s_mm)
         key = s
-        with self._lock:
-            hit = self._lru.get(key)
-            if hit is not None:
-                self._lru.move_to_end(key)
-                return hit
-        field, pilot, warnings = self._evaluate(s)
-        here = tuple(w for label, w in self.located if label <= s + S_TOL_MM)
-        value = (field, pilot, (*here, *warnings))
-        with self._lock:
-            self._lru[key] = value
-            while len(self._lru) > LRU_QUERIES:
-                self._lru.popitem(last=False)
+        while True:
+            with self._lock:
+                hit = self._lru.get(key)
+                if hit is not None:
+                    self._lru.move_to_end(key)
+                    return hit
+                running = self._running.get(key)
+                if running is None:
+                    running = self._running[key] = threading.Event()
+                    break
+            running.wait()
+        try:
+            field, pilot, warnings = self._evaluate(s)
+            here = tuple(w for label, w in self.located if label <= s + S_TOL_MM)
+            value = (field, pilot, (*here, *warnings))
+            with self._lock:
+                self._lru[key] = value
+                while len(self._lru) > LRU_QUERIES:
+                    self._lru.popitem(last=False)
+        finally:
+            with self._lock:
+                del self._running[key]
+            running.set()
         return value
 
     def _piece(self, s: float) -> tuple[Piece, bool]:
@@ -1750,8 +1834,12 @@ class _Build:
         diag = res.diagnostics
         if bind.get("theta_max_rad") is None and "theta_max_rad" in diag:
             bind = {**bind, "theta_max_rad": float(diag["theta_max_rad"])}
-        plan = getattr(prop, "handoff_plan", None)
-        plan = None if plan is None else plan(field, pilot, length)  # the build call's concentric → ASM hand-off
+        plan = getattr(prop, "handoff_plan", None)  # the build call's concentric → ASM hand-off
+        if plan is not None and record is not None and all(leg[0] != "concentric" for leg in record):
+            # no concentric leg ran: handoff_plan's answer without one (it would re-plan the legs to find that)
+            plan = (None, None, False) if prop.grid.auto_promote else None  # type: ignore[attr-defined]
+        elif plan is not None:
+            plan = plan(field, pilot, length)
         prop = replace(self.pop4, **bind)  # type: ignore[type-var]
         if plan is not None:
             prop = replace(prop, handoff=plan)  # frozen for at() and replay (arch-caustic P2 risk)

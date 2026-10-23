@@ -7,6 +7,7 @@ section are pinned here (wave/pipeline.py, "In-glass sections")."""
 import dataclasses
 import math
 import threading
+import time
 import tomllib
 from pathlib import Path
 
@@ -605,3 +606,134 @@ def test_build_ledger_takes_an_apertured_operators_numeric_share(la1131, glass):
     assert clipped < ratios[0] - 1e-3  # premise: a physical clip well beyond the numeric share
     assert 1.0 - 1e-3 < ratios[0] < 1.0 - 1e-8  # premise: a small numeric share the ledger can see (2.3e-7 here)
     assert last.kept_before / source_ratio == pytest.approx(ratios[0], abs=1e-12)  # the operator's share, not 1
+
+
+# --- medium_mask: planes clear of the glass skip the sag evaluation (drain: AL100200G section median) --------------
+
+
+@pytest.mark.parametrize("part", AC18["parts"])
+def test_medium_mask_skips_planes_clear_of_the_glass_with_the_same_mask(glass, part, monkeypatch):
+    """A plane farther than MASK_CLEAR_MM from a glass gap's bounding cylinder takes the all-False mask without
+    evaluating the sags; over the whole s range (and just around every surface) the mask equals the full
+    evaluation's, and most planes of the range skip."""
+    system = _load(part)
+    source = LaserSource(system.wavelengths_um[0], (1.0, 1.0), -50.0, (1.0, 1.0))
+    cache = pl.WavePipeline(system, glass, source, dataclasses.replace(GRID, auto_promote=False)).build_cache(
+        preview=True
+    )
+    lo, hi = cache.s_range()
+    labels = [p.lo for p in cache._pieces] + [p.hi for p in cache._pieces]
+    planes = [
+        *np.linspace(lo, hi, 120),
+        *(b + e for b in labels for e in (-0.2, -0.05, 0.05, 0.2) if lo <= b + e <= hi),
+    ]
+    fast = [cache.medium_mask(float(s)) for s in planes]
+    skipped = sum(
+        cache._misses(gap, pl._axes(cache.at(float(s)).frame)[2], pl._axes(cache.at(float(s)).frame)[3])
+        for s in planes[:120]
+        for gap in cache._gaps
+    )
+    monkeypatch.setattr(pl.PipelineCache, "_misses", lambda *args: False)
+    for s, mask in zip(planes, fast, strict=True):
+        np.testing.assert_array_equal(mask, cache.medium_mask(float(s)), err_msg=f"s = {s}")
+    assert any(m.any() for m in fast)  # premise: some planes cut the glass
+    assert skipped > 0.6 * 120 * len(cache._gaps)
+
+
+# --- in-flight dedup in _query (perf-session: build_section fans ideal_at / medium_mask out to helpers) --------------
+
+
+def _slow_evaluate(monkeypatch, calls, release, fail_first=False):
+    real = pl.PipelineCache._evaluate
+
+    def evaluate(self, s):
+        calls.append(s)
+        release.wait(5.0)
+        if fail_first and len(calls) == 1:
+            raise RuntimeError("evaluation failed")
+        return real(self, s)
+
+    monkeypatch.setattr(pl.PipelineCache, "_evaluate", evaluate)
+
+
+@pytest.fixture(scope="module")
+def dedup_cache(glass, la1131):
+    laser = LaserSource(WL_UM, (1.0, 1.0), -10.0, (1.0, 1.0))
+    return pl.WavePipeline(la1131, glass, laser, GRID).build_cache(preview=True)
+
+
+def _run(targets):
+    threads = [threading.Thread(target=t) for t in targets]
+    for t in threads:
+        t.start()
+    return threads
+
+
+def test_concurrent_queries_of_one_plane_evaluate_it_once(dedup_cache, monkeypatch):
+    """Callers of a plane that is being evaluated wait for it and take the same LRU value (at, ideal_at,
+    medium_mask, warnings_at together); the result equals a plain evaluation bit for bit."""
+    cache, s = dedup_cache, 31.25
+    want = cache._evaluate(s)
+    calls, release, got = [], threading.Event(), []
+    _slow_evaluate(monkeypatch, calls, release)
+    threads = _run(
+        [lambda: got.append(cache.at(s)), lambda: got.append(cache.at(s)), lambda: cache.ideal_at(s)]
+        + [lambda: cache.medium_mask(s), lambda: cache.warnings_at(s)]
+    )
+    time.sleep(0.2)
+    release.set()
+    for t in threads:
+        t.join(10.0)
+    assert calls == [s]
+    assert got[0] is got[1]
+    np.testing.assert_array_equal(got[0].u, want[0].u)
+
+
+def test_a_waiter_evaluates_itself_when_the_evaluation_raises(dedup_cache, monkeypatch):
+    cache, s = dedup_cache, 33.5
+    calls, release, outcome = [], threading.Event(), []
+
+    def query():
+        try:
+            outcome.append(cache.at(s))
+        except RuntimeError as exc:
+            outcome.append(exc)
+
+    _slow_evaluate(monkeypatch, calls, release, fail_first=True)
+    threads = _run([query, query])
+    time.sleep(0.2)
+    release.set()
+    for t in threads:
+        t.join(10.0)
+    assert not any(t.is_alive() for t in threads)
+    assert calls == [s, s] and sum(isinstance(o, RuntimeError) for o in outcome) == 1
+    assert cache._running == {}
+
+
+def test_queries_of_different_planes_do_not_wait_for_each_other(dedup_cache, monkeypatch):
+    cache = dedup_cache
+    calls, release = [], threading.Event()
+    _slow_evaluate(monkeypatch, calls, release)
+    threads = _run([lambda: cache.at(35.0), lambda: cache.at(36.0)])
+    deadline = time.monotonic() + 5.0
+    while len(calls) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert sorted(calls) == [35.0, 36.0]  # both evaluating at once
+    release.set()
+    for t in threads:
+        t.join(10.0)
+
+
+def test_the_built_hand_off_equals_handoff_plan_on_every_segment(replay_cases, memo_cases, glass, la1131):
+    """The build takes a segment's concentric → ASM hand-off from its recorded legs when no concentric leg ran (the
+    answer handoff_plan gives then) and asks handoff_plan otherwise: equal to handoff_plan on every segment of the
+    replay cases, the memo cases (routed caustic build, PARAXIAL focus) and a promoted plane wave."""
+    caches = [c for c, _ in replay_cases] + [c for c, _, _ in memo_cases]
+    caches.append(pl.WavePipeline(la1131, glass, PlaneWaveSource(WL_UM, 8.0), GridSpec(n=128, n_max=512)).build_cache())
+    kinds = set()
+    for cache in caches:
+        for seg in _segments(cache):
+            again = seg.prop.handoff_plan(seg.start[0], seg.start[1], seg.length)
+            assert seg.prop.handoff == again, (seg.lo, seg.hi)
+            kinds |= {leg[0] for leg in seg.plans[(id(seg.start[0]), seg.length)].plan}
+    assert "concentric" in kinds and kinds - {"concentric"}  # both branches ran
