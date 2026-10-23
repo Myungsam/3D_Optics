@@ -94,20 +94,20 @@ depend on the input's plane, grid, medium, reference and pilot (``map_cache.plan
 envelope ``u``. A call keeps them as an :class:`_A2Map` (per output pixel: the input-grid coordinates it
 samples and the multiplier ``|det J|^(−1/2)·soft·apertures·exp(i·D)`` in complex64, plus the u-free parts
 of the diagnostics) in a thread-safe LRU (``map_cache.MapCache``) of ``MAP_CACHE_SIZE``; a later call with
-the same key samples its own ``u`` there and multiplies, without tracing. The sampling runs on
-``SAMPLE_WORKERS`` threads for large grids. Everything that depends on ``u`` is the call's own: the field,
-``energy_ratio`` and its warnings, ``nyquist_ratio`` (the envelope's phase step through the map) and
-``theta_max_rad``. So a cached call equals a fresh trace of the same input to round-off, whatever the
-envelope's tilt (the rays follow the input reference, not the envelope), and a tilt the map cannot carry
-warns ``nyquist`` as on a fresh trace. Any other key (pitch, grid, plane or its tilt, medium, reference,
-pilot) traces afresh, and that map is kept too. The build's own input reproduces its output bit for bit.
+the same key samples its own ``u`` there and multiplies, without tracing. For large grids the sampling
+splits over ``wave.fft.thread_map``, within the caller's ``fft_threads()`` budget (plan R8; serial at 1).
+Everything that depends on ``u`` is the call's own: the field, ``energy_ratio`` and its warnings,
+``nyquist_ratio`` (the envelope's phase step through the map) and ``theta_max_rad``. So a cached call equals
+a fresh trace of the same input to round-off, whatever the envelope's tilt (the rays follow the input
+reference, not the envelope), and a tilt the map cannot carry warns ``nyquist`` as on a fresh trace. Any
+other key (pitch, grid, plane or its tilt, medium, reference, pilot) traces afresh, and that map is kept
+too. The build's own input reproduces its output bit for bit.
 """
 
 from __future__ import annotations
 
 import math
 import threading
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -143,6 +143,7 @@ from optray.geometry.apertures import aperture_mask
 from optray.geometry.basis import transport_basis
 from optray.geometry.frames import surface_frames
 from optray.trace.tracer import trace
+from optray.wave import fft as wfft
 from optray.wave.pilot import apply_abcd, is_in
 from optray.wave.propagators._common import check_inputs
 from optray.wave.surface_op.map_cache import MapCache, plane_key
@@ -174,13 +175,8 @@ SINGULAR_LIN_DET = 1e-12
 """A linear start map with |det| below this (mm²/mm²) falls back to the identity start."""
 MAP_CACHE_SIZE = 2
 """Maps kept per operator (least recently used dropped): the build's own and one other input plane."""
-SAMPLE_WORKERS = 4
-"""Threads of the input sampling (``scipy.ndimage`` releases the GIL), the per-lane budget of plan R8."""
 SAMPLE_CHUNK_MIN = 1 << 16
 """Points per thread below which the sampling runs on the calling thread."""
-
-_POOL: ThreadPoolExecutor | None = None
-_POOL_LOCK = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -726,25 +722,18 @@ class InverseAimOperator:
             return self._siblings[last]
 
 
-def _pool() -> ThreadPoolExecutor:
-    global _POOL
-    with _POOL_LOCK:
-        if _POOL is None:
-            _POOL = ThreadPoolExecutor(SAMPLE_WORKERS, thread_name_prefix="a2-sample")
-        return _POOL
-
-
-def _run(calls: list[tuple], threaded: bool) -> list[NDArray]:
-    """``fn(*args, **kw)`` for each ``(fn, args, kw)``, on the shared pool when ``threaded``, else inline."""
-    if not threaded or len(calls) < 2:
+def _run(calls: list[tuple], big: bool) -> list[NDArray]:
+    """``fn(*args, **kw)`` for each ``(fn, args, kw)``, in order: on ``wave.fft.thread_map`` (at most the caller's
+    ``fft_threads()`` at once, serial at 1) when the work is ``big``, else on the calling thread."""
+    if not big or len(calls) < 2 or wfft.fft_threads() < 2:
         return [fn(*args, **kw) for fn, args, kw in calls]
-    return [f.result() for f in [_pool().submit(fn, *args, **kw) for fn, args, kw in calls]]
+    return wfft.thread_map(lambda call: call[0](*call[1], **call[2]), calls)
 
 
 class _Sampler:
     """Cubic regular-grid spline of a field's envelope at input-grid pixel coordinates (zero outside the grid).
-    Large grids run the real and imaginary parts, and chunks of the points, on ``SAMPLE_WORKERS`` threads
-    (``scipy.ndimage`` releases the GIL; every point is evaluated alone, so the result is the same)."""
+    Large grids run the real and imaginary parts, and chunks of the points, within the caller's ``fft_threads()``
+    budget (``scipy.ndimage`` releases the GIL; every point is evaluated alone, so the result is the same)."""
 
     def __init__(self, field: Field) -> None:
         u = field.u.astype(np.complex128)
@@ -755,7 +744,7 @@ class _Sampler:
         """Samples at ``coords`` (row, col) from :func:`_pixel_coords`."""
         kw = {"order": A2_SPLINE_ORDER, "mode": "constant", "cval": 0.0, "prefilter": False}
         flat = coords.reshape(2, -1)
-        k = max(1, min(SAMPLE_WORKERS // 2, flat.shape[1] // SAMPLE_CHUNK_MIN))
+        k = max(1, min(wfft.fft_threads() // 2, flat.shape[1] // SAMPLE_CHUNK_MIN))
         parts = np.array_split(flat, k, axis=1)
         calls = [(map_coordinates, (a, p), kw) for a in (self._re, self._im) for p in parts]
         out = _run(calls, flat.shape[1] >= SAMPLE_CHUNK_MIN)
