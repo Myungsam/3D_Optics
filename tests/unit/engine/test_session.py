@@ -1788,3 +1788,62 @@ def test_an_led_s_in_front_of_the_led_cache_floor_is_clamped_onto_it_with_s_clam
             assert not sink.last().failed
     finally:
         s.close()
+
+
+# --- I6 R1 M3: the process-wide FFT-layer caches (wave.fft.clear_caches) ------------------------------------
+
+
+@pytest.fixture
+def clear_hook():
+    """A ``wave.fft.on_clear_caches`` hook that records the thread of every clear (removed afterwards)."""
+    from optray.wave import fft as wave_fft
+
+    calls: list[str] = []
+
+    def hook() -> None:
+        calls.append(threading.current_thread().name)
+
+    wave_fft.on_clear_caches(hook)
+    yield calls
+    wave_fft._clear_hooks.remove(hook)
+
+
+def test_close_leaves_the_fft_layer_caches_empty(clear_hook):
+    """close() empties the kernel cache and every registered cache (concentric input/scratch, ASM kernels,
+    imager bands), so a closed session's planes do not keep hundreds of MB alive."""
+    from optray.wave import fft as wave_fft
+
+    s = Session()
+    s.set_grid(GridSpec(n=64, preview_n=32, auto_promote=False))
+    assert s.open_lens(LA1131).ok
+    _wait_state(s, ("ready",), s.generation)
+    s.section_at(20.0)
+    assert wave_fft.kernel_cache.info().entries > 0
+    clear_hook.clear()
+    s.close()
+    assert clear_hook  # the registered caches were cleared
+    assert wave_fft.kernel_cache.info().entries == 0
+
+
+def test_a_new_system_clears_the_fft_caches_in_its_build_job_and_a_source_change_does_not(fake, clear_hook):
+    """A new lens makes the cached kernels useless: its build job clears them first (off the GUI thread, before the
+    pipeline is made). A source or grid change keeps them: clearing there cost the rebuild clock (+47 ms preview,
+    +0.1 s full on LA1131, W6 measurement), since most kernels are reused."""
+    s = Session(pipeline_factory=fake)
+    try:
+        clear_hook.clear()
+        n = len(fake.pipelines)
+        gen = s.set_system(_thin_lens())
+        _wait_state(s, ("ready",), gen)
+        assert len(clear_hook) == 1 and clear_hook[0] != threading.main_thread().name
+        assert len(fake.pipelines) == n + 1
+        gen = s.set_source(_laser(w0=2.0))
+        _wait_state(s, ("ready",), gen)
+        s.set_grid(GridSpec(n=128, preview_n=64))
+        _wait_state(s, ("ready",), s.generation)
+        assert len(clear_hook) == 1  # no clear for a source or grid change
+        assert s.open_lens(LA1131).ok
+        _wait_state(s, ("ready", "failed"), s.generation)
+        assert len(clear_hook) == 2
+    finally:
+        s.close()
