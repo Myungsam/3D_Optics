@@ -1763,7 +1763,9 @@ class _Build:
         self, field: Field, pilot: PilotState, length: float, bind: dict[str, float | None], m: float = 1.0
     ) -> tuple[Field, WaveWarning | None]:
         """Zero-pad so a Fresnel leg into the pilot waist samples it with ``FOCUS_PX_PER_W0`` px per w0; a
-        ``nyquist`` note when the tier cap stops the padding (I4 R1 L2). ``m`` = √M² of an embedded routing pilot
+        ``nyquist`` note when the tier cap stops the padding (I4 R1 L2). A padded axis is rounded up to
+        ``wave.fft.fast_pad_cells`` within the cap (W6 perf-fft: 1564 at pad 2 was a 3128 = 2³·17·23 FFT).
+        ``m`` = √M² of an embedded routing pilot
         (the beam's waist is m times the pilot's)."""
         if not self.pipe.grid.auto_promote or field.representation not in ("plane", "sphere_quad", "sphere_exact"):
             return field, None
@@ -1782,7 +1784,11 @@ class _Build:
         shape, px = [], []
         for n_ax, d, w0 in ((ny, field.dy, m * _pilot_w(w_pilot)[1]), (nx, field.dx, m * _pilot_w(w_pilot)[0])):
             half = FOCUS_PX_PER_W0 * wl_m * d_w / (2.0 * pad * w0)  # λ_m·d/(pad·2H) ≤ w0/FOCUS_PX_PER_W0
-            shape.append(_even_cells(half, d, n_ax, self.cap))
+            n_new = _even_cells(half, d, n_ax, self.cap)
+            if n_new > n_ax:  # padded: round up to a fast pad·N FFT length within the cap (W6 perf-fft)
+                fast = wfft.fast_pad_cells(n_new, pad)
+                n_new = fast if fast <= max(self.cap, n_ax) else n_new
+            shape.append(n_new)
             px.append(w0 * pad * shape[-1] * d / (wl_m * d_w))  # px per w0 at the waist on the padded grid
         note = None
         if min(px) < FOCUS_PX_PER_W0 * (1.0 - 1e-9):
