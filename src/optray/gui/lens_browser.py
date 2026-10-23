@@ -68,7 +68,8 @@ class LensBrowser(QtWidgets.QWidget):
             more = " (limit reached, refine the search)" if len(hits) >= self._limit else ""
             self._status.setText(f"{len(hits)} result(s){more}")
         else:
-            self._status.setText("No matching lens")
+            error = getattr(self._index, "error", "")  # an index that could not be opened says why
+            self._status.setText(f"렌즈 목록을 열 수 없음: {error}" if error else "No matching lens")
 
     def _on_activated(self, item: QtWidgets.QListWidgetItem) -> None:
         entry = item.data(_ENTRY_ROLE)
