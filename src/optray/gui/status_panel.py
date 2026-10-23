@@ -32,7 +32,9 @@ class StatusPanel(QtWidgets.QWidget):
         super().__init__(parent)
         self._session: SessionProtocol | None = None
         self._cache: CacheStatus | None = None
-        self._job: ProgressUpdate | None = None  # newest non-terminal update; None when no job is running
+        # newest non-terminal update per job kind; the last entry is the one shown and the one Cancel acts on
+        self._jobs: dict[str, ProgressUpdate] = {}
+        self._terminal_text = ""
 
         self.cache_label = QtWidgets.QLabel()
         self.cache_label.setAccessibleName("Cache state")
@@ -58,16 +60,17 @@ class StatusPanel(QtWidgets.QWidget):
     # -- session ----------------------------------------------------------------
     def set_session(self, session: SessionProtocol) -> None:
         if session is not self._session:  # re-attaching the same session must not drop a running job
-            self._job = None
-            self.job_label.clear()
+            self._jobs.clear()
+            self._terminal_text = ""
         self._session = session
         self.poll()
 
     def poll(self) -> None:
-        """Re-read the cache state. Never waits for the engine."""
+        """Re-read the cache state and drop jobs a setter superseded. Never waits for the engine."""
         session = self._session
         if session is None:
             return
+        self._prune_stale()
         try:
             self._cache = session.cache_status()
         except Exception as exc:  # noqa: BLE001 - a status strip must not take the window down
@@ -84,35 +87,50 @@ class StatusPanel(QtWidgets.QWidget):
         session = self._session
         if session is not None and update.generation < session.generation and not update.done:
             return  # a superseded job
-        if self._job is not None and update.generation < self._job.generation:
+        current = self._jobs.get(update.kind)
+        if current is not None and update.generation < current.generation:
             return
         name = _JOB_NAME.get(update.kind, update.kind)
+        self._jobs.pop(update.kind, None)  # re-inserting makes this kind the newest (shown) job
         if update.done:
-            self._job = None
             if update.failed:
-                text = f"{name} failed: {update.message}"
+                self._terminal_text = f"{name} failed: {update.message}"
             elif update.cancelled:
-                text = f"{name} cancelled"
+                self._terminal_text = f"{name} cancelled"
             else:
-                text = f"{name} done"
-            self.job_label.setText(text)
-            self.bar.setValue(self.bar.maximum() if not (update.failed or update.cancelled) else 0)
+                self._terminal_text = f"{name} done"
         else:
-            self._job = update
-            tier = " (preview)" if update.is_preview else ""
-            self.job_label.setText(f"{name}{tier} {update.n_done}/{update.n_total}")
-            self.bar.setValue(round(min(max(update.progress, 0.0), 1.0) * self.bar.maximum()))
+            self._jobs[update.kind] = update
         self._render()
+
+    def _prune_stale(self) -> None:
+        """A setter bumps the generation and supersedes the running jobs; their terminal update may never
+        arrive (e.g. the LED feed drops it), so the panel drops them itself."""
+        session = self._session
+        if session is None or not self._jobs:
+            return
+        gen = session.generation
+        stale = [k for k, u in self._jobs.items() if u.generation < gen]
+        for k in stale:
+            del self._jobs[k]
+        if stale and not self._jobs:
+            self._terminal_text = ""
+
+    @property
+    def _shown_job(self) -> ProgressUpdate | None:
+        return next(reversed(self._jobs.values()), None)
 
     # -- cancel ----------------------------------------------------------------------
     def cancel(self) -> None:
-        """``cancel(job.generation, job.kind)`` for the running job, else ``cancel(gen, "cache")`` for the
+        """``cancel(job.generation, job.kind)`` for the job shown, else ``cancel(gen, "cache")`` for the
         generation of the cache status shown."""
         session = self._session
         if session is None:
             return
-        if self._job is not None:
-            gen, kind = self._job.generation, self._job.kind
+        self._prune_stale()
+        job = self._shown_job
+        if job is not None:
+            gen, kind = job.generation, job.kind
         elif self._cache is not None and self._cache.state in _BUSY_STATES:
             gen, kind = self._cache.generation, "cache"
         else:
@@ -121,7 +139,7 @@ class StatusPanel(QtWidgets.QWidget):
 
     @property
     def can_cancel(self) -> bool:
-        return self._job is not None or (self._cache is not None and self._cache.state in _BUSY_STATES)
+        return bool(self._jobs) or (self._cache is not None and self._cache.state in _BUSY_STATES)
 
     # -- view ------------------------------------------------------------------------------
     def _render(self) -> None:
@@ -135,5 +153,15 @@ class StatusPanel(QtWidgets.QWidget):
             if c.message and c.state in ("failed", "idle"):
                 text += f" ({c.message})"
             self.cache_label.setText(text)
-        self.bar.setVisible(self._job is not None)
+        job = self._shown_job
+        if job is None:
+            self.job_label.setText(self._terminal_text)
+            self.bar.setValue(0)
+        else:
+            name = _JOB_NAME.get(job.kind, job.kind)
+            tier = " (preview)" if job.is_preview else ""
+            more = f" (+{len(self._jobs) - 1} more)" if len(self._jobs) > 1 else ""
+            self.job_label.setText(f"{name}{tier} {job.n_done}/{job.n_total}{more}")
+            self.bar.setValue(round(min(max(job.progress, 0.0), 1.0) * self.bar.maximum()))
+        self.bar.setVisible(job is not None)
         self.cancel_button.setEnabled(self.can_cancel)
