@@ -737,3 +737,56 @@ def test_the_built_hand_off_equals_handoff_plan_on_every_segment(replay_cases, m
             assert seg.prop.handoff == again, (seg.lo, seg.hi)
             kinds |= {leg[0] for leg in seg.plans[(id(seg.start[0]), seg.length)].plan}
     assert "concentric" in kinds and kinds - {"concentric"}  # both branches ran
+
+
+# --- cancel polls between a build's heavy calls (I6 R2: a cancelled 1024² build ran on for > 2 s) ---------------------
+
+
+def test_a_build_polls_its_token_between_every_heavy_call_and_stops_at_the_first_cancelled_poll(
+    la1131, glass, monkeypatch
+):
+    """The build polls between its heavy calls (envelope, route fit, operator, Fresnel padding, segment call, hand-off,
+    waist call), not only between operators. A token set at its k-th poll ends the build there for every k: no later
+    operator or pop4 call starts. Polls touch no value (the uncancelled cache equals a plain build)."""
+    from concurrent.futures import CancelledError
+
+    source = LaserSource(WL_UM, (1.0, 1.0), -10.0, (1.0, 1.0))
+    heavy, state = [], {"cancelled": False}
+    real_pop, real_build = Pop4.__call__, pl._Build._operator
+
+    def pop(self, *args, **kw):
+        heavy.append(("pop4", state["cancelled"]))
+        return real_pop(self, *args, **kw)
+
+    def operator(self, *args, **kw):
+        op = real_build(self, *args, **kw)
+
+        def call(*a, **k):
+            heavy.append(("operator", state["cancelled"]))
+            return op(*a, **k)
+
+        return call
+
+    class Token:
+        def __init__(self, at):
+            self.at, self.polls = at, 0
+
+        def is_cancelled(self):
+            self.polls += 1
+            state["cancelled"] = self.at is not None and self.polls >= self.at
+            return state["cancelled"]
+
+    monkeypatch.setattr(Pop4, "__call__", pop)
+    monkeypatch.setattr(pl._Build, "_operator", operator)
+    plain = pl.WavePipeline(la1131, glass, source, GRID).build_cache(cancel=Token(None))
+    total = Token(None)
+    again = pl.WavePipeline(la1131, glass, source, GRID).build_cache(cancel=total)
+    np.testing.assert_array_equal(again.at(30.0).u, plain.at(30.0).u)
+    calls = sum(1 for _ in heavy) // 2
+    assert total.polls >= 8 and total.polls >= calls  # a poll per heavy call, not one per operator (was 3)
+    for k in range(1, total.polls + 1):
+        heavy.clear()
+        state["cancelled"] = False
+        with pytest.raises(CancelledError):
+            pl.WavePipeline(la1131, glass, source, GRID).build_cache(cancel=Token(k))
+        assert not any(after for _, after in heavy), (k, heavy)

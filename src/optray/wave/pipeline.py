@@ -1527,8 +1527,10 @@ class _Build:
             field = _as_sphere_quad(field, ref_q)
         if not fixed:
             field = self._fit_envelope(op, field, pilot)
+            self._check_cancel()
         shape, n_up = field.u.shape, 0
         fit = None if fixed else self._route_fit(op, field, pilot, m2_in)
+        self._check_cancel()  # the polls between a build's heavy calls touch no value (I6 R2: cancel ≤ 1 s)
         if fit is not None and (fit.m2 > M2_ROUTE_MIN or m2_in > 1.0):
             return self._apply_routed(op, field, pilot, call, fit, ref_q)
         res = call(field, pilot)
@@ -1567,6 +1569,7 @@ class _Build:
             refine = tuple(min(max(self.cap, n), n + 2 * math.ceil(0.5 * n * (ratio - 1.0))) for n in shape)
         if refine != shape:
             field = _refine(field, refine)  # type: ignore[arg-type]
+            self._check_cancel()
             self.warnings.append(
                 ("grid_promoted", f"면 {op.first}..{op.end}: 맞춤 구면 Nyquist 비 {ratio:.2f} → 격자 N {refine[1]}")
             )
@@ -1818,6 +1821,7 @@ class _Build:
             end = _relabel(res.field, res.pilot, hi)
             return _Segment(lo, hi, length, medium, analytic, start, end, prior=prior, analytic=True)
         field, focus_note = self._fit_fresnel_focus(field, pilot, length, bind, m)
+        self._check_cancel()
         call, record = _recording(prop)  # the leg plan as the build runs it (frozen for replay)
         res = call(field, pilot, length, medium)
         notes: list[WaveWarning] = [] if focus_note is None else [focus_note]
@@ -1834,6 +1838,7 @@ class _Build:
         diag = res.diagnostics
         if bind.get("theta_max_rad") is None and "theta_max_rad" in diag:
             bind = {**bind, "theta_max_rad": float(diag["theta_max_rad"])}
+        self._check_cancel()
         plan = getattr(prop, "handoff_plan", None)  # the build call's concentric → ASM hand-off
         if plan is not None and record is not None and all(leg[0] != "concentric" for leg in record):
             # no concentric leg ran: handoff_plan's answer without one (it would re-plan the legs to find that)
@@ -1847,6 +1852,7 @@ class _Build:
         seg = _Segment(lo, hi, length, medium, prop, (field, pilot), end, prior=prior, notes=tuple(notes))
         seg.end_warnings = res.warnings
         seg.keep(field, length, res, record, build=True)
+        self._check_cancel()
         self._waist(seg, res)
         return seg
 
@@ -1968,6 +1974,7 @@ class _Build:
             seed = (lambda i: mats[i - start_surface]) if self._seed_ok(f_in, op.first) else None
             routed_iris = op.kind == "aperture" and r_in is not p_in  # no power: the routing pilot passes it
             res, used, step, fit = self._apply(op, f_in, r_in if routed_iris else p_in, seed, m2)
+            self._check_cancel()
             chain += [seg, step]
             if op.end != op.first:  # element input: everything so far plus this element's grid adaptations
                 step.interior = self._interior(op, (used, p_in), seed, tuple(self.warnings))
