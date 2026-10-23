@@ -605,3 +605,35 @@ def test_build_ledger_takes_an_apertured_operators_numeric_share(la1131, glass):
     assert clipped < ratios[0] - 1e-3  # premise: a physical clip well beyond the numeric share
     assert 1.0 - 1e-3 < ratios[0] < 1.0 - 1e-8  # premise: a small numeric share the ledger can see (2.3e-7 here)
     assert last.kept_before / source_ratio == pytest.approx(ratios[0], abs=1e-12)  # the operator's share, not 1
+
+
+# --- medium_mask: planes clear of the glass skip the sag evaluation (drain: AL100200G section median) --------------
+
+
+@pytest.mark.parametrize("part", AC18["parts"])
+def test_medium_mask_skips_planes_clear_of_the_glass_with_the_same_mask(glass, part, monkeypatch):
+    """A plane farther than MASK_CLEAR_MM from a glass gap's bounding cylinder takes the all-False mask without
+    evaluating the sags; over the whole s range (and just around every surface) the mask equals the full
+    evaluation's, and most planes of the range skip."""
+    system = _load(part)
+    source = LaserSource(system.wavelengths_um[0], (1.0, 1.0), -50.0, (1.0, 1.0))
+    cache = pl.WavePipeline(system, glass, source, dataclasses.replace(GRID, auto_promote=False)).build_cache(
+        preview=True
+    )
+    lo, hi = cache.s_range()
+    labels = [p.lo for p in cache._pieces] + [p.hi for p in cache._pieces]
+    planes = [
+        *np.linspace(lo, hi, 120),
+        *(b + e for b in labels for e in (-0.2, -0.05, 0.05, 0.2) if lo <= b + e <= hi),
+    ]
+    fast = [cache.medium_mask(float(s)) for s in planes]
+    skipped = sum(
+        cache._misses(gap, pl._axes(cache.at(float(s)).frame)[2], pl._axes(cache.at(float(s)).frame)[3])
+        for s in planes[:120]
+        for gap in cache._gaps
+    )
+    monkeypatch.setattr(pl.PipelineCache, "_misses", lambda *args: False)
+    for s, mask in zip(planes, fast, strict=True):
+        np.testing.assert_array_equal(mask, cache.medium_mask(float(s)), err_msg=f"s = {s}")
+    assert any(m.any() for m in fast)  # premise: some planes cut the glass
+    assert skipped > 0.6 * 120 * len(cache._gaps)
