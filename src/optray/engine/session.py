@@ -98,6 +98,12 @@ Threading: state lives behind one condition variable; callbacks run on scheduler
 reference the session weakly, so a session dropped without ``close()`` cancels its jobs. The first
 ``set_system`` / ``open_lens`` of a session imports ``PREIMPORT_MODULES`` on a daemon thread, so the
 first job does not pay the cold imports (prof-led C3, +0.28 s); an import error is left to the job.
+
+FFT-layer caches (``wave.fft.clear_caches``, I6 R1 M3: kernels, concentric input/scratch, ASM kernels, imager
+bands; process-wide): ``close()`` empties them once its jobs have stopped, and the first build job after a new
+system (``set_system`` / ``open_lens``) empties them before it makes its pipeline (off the GUI thread). Source,
+grid and other setters keep them: most kernels are reused, and clearing there cost the rebuild clock (+47 ms
+preview, +0.1 s full on LA1131, W6 measurement).
 """
 
 from __future__ import annotations
@@ -163,7 +169,7 @@ from optray.gui.adapters.side_view_real import build_side_view
 from optray.paraxial.gaussian import q_from_waist
 from optray.paraxial.reduced import element_matrices
 from optray.trace.source_start import start_s
-from optray.wave.fft import fft_threads_scope
+from optray.wave.fft import clear_caches, fft_threads_scope
 from optray.zmx.load import load_zmx
 
 F64 = NDArray[np.float64]
@@ -311,6 +317,7 @@ class _BuildInputs:
     source: Source
     grid: GridSpec
     model: SurfaceModel
+    clear_caches: bool = False  # a new system: empty the FFT-layer caches before building (I6 R1 M3)
 
 
 class _TierToken:
@@ -396,6 +403,8 @@ def _build_job(
     ref: weakref.ref[Session], gen: Generation, inputs: _BuildInputs, on_status: CacheCallback | None, t0: float,
     ctx: JobContext,
 ) -> None:  # fmt: skip
+    if inputs.clear_caches:
+        clear_caches()
     factory = inputs.factory if inputs.factory is not None else _resolve(inputs.entrypoint)
     args = (inputs.system, inputs.glass, inputs.source, inputs.grid)
     pipeline = factory(*args, surface_model=inputs.model)
@@ -465,6 +474,7 @@ class Session:
         self._queries: dict[Token, Generation] = {}  # in-flight section_at tokens
         self._preimport_thread: threading.Thread | None = None
         self._led_floors: dict[Generation, float | None] = {}  # LED cache floor of the current generation
+        self._clear_pending = False  # a new system since the last build: its job clears the FFT caches first
         self._sections: OrderedDict[tuple[Generation, int, float], SectionResult] = OrderedDict()
         self._closed = False
         self._submit_lock = threading.RLock()
@@ -552,6 +562,7 @@ class Session:
 
         def update() -> None:
             self._system = system
+            self._clear_pending = True
             self._defaults = _defaults_of(system)
             self._source = _default_source(self._defaults)
             self._object_distance = self._defaults.object_distance_mm
@@ -564,6 +575,7 @@ class Session:
 
         def update() -> None:
             self._system = system
+            self._clear_pending = True
             self._defaults = _defaults_of(system)
             if self._source is None:
                 self._source = _default_source(self._defaults)
@@ -651,7 +663,9 @@ class Session:
                     self._source,
                     self._grid,
                     self._surface_model,
+                    self._clear_pending,
                 )
+                self._clear_pending = False
             self._cache = status
             self._cond.notify_all()
         if reason:
@@ -938,3 +952,4 @@ class Session:
                 token.set()
             self._cancel_queries_locked(lambda g: True)
         self._scheduler.shutdown(wait=True)
+        clear_caches()  # the jobs are stopped: free the FFT-layer caches (I6 R1 M3)
