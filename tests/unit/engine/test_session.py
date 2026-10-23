@@ -1768,4 +1768,3 @@ def test_a_section_query_runs_within_the_interactive_budget_minus_its_helpers(le
     lens_sess.section_at(33.0)
     assert seen == [LANE_THREAD_BUDGET["interactive"] - SECTION_HELPER_THREADS] == [2]
     assert wave_fft.fft_threads() == wave_fft.FFT_THREADS_DEFAULT  # the scope ends with the query
-
