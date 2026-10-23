@@ -96,7 +96,6 @@ def _close(a: float, b: float, tol: float) -> bool:
 
 
 @pytest.mark.gui
-@pytest.mark.wip
 def test_laser_gui_inputs_reach_the_session_laser_source_within_roundtrip_tolerance():
     panel, session = _new_panel()
     _set(panel, "source_kind", "laser")
@@ -115,7 +114,6 @@ def test_laser_gui_inputs_reach_the_session_laser_source_within_roundtrip_tolera
 
 
 @pytest.mark.gui
-@pytest.mark.wip
 def test_led_gui_inputs_reach_the_session_led_source_within_roundtrip_tolerance():
     panel, session = _new_panel()
     _set(panel, "source_kind", "led")
@@ -143,7 +141,6 @@ def test_led_gui_inputs_reach_the_session_led_source_within_roundtrip_tolerance(
 
 
 @pytest.mark.gui
-@pytest.mark.wip
 def test_panel_shows_session_laser_values_back_in_widgets_without_drift():
     from optray.engine.mock import MockSession
 
@@ -160,7 +157,9 @@ def test_panel_shows_session_laser_values_back_in_widgets_without_drift():
     panel.set_session(session)
     _qapp().processEvents()
 
-    assert _widget(panel, "laser_wl_nm").value() == pytest.approx(LASER_IN["lambda_nm"], abs=C["tol_gui_roundtrip"] * 1e3)
+    assert _widget(panel, "laser_wl_nm").value() == pytest.approx(
+        LASER_IN["lambda_nm"], abs=C["tol_gui_roundtrip"] * 1e3
+    )
     assert _widget(panel, "laser_w0_mm").value() == pytest.approx(LASER_IN["w0_mm"], abs=C["tol_gui_roundtrip"])
     assert _widget(panel, "laser_waist_mm").value() == pytest.approx(LASER_IN["waist_mm"], abs=C["tol_gui_roundtrip"])
     assert _widget(panel, "laser_m2").value() == pytest.approx(LASER_IN["m2"], abs=C["tol_gui_roundtrip"])

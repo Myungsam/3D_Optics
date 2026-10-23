@@ -25,16 +25,17 @@ incoherent sum of Hermite-Gaussian modes of width ``w_b = w0/√M²`` (``sources
 
 Gouy phases of the modes are dropped: modes are summed incoherently, so only ``|u_m|²`` matters. The sum is lazy
 per query (a small LRU keeps the last planes, a lock serialises queries): ``at(s)`` takes mode 0's ``base.at(s)``
-and K²−1 replays, run on a pool of ``MODE_THREADS`` threads shared by every cache (``replay_warnings`` are per
-calling thread, contract v1.11) and summed in mode order, so the sum does not depend on the thread timing. Up to
-``MEMO_MAX_MODES`` modes (the realtime set) keep their input field and a ``PipelineCache.replay`` memo (W6
-perf-cache), so a query on a new plane repeats only each mode's own last transform, bit-identical to a plain
-replay.
+and K²−1 replays, run by ``wave.fft.thread_map`` (the process-wide pool, within the caller's ``fft_threads()``
+budget; ``replay_warnings`` are per calling thread, contract v1.11) and summed in mode order, so the sum does not
+depend on the thread timing. Up to ``MEMO_MAX_MODES`` modes (the realtime set) keep their input field and a
+``PipelineCache.replay`` memo (W6 perf-cache), so a query on a new plane repeats only each mode's own last
+transform. The memos of one cache stay within ``GSM_MEMO_MAX_BYTES``; a lighter mode past it replays plainly.
+Both are bit-identical to a plain replay.
 
 Cancel: ``build_cache`` raises ``concurrent.futures.CancelledError`` when its ``cancel`` token is set. ``at`` and
 ``warnings_at`` take a per-query ``cancel`` keyword (I5 re-review N2: the session never sets the build token once
-the build has finished) and check it, with the build's token, before every mode and every ``POLL_S`` while they
-wait; a cancelled query raises ``CancelledError`` and leaves the LRU unchanged.
+the build has finished) and check it, with the build's token, before every mode (a running mode finishes its
+replay); a cancelled query raises ``CancelledError`` and leaves the LRU unchanged.
 """
 
 from __future__ import annotations
@@ -46,7 +47,7 @@ import math
 import threading
 from collections import OrderedDict
 from collections.abc import Callable
-from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
+from concurrent.futures import CancelledError
 from typing import cast
 
 import numpy as np
@@ -73,17 +74,15 @@ from optray.contracts.wave_types import (
 )
 from optray.contracts.zmx_types import LensSystem
 from optray.sources.laser import _axis_mode_count, _axis_weights
+from optray.wave.fft import thread_map
 from optray.wave.pilot import is_in
 
 LRU_QUERIES = 8  # mode sums of the last planes
 IDEAL_SPLINE_ORDER = 3
 PREVIEW_MODES_PER_AXIS = 4  # 4 x 4 = MAX_REALTIME_MODES
 FULL_MODES_PER_AXIS = 32  # 32 x 32 = MAX_GSM_MODES
-MODE_THREADS = 4  # mode replays of one query in parallel (lead: <= 4 threads; the querying thread only waits)
-POLL_S = 0.02  # a query checks its tokens this often while it waits for a mode
 MEMO_MAX_MODES = MAX_REALTIME_MODES  # modes that keep a replay memo (its planes cost memory per mode)
-
-_POOL = ThreadPoolExecutor(MODE_THREADS, thread_name_prefix="gsm-mode")  # shared by every GsmCache
+GSM_MEMO_MAX_BYTES = 256 * 2**20  # replay memos of one cache (lead, W6); past it the lighter modes replay plainly
 
 F64 = NDArray[np.float64]
 
@@ -216,6 +215,15 @@ def _check(cancel: CancelToken | None) -> None:
         raise CancelledError("gsm pipeline cancelled")
 
 
+def _memo_bytes(memo: dict) -> int:
+    """Bytes of the planes a ``PipelineCache.replay`` memo stores (its ``(Field, notes)`` entries)."""
+    return sum(
+        int(v[0].u.nbytes)
+        for k, v in memo.items()
+        if isinstance(k, tuple) and isinstance(v, tuple) and hasattr(v[0], "u")
+    )
+
+
 class _Either:
     """``CancelToken`` set when the build's token or the query's own token is."""
 
@@ -224,15 +232,6 @@ class _Either:
 
     def is_cancelled(self) -> bool:
         return any(t.is_cancelled() for t in self._tokens)
-
-
-def _wait(future: Future, stop: _Either):  # type: ignore[type-arg]
-    """``future.result()``, checking ``stop`` every ``POLL_S`` while it runs."""
-    while True:
-        try:
-            return future.result(timeout=POLL_S)
-        except TimeoutError:
-            _check(stop)
 
 
 def _gauss_mode(plane: InputPlane, pilot: PilotState) -> Field:
@@ -280,6 +279,7 @@ class GsmCache:
         self._cancel = cancel
         self._lock = threading.RLock()
         self._memos: dict[int, tuple[Field, dict]] = {}  # mode index -> (its input field, the base's replay memo)
+        self._plain: set[int] = set()  # modes past GSM_MEMO_MAX_BYTES: plain replays from then on
         replay = getattr(base, "replay", None)
         self._memo_ok = (
             len(modes) <= MEMO_MAX_MODES
@@ -346,7 +346,7 @@ class GsmCache:
         target piece's own transform only (bit-identical to a plain replay); one task per mode at a time, as the
         memo wants (queries are serialised)."""
         _check(stop)
-        if not self._memo_ok:
+        if not self._memo_ok or k in self._plain:
             f = self.base.replay(self._mode_field(mode), s_mm)  # type: ignore[attr-defined]
         else:
             entry = self._memos.get(k)
@@ -364,17 +364,14 @@ class GsmCache:
             stop = _Either(self._cancel, cancel)
             _check(stop)
             f0 = self.base.at(s_mm)  # first: every replay reads it as its landing grid (LRU)
-            tasks = [_POOL.submit(self._replay_mode, k, m, s_mm, stop) for k, m in enumerate(self.modes[1:], 1)]
-            try:
-                total = self.modes[0].weight * np.abs(f0.u.astype(np.complex128)) ** 2
-                replay_warnings: list[WaveWarning] = []
-                for mode, task in zip(self.modes[1:], tasks, strict=True):  # summed in mode order (bit-identical)
-                    f, warnings = _wait(task, stop)
-                    replay_warnings.extend(warnings)
-                    total += mode.weight * self._intensity(f, f0)
-            finally:
-                for task in tasks:
-                    task.cancel()
+            modes = list(enumerate(self.modes[1:], 1))
+            replays = thread_map(lambda km: self._replay_mode(km[0], km[1], s_mm, stop), modes)
+            total = self.modes[0].weight * np.abs(f0.u.astype(np.complex128)) ** 2
+            replay_warnings: list[WaveWarning] = []
+            for (_, mode), (f, warnings) in zip(modes, replays, strict=True):  # summed in mode order (bit-identical)
+                replay_warnings.extend(warnings)
+                total += mode.weight * self._intensity(f, f0)
+            self._trim_memos()
             out = dataclasses.replace(
                 f0, u=np.sqrt(total).astype(FIELD_DTYPE), representation="plane", ref_Q=None, ref_R=None
             )
@@ -383,6 +380,21 @@ class GsmCache:
             while len(self._lru) > LRU_QUERIES:
                 self._lru.popitem(last=False)
             return out, warnings
+
+    def memo_bytes(self) -> int:
+        """Bytes the kept replay memos hold (their mode input fields and stored planes)."""
+        return sum(field.u.nbytes + _memo_bytes(memo) for field, memo in self._memos.values())
+
+    def _trim_memos(self) -> None:
+        """Keep the memos of the heaviest modes within ``GSM_MEMO_MAX_BYTES`` (modes in weight order, mode 1 first);
+        a mode past it drops its memo and replays plainly from then on (the same bits, more time)."""
+        total = 0
+        for k in sorted(self._memos):
+            field, memo = self._memos[k]
+            total += field.u.nbytes + _memo_bytes(memo)
+            if total > GSM_MEMO_MAX_BYTES:
+                del self._memos[k]
+                self._plain.add(k)
 
     def at(self, s_mm: float, *, cancel: CancelToken | None = None) -> Field:
         """The mode sum at ``s_mm``; ``cancel`` (keyword extension, I5 re-review N2) is this query's own token,

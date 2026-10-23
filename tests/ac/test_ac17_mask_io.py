@@ -4,6 +4,7 @@
 ``ENTRYPOINTS["load_mask"]`` (``LoadMaskFn``). Checks: shape preserved, t in [0, 1],
 t = sqrt(I/I_max) within ``tol_amplitude``, dx = dy = width/nx, RGB -> luminance.
 """
+
 from __future__ import annotations
 
 import importlib
@@ -179,7 +180,6 @@ def test_rgb_primaries_use_rec709_luma_weights(kor_tmp_path):
 
 
 @pytest.mark.gui
-@pytest.mark.wip
 def test_mask_tab_is_a_session_panel_with_injected_loader():
     # The factory binds the loader with functools.partial (SessionPanel docstring).
     from PySide6.QtWidgets import QApplication
@@ -196,7 +196,6 @@ def test_mask_tab_is_a_session_panel_with_injected_loader():
 
 
 @pytest.mark.gui
-@pytest.mark.wip
 def test_mask_tab_open_button_loads_the_chosen_file_and_previews_it(kor_tmp_path, monkeypatch):
     # GUI file-open path: click "열기..." with the file dialog bypassed (path injected), using the
     # Korean file name; the injected loader must receive that path and the preview must hold data.

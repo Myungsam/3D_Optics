@@ -103,7 +103,8 @@ masked field is carried there by ``propagator.asm`` (forward or backward) in the
 - Replay windows (W6 perf-sources owns this design): ONE reference build per λ, its pilot spanning all of that
   λ's tilts, is the tilt band; the own-build fallback above is the per-point escape. No band split or
   ``replay_na`` hint (W6-C3) is needed while the fallback stays rare (0 own builds on AC-14/AC-19).
-- Threads (W6, prof-mask G): the replays of a λ run on ``REPLAY_THREADS`` pool threads (``replay_warnings`` are
+- Threads (W6, prof-mask G): the replays of a λ run on a pool of the caller's ``wave.fft.fft_threads()`` budget
+  (at most ``REPLAY_THREADS``), each task under ``fft_threads_scope(1)`` (``replay_warnings`` are
   per calling thread, contract v1.11), the next λ's reference build overlapping them. Point images, notes and
   own-build counts are applied in point order, so the image and the warnings do not depend on thread timing.
   Every task checks ``cancel`` before its replay or build, and the iterator checks it every ``POLL_S`` while it
@@ -200,6 +201,7 @@ from optray.contracts.wave_types import (
 from optray.contracts.zmx_types import PARAXIAL_FOCAL_PARM, LensSystem
 from optray.imaging.accumulate import IntensityAccumulator
 from optray.sources.led import emission_weight, sample_spectrum
+from optray.wave.fft import fft_threads, fft_threads_scope
 
 __all__ = [
     "BATCH_POINTS",
@@ -216,7 +218,7 @@ __all__ = [
 ]
 
 BATCH_POINTS = 8  # replays per yielded full accumulator
-REPLAY_THREADS = 3  # Abbe points replayed in parallel (prof-mask G; R8 background <= 4 cores)
+REPLAY_THREADS = 4  # cap of the Abbe point pool (prof-mask G; R8 / wave.fft budget <= 4)
 POLL_S = 0.02  # the iterator checks cancel this often while it waits for a pool task
 FOURIER4F_BATCH_POINTS = 2048  # source points per fourier4f call / yield (y-invariant mask: 1D transforms)
 FOURIER4F_BATCH_POINTS_2D = 64  # the same for a 2D mask, so cancel is checked every few hundred ms
@@ -1013,6 +1015,22 @@ class _Stop:
         return self.closed.is_set() or (self._cancel is not None and self._cancel.is_cancelled())
 
 
+def _pool_size() -> int:
+    """Workers of this job's pool: the calling thread's FFT budget (``wave.fft.fft_threads``, the scheduler's R8
+    lane budget), at most ``REPLAY_THREADS``. The caller only waits while they run."""
+    return max(1, min(REPLAY_THREADS, fft_threads()))
+
+
+def _submit(pool: ThreadPoolExecutor, fn: Callable[..., object], *args: object) -> Future:  # type: ignore[type-arg]
+    """``pool.submit`` with the task under ``fft_threads_scope(1)``: pools never nest (n x 1 threads, not n x 4)."""
+
+    def task() -> object:
+        with fft_threads_scope(1):
+            return fn(*args)
+
+    return pool.submit(task)
+
+
 def _wait(future: Future, stop: _Stop):  # type: ignore[type-arg]
     """``future.result()``, checking ``stop`` every ``POLL_S`` while it runs (cancel latency ≤ one replay)."""
     while True:
@@ -1037,7 +1055,7 @@ def _image_replay(
     cancel: CancelToken | None,
 ) -> Iterator[ProgressiveAccumulator]:
     stop = _Stop(cancel)
-    pool = ThreadPoolExecutor(REPLAY_THREADS, thread_name_prefix="abbe")
+    pool = ThreadPoolExecutor(_pool_size(), thread_name_prefix="abbe")
     try:
         yield from _image_replay_on(
             system, glass, source, mask, t, s_mask, out_s_mm, grid, points, preview_wl, out, stop, pool
@@ -1079,12 +1097,12 @@ def _image_replay_on(
         cache, tier = _build(system, glass, source, mask, t, s_mask, p.wl_um, grid, False, stop, p)
         return cache, tier, cache.warnings_at(out_s_mm), cache.at(out_s_mm)  # the λ's first point itself
 
-    pending = pool.submit(build, order[0])
+    pending = _submit(pool, build, order[0])
     for k, p in enumerate(order):
         cache, tier, build_warnings, f0 = _wait(pending, stop)
         if k + 1 < len(order):
             _check(stop)
-            pending = pool.submit(build, order[k + 1])  # overlaps this λ's replays
+            pending = _submit(pool, build, order[k + 1])  # overlaps this λ's replays
         out.note(build_warnings)
         if shared:
             yield out.preview_image(out.field_image(f0, True), out.preview_pitch(f0), build_warnings)
@@ -1100,7 +1118,7 @@ def _image_replay_on(
         for a in range(0, len(p.weight), BATCH_POINTS):
             _check(stop)
             while queued < min(a + 2 * BATCH_POINTS, len(p.weight)):  # this batch and the next: no idle pool at a yield
-                tasks[queued] = pool.submit(point, queued)
+                tasks[queued] = _submit(pool, point, queued)
                 queued += 1
             img_sum, w_sum, count = 0.0, 0.0, 0
             for i in range(a, min(a + BATCH_POINTS, len(p.weight))):
