@@ -320,10 +320,10 @@ def _same(got, want):
 
 
 @pytest.mark.parametrize(("part", "w"), [("LA1131", WEAK_W_MM), ("AL100200G", 0.5 * STRONG_FILL_MM)], ids=["a1", "a2"])
-def test_a_new_envelope_with_the_same_support_is_probed_on_the_cached_maps(work, part, w):
-    """Row 4a, a3: the build's own input reuses its decision (no probe). A tilted envelope of the same intensity
-    is probed afresh (its decision is its own, never assumed) on the decided probe grid, so the probe a1 and a2
-    apply their cached maps: no trace, no OPL. Selection and field equal a fresh hybrid's."""
+def test_a_new_envelope_is_probed_afresh_and_decides_as_a_fresh_hybrid(work, part, w):
+    """Row 4a, a3: the build's own input reuses its decision (no probe). A tilted envelope is probed afresh on its
+    own support (its decision is never assumed from another input): selection, probe RMS and field equal a fresh
+    hybrid's exactly."""
     lens = _Lens(part, 1)
     field = lens.gaussian(w) if part == "LA1131" else lens.filled(STRONG_FILL_MM)
     pilot = lens.pilot(field, w)
@@ -336,10 +336,35 @@ def test_a_new_envelope_with_the_same_support_is_probed_on_the_cached_maps(work,
         other = _tilted(field, step)
         work.clear()
         res = op(other, pilot)
-        assert work == ["rms"]
+        assert "rms" in work
         fresh = lens.operator()
         _same(res, fresh(other, pilot))
-        assert (op.selection, op.probe_rms_waves) == (fresh.selection, pytest.approx(fresh.probe_rms_waves, rel=1e-3))
+        assert (op.selection, op.probe_rms_waves) == (fresh.selection, fresh.probe_rms_waves)
+
+
+def test_probe_grid_and_decision_do_not_depend_on_the_call_history(monkeypatch):
+    """I6 R1 L5: the probe grid is a function of the input alone. A beam probed on a fresh operator and the same
+    beam probed after a near-identical one (support half-widths within 1e-6, the old snapping window) get the same
+    probe half-widths, probe RMS and selection."""
+    grids = []
+    original = hybrid._probe_field
+    monkeypatch.setattr(hybrid, "_probe_field", lambda f, hx, hy: grids.append((hx, hy)) or original(f, hx, hy))
+    lens = _Lens("LA1131", 1)
+
+    def beam(w):
+        return lens.field(lambda x, y: np.exp(-(x * x + y * y) / (w * w)), 4.0 * WEAK_W_MM)
+
+    target, near = beam(WEAK_W_MM), beam(WEAK_W_MM * (1.0 + 3e-7))
+    pilot = lens.pilot(target, WEAK_W_MM)
+    fresh = lens.operator()
+    fresh(target, pilot)
+    alone = (grids[-1], fresh.probe_rms_waves, fresh.selection)
+    after = lens.operator()
+    after(near, pilot)
+    near_grid = grids[-1]
+    after(target, pilot)
+    assert near_grid != alone[0]  # premise: the neighbour has its own (slightly different) support
+    assert (grids[-1], after.probe_rms_waves, after.selection) == alone
 
 
 def test_a_new_support_is_probed_with_fresh_maps(work):
