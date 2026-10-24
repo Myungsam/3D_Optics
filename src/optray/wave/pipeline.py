@@ -1378,7 +1378,8 @@ class WavePipeline:
         return _Build(self, None, preview).input_plane()
 
     def build_cache(self, cancel: CancelToken | None = None, preview: bool = False) -> PipelineCache:
-        with wcancel.scope(cancel):  # the long callees poll it between their steps (wave/cancel, I6 R2)
+        # the long callees poll it between their steps (wave/cancel, I6 R2); without one, the caller's scope (R2-L2)
+        with wcancel.scope(cancel) if cancel is not None else contextlib.nullcontext():
             return _Build(self, cancel, preview).run()
 
 
@@ -2220,12 +2221,13 @@ class _Build:
 
 def _warm(piece: _Interior, i: int, cancel: CancelToken | None) -> None:
     """Make gap ``i``'s entry plane unless ``cancel`` is set (:meth:`PipelineCache.warm_interiors`). The entry runs in
-    ``wave.cancel.scope(cancel)``, so a token set meanwhile stops it at its next poll; nothing is stored then, and the
-    first query of the gap makes the entry itself. A failure is likewise left to the query, which raises."""
+    ``wave.cancel.scope(cancel)`` (without one, the calling thread's own scope), so a token set meanwhile stops it at
+    its next poll; nothing is stored then, and the first query of the gap makes the entry itself. A failure is
+    likewise left to the query, which raises."""
     if cancel is not None and cancel.is_cancelled():
         return
     try:
-        with wcancel.scope(cancel):
+        with wcancel.scope(cancel) if cancel is not None else contextlib.nullcontext():  # R2-L2
             piece.entry(i)
     except Exception:  # noqa: BLE001 - CancelledError, or a failure the query that needs this entry reports
         return

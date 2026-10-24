@@ -521,8 +521,9 @@ def test_a_query_token_stops_an_in_glass_query_at_its_next_poll_and_stores_nothi
     np.testing.assert_array_equal(probe.at(1.0).u, want[1.0][0])
     assert full.polls > 5
     entry = _CountingToken()
+    unwarmed = _interior(build())  # built outside the scope: a token-free build polls an enclosing token (R2-L2)
     with pl.wcancel.scope(entry):
-        _interior(build()).entry(0)  # the polls of the entry alone: the hop's come after it
+        unwarmed.entry(0)  # the polls of the entry alone: the hop's come after it
     assert 2 < entry.polls < full.polls
     for k in (1, entry.polls // 2, entry.polls, full.polls):
         for query in ("at", "warnings_at"):
@@ -559,6 +560,47 @@ def test_a_token_free_query_keeps_an_enclosing_scope_token(glass):
         with pl.wcancel.scope(_Token(False)):
             inside = np.asarray(cache.at(s).u).copy()
         np.testing.assert_array_equal(inside, fresh.at(s).u)
+
+
+def test_a_token_free_build_keeps_an_enclosing_scope_token(glass):
+    """W7 round 2 (R2-L2 follow-up): ``build_cache()`` without ``cancel`` builds under the caller's own
+    ``wave.cancel.scope``: inside a scope whose token is set it stops at the first poll (CancelledError); under an
+    unset outer token the cache equals a plain build's bit for bit."""
+    from concurrent.futures import CancelledError
+
+    system = _load("45-089")
+    source = LaserSource(0.5876, (1.0, 1.0), -50.0, (1.0, 1.0))
+    pipe = pl.WavePipeline(system, glass, source, GridSpec(n=128, preview_n=64, auto_promote=False))
+    with pl.wcancel.scope(_Token(True)), pytest.raises(CancelledError):
+        pipe.build_cache()
+    with pl.wcancel.scope(_Token(False)):
+        inside = pipe.build_cache()
+    plain = pipe.build_cache()
+    assert inside.s_range() == plain.s_range()
+    for s in (-20.0, 1.0, 5.0, 30.0):
+        np.testing.assert_array_equal(inside.at(s).u, plain.at(s).u, err_msg=f"s = {s}")
+        assert inside.warnings_at(s) == plain.warnings_at(s), s
+
+
+def test_a_token_free_warm_keeps_an_enclosing_scope_token(glass):
+    """W7 round 2 (R2-L2 follow-up): ``warm_interiors()`` without ``cancel``, run in the calling thread (budget 1),
+    makes each entry under the caller's own ``wave.cancel.scope``: inside a scope whose token is set every entry
+    stops at its first poll and nothing is stored (``_warm`` leaves a stopped entry to the query); under an unset
+    outer token every entry is made, equal to a fresh cache's bit for bit."""
+    system = _load("45-089")
+    source = LaserSource(0.5876, (1.0, 1.0), -50.0, (1.0, 1.0))
+    pipe = pl.WavePipeline(system, glass, source, GridSpec(n=128, preview_n=64, auto_promote=False))
+    cache, fresh = pipe.build_cache(), pipe.build_cache()
+    piece = _interior(cache)
+    with pl.wfft.fft_threads_scope(1):
+        with pl.wcancel.scope(_Token(True)):
+            cache.warm_interiors()
+        assert piece.entries == {}
+        with pl.wcancel.scope(_Token(False)):
+            cache.warm_interiors()
+    assert sorted(piece.entries) == list(range(len(piece.gaps)))
+    for i, (res, _) in piece.entries.items():
+        np.testing.assert_array_equal(res.field.u, _interior(fresh).entry(i)[0].field.u)
 
 
 def test_a_waiter_with_a_set_token_stops_waiting_for_another_threads_evaluation(glass, monkeypatch):
