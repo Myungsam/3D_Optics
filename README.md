@@ -277,6 +277,9 @@ z 커서 위치의 세기 단면 두 개가 나란히 나온다.
 - **PTFE**: 거부한다.
 - **BD-2**: 벤더 파일의 데이터(3–14 µm)를 그대로 쓴다. 범위를 벗어나는 알려진 오류 78건은 `tests/data/ac01_known_range_errors.csv`에 있다.
 - **LED 발광면**: 모든 계산에서 직사각형이다(**Emitter size X/Y** = 전체 크기).
+- **AL100200G**:
+  - ZMX의 `NAME` 줄은 `AL75150G-A … f = 150.0000 mm`로 다른 부품의 이름이 복사되어 있다. 렌즈 데이터와 스펙 PDF는 EFL 200 mm(532 nm)이고, 검증은 PDF 값으로 한다. 이 파일을 열면 경고 `NAME 초점거리 불일치: NAME f = 150 mm, 계산 EFL = … mm (…%)`가 나온다.
+  - 비구면 계수 A6가 다르다. PDF에 인쇄된 값은 6.696119e-13, ZMX `PARM 3`은 6.9611893658e-13이다(자릿수 전치로 보이며 약 4 % 차이). 계산에는 ZMX 값을 쓴다.
 - **대체·별칭 유리의 EFL 오차** (공칭값 대비, 모두 ±0.5 % 이내):
 
   | 유리 | 사용 데이터 | 부품 | EFL 오차 |
@@ -317,3 +320,9 @@ uv run ruff check src tests
 - `--archive` 테스트는 데이터 루트에 벤더 폴더가 있어야 한다(`OPTRAY_DATA_ROOT` 참조).
 - `--perf`는 `-n 0`으로, 다른 무거운 작업이 없을 때만 실행한다. 시간 측정 assert는 모두 `perf` 마커 아래에 있다.
 - 계약은 `src/optray/contracts/`에 있다. 바꾸면 `uv run python scripts/contracts_snapshot.py --write`로 snapshot을 갱신한다.
+
+### 개발자용 알려진 제한
+
+- 계획의 `test_usaf_qualitative`(결상한 USAF 요소 대비가 단조 감소하는지 보는 시험)가 없다. `tests/unit/imaging/test_usaf.py`는 표적 형상만 검사한다. AC 게이트 항목은 아니다.
+- lane 시절의 선택적 import shim이 남아 있다. `src/optray/gui/main_window.py`는 `LedFeed`를 선택적으로 import한다. 실패하면 로그만 남기고 LED 경로를 끄므로 import 오류가 가려질 수 있다. `src/optray/sources/gsm_pipeline.py`는 `PipelineCache.replay`에 `memo` 인자가 있는지 확인한다. 둘 다 동작에는 해가 없는 죽은 분기다.
+- AC-21의 headless 분류기(`tests/ac/test_ac21_coverage.py`)는 시험 본문과 fixture만 보고, GUI를 늦게 import하는 모듈 수준 helper 함수(예: `_qapp()`)는 따라가지 않는다. 그런 helper를 부르는 시험도 headless로 세어진다. 지금 영향받는 시험은 없다(잠재 문제, lead가 수용).
