@@ -59,7 +59,7 @@ class _FakeCache:
         lens = np.exp(0.5j * 2 * math.pi / WL * (x * x + y * y) / self.f)
         return self._asm(replace(f, u=(f.u * lens).astype(FIELD_DTYPE)), s - self.s_lens)
 
-    def at(self, s_mm: float) -> Field:
+    def at(self, s_mm: float, *, cancel=None) -> Field:
         return self._run(self.field, s_mm)
 
     def replay(self, field_in: Field, out_s_mm: float) -> Field:
@@ -69,7 +69,7 @@ class _FakeCache:
     def replay_warnings(self) -> list:
         return []
 
-    def warnings_at(self, s_mm: float) -> list:
+    def warnings_at(self, s_mm: float, *, cancel=None) -> list:
         return []
 
     def medium_mask(self, s_mm: float):
@@ -814,3 +814,34 @@ def test_s_end_reaches_the_base_pipeline_and_extends_the_gsm_range(la1131, glass
         assert field.s_mm == pytest.approx(s) and _power(field) > 0.0
     for s in (lo + 0.25 * (hi - lo), 0.5 * (lo + hi), hi):
         np.testing.assert_array_equal(longer.at(s).u, plain.at(s).u)
+
+
+class _CancelAfterChecks:
+    """A token that turns cancelled after its first ``free`` checks (count based, no clock)."""
+
+    def __init__(self, free):
+        self.free, self.calls, self.lock = free, 0, threading.Lock()
+
+    def is_cancelled(self):
+        with self.lock:
+            self.calls += 1
+            return self.calls > self.free
+
+
+def test_an_in_glass_gsm_query_stops_its_mode_0_plane_at_the_next_poll(la1131, glass):
+    # W7 round 2 R2-L1: the query's token reaches base.at / base.warnings_at, so a cancel during a new in-glass
+    # section stops mode 0's a2 element entry and hop at the next poll (9 polls there; the mode replays poll none);
+    # nothing partial is stored and a later query equals a fresh cache's bit for bit
+    laser = LaserSource(WL_UM, (1.0, 1.0), -20.0, (1.2, 1.2))
+    cache = GsmPipeline(la1131, glass, laser, REAL_GRID).build_cache()
+    s_glass = 2.0  # inside LA1131 (0 .. 5.34)
+    token = _CancelAfterChecks(1)  # the query's own first check passes; every later one is set
+    with pytest.raises(CancelledError):
+        cache.at(s_glass, cancel=token)
+    assert s_glass not in cache.base._lru  # mode 0's plane stopped inside base.at: nothing stored
+    assert s_glass not in cache._lru
+    with pytest.raises(CancelledError):
+        cache.warnings_at(s_glass, cancel=_CancelAfterChecks(0))
+    assert s_glass not in cache.base._lru
+    fresh = GsmPipeline(la1131, glass, laser, REAL_GRID).build_cache()
+    np.testing.assert_array_equal(cache.at(s_glass).u, fresh.at(s_glass).u)

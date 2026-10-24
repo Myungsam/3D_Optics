@@ -396,7 +396,8 @@ class GsmCache:
                 return hit
             stop = _Either(self._cancel, cancel)
             _check(stop)
-            f0 = self.base.at(s_mm)  # first: every replay reads it as its landing grid (LRU)
+            # first: every replay reads it as its landing grid (LRU); the query's tokens reach its polls (W7 R2-L1)
+            f0 = self.base.at(s_mm, cancel=stop)
             modes = list(enumerate(self.modes[1:], 1))
             replays = thread_map(lambda km: self._mode_intensity(km[0], km[1], s_mm, stop, f0), modes)
             total = self.modes[0].weight * np.abs(f0.u.astype(np.complex128)) ** 2
@@ -434,11 +435,13 @@ class GsmCache:
 
     def at(self, s_mm: float, *, cancel: CancelToken | None = None) -> Field:
         """The mode sum at ``s_mm``; ``cancel`` (keyword extension, I5 re-review N2) is this query's own token,
-        checked with the build's before every mode (``CancelledError``; the LRU keeps nothing of it)."""
+        checked with the build's before every mode and polled with it inside mode 0's ``base.at`` (W7 R2-L1: a new
+        in-glass plane stops in its a2 element entry or hop; the mode replays run frozen transforms and poll nothing)
+        (``CancelledError``; neither LRU keeps anything of it)."""
         return self._sum(s_mm, cancel)[0]
 
     def warnings_at(self, s_mm: float, *, cancel: CancelToken | None = None) -> list[WaveWarning]:
-        merged = list(self.base.warnings_at(s_mm))
+        merged = list(self.base.warnings_at(s_mm, cancel=_Either(self._cancel, cancel)))
         for w in [*self._sum(s_mm, cancel)[1], *self.build_notes]:
             if w not in merged:
                 merged.append(w)
