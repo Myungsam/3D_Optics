@@ -119,7 +119,8 @@ masked field is carried there by ``propagator.asm`` (forward or backward) in the
   and summed. The Fourier-4f path returns an incoherent intensity sum only, with no field, so it alone uses
   ``ENTRYPOINTS["resample_to_grid"]`` (C3, area kernel). That resample is exact when the image pitch
   ``|m|·d`` equals the output pitch, as in AC-15. When ``grid.dx_mm`` is None, the output pitch is the
-  native pitch of the first full-tier result.
+  native pitch of the first full-tier result; on the 4f path it is ``max(|m|·d, n_mask·|m|·d/grid.n)`` per axis,
+  as ``_tier`` sizes the build path, so a mask wider than ``grid.n`` samples is shown whole on both tiers (W7 L1).
 
 Fourier-4f dispatch (AC-15 path, ``imaging.fourier4f.fourier4f_image``)
 -----------------------------------------------------------------------
@@ -810,6 +811,10 @@ def _image_4f(
         return _reverse_about_centre(np.asarray(img, dtype=np.float64))  # m < 0
 
     batch = FOURIER4F_BATCH_POINTS if bool(np.all(t == t[:1])) else FOURIER4F_BATCH_POINTS_2D
+    g = out.grid
+    if g.dx_mm is None or g.dy_mm is None:  # like _tier: coarsen |m|·d so the whole mask fits grid.n (W7 wave L1)
+        nym, nxm = t.shape
+        out.grid = replace(g, dx_mm=max(dx, nxm * dx / g.n), dy_mm=max(dy, nym * dy / g.n))
     _check(cancel)
     yield out.preview(image(points[preview_wl], slice(0, 1)), dx, dy)
     for p in points:

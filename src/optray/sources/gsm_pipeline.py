@@ -364,10 +364,15 @@ class GsmCache:
             f = self.base.replay(self._mode_field(mode), s_mm)  # type: ignore[attr-defined]
         else:
             with self._memo_locks[k]:
-                entry = self._memos.get(k)
-                if entry is None:
-                    entry = self._memos[k] = (self._mode_field(mode), {})
-                f = self.base.replay(entry[0], s_mm, memo=entry[1])  # type: ignore[attr-defined]
+                if (
+                    k in self._plain
+                ):  # trimmed while this task waited for the lock (a cancelled query's leftover, W7 L7)
+                    f = self.base.replay(self._mode_field(mode), s_mm)  # type: ignore[attr-defined]
+                else:
+                    entry = self._memos.get(k)
+                    if entry is None:
+                        entry = self._memos[k] = (self._mode_field(mode), {})
+                    f = self.base.replay(entry[0], s_mm, memo=entry[1])  # type: ignore[attr-defined]
         return f, self.base.replay_warnings()  # type: ignore[attr-defined]
 
     def _sum(self, s_mm: float, cancel: CancelToken | None = None) -> tuple[Field, list[WaveWarning]]:
