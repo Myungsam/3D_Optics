@@ -798,3 +798,19 @@ def test_a_leftover_task_does_not_recreate_a_memo_trimmed_while_it_waited():
     assert not task.is_alive()
     assert k not in cache._memos  # not re-created for a plain mode
     assert _MemoCache.calls and _MemoCache.calls[-1][1] == id(None)  # the task replayed plainly
+
+
+def test_s_end_reaches_the_base_pipeline_and_extends_the_gsm_range(la1131, glass):
+    # W7 (contract v1.14 set_s_end): GsmPipeline forwards s_end_mm to its base WavePipeline, so an M² > 1 laser's
+    # cache covers the user's z range past the image label; the planes of the old range keep their bits
+    laser = LaserSource(WL_UM, (1.0, 1.0), -20.0, (1.2, 1.2))
+    plain = GsmPipeline(la1131, glass, laser, REAL_GRID).build_cache()
+    lo, hi = plain.s_range()
+    s_end = hi + 25.0
+    longer = GsmPipeline(la1131, glass, laser, REAL_GRID, s_end_mm=s_end).build_cache()
+    assert longer.s_range() == pytest.approx((lo, s_end))
+    for s in (hi + 10.0, s_end):  # served inside the range: a real plane, not a clamp or an extrapolation
+        field = longer.at(s)
+        assert field.s_mm == pytest.approx(s) and _power(field) > 0.0
+    for s in (lo + 0.25 * (hi - lo), 0.5 * (lo + hi), hi):
+        np.testing.assert_array_equal(longer.at(s).u, plain.at(s).u)
