@@ -37,7 +37,9 @@ Newton, at most ``A2_NEWTON_MAX_ITER`` updates to ``A2_NEWTON_TOL_MM``. The star
 ``L = A + B·N_ref``, from the span 4×4 (``jacobian_seed`` blocks and chief gaps when given, else the
 self-seeded central-difference 4×4 of 8 traced rays, RC-3) and the slope ``N_ref`` of the reference
 directions. Every iteration refreshes the per-ray Jacobian by forward differences (``A2_FD_STEP_MM``) in
-the same trace call; the converged one gives the amplitude. A step that leaves the traceable domain is
+the same trace call (the first one traces the difference rays only where the base ray lands: unreachable
+landing points fail there, and a failed node's Jacobian is never read); the converged one gives the
+amplitude. A step that leaves the traceable domain is
 halved back toward the last good point. Nodes still unconverged are restarted from their nearest
 converged node (continuation, ``CONTINUATION_PASSES``), which reaches the strongly stretched rim of a
 steep surface that a linear start misses.
@@ -435,16 +437,32 @@ class InverseAimOperator:
         pos = inp.origin + xy[:, :1] * inp.ex + xy[:, 1:] * inp.ey
         return pos, dirs, ok
 
-    def _evaluate(self, field: Field, inp: _Plane, out: _Plane, xy: F64) -> tuple[_Landing, F64]:
-        """Landing at ``xy`` and its forward-difference Jacobian ``∂x_out/∂x_in`` (M, 2, 2), one trace call."""
+    def _evaluate(self, field: Field, inp: _Plane, out: _Plane, xy: F64, split: bool = False) -> tuple[_Landing, F64]:
+        """Landing at ``xy`` and its forward-difference Jacobian ``∂x_out/∂x_in`` (M, 2, 2), one trace call.
+        With ``split`` the base rays are traced first and the difference rays only where the base ray lands (a
+        node whose base ray fails is not ok either way and its Jacobian is never read): fewer rays when many fail,
+        the same values per ray."""
         m = xy.shape[0]
         h = A2_FD_STEP_MM
-        pos, dirs, fwd = self._shoot(field, inp, np.concatenate([xy, xy + [h, 0.0], xy + [0.0, h]]))
+        if not split:
+            pos, dirs, fwd = self._shoot(field, inp, np.concatenate([xy, xy + [h, 0.0], xy + [0.0, h]]))
+            land = self._land(self._trace(pos, dirs), out)
+            ok = (land.ok & fwd).reshape(3, m).all(axis=0)
+            jac = np.stack([land.xy[m : 2 * m] - land.xy[:m], land.xy[2 * m :] - land.xy[:m]], axis=2) / h
+            base = _Landing(land.xy[:m], land.cos[:m], land.opl[:m], ok, tuple(a[:m] for a in land.ap_hits))
+            return base, jac
+        pos, dirs, fwd = self._shoot(field, inp, xy)
         land = self._land(self._trace(pos, dirs), out)
-        ok = (land.ok & fwd).reshape(3, m).all(axis=0)
-        jac = np.stack([land.xy[m : 2 * m] - land.xy[:m], land.xy[2 * m :] - land.xy[:m]], axis=2) / h
-        base = _Landing(land.xy[:m], land.cos[:m], land.opl[:m], ok, tuple(a[:m] for a in land.ap_hits))
-        return base, jac
+        ok = land.ok & fwd
+        jac = np.full((m, 2, 2), np.nan)
+        lit = np.flatnonzero(ok)
+        if lit.size:
+            sub, k = xy[lit], lit.size
+            pos, dirs, fwd = self._shoot(field, inp, np.concatenate([sub + [h, 0.0], sub + [0.0, h]]))
+            fd = self._land(self._trace(pos, dirs), out)
+            ok[lit] = (fd.ok & fwd).reshape(2, k).all(axis=0)
+            jac[lit] = np.stack([fd.xy[:k] - land.xy[lit], fd.xy[k:] - land.xy[lit]], axis=2) / h
+        return _Landing(land.xy, land.cos, land.opl, ok, land.ap_hits), jac
 
     def _abcd(self, inp: _Plane, out: _Plane) -> F64:
         """Self-seeded reduced 4×4 ``[x, y, n·α, n·β]`` of the span by central differences (PARABASAL_EPS)."""
@@ -524,7 +542,9 @@ class InverseAimOperator:
             if active.size == 0:
                 break
             wcancel.poll()  # each Newton iteration (I6 R2)
-            land, jac = self._evaluate(field, inp, out, x[active])
+            # the first update starts from the linear or continuation guess, where the rays of landing points
+            # outside the span's reach fail: trace their difference rays only where the base ray lands
+            land, jac = self._evaluate(field, inp, out, x[active], split=it == 0)
             r = land.xy - target[active]
             err = np.max(np.abs(r), axis=1)
             conv = land.ok & (err <= A2_NEWTON_TOL_MM)

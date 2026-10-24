@@ -1217,3 +1217,35 @@ def test_a2_operator_output_does_not_depend_on_the_thread_budget():
     for a, b in zip(out[1], out[4], strict=True):
         np.testing.assert_array_equal(a.field.u, b.field.u)
         assert a.diagnostics == b.diagnostics and a.warnings == b.warnings
+
+
+# --- split first Newton update (W6 drain #4, AC-18 45-089 preview): same values, fewer rays ---------------------
+
+
+def test_split_evaluation_equals_the_one_call_evaluation_bit_for_bit():
+    """The first Newton update traces the difference rays only where the base ray lands. On the hemisphere of
+    test_missed_rays_leave_holes (most of a 12 mm window unreachable) and on LA1131, the split evaluation gives
+    the same ok flags and, for every ok node, bit-identical landing, cosines, OPL, aperture hits and Jacobian."""
+    surface = std(1, 10.0, curv=1.0 / 5.0, glass_name="G")
+    system, glass, chief = _single(surface, (1.0, N_GLASS, 1.0, 1.0))
+    x, _ = _grid(128, 0.1875)
+    hemi = build_operator(system, glass, chief, 1, WL_UM, n_rays=64)
+    lens = _Lens("LA1131", 1, WL_UM)
+    cases = [
+        (hemi, _field(np.ones_like(x), 0.1875, 1.0, IDENTITY_FRAME), True),
+        (lens.operator(end_surface_index=2), lens.gaussian(CLIP_W_MM, REPLAY_N, CLIP_HALF_MM)[0], False),
+    ]
+    for op, field, some_fail in cases:
+        inp, out, *_ = op._planes(field)
+        g = np.linspace(-0.5, 0.5, 48) * field.u.shape[0] * field.dx
+        gx, gy = np.meshgrid(g, g)
+        xy = np.stack([gx.ravel(), gy.ravel()], axis=1)
+        one, j1 = op._evaluate(field, inp, out, xy)
+        two, j2 = op._evaluate(field, inp, out, xy, split=True)
+        np.testing.assert_array_equal(two.ok, one.ok)
+        ok = one.ok
+        assert ok.any() and (not some_fail or not ok.all())  # premise: the hemisphere leaves failing nodes
+        pairs = [(one.xy, two.xy), (one.cos, two.cos), (one.opl, two.opl), (j1, j2)]
+        pairs += list(zip(one.ap_hits, two.ap_hits, strict=True))
+        for a, b in pairs:
+            np.testing.assert_array_equal(b[ok], a[ok])
