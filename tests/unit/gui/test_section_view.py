@@ -421,3 +421,36 @@ def test_theme_change_keeps_the_terminal_note(qtbot, state):
     _flip_palette(v)
     assert v._notes.text() == before
     assert not v._badge.isHidden()
+
+
+def test_theme_change_keeps_a_message_shown_over_the_old_picture(qtbot):
+    """I6 re-verify N3: "LED section failed: ..." must not turn back into the old picture's header."""
+    session = LedRecording()
+    feed = LedFeed()
+    v = _view(qtbot, session, feed)
+    qtbot.waitUntil(lambda: bool(session.led_starts), timeout=_TIMEOUT)
+    session.led_callbacks[-1](led_update(session.generation))
+    qtbot.waitUntil(lambda: v._images["wave"].image is not None, timeout=_TIMEOUT)
+    failed = ProgressUpdate(
+        "led", session.generation, 0.5, 1, 9, None, 0.0, 0.0, False, True, failed=True,
+        message="RuntimeError: LED path broke",
+    )  # fmt: skip
+    session.led_callbacks[-1](failed)
+    qtbot.waitUntil(lambda: "LED section failed" in v._header.text(), timeout=_TIMEOUT)
+    before = v._header.text()
+    _flip_palette(v)
+    assert v._header.text() == before
+    assert _is_error_style(v._header)
+    assert v._notes.text() == "" and v._badge.isHidden()
+    assert v._images["wave"].image is not None  # the old picture stays under the message
+
+
+def test_theme_change_keeps_the_error_style_of_a_message(qtbot):
+    """I6 re-verify N3: a theme change re-applies the message with its error colour."""
+    session = Terminal("failed", has_preview=False)
+    v = _view(qtbot, session)
+    before = v._header.text()
+    assert "unavailable" in before and _is_error_style(v._header)
+    _flip_palette(v)
+    assert v._header.text() == before
+    assert _is_error_style(v._header)

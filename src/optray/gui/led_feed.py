@@ -15,7 +15,8 @@ every panel that has ``attach_led_feed``. With an LED source the views call ``re
   its cursor (a setter ran meanwhile).
 - A start that raises is reported as a ``failed`` terminal update.
 
-Signals (GUI thread): ``section_updated(SectionResult)``, the LED intensity at the job's s
+Signals (GUI thread): ``section_updated(SectionResult)``, the LED intensity at the s the job computed
+(v1.13 ``ProgressUpdate.s_mm``, e.g. the session's clamp onto the LED cache floor; the requested s when None)
 (``section_real.led_section_result``: ideal zeros, ideal radius NaN, no medium mask) with the update's
 warnings; ``progress_updated(ProgressUpdate)``, every delivered update of the newest job (status panel).
 The feed stops its own job with ``session.cancel(generation, "led")`` (v1.12): a bare ``cancel(gen)`` would also
@@ -158,6 +159,7 @@ class LedFeed(QtCore.QObject):
             return
         self.progress_updated.emit(update)
         if update.image is not None:
-            res = led_section_result(update, self._job_s, IDENTITY_FRAME)
+            s = update.s_mm if update.s_mm is not None else self._job_s  # v1.13: the s actually computed
+            res = led_section_result(update, s, IDENTITY_FRAME)
             self._result = dataclasses.replace(res, warnings=update.warnings)
             self.section_updated.emit(self._result)

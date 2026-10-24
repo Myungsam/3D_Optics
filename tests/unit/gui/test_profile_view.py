@@ -330,3 +330,16 @@ def test_theme_change_keeps_the_terminal_note(view, state):
     assert view._status.text() == before
     assert not view._badge.isHidden()
     s.close()
+
+
+def test_theme_change_keeps_a_status_message(view):
+    """I6 re-verify N3 (regression guard): a message stays after a palette change."""
+    s = _Terminal("failed", has_preview=False)
+    view.set_session(s)
+    before = view._status.text()
+    assert "unavailable" in before
+    dark = view.palette().color(QtGui.QPalette.ColorRole.Window).lightness() < 128
+    view.setPalette(QtGui.QPalette(QtGui.QColor("#fbfbfa" if dark else "#14171c")))
+    assert view._status.text() == before
+    assert view._badge.isHidden()
+    s.close()
