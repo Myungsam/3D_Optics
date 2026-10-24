@@ -553,7 +553,8 @@ class _Segment:
         """Whether the plane at path offset ``d`` comes from the pilot-waist anchor: the nearer anchor, except that a
         plane the start anchor reaches with ONE concentric leg comes from the start (W5 P3, arch-caustic D6: the
         backward concentric from a caustic-Debye waist read +2 % at s = 30 for LA1131 at w = 5 mm). Kept per ``d``:
-        the build is frozen, and the leg check costs an FFT (I5 R3d)."""
+        the build is frozen, and the leg check costs an FFT (I5 R3d). A span from the start across its pilot's waist
+        plane skips the check: it never routes as one concentric leg (Drain #6: most appended-segment planes)."""
         with self.lock:
             hit = self.anchors.get(d)
         if hit is not None:
@@ -569,6 +570,9 @@ class _Segment:
         if not hasattr(prop, "_legs") or not hasattr(prop, "_route"):
             return True
         ds = d - self.origin_d
+        s1 = p0.s_mm + ds
+        if min(p0.s_mm, s1) < waist_plane_s_mm(p0) < max(p0.s_mm, s1):
+            return True  # across the waist plane: an ASM, Debye or two-sided leg (waist_anchor)
         _, _, route, cur = prop._route(f0, p0, ds)
         legs = prop._legs(route, cur, p0)
         if [kind for kind, _, _ in legs] != ["concentric"]:
