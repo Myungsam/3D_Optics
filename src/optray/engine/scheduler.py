@@ -145,10 +145,14 @@ class Job:
         generation: Generation,
         on_progress: ProgressCallback,
         helper: bool = False,
+        s_mm: float | None = None,
+        s_pending: bool = False,
     ) -> None:
         self.kind = kind
         self.lane = lane
         self.helper = helper  # 1 thread, never a peer (module docstring)
+        self._s_mm = s_mm  # ProgressUpdate.s_mm (v1.13) of every update of this job
+        self._s_pending = s_pending  # until JobContext.set_s_mm: no heartbeat (it would carry a provisional s)
         self.generation = generation
         self.token = Token()
         self._on_progress = on_progress
@@ -201,6 +205,7 @@ class Job:
                 message=message,
                 failed=failed,
                 warnings=self._warnings,
+                s_mm=self._s_mm,
             )
         )
         self._last_emit = time.monotonic()
@@ -260,7 +265,13 @@ class Job:
     def _heartbeat(self, now: float) -> bool:
         """Queue a heartbeat if one is due; True if the caller must ``_drain`` (on another thread)."""
         with self._lock:
-            if self._terminal or not self._running or self._draining or now - self._last_emit < HEARTBEAT_S:
+            if (
+                self._terminal
+                or not self._running
+                or self._draining
+                or self._s_pending
+                or now - self._last_emit < HEARTBEAT_S
+            ):
                 return False
             return self._queue(image=None, done=False)
 
@@ -341,6 +352,13 @@ class JobContext:
         """True while interactive work is queued or running (non-blocking; any thread)."""
         return self._scheduler._interactive_busy()
 
+    def set_s_mm(self, s_mm: float | None) -> None:
+        """The s this job computes (``ProgressUpdate.s_mm``, v1.13) from now on; ends a ``submit(s_pending=True)``
+        hold on heartbeats."""
+        with self._job._lock:
+            self._job._s_mm = s_mm
+            self._job._s_pending = False
+
     def _rescope(self, share: int) -> None:
         """Run the rest of the job (on its own thread) under ``fft_threads_scope(share)``."""
         if self._scoped and share == self.fft_threads:
@@ -383,10 +401,13 @@ class Scheduler:
         lane: Lane = "background",
         supersede: bool = True,
         helper: bool = False,
+        s_mm: float | None = None,
+        s_pending: bool = False,
     ) -> Job:
         """Queue a job. Earlier live jobs of the same kind are cancelled first (``supersede``); a ``helper``
-        job runs on 1 thread and leaves the rest of the lane's budget to the other jobs."""
-        job = Job(kind, lane, generation, on_progress, helper)
+        job runs on 1 thread and leaves the rest of the lane's budget to the other jobs. ``s_mm`` rides on
+        every update (v1.13); ``s_pending``: no heartbeat until the job settles it with ``ctx.set_s_mm``."""
+        job = Job(kind, lane, generation, on_progress, helper, s_mm, s_pending)
         with self._cond:
             if self._closed:
                 raise RuntimeError("scheduler is shut down")

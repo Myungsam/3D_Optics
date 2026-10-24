@@ -416,3 +416,51 @@ def test_clear_caches_empties_every_fft_layer_cache_and_results_stay_bit_identic
     again = (concentric(f, p, 20.0, AIR).field.u, asm_mod.asm(g, q, 30.0, AIR).field.u)
     for x, y in zip(first, again, strict=True):
         np.testing.assert_array_equal(x, y)
+
+
+@pytest.mark.parametrize("budget", [1, 3, 4])
+@pytest.mark.parametrize("dtype", [np.complex128, np.complex64])
+def test_row_block_chirps_equal_the_whole_array_formula_bit_for_bit(budget, dtype, monkeypatch):
+    """W6 drain #4: fresnel2's chirps are built in row blocks on ``wave.fft.map_rows``; every op is elementwise, so the
+    bits (sign of zero included) are those of the whole-array expression, at any thread budget."""
+    from optray.wave.propagators import fresnel2 as f2
+
+    monkeypatch.setattr(wfft.kernel_cache, "get", lambda key, build: build())
+    shape, dx, dy, d, n, wl0 = (37, 64), 0.0039, 0.0041, 87.0, 1.33, 0.53e-3
+    c = np.array([[1.1e-3, 2e-4], [3e-4, -0.9e-3]])
+    k0 = 2.0 * math.pi / wl0
+    x, y = f2._coords(shape, dx, dy)
+    pre = np.exp(-0.5j * k0 * (f2._quad(c, x, y) + (n / d) * (x * x + y * y))).astype(dtype)
+    post = np.exp(1j * (-0.5 * k0 * ((n / d) * (x * x + y * y) - f2._quad(c, x, y)))).astype(dtype)
+    bits = np.uint64 if dtype == np.complex128 else np.uint32
+    with wfft.fft_threads_scope(budget):
+        got_pre = f2._pre_chirp(shape, dx, dy, c, d, n, wl0, dtype)
+        got_post = f2._post_chirp(shape, dx, dy, c, d, n, wl0, dtype)
+    for got, want in ((got_pre, pre), (got_post, post)):
+        assert got.dtype == want.dtype
+        np.testing.assert_array_equal(got.view(bits), want.view(bits))
+
+
+@pytest.mark.parametrize("budget", [1, 3, 4])
+def test_row_block_asm_quadrant_equals_the_whole_array_formula_bit_for_bit(budget):
+    """W6 drain #4: ASM's ds-independent parts and the cos/sin of its quadrant are built in row blocks."""
+    from optray.wave.propagators import asm as asm_mod
+
+    shape, dx, dy, wl, ds = (41, 30), 0.0004, 0.0007, 0.6328e-3, 3.0
+    a = 1.0 / wl
+    fx, fy = wfft.freq_quadrant(shape[1], dx), wfft.freq_quadrant(shape[0], dy)
+    f2 = fy[:, None] ** 2 + fx[None, :] ** 2
+    ppm = 2.0 * math.pi * f2 / (a + np.sqrt(np.abs(a * a - f2)))
+    phase = (ppm * ds).astype(np.float32)
+    want = np.empty(phase.shape, np.complex64)
+    np.cos(phase, out=want.real)
+    np.sin(phase, out=want.imag)
+    want[f2 >= a * a] = 0
+    asm_mod._kernel.cache_clear()
+    with wfft.fft_threads_scope(budget):
+        got, *_ = asm_mod.transfer_quadrant(shape, dx, dy, wl, ds, limit=False)
+        _, _, got_ppm, got_evan = asm_mod._kernel(shape, dx, dy, wl)
+    np.testing.assert_array_equal(got_ppm.view(np.uint64), ppm.view(np.uint64))
+    np.testing.assert_array_equal(got_evan, f2 >= a * a)
+    np.testing.assert_array_equal(got.view(np.uint32), want.view(np.uint32))
+    asm_mod._kernel.cache_clear()

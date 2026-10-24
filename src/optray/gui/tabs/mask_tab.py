@@ -240,8 +240,7 @@ class MaskTab(QtWidgets.QWidget):
         self._open_btn.clicked.connect(self._on_open_clicked)
         self._start_btn.clicked.connect(self.start)
         self._builtin_btn.clicked.connect(lambda: self.build_builtin(self._builtin.currentText()))
-        self._builtin.currentTextChanged.connect(lambda k: self._periods.setEnabled(k != BUILTIN_USAF))
-        self._periods.setEnabled(self._builtin.currentText() != BUILTIN_USAF)
+        self._builtin.currentTextChanged.connect(lambda _k: self._refresh_enabled())
         self._out_s.valueChanged.connect(self._on_out_s_edited)
         self._width.valueChanged.connect(self._on_width_changed)
         self._periods.valueChanged.connect(self._on_periods_changed)
@@ -576,6 +575,8 @@ class MaskTab(QtWidgets.QWidget):
         self._open_btn.setEnabled(not self._running)
         self._width.setEnabled(not self._running)
         self._builtin_btn.setEnabled(not self._running)
+        # like the width box: an edit during a job would leave the mask in use at the old count
+        self._periods.setEnabled(not self._running and self._builtin.currentText() != BUILTIN_USAF)
         self._image_plane_btn.setEnabled(self._session is not None)
         self._start_btn.setEnabled(have and self._mask is not None)
         self._start_btn.setText("다시 시작" if self._running else "결상 시작")
