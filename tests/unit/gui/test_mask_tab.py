@@ -710,3 +710,27 @@ def test_progress_updated_reports_cancel_and_failed_start(qtbot, session):
     assert seen[-1].failed and seen[-1].done and seen[-1].kind == "mask"
     session.start_mask_imaging = orig
     session.close()
+
+
+def test_periods_spin_is_disabled_while_a_job_runs(tab, session):
+    """I6 N2: an edit during a run would leave the mask in use at the old period count."""
+    tab.build_builtin(BUILTIN_SIN_AMP)
+    assert tab._periods.isEnabled()
+    tab._running = True
+    tab._refresh_enabled()
+    assert not tab._periods.isEnabled() and not tab._width.isEnabled()
+    tab._running = False
+    tab._refresh_enabled()
+    assert tab._periods.isEnabled()
+    tab._builtin.setCurrentText(BUILTIN_USAF)
+    assert not tab._periods.isEnabled()
+
+
+def test_periods_spin_follows_job_lifecycle(tab, qtbot):
+    tab._builtin.setCurrentText(BUILTIN_SIN_INT)
+    tab.build_builtin(BUILTIN_SIN_INT)
+    with qtbot.waitSignal(tab.job_finished, timeout=10_000):
+        tab.start()
+        assert not tab._periods.isEnabled()
+    assert tab._periods.isEnabled()
+    assert "k" + str(tab._periods.value()) in tab.mask.name  # spin and mask agree after the run
