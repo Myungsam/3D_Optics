@@ -369,9 +369,8 @@ class GsmCache:
             f = self.base.replay(self._mode_field(mode), s_mm)  # type: ignore[attr-defined]
         else:
             with self._memo_locks[k]:
-                if (
-                    k in self._plain
-                ):  # trimmed while this task waited for the lock (a cancelled query's leftover, W7 L7)
+                # trimmed while this task waited for the lock (a cancelled query's leftover, W7 L7)
+                if k in self._plain:
                     f = self.base.replay(self._mode_field(mode), s_mm)  # type: ignore[attr-defined]
                 else:
                     entry = self._memos.get(k)
@@ -379,6 +378,15 @@ class GsmCache:
                         entry = self._memos[k] = (self._mode_field(mode), {})
                     f = self.base.replay(entry[0], s_mm, memo=entry[1])  # type: ignore[attr-defined]
         return f, self.base.replay_warnings()  # type: ignore[attr-defined]
+
+    def _mode_intensity(
+        self, k: int, mode: Mode, s_mm: float, stop: _Either, f0: Field
+    ) -> tuple[F64, list[WaveWarning]]:
+        """Mode ``k``'s ``|u|²`` on mode 0's grid (:meth:`_intensity`) and its replay warnings, in the pool task: a mode
+        that comes back on another grid is resampled there, not serially after the pool (drain #6: 13-17 ms per mode
+        past the image label)."""
+        f, warnings = self._replay_mode(k, mode, s_mm, stop)
+        return self._intensity(f, f0), warnings
 
     def _sum(self, s_mm: float, cancel: CancelToken | None = None) -> tuple[Field, list[WaveWarning]]:
         with self._lock:
@@ -390,12 +398,14 @@ class GsmCache:
             _check(stop)
             f0 = self.base.at(s_mm)  # first: every replay reads it as its landing grid (LRU)
             modes = list(enumerate(self.modes[1:], 1))
-            replays = thread_map(lambda km: self._replay_mode(km[0], km[1], s_mm, stop), modes)
+            replays = thread_map(lambda km: self._mode_intensity(km[0], km[1], s_mm, stop, f0), modes)
             total = self.modes[0].weight * np.abs(f0.u.astype(np.complex128)) ** 2
             replay_warnings: list[WaveWarning] = []
-            for (_, mode), (f, warnings) in zip(modes, replays, strict=True):  # summed in mode order (bit-identical)
+            for (_, mode), (inten, warnings) in zip(
+                modes, replays, strict=True
+            ):  # summed in mode order (bit-identical)
                 replay_warnings.extend(warnings)
-                total += mode.weight * self._intensity(f, f0)
+                total += mode.weight * inten
             self._trim_memos()
             out = dataclasses.replace(
                 f0, u=np.sqrt(total).astype(FIELD_DTYPE), representation="plane", ref_Q=None, ref_R=None
