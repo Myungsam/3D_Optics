@@ -1563,3 +1563,46 @@ def test_band_cache_is_emptied_by_the_fft_layer_clear():
     assert imager._band_cache_bytes() > 0
     clear_caches()
     assert imager._band_cache_bytes() == 0 and not imager._BAND_CACHE
+
+
+def test_4f_image_without_a_grid_pitch_shows_the_whole_mask(monkeypatch):
+    # W7 wave L1: a 4f mask wider than grid.n samples kept its native pitch |m|·d and was centre-cropped to grid.n
+    # (a quarter of the area). Like the build path's _tier, the pitch now coarsens so the whole mask fits, on both
+    # tiers; the area resample keeps the image power.
+    monkeypatch.setattr(imager, "_resample", _REAL_RESOLVERS[1])
+    mask = _grating(k=32, n=N)  # 64 samples, 32 periods, over L
+    grid = GridSpec(n=N // 2, preview_n=N // 4, auto_promote=False)  # no pitch: 32 samples for a 64-sample mask
+    accs = _drain(imager.image_mask(_system_4f(), FakeGlass(), _kohler(emitter=0.6), mask, 3 * F, grid, None))
+    preview, final = accs[0], accs[-1]
+    assert F4_CALLS and not FakePipeline.built
+    window = L  # |m| = 1: the image window is the mask window
+    assert final.dx_mm * grid.n == pytest.approx(window) and final.dy_mm * grid.n == pytest.approx(window)
+    assert preview.dx_mm * grid.preview_n == pytest.approx(window)
+    (pts,) = imager.abbe_points(_kohler(emitter=0.6), (L, L))
+    native = _reverse(
+        fake_fourier4f(
+            mask.t,
+            L / N,
+            L / N,
+            f1_mm=F,
+            f2_mm=F,
+            stop_radius_mm=RHO,
+            wl_um=WL,
+            source_points=-pts.nu,
+            weights=pts.weight,
+        )
+    )
+    p_native = native.sum() * (L / N) ** 2
+    # nothing cropped: the centred 2:1 area resample of an even grid loses only half an edge column per axis
+    # (1/(2·64) each); the old centre crop kept about a quarter
+    assert final.image().sum() * final.dx_mm * final.dy_mm == pytest.approx(p_native, rel=2.0 / N)
+
+
+def test_4f_image_with_a_mask_that_fits_keeps_the_native_pitch():
+    # W7 wave L1: a mask of at most grid.n samples keeps |m|·d, so the full tier is unchanged
+    accs = _drain(
+        imager.image_mask(
+            _system_4f(), FakeGlass(), _kohler(emitter=0.6), _grating(), 3 * F, GridSpec(n=N, preview_n=N // 2), None
+        )
+    )
+    assert accs[-1].dx_mm == pytest.approx(L / N) and accs[0].dx_mm == pytest.approx(2 * L / N)
