@@ -14,9 +14,10 @@ Each axis is resampled by its own dense linear operator (separable, so ``dx ≠ 
 Power ``Σ|u|²·dx·dy`` is preserved up to what the target window crops. A :class:`Field` that
 meets a coarser axis is rebuilt from the area-mean amplitude and the area-mean intensity
 (``u_out = ū·sqrt(Ī)/|ū|``), because averaging a complex amplitude alone loses the power of any
-phase slope inside a target pixel. Intensity arrays (and the intensity used in that rebuild)
-always use the area kernel, which neither overshoots a hard edge nor changes power; an
-intensity array comes back as an intensity array.
+phase slope inside a target pixel. When only one axis coarsens (an anamorphic target), that axis is resampled and
+rebuilt first, then the finer axis by its band-limited operator alone (W7 L2). Intensity arrays (and the
+intensity used in that rebuild) always use the area kernel, which neither overshoots a hard edge nor changes power;
+an intensity array comes back as an intensity array.
 
 ``tier="full"`` targets ``grid.n`` samples per axis at ``grid.dx_mm``/``dy_mm`` (``None`` keeps
 the source pitch). ``"preview"`` targets ``grid.preview_n`` and, where the grid pitch is set,
@@ -99,14 +100,47 @@ def resample_to_grid(
     ry = _axis_operator(n, ny, dy_t, dy_s)
     rx = _axis_operator(n, nx, dx_t, dx_s)
 
-    coarser = dx_t > dx_s * (1 + _PITCH_RTOL) or dy_t > dy_s * (1 + _PITCH_RTOL)
+    coarse_x, coarse_y = dx_t > dx_s * (1 + _PITCH_RTOL), dy_t > dy_s * (1 + _PITCH_RTOL)
     ry32, rx32 = ry.astype(np.float32), rx.astype(np.float32)
+    if coarse_x != coarse_y:  # one axis finer, one coarser: one axis at a time (W7 L2)
+        out = _mixed(u, ry32, rx32, n, ny, nx, dy_t, dy_s, dx_t, dx_s, coarse_y)
+        return dataclasses.replace(src, u=np.ascontiguousarray(out, dtype=np.complex64), dx=dx_t, dy=dy_t)
     out = _apply(ry32, rx32, u)
-    if coarser:
+    if coarse_x:
         ay = _axis_operator(n, ny, dy_t, dy_s, area=True).astype(np.float32)
         ax = _axis_operator(n, nx, dx_t, dx_s, area=True).astype(np.float32)
-        inten = _apply(ay, ax, (np.abs(u) ** 2).astype(np.float32))
-        mag = np.abs(out)
-        scale = np.divide(np.sqrt(inten), mag, out=np.zeros_like(mag), where=mag > 0)
-        out = np.where(mag > 0, out * scale, np.sqrt(inten).astype(out.dtype))
+        out = _rebuild(out, _apply(ay, ax, (np.abs(u) ** 2).astype(np.float32)))
     return dataclasses.replace(src, u=np.ascontiguousarray(out, dtype=np.complex64), dx=dx_t, dy=dy_t)
+
+
+def _rebuild(out: NDArray, inten: NDArray) -> NDArray:
+    """``out`` with its magnitude replaced by ``sqrt(inten)`` (the area-mean intensity), phase kept."""
+    mag = np.abs(out)
+    scale = np.divide(np.sqrt(inten), mag, out=np.zeros_like(mag), where=mag > 0)
+    return np.where(mag > 0, out * scale, np.sqrt(inten).astype(out.dtype))
+
+
+def _mixed(
+    u: NDArray,
+    ry32: NDArray,
+    rx32: NDArray,
+    n: int,
+    ny: int,
+    nx: int,
+    dy_t: float,
+    dy_s: float,
+    dx_t: float,
+    dx_s: float,
+    coarse_y: bool,
+) -> NDArray:
+    """An anamorphic resample (one axis coarser, one finer) one axis at a time: the coarser axis first, its amplitude
+    rebuilt from that axis' area-mean intensity, then the finer axis by its band-limited operator alone, so the finer
+    axis keeps the Whittaker-Shannon interpolation (W7 L2: a 2-D area rebuild blended it into a staircase)."""
+    inten = (np.abs(u) ** 2).astype(np.float32)
+    if coarse_y:
+        ay = _axis_operator(n, ny, dy_t, dy_s, area=True).astype(np.float32)
+        mid = _rebuild(ry32 @ u, ay @ inten)
+        return mid @ rx32.T
+    ax = _axis_operator(n, nx, dx_t, dx_s, area=True).astype(np.float32)
+    mid = _rebuild(u @ rx32.T, inten @ ax.T)
+    return ry32 @ mid

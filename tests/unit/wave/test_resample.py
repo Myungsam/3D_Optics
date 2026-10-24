@@ -160,3 +160,25 @@ def test_intensity_hard_disc_no_overshoot():
         assert out.max() <= disc.max() + 1e-12
         assert out.min() >= 0.0
         assert _ipower(out, d_out, d_out) == pytest.approx(_ipower(disc, d_in, d_in), rel=POWER_RTOL)
+
+
+@pytest.mark.parametrize(("dx_out", "dy_out"), [(0.010, 0.040), (0.040, 0.010)])
+def test_mixed_axes_keep_band_limited_interpolation_on_the_finer_axis(dx_out, dy_out):
+    """W7 L2: one axis finer, one coarser. The finer axis keeps the Whittaker-Shannon interpolation (smooth, no
+    area-blend staircase): its cut through the chief equals that of a resample that changes only that axis, while the
+    coarser axis is area-weighted with the power kept. (The 2-D area rebuild gave 0.956/0.971/0.985 vs a smooth
+    0.961/0.978/0.990 near the peak: about 0.5 %.)"""
+    d_in, w = 0.020, 0.1  # inside the finer axis' 0.64 mm target window
+    src = _field(_gauss(64, d_in, d_in, w), d_in, d_in)
+    out = resample_to_grid(src, GridSpec(n=64, dx_mm=dx_out, dy_mm=dy_out))
+    fine_axis = 1 if dx_out < d_in else 0
+    only_fine = resample_to_grid(
+        src, GridSpec(n=64, dx_mm=dx_out if fine_axis == 1 else d_in, dy_mm=dy_out if fine_axis == 0 else d_in)
+    )
+    a = np.abs(out.u.astype(np.complex128))
+    b = np.abs(only_fine.u.astype(np.complex128))
+    cut = (lambda m: m[32, :]) if fine_axis == 1 else (lambda m: m[:, 32])
+    ref_cut = cut(b) * (a[32, 32] / b[32, 32])  # the coarse axis' area mean scales the chief row/column
+    np.testing.assert_allclose(cut(a), ref_cut, rtol=2e-4, atol=1e-6)
+    p_in, p_out = _power(src.u, d_in, d_in), _power(out.u, dx_out, dy_out)
+    assert p_out == pytest.approx(p_in, rel=POWER_RTOL)
