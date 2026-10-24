@@ -120,6 +120,15 @@ def thread_map[X, R](fn: Callable[[X], R], items: Iterable[X]) -> list[R]:
     return [r for part in _shared_pool().map(run, chunks) for r in part]
 
 
+def map_rows(n_rows: int, fill: Callable[[slice], None]) -> None:
+    """``fill(r)`` for row blocks ``r`` covering ``range(n_rows)``, one block per thread of :func:`thread_map`. For
+    elementwise array builds (kernels, chirps): no sample's ops depend on its block, so the array is the one a single
+    whole-array call gives, bit for bit (W6 drain #4: cold kernels of the first mask preview)."""
+    k = max(1, min(fft_threads(), n_rows))
+    edges = [n_rows * i // k for i in range(k + 1)]
+    thread_map(lambda e: fill(slice(*e)), list(zip(edges, edges[1:], strict=False)))
+
+
 def _batched(fn, x: np.ndarray, overwrite_x: bool) -> np.ndarray:
     """``fn`` over the last two axes; a batch of at least ``BATCH_SPLIT_MIN_ELEMENTS`` is split over the leading
     axis on ``thread_map`` (each part is the same ``fn`` call, so the result is bit-identical)."""
