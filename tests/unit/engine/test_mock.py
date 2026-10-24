@@ -386,3 +386,19 @@ def test_thread_safe_section_calls(sess):
 
 def test_open_lens_accepts_str_path(sess):
     assert sess.open_lens(Path("x/y.zmx")).ok
+
+
+def test_set_s_end_moves_the_range_end_and_none_restores_it():
+    # v1.14 (W7 plan audit M-1)
+    sess = MockSession()
+    lo, hi = sess.s_range()
+    g0 = sess.generation
+    assert sess.set_s_end(hi + 25.0) > g0
+    assert sess.s_range() == (lo, hi + 25.0)
+    sess.set_s_end(None)
+    assert sess.s_range() == (lo, hi)
+    with pytest.raises(ValueError):
+        sess.set_s_end(lo - 1.0)
+    sess.set_s_end(hi + 5.0)
+    sess.open_lens(Path("X.zmx"))
+    assert sess.s_range()[1] == hi

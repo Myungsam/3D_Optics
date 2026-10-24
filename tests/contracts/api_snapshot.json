@@ -339,6 +339,7 @@
             "section_at": "(self, s_mm: float, tier: SectionTier = 'auto') -> SectionResult",
             "set_grid": "(self, grid: GridSpec) -> Generation",
             "set_object_distance": "(self, distance_mm: float) -> Generation",
+            "set_s_end": "(self, s_end_mm: float | None) -> Generation",
             "set_source": "(self, source: Source) -> Generation",
             "set_surface_model": "(self, model: SurfaceModel) -> Generation",
             "set_system": "(self, system: LensSystem) -> Generation",

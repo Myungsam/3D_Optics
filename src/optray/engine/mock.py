@@ -222,6 +222,7 @@ class MockSession:
         self._object_distance = OBJECT_DIST_MM
         self._grid = GridSpec()
         self._surface_model: SurfaceModel = "ray"
+        self._s_end: float | None = None  # v1.14 set_s_end; None = automatic
         self._cache = CacheStatus(0, "ready", "mock")
         self._tasks: dict[int, _Task] = {}
         self._closed = False
@@ -267,6 +268,7 @@ class MockSession:
             self._system = _fake_system(path, name=path.stem or "MOCK")
             self._source = DEFAULT_SOURCE
             self._object_distance = OBJECT_DIST_MM
+            self._s_end = None
             system = self._system
             self._bump_state()
         return LoadResult(
@@ -279,6 +281,7 @@ class MockSession:
     def set_system(self, system: LensSystem) -> Generation:
         with self._lock:
             self._system = system
+            self._s_end = None
             return self._bump_state()
 
     def zmx_defaults(self) -> SourceDefaults | None:
@@ -311,6 +314,15 @@ class MockSession:
             self._surface_model = model
             return self._bump_state()
 
+    def set_s_end(self, s_end_mm: float | None) -> Generation:
+        with self._lock:
+            if s_end_mm is not None:
+                start = self._s_range_locked()[0]
+                if not (math.isfinite(s_end_mm) and s_end_mm > start):
+                    raise ValueError(f"s end {s_end_mm} must be finite and after the range start {start}")
+            self._s_end = s_end_mm
+            return self._bump_state()
+
     # -- cache ------------------------------------------------------------------
 
     def cache_status(self) -> CacheStatus:
@@ -330,7 +342,7 @@ class MockSession:
             start = min(src.waist_s_mm, -10.0)
         else:
             start = min(-0.2 * _S_IMG, -10.0)
-        return (start, _S_IMG)
+        return (start, _S_IMG if self._s_end is None else self._s_end)
 
     def rebuild_cache(self, on_status: CacheCallback | None = None) -> Generation:
         with self._lock:

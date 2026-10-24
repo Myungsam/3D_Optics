@@ -320,6 +320,15 @@ class SessionProtocol(Protocol):
 
     def set_surface_model(self, model: SurfaceModel) -> Generation: ...
 
+    def set_s_end(self, s_end_mm: float | None) -> Generation:
+        """v1.14 (W7 plan audit M-1; user decision 2026-10-24): the end of the z range, in mm of s from V1.
+
+        ``None`` restores the automatic end: the last vertex, or past it the paraxial image of the current
+        source (a laser's output waist) plus a margin, whichever is further; always finite. A finite value
+        must lie after the range start (``ValueError`` otherwise). ``open_lens`` / ``set_system`` restore the
+        automatic end. Bumps the generation, so the cache is rebuilt over the new range."""
+        ...
+
     def rebuild_cache(self, on_status: CacheCallback | None = None) -> Generation:
         """Bump the generation and rebuild (F-mock-6)."""
         ...
@@ -327,7 +336,8 @@ class SessionProtocol(Protocol):
     def cache_status(self) -> CacheStatus: ...
 
     def s_range(self) -> tuple[float, float]:
-        """Authoritative s range (F-gui-8)."""
+        """Authoritative s range (F-gui-8). v1.14: both ends are finite (a lens whose image gap is infinite,
+        such as a ball lens, still gets a finite range); the end is ``set_s_end``'s value or the automatic end."""
         ...
 
     def section_at(self, s_mm: float, *, tier: SectionTier = "auto") -> SectionResult:

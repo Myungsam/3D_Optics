@@ -811,6 +811,7 @@ def test_session_protocol_surface():
         "set_object_distance",
         "set_grid",
         "set_surface_model",
+        "set_s_end",  # v1.14
         "rebuild_cache",
         "cache_status",
         "s_range",
@@ -929,3 +930,9 @@ def test_progress_update_reports_the_computed_s_with_a_none_default():
     assert names[-1] == "s_mm" and names.index("warnings") == len(names) - 2
     update = ea.ProgressUpdate("led", 1, 0.0, 0, 1, None, 1.0, 1.0, True, False)
     assert update.s_mm is None
+
+
+def test_set_s_end_takes_an_optional_end():
+    # v1.14 (W7 plan audit M-1): None restores the automatic, finite end
+    assert [p[0] for p in _params(ea.SessionProtocol, "set_s_end")] == ["s_end_mm"]
+    assert "None" in str(inspect.signature(ea.SessionProtocol.set_s_end).parameters["s_end_mm"].annotation)
