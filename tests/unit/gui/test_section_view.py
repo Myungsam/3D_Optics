@@ -454,3 +454,50 @@ def test_theme_change_keeps_the_error_style_of_a_message(qtbot):
     _flip_palette(v)
     assert v._header.text() == before
     assert _is_error_style(v._header)
+
+
+# --- W7: the z end is user-settable (v1.14 set_s_end); the view follows s_range changes -----------------------
+
+
+class Building(Recording):
+    """The cache of the current generation is still building (nothing servable yet)."""
+
+    def cache_status(self):
+        return CacheStatus(self.generation, "building_preview", "preview")
+
+
+def test_a_wider_z_range_lets_the_cursor_follow_past_the_old_end(qtbot, view, session):
+    _, hi = session.s_range()
+    view.refresh()  # the view has seen the old range
+    session.set_s_end(hi + 40.0)
+    view.set_current_s(hi + 20.0)
+    assert view.current_s == pytest.approx(hi + 20.0)
+    qtbot.waitUntil(lambda: any(abs(c - (hi + 20.0)) < _TOL for c in session.calls), timeout=_TIMEOUT)
+    qtbot.waitUntil(lambda: f"{hi + 20.0:.4g}" in view._header.text(), timeout=_TIMEOUT)
+
+
+def test_a_shorter_z_range_clamps_the_cursor_while_the_cache_rebuilds(qtbot):
+    session = Building()
+    v = _view(qtbot, session)
+    lo, hi = session.s_range()
+    v.set_current_s(hi)
+    v.refresh()
+    new_hi = lo + 0.5 * (hi - lo)
+    session.set_s_end(new_hi)
+    v.set_session(session)  # main_window's refresh path after a setter
+    assert v.current_s == pytest.approx(new_hi)
+    assert "Building" in v._header.text()
+
+
+def test_a_shorter_z_range_clamps_the_led_cursor(qtbot):
+    session = LedRecording()
+    feed = LedFeed()
+    v = _view(qtbot, session, feed)
+    lo, hi = session.s_range()
+    v.set_current_s(hi)
+    qtbot.waitUntil(lambda: any(abs(x - hi) < _TOL for x in session.led_starts), timeout=_TIMEOUT)
+    new_hi = lo + 0.5 * (hi - lo)
+    session.set_s_end(new_hi)
+    v.set_session(session)
+    assert v.current_s == pytest.approx(new_hi)
+    qtbot.waitUntil(lambda: any(abs(x - new_hi) < _TOL for x in session.led_starts), timeout=_TIMEOUT)
