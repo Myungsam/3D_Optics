@@ -37,7 +37,12 @@ State rules:
   (``w0 = ENPD / 2``, else ``DEFAULT_W0_MM``) and has its waist on the SURF 1 vertex.
 - Object distance (D12): last write wins between ``set_object_distance`` and an LED or point
   source's ``distance_mm``. ``session.system`` is never modified; side view, paraxial data, lens
-  data and the pipeline get a copy whose SURF 0 DISZ is the session distance.
+  data and the pipeline get a copy whose SURF 0 DISZ is the session distance. An LED or point source
+  always lies a finite positive distance before V1 (W7 R2-2): ``set_source`` with such a source of
+  another distance, or ``set_object_distance`` of a non-finite or non-positive value while one is set,
+  raises ``ValueError`` and changes nothing (no bump). A laser or plane wave keeps accepting any
+  non-NaN distance, infinity included (it only drives ``paraxial()``); switching to an LED or point
+  source then takes that source's own distance.
 - Cache: preview (``GridSpec.preview_n``) then full (``GridSpec.n``), states ``building_preview``
   -> ``preview_ready`` -> ``building_full`` -> ``ready``; ``failed`` (message ``"<Type>: <text>"``)
   or ``cancelled`` end a build (never followed by a building state of that generation). One job builds
@@ -283,6 +288,12 @@ def _default_source(defaults: SourceDefaults) -> LaserSource:
     d = defaults.beam_diameter_mm
     r = d / 2.0 if d is not None and d > 0.0 else DEFAULT_W0_MM
     return LaserSource(wl_um=defaults.wl_um, w0_mm=(r, r), waist_s_mm=0.0, m2=(1.0, 1.0))
+
+
+def _check_point_distance(distance_mm: float) -> None:
+    """An LED or point source lies a finite positive distance before V1 (W7 R2-2): ``ValueError`` otherwise."""
+    if not (math.isfinite(distance_mm) and distance_mm > 0.0):
+        raise ValueError(f"an LED or point source needs a finite positive distance to V1, got {distance_mm!r}")
 
 
 def _with_object_distance(system: LensSystem, distance_mm: float) -> LensSystem:
@@ -724,6 +735,9 @@ class Session:
             return self._defaults
 
     def set_source(self, source: Source) -> Generation:
+        if isinstance(source, LedSource | PointSource):
+            _check_point_distance(source.distance_mm)
+
         def update() -> None:
             self._source = source
             if isinstance(source, LedSource | PointSource):  # D12: last write wins
@@ -735,7 +749,9 @@ class Session:
         if math.isnan(distance_mm):
             raise ValueError("object distance is NaN")
 
-        def update() -> None:
+        def update() -> None:  # under the lock, before the bump: a rejected distance changes nothing
+            if isinstance(self._source, LedSource | PointSource):
+                _check_point_distance(distance_mm)
             self._object_distance = float(distance_mm)
             if isinstance(self._source, LedSource | PointSource):
                 self._source = dataclasses.replace(self._source, distance_mm=float(distance_mm))

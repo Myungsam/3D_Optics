@@ -2209,3 +2209,37 @@ def test_the_appended_segment_equals_a_build_with_the_image_surface_moved_to_the
     finally:
         a.close()
         b.close()
+
+
+# --- W7 round 2 R2-2: an LED or point source always has a finite positive distance ------------------------
+
+
+@pytest.mark.parametrize("bad", [math.inf, -math.inf, 0.0, -5.0])
+@pytest.mark.parametrize("kind", ["led", "point"])
+def test_an_led_or_point_source_rejects_a_non_finite_or_non_positive_object_distance(sess, kind, bad):
+    """R2-2: set_object_distance(inf) with an LED or point source used to install it at infinity (side_view then
+    raised). The emitter / object plane must lie a finite positive distance before V1: ValueError, no bump, nothing
+    changed; the side view still draws."""
+    sess.set_system(_thin_lens())
+    source = _led(80.0) if kind == "led" else PointSource(wl_um=WL, xy_mm=(0.0, 0.0), distance_mm=80.0, na=0.02)
+    sess.set_source(source)
+    gen = sess.generation
+    with pytest.raises(ValueError, match="finite"):
+        sess.set_object_distance(bad)
+    assert sess.generation == gen and sess.source == source and sess.source.distance_mm == 80.0
+    sess.side_view()
+    with pytest.raises(ValueError, match="finite"):
+        sess.set_source(replace(source, distance_mm=bad))
+    assert sess.generation == gen and sess.source == source
+
+
+def test_a_laser_still_takes_an_infinite_object_distance_and_an_led_then_brings_its_own(sess):
+    """The laser's object distance only drives paraxial(), so infinity stays valid there; switching to an LED then
+    takes the LED's own finite distance (D12), and the side view draws in both states."""
+    sess.set_system(_thin_lens())
+    sess.set_source(_laser())
+    sess.set_object_distance(math.inf)
+    sess.side_view()
+    sess.set_source(_led(60.0))
+    assert sess.source.distance_mm == 60.0 and sess.paraxial().object_distance_mm == 60.0
+    sess.side_view()
