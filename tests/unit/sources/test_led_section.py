@@ -16,6 +16,7 @@ import math
 import threading
 from collections import deque
 from concurrent.futures import CancelledError
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -49,6 +50,7 @@ from optray.wave.fft import fft_threads, fft_threads_scope
 from optray.wave.metrics import second_moment_radius
 from optray.wave.pipeline import WavePipeline
 from optray.wave.resample import resample_to_grid
+from optray.zmx.load import load_zmx
 
 # --- fakes (C1 InputFieldPipeline, C2 ReplayableFieldCache, C3 resample_to_grid) -------------------
 
@@ -1184,3 +1186,38 @@ def test_paraxial_j_on_an_infinite_image_gap_is_finite_or_declined():
     assert mod.paraxial_j(ball, glass, _def_led(), 0.53, 5.0) is None
     at_vertex = mod.paraxial_j(ball, glass, _def_led(), 0.53, 1.0)  # the back vertex itself still has its J
     assert at_vertex is not None and np.all(np.isfinite(at_vertex))
+
+
+def test_s_end_reaches_the_point_pipelines_and_extends_the_led_range():
+    # W7 round 2 r2-m1 (contract v1.14 set_s_end): s_end_mm goes to the point-source pipeline's probe and build, so an
+    # LED section past the image label equals, bit for bit, LA1131 with its image surface moved to s_end (the point
+    # images at ~66 mm, past the 49.54 mm label: without s_end the plane there is the image plane's frozen window,
+    # 44 % off); the planes of the old range keep their bits against s_end None. s_end = 80 mm is a value whose
+    # label sum rounds as the moved thickness's does (other ends differ from the moved lens by ~1e-14 relative)
+    system = load_zmx(Path(__file__).resolve().parents[2] / "data" / "zmx" / "LA1131.zmx").system
+    glass = default_glass_provider()
+    led = LedSource((0.05, 0.05), Spectrum(0.5876, 0.0), "gaussian", 0.01, 200.0)
+    grid = GridSpec(n=128, preview_n=64, n_max=512)
+    image, s_end = 49.54486329487, 80.0
+    last = len(system.surfaces) - 2
+    moved = dataclasses.replace(
+        system,
+        surfaces=tuple(
+            dataclasses.replace(x, thickness=x.thickness + (s_end - image)) if x.index == last else x
+            for x in system.surfaces
+        ),
+    )
+    focus = image + 20.0
+    plain = mod.led_section(system, glass, led, focus, grid)
+    want = mod.led_section(moved, glass, led, focus, grid)
+    assert np.linalg.norm(plain - want) > 0.1 * np.linalg.norm(want)  # the extension matters at this plane
+    for s in (image + 10.0, focus, s_end):
+        ext = mod.led_section(system, glass, led, s, grid, s_end_mm=s_end)
+        np.testing.assert_array_equal(ext, mod.led_section(moved, glass, led, s, grid), err_msg=f"s = {s}")
+    pitched = GridSpec(n=128, dx_mm=0.003, dy_mm=0.003, auto_promote=False)  # the preview holds no window
+    (acc,) = deque(led_section_iter(system, glass, led, focus, pitched, s_end_mm=s_end), maxlen=1)
+    np.testing.assert_array_equal(acc.image(), mod.led_section(moved, glass, led, focus, pitched))
+    for s in (2.0, 0.5 * image, image):
+        np.testing.assert_array_equal(
+            mod.led_section(system, glass, led, s, grid, s_end_mm=s_end), mod.led_section(system, glass, led, s, grid)
+        )

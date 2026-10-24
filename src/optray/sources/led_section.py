@@ -83,6 +83,7 @@ belong to the output section, not to the input plane.
 
 from __future__ import annotations
 
+import functools
 import importlib
 import math
 import threading
@@ -491,8 +492,11 @@ def _led_iter(
     preview: bool,
     factory: Factory | None = None,
     resample: Resample | None = None,
+    s_end_mm: float | None = None,
 ) -> Iterator[LedAccumulator]:
     factory = factory if factory is not None else _resolve("wave_pipeline")
+    if s_end_mm is not None:  # the probe and every build (W7 r2-m1, contract v1.14 set_s_end); None: today's calls
+        factory = functools.partial(factory, s_end_mm=s_end_mm)
     resample = resample if resample is not None else _resolve("resample_to_grid")
     wls, wts = sample_spectrum(led.spectrum)
     order = np.argsort(np.abs(wls - led.spectrum.center_um), kind="stable")
@@ -729,10 +733,12 @@ def led_section_iter(
     patches: tuple[int, int] = LED_PATCHES_DEFAULT,
     *,
     cancel: CancelToken | None = None,
+    s_end_mm: float | None = None,
 ) -> Iterator[LedAccumulator]:
     """``LedSectionIterFn`` (v1.9 C5): the running accumulator after each (patch, λ) batch, preview first
-    (module docstring)."""
-    return _led_iter(system, glass, led, s_mm, grid, patches, cancel, preview=True)
+    (module docstring). ``s_end_mm`` (keyword extension, W7 r2-m1) is the point pipeline's range end
+    (``WavePipeline(..., s_end_mm=)``): a plane past the image label is the lens with its image surface moved there."""
+    return _led_iter(system, glass, led, s_mm, grid, patches, cancel, preview=True, s_end_mm=s_end_mm)
 
 
 def led_section(
@@ -742,7 +748,10 @@ def led_section(
     s_mm: float,
     grid: GridSpec,
     patches: tuple[int, int] = LED_PATCHES_DEFAULT,
+    *,
+    s_end_mm: float | None = None,
 ) -> NDArray[np.float64]:
-    """``LedSectionFn``: the full isoplanatic-convolution section at ``s_mm`` on ``grid`` (``grid.n``²)."""
-    (acc,) = deque(_led_iter(system, glass, led, s_mm, grid, patches, None, preview=False), maxlen=1)
+    """``LedSectionFn``: the full isoplanatic-convolution section at ``s_mm`` on ``grid`` (``grid.n``²); ``s_end_mm``
+    as in :func:`led_section_iter`."""
+    (acc,) = deque(_led_iter(system, glass, led, s_mm, grid, patches, None, preview=False, s_end_mm=s_end_mm), maxlen=1)
     return acc.image()
