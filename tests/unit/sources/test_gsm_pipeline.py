@@ -764,3 +764,37 @@ def test_a_cancelled_query_never_shares_a_mode_memo_with_the_next_query(monkeypa
     assert done["b"] == "ok"
     assert trying.is_set()  # not trivial: B did meet a mode a leftover of A still held
     assert order_violations == []
+
+
+def test_a_leftover_task_does_not_recreate_a_memo_trimmed_while_it_waited():
+    # W7 wave L7: a cancelled query's task passed the "plain?" check, then waited for its mode lock while the next
+    # query trimmed that mode's memo and marked it plain; it must not store a fresh memo for the plain mode.
+    # Ordering is by events only (HANG_S turns a deadlock into a failure).
+    _MemoCache.calls = []
+    _, cache = _build(_laser(m2=(1.2, 1.2)), _Recorder(3.0, cache_cls=_MemoCache))
+    cache.at(5.0)  # every mode has its memo now
+    k = 3
+    inner = cache._memo_locks[k]
+    waiting = threading.Event()
+
+    class _Announce:
+        def __enter__(self):
+            waiting.set()
+            inner.acquire()
+
+        def __exit__(self, *exc):
+            inner.release()
+
+    inner.acquire()  # the next query's trim holds mode k
+    cache._memo_locks[k] = _Announce()
+    _MemoCache.calls = []
+    task = threading.Thread(target=cache._replay_mode, args=(k, cache.modes[k], 9.0, gsm_pipeline._Either()))
+    task.start()
+    assert waiting.wait(HANG_S)  # the leftover task is past its plain check, at the lock
+    del cache._memos[k]  # the trim drops mode k ...
+    cache._plain.add(k)  # ... and marks it plain
+    inner.release()
+    task.join(HANG_S)
+    assert not task.is_alive()
+    assert k not in cache._memos  # not re-created for a plain mode
+    assert _MemoCache.calls and _MemoCache.calls[-1][1] == id(None)  # the task replayed plainly
