@@ -1914,3 +1914,29 @@ def test_a_preempted_warm_never_holds_the_gap_lock_a_section_query_needs(sess, w
     finally:
         release.set()
     warm_fake.warm_gate.set()
+
+
+def test_every_led_update_carries_the_s_the_job_computes_and_mask_updates_none(prog):
+    """v1.13 ProgressUpdate.s_mm (I6 re-verify N1): every LED update (reports, heartbeats, the terminal) carries the s
+    the job computes after the session's clamps: the LED cache floor for an s in front of it (with s_clamped), the
+    requested s inside the range; a mask job's updates carry None."""
+    s = Session(led_section_iter=prog.led, image_mask=prog.mask)  # the real wave pipeline gives the floor
+    try:
+        s.set_system(_thin_lens())
+        s.set_source(_led(distance=80.0))
+        for s_req, s_used in ((-40.0, 0.0), (25.0, 25.0)):
+            prog.gate.clear()  # hold the job past its preview: heartbeats follow
+            sink = _Sink()
+            s.start_led_section(s_req, sink)
+            _wait_for(lambda sink=sink: sum(u.image is None and not u.done for u in sink.updates) >= 3, "heartbeats")
+            prog.gate.set()
+            assert sink.done.wait(WAIT_S)
+            got = [u.s_mm for u in sink.updates]
+            assert all(v is not None and v == pytest.approx(s_used, abs=1e-9) for v in got), set(got)
+            assert sink.last().done and not sink.last().failed
+        sink = _Sink()
+        s.start_mask_imaging(Mask(t=np.ones((8, 8)), dx_mm=0.01, dy_mm=0.01), 150.0, sink)
+        assert sink.done.wait(WAIT_S)
+        assert {u.s_mm for u in sink.updates} == {None}
+    finally:
+        s.close()
