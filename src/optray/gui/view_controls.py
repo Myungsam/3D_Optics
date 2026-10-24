@@ -18,6 +18,7 @@ from optray.contracts.wave_types import GRID_N_DEFAULT, GRID_N_PREVIEW, GridSpec
 GRID_SIZES: tuple[int, ...] = (256, 512, 1024, 2048)
 _SLOW_TIP = "2048은 매우 느립니다 (캐시 한 번에 수십 초, 메모리 사용 큼)"
 _Z_RANGE = 1.0e6
+_SAME_MM = 5e-4  # the spin shows three decimals
 _log = logging.getLogger(__name__)
 
 
@@ -29,6 +30,7 @@ class ViewControls(QtWidgets.QWidget):
         self._session: SessionProtocol | None = None
         self._applied_n = GRID_N_DEFAULT
         self._applied_promote = True
+        self._pinned: float | None = None  # the end the session was last told (manual mode), else None
 
         self.z_end = QtWidgets.QDoubleSpinBox()
         self.z_end.setRange(-_Z_RANGE, _Z_RANGE)
@@ -80,6 +82,7 @@ class ViewControls(QtWidgets.QWidget):
         if session is not self._session:
             self._session = session
             self._set_auto(True)
+            self._pinned = None
             self._set_grid_widgets(GRID_N_DEFAULT, True)
             self._applied_n, self._applied_promote = GRID_N_DEFAULT, True
             self.message.clear()
@@ -90,8 +93,27 @@ class ViewControls(QtWidgets.QWidget):
         switches back to auto without calling the session. A manual end is left as the user typed it."""
         if reset_auto:
             self._set_auto(True)
+            self._pinned = None
+        has_lens = self._has_lens()
+        for w in (self.z_auto, self.grid_n, self.auto_promote):
+            w.setEnabled(has_lens)
+        self.z_end.setEnabled(has_lens and not self.z_auto.isChecked())
+        if not has_lens:
+            return  # "no lens yet" is a normal state, not an error
+        if not self.z_auto.isChecked() and self._pinned is not None:
+            end = self._session_end()
+            if end is not None and abs(end - self._pinned) > _SAME_MM:
+                # the session no longer has the end we pinned (a lens or system change restored auto, or another
+                # caller set one): show what it has and say so
+                self._set_auto(True)
+                self._pinned = None
+                self.message.setText("z 끝이 세션 값으로 되돌아감 (자동)")
         if self.z_auto.isChecked():
             self._show_session_end()
+
+    def _has_lens(self) -> bool:
+        session = self._session
+        return session is not None and getattr(session, "system", True) is not None
 
     # -- z end -----------------------------------------------------------------------------
     def _on_auto_toggled(self, checked: bool) -> None:
@@ -105,7 +127,7 @@ class ViewControls(QtWidgets.QWidget):
             return
         value = self.z_end.value()
         try:
-            if abs(session.s_range()[1] - value) < 5e-4:
+            if abs(session.s_range()[1] - value) < _SAME_MM:
                 return  # focus-out without an edit
         except Exception:  # noqa: BLE001 - the setter below reports the real problem
             pass
@@ -122,18 +144,26 @@ class ViewControls(QtWidgets.QWidget):
             self._show_session_end()
             return
         self.message.clear()
+        self._pinned = value
         if value is None:
             self._show_session_end()
         self.changed.emit()
 
-    def _show_session_end(self) -> None:
+    def _session_end(self) -> float | None:
         session = self._session
-        if session is None:
-            return
+        if session is None or not self._has_lens():
+            return None
         try:
-            end = float(session.s_range()[1])
+            return float(session.s_range()[1])
+        except ValueError:
+            return None  # no lens yet (a session that does not expose ``system``)
         except Exception:  # noqa: BLE001
             _log.exception("s_range unavailable")
+            return None
+
+    def _show_session_end(self) -> None:
+        end = self._session_end()
+        if end is None:
             return
         self.z_end.blockSignals(True)
         self.z_end.setValue(end)
