@@ -24,12 +24,9 @@ Debug attributes (``PropResult`` has no key for them): ``selection`` (``"thin"``
 ran) describe the last decision.
 
 Decision reuse (W6 row 4a, replay): the decisions of the last ``DECISION_CACHE_SIZE`` probes are kept
-(thread-safe LRU), so the build's own input is not probed again. Any other envelope is probed afresh (its
-decision is never assumed from another input). Its probe grid is the one last decided on the same plane,
-grid, reference and pilot (``map_cache.plane_key``) when the support half-widths agree within
-``PROBE_SNAP_REL`` (a tilted envelope keeps its intensity up to complex64 round-off), so the probe a1 and
-a2 apply their cached maps and the probe costs two map applications on ``A3_PROBE_GRID``². Another support
-gets its own probe grid, traced afresh.
+(thread-safe LRU), so the build's own input is not probed again. Any other envelope is probed afresh on its
+own support: the probe grid, and so the decision, is a function of the input alone, never of the call
+history (I6 R1 L5). A probe grid the probe a1/a2 have seen applies their cached maps; another one is traced.
 """
 
 from __future__ import annotations
@@ -62,7 +59,6 @@ __all__ = ["HybridOperator", "build_operator"]
 SUPPORT_SIGMA = 5.0  # probe half-width in rms radii (per axis) of the intensity
 MIN_SUPPORT_PX = 2.0  # probe half-width floor in input pixels
 DECISION_CACHE_SIZE = 64  # probe decisions kept per operator (each key holds the probe envelope)
-PROBE_SNAP_REL = 1e-6  # support half-widths this close (relative) reuse the plane's last probe grid
 
 F64 = NDArray[np.float64]
 
@@ -142,7 +138,6 @@ class HybridOperator:
         self.surface_index = surface_index
         self._ray, self._thin, self._probe_ray = ray, thin_op, probe_ray
         self._decisions = MapCache(DECISION_CACHE_SIZE)
-        self._supports = MapCache(DECISION_CACHE_SIZE)  # plane_key -> support half-widths of its last probe
         self.selection: str | None = None
         self.selection_reason = reason
         self.probe_rms_waves: float | None = None
@@ -161,22 +156,10 @@ class HybridOperator:
         ops = (self._ray, self._thin, self._probe_ray)
         return sum(getattr(op, "map_nbytes", 0) for op in ops if op is not None)
 
-    def _probe_support(self, field: Field, pilot: PilotState) -> tuple[float, float]:
-        """The support half-widths, snapped to the plane's last probe grid (module docstring)."""
-        hx, hy = _support_half_width(field)
-        key = plane_key(field, pilot)
-        last = self._supports.get(key)
-        if isinstance(last, tuple):
-            lx, ly = last
-            if math.isclose(hx, lx, rel_tol=PROBE_SNAP_REL) and math.isclose(hy, ly, rel_tol=PROBE_SNAP_REL):
-                return lx, ly
-        self._supports.put(key, (hx, hy))
-        return hx, hy
-
     def _decide(self, field: Field, pilot: PilotState) -> tuple[str, float | None, str]:
         if self._thin is None or self._probe_ray is None:
             return "ray", None, self.selection_reason
-        probe = _probe_field(field, *self._probe_support(field, pilot))
+        probe = _probe_field(field, *_support_half_width(field))
         key = (probe.u.tobytes(), plane_key(probe, pilot))
         decision = self._decisions.get(key)
         if decision is None:
