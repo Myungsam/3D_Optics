@@ -240,6 +240,10 @@
             "progress": {
               "type": "float"
             },
+            "s_mm": {
+              "default": "None",
+              "type": "float | None"
+            },
             "warnings": {
               "default": "()",
               "type": "tuple[WaveWarning, ...]"

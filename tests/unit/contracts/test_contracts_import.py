@@ -921,3 +921,11 @@ def test_panel_protocols():
 
     assert isinstance(Panel(), ea.SPanel) and isinstance(Panel(), ea.SessionPanel)
     assert isinstance(Plain(), ea.SessionPanel) and not isinstance(Plain(), ea.SPanel)
+
+
+def test_progress_update_reports_the_computed_s_with_a_none_default():
+    # v1.13 (I6 re-verify N1): the s a job actually computes (after the session's clamp); None by default
+    names = [f.name for f in dataclasses.fields(ea.ProgressUpdate)]
+    assert names[-1] == "s_mm" and names.index("warnings") == len(names) - 2
+    update = ea.ProgressUpdate("led", 1, 0.0, 0, 1, None, 1.0, 1.0, True, False)
+    assert update.s_mm is None

@@ -92,6 +92,10 @@ class ProgressUpdate:
     warnings: tuple[WaveWarning, ...] = ()
     """v1.10 (CCR imager): wave warnings of the accumulated result so far (de-duplicated, arrival
     order), forwarded from the accumulator's optional ``warnings`` attribute."""
+    s_mm: float | None = None
+    """v1.13 (I6 re-verify N1): the s the job actually computes, after the session's clamp (an LED
+    section's s in front of its cache floor is moved onto it, with ``s_clamped``). None where the job
+    has no single s (mask) or the producer does not report it; consumers then keep the s they asked for."""
 
 
 CacheCallback = Callable[[CacheStatus], None]
