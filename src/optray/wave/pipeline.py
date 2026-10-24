@@ -183,6 +183,16 @@ plane's entry and hop, or the pop4 call from the anchor, plus the call that made
 warning from a later part of the same segment (e.g. a Debye leg past the plane) is not included.
 ``at(s)`` always returns a spatial field (never ``pupil_dc``).
 
+Range end (``s_end_mm``, W7, contract v1.14 ``set_s_end``)
+--------------------------------------------------------
+``WavePipeline(..., s_end_mm=...)`` (keyword extension) past the image-surface label appends one free segment for the
+planes image label → s_end; ``s_range()`` then ends at s_end. It starts where the last free segment starts (the last
+surface's output, ``_Segment.branch``) and is planned over its whole span like any free gap (route, windows, Fresnel
+focus padding, energy reroute, pilot, warnings), so a beam that keeps focusing or growing past the image surface is not
+held to the image plane's frozen window: its planes equal a build whose image surface sits at s_end, bit for bit. The
+last segment and every plane of the old range are untouched, the image-label plane included (still that segment's end
+field). None, or an end not past the image label, builds today's cache.
+
 In-glass sections (W6 perf-cache)
 --------------------------------
 A plane inside an a2/a3 element lies in the glass gap after one of its surfaces. Its field is the element operator to
@@ -531,6 +541,7 @@ class _Segment:
     waist_call_d: float | None = None  # the waist anchor came from its own call over this path (None: segment extras)
     plans: dict = dataclasses.field(default_factory=dict)  # replay: frozen props of the build's calls per (anchor, ds)
     kept_before: float = 1.0  # build: the numeric power ledger at ``start`` (R3c F4, ``_unwarned_ratio``)
+    branch: bool = False  # s_end_mm: starts where the segment before it starts, serves only the planes past its end
     queried: OrderedDict = dataclasses.field(default_factory=OrderedDict)  # the same for at() calls (bounded)
     anchors: OrderedDict = dataclasses.field(default_factory=OrderedDict)  # waist_anchor(d) per d (bounded)
     lock: threading.Lock = dataclasses.field(default_factory=threading.Lock)
@@ -836,6 +847,7 @@ class PipelineCache:
         self.warnings = warnings
         self.waist_s_mm = waist_s_mm
         self.floor_s_mm: float | None = None  # a point source: nothing behind the emitter plane
+        self.image_end: tuple[float, _Segment] | None = None  # s_end_mm: the image label and the segment ending there
         self.located: tuple[tuple[float, WaveWarning], ...] = ()  # (label, warning) of a surface, from it on
         self.plane: InputPlane | None = None  # where the build's input field lies (replay inputs too)
         self.plane_wl_um = math.nan
@@ -968,6 +980,8 @@ class PipelineCache:
         if self.floor_s_mm is not None and s_mm < self.floor_s_mm - S_TOL_MM:
             raise ValueError(f"s = {s_mm} mm lies behind the point source at s = {self.floor_s_mm} mm")
         lo, hi = self._range
+        if self.image_end is not None and abs(s_mm - self.image_end[0]) <= S_TOL_MM:
+            return self.image_end[0]
         return lo if abs(s_mm - lo) <= S_TOL_MM else hi if abs(s_mm - hi) <= S_TOL_MM else float(s_mm)
 
     def _query(
@@ -1012,6 +1026,8 @@ class PipelineCache:
         the first or last free segment (extrapolated along the chief ray)."""
         if s < self._range[0]:
             return self._pieces[0], False
+        if self.image_end is not None and s == self.image_end[0]:
+            return self.image_end[1], True  # the image-surface plane, as without the appended segment
         for piece in self._pieces:
             if piece.hi - piece.lo > S_TOL_MM and piece.lo - S_TOL_MM <= s < piece.hi - S_TOL_MM:
                 return piece, False
@@ -1110,6 +1126,8 @@ class PipelineCache:
                 if step is target:
                     out = self._replay_in_segment(step, field, s, at_end, ref, notes, memo, j, bound)
                     break
+                if j + 1 == stop and getattr(target, "branch", False):
+                    continue  # the appended segment starts where this one starts (s_end_mm)
                 field = self._replay_segment(step, field, notes)[0]
                 continue
             if step.interior is not None and step.interior is target:
@@ -1319,6 +1337,7 @@ class WavePipeline:
         input_field: tuple[Field, PilotState] | None = None,
         n_rays: int | None = None,
         section_grid: tuple[tuple[int, int], float, float] | None = None,
+        s_end_mm: float | None = None,
     ) -> None:
         if surface_model not in ("ray", "hybrid", "thin"):
             raise ValueError(f"unknown surface_model {surface_model!r}")
@@ -1339,6 +1358,9 @@ class WavePipeline:
                 raise ValueError(f"section_grid needs a positive shape and finite pitches > 0, got {section_grid!r}")
             section_grid = ((int(my), int(mx)), float(sdx), float(sdy))
         self.section_grid = section_grid
+        if s_end_mm is not None and not math.isfinite(s_end_mm):
+            raise ValueError(f"s_end_mm must be finite or None, got {s_end_mm!r}")
+        self.s_end_mm = None if s_end_mm is None else float(s_end_mm)
         """W6 section binding (keyword extension, inert when None): a :meth:`PipelineCache.replay` to the range end
         lands directly on this ``((ny, nx), dx, dy)`` grid when the last segment's frozen plan ends in a Fresnel leg
         (``Pop4.out_grid``; pop4 refuses a binding that would clip the beam or alias). ``at(s)`` is unchanged."""
@@ -2062,6 +2084,19 @@ class _Build:
         pieces.append(self._gap(cur, cur_label, cur_station, self.last, bind, analytic, ideal, m2))
         pieces[-1].kept_before = kept
         chain.append(pieces[-1])
+        image_s, s_hi = self.labels[self.last], self.labels[self.last]
+        s_end = self.pipe.s_end_mm
+        if s_end is not None and s_end > image_s + S_TOL_MM:  # the session's end past the image surface
+            self._check_cancel()
+            last, n_waists = pieces[-1], len(self.waists)
+            length = self.paths[self.last] - self.paths[cur_station] + (s_end - image_s)
+            seg = self._segment(cur, cur_label, s_end, length, self.last - 1, dict(bind), analytic, math.sqrt(m2))
+            seg.ideal = None if ideal is None or ideal is cur[1] else ideal
+            seg.prior, seg.kept_before, seg.branch = last.prior, last.kept_before, True
+            self.waists[n_waists:] = [w for w in self.waists[n_waists:] if w > image_s + S_TOL_MM]
+            pieces.append(seg)
+            chain.append(seg)
+            s_hi = s_end
         point = isinstance(self.pipe.source, PointSource)
         if point and given:
             s0 = field.s_mm  # nothing is known about the planes between the point and the input plane
@@ -2069,7 +2104,7 @@ class _Build:
             pieces.insert(0, self._backward(pieces[0], s0))
         cache = PipelineCache(
             pieces,
-            (s0, self.labels[self.last]),
+            (s0, s_hi),
             self.preview,
             p0,
             self._glass_gaps(),
@@ -2078,6 +2113,8 @@ class _Build:
             tuple(self.waists),
         )
         cache.floor_s_mm = s0 if point else None
+        if s_hi != image_s:  # the image-surface plane keeps its own field: the end of the segment before it
+            cache.image_end = (image_s, pieces[-2])
         cache.section_grid = self.pipe.section_grid
         cache.plane, cache.plane_wl_um, cache.chain = _plane_of(field), self.wl, tuple(chain)
         cache.located = tuple((self.labels[k], w) for k, w in self.located)
