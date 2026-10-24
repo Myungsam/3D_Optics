@@ -14,6 +14,8 @@ every panel that has ``attach_led_feed``. With an LED source the views call ``re
   keeps the parked image. An update older than ``session.generation`` is dropped and the feed restarts at
   its cursor (a setter ran meanwhile).
 - A start that raises is reported as a ``failed`` terminal update.
+- A job that ends cancelled or failed is forgotten (W7 L2): the next ``request`` at the same (generation, s)
+  starts it again. The feed never restarts one by itself, so a persistent failure costs one try per request.
 
 Signals (GUI thread): ``section_updated(SectionResult)``, the LED intensity at the s the job computed
 (v1.13 ``ProgressUpdate.s_mm``, e.g. the session's clamp onto the LED cache floor; the requested s when None)
@@ -113,6 +115,7 @@ class LedFeed(QtCore.QObject):
         try:
             session.start_led_section(s, partial(self._on_progress, seq))
         except Exception as exc:  # noqa: BLE001 - shown by the views and the status panel, never raised
+            self._key = None  # the next request retries (never by itself: no loop on a persistent failure)
             failed = ProgressUpdate(
                 kind="led", generation=gen, progress=0.0, n_done=0, n_total=0, image=None, dx_mm=0.0, dy_mm=0.0,
                 is_preview=False, done=True, failed=True, message=f"{type(exc).__name__}: {exc}",
@@ -157,6 +160,8 @@ class LedFeed(QtCore.QObject):
         if update.generation < session.generation:  # a setter ran: restart at the cursor
             self._timer.start()
             return
+        if update.done and (update.cancelled or update.failed):
+            self._key = None  # W7 L2: the next request at this (generation, s) re-runs the job
         self.progress_updated.emit(update)
         if update.image is not None:
             s = update.s_mm if update.s_mm is not None else self._job_s  # v1.13: the s actually computed

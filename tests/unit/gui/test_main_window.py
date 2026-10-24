@@ -227,26 +227,19 @@ def test_status_panel_follows_session(window):
     assert "Cache:" in window.status_panel.cache_label.text()
 
 
-def test_generation_change_refreshes_lens_data(qtbot):
-    class Tab(FakePanel):
-        refreshed = 0
-
-        def refresh(self) -> None:
-            Tab.refreshed += 1
-
-    f = _factories()
-    f["lens_data_tab"] = partial(Tab)
+def test_generation_change_refreshes_lens_data_through_the_shared_path(qtbot):
     session = MockSession(step_s=0)
-    w = MainWindow(session, f)
+    w = MainWindow(session, _factories())
     qtbot.addWidget(w)
-    base = Tab.refreshed
+    tab = w.panels["lens_data_tab"]
+    base = len(tab.sessions)
     w._poll()
-    assert Tab.refreshed == base  # same generation: no refresh
+    assert len(tab.sessions) == base  # same generation: nothing to do
     session.set_object_distance(123.0)
     w._poll()
-    assert Tab.refreshed == base + 1
+    assert len(tab.sessions) == base + 1  # the lens-data tab re-attaches (and so refreshes) like every panel
     w._poll()
-    assert Tab.refreshed == base + 1
+    assert len(tab.sessions) == base + 1
     session.close()
 
 
@@ -350,3 +343,30 @@ def test_lens_opened_without_show_load_result_is_tolerated(qtbot):
     w = MainWindow(MockSession(step_s=0), f)
     qtbot.addWidget(w)
     w.panels["lens_browser"].lens_opened.emit(object())
+
+
+def test_close_stops_every_timer_and_cancels_led_and_mask_jobs(qtbot):
+    from optray.gui.app import build_factories
+
+    cancels: list = []
+
+    class Recording(MockSession):
+        def cancel(self, generation=None, kind=None) -> None:
+            cancels.append((generation, kind))
+            super().cancel(generation, kind)
+
+    session = Recording(step_s=0)
+    try:
+        w = MainWindow(session, build_factories({"lens_browser": {"lens_index": _FakeIndex()}}))
+        qtbot.addWidget(w)
+        w.show()
+        timers = w.findChildren(QtCore.QTimer)
+        assert len(timers) > 1 and w._timer.isActive()
+        for t in timers:
+            t.start()  # make sure every panel timer is running when the window closes
+        w.close()
+        assert [t for t in timers if t.isActive()] == []
+        assert (None, "led") in cancels and (None, "mask") in cancels
+        assert not any(kind == "cache" for _, kind in cancels)
+    finally:
+        session.close()

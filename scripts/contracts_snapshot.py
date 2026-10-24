@@ -150,7 +150,7 @@ def _describe_module(mod: types.ModuleType) -> dict[str, Any]:
         elif inspect.isfunction(value):
             if value.__module__ == mod.__name__:
                 functions[name] = _signature(value)
-        elif isinstance(value, _SIMPLE):
+        elif isinstance(value, _SIMPLE) or dataclasses.is_dataclass(value):  # dataclass constants: W7 app L10
             constants[name] = _repr(value)
     return {"classes": classes, "functions": functions, "constants": constants}
 

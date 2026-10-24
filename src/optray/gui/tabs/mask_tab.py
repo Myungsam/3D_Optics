@@ -11,6 +11,7 @@ overwrite the display.
 from __future__ import annotations
 
 import dataclasses
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -21,7 +22,7 @@ import pyqtgraph as pg
 from PySide6 import QtCore, QtGui, QtWidgets
 
 from optray.contracts.engine_api import ProgressUpdate, SessionProtocol
-from optray.contracts.source_imaging_types import ABBE_POINTS_DEFAULT, Mask
+from optray.contracts.source_imaging_types import ABBE_POINTS_DEFAULT, LedSource, Mask, PointSource
 from optray.contracts.wave_types import WaveWarning
 from optray.imaging.gratings import grating_mask
 from optray.imaging.usaf import usaf_layout, usaf_mask
@@ -37,6 +38,13 @@ _USAF_G_MIN, _USAF_G_MAX = -2, 7
 _GRATING_PERIODS_DEFAULT = 8
 N_PERIODS_MAX = 128  # grating_mask uses 8 px/period: 128 periods = 1024^2 px (8 MB), cheap on the GUI thread
 _OUT_S_LIMIT_MM = 1e6  # the out_s spin range
+_GENERATION_POLL_MS = 200
+OBJECT_DISTANCE_LABEL = "Object distance"  # row on the laser page of the Source dock (gui-source)
+INFINITE_DISTANCE_MESSAGE = (
+    "물체 거리가 무한대입니다. 마스크 결상에는 유한한 물체 거리가 필요합니다. "
+    f"Source 패널의 {OBJECT_DISTANCE_LABEL}에서 ∞를 해제하고 거리를 입력하세요."
+)
+_INFINITY_MARKER = "object plane is at infinity"  # imager.mask_plane_s's ValueError
 BUILTIN_USAF = "USAF 1951"
 BUILTIN_SIN_AMP = "격자 (진폭 정현)"
 BUILTIN_SIN_INT = "격자 (세기 정현)"
@@ -170,6 +178,10 @@ class MaskTab(QtWidgets.QWidget):
         self._watchdog = QtCore.QTimer(self)
         self._watchdog.setSingleShot(True)
         self._watchdog.timeout.connect(self._on_cancel_timeout)
+        self._last_gen: int | None = None
+        self._gen_timer = QtCore.QTimer(self)  # a cheap getter poll: out_s must follow source/distance/range edits
+        self._gen_timer.setInterval(_GENERATION_POLL_MS)
+        self._gen_timer.timeout.connect(self._poll_generation)
 
         # -- controls
         self._path_edit = QtWidgets.QLineEdit()
@@ -266,6 +278,8 @@ class MaskTab(QtWidgets.QWidget):
             self.cancel()
         self._invalidate_job()
         self._session = session
+        self._last_gen = session.generation
+        self._gen_timer.start()
         if self._out_s_auto:
             self._apply_image_plane()
         self._image_plot.set_image(None, 1.0, 1.0)
@@ -293,6 +307,36 @@ class MaskTab(QtWidgets.QWidget):
 
     def out_s_mm(self) -> float:
         return float(self._out_s.value())
+
+    def refresh_image_plane(self) -> None:
+        """Follow the session after a source / object-distance / range change. Never touches a running
+        job's display: only the auto out_s and (when idle) the infinite-distance hint."""
+        if self._out_s_auto:
+            self._apply_image_plane()
+        if not self._running and self._mask is not None:
+            problem = self._distance_problem()
+            if problem:
+                self._set_status(problem, error=True)
+
+    def _poll_generation(self) -> None:
+        session = self._session
+        if session is None:
+            return
+        gen = session.generation
+        if gen != self._last_gen:
+            self._last_gen = gen
+            self.refresh_image_plane()
+
+    def _distance_problem(self) -> str | None:
+        """A laser / plane-wave lit mask sits at the ZMX object plane: it must be finite."""
+        session = self._session
+        if session is None or isinstance(session.source, LedSource | PointSource):
+            return None  # these carry their own finite distance
+        try:
+            d = float(session.paraxial().object_distance_mm)
+        except Exception:  # no usable lens: the job itself will report why
+            return None
+        return None if math.isfinite(d) else INFINITE_DISTANCE_MESSAGE
 
     def use_paraxial_image_plane(self) -> bool:
         """Set the output plane to the paraxial image position and follow it again."""
@@ -375,6 +419,10 @@ class MaskTab(QtWidgets.QWidget):
         """Start (or restart) progressive imaging. A running job is superseded by the session."""
         session, mask = self._session, self._mask
         if session is None or mask is None:
+            return False
+        problem = self._distance_problem()
+        if problem:
+            self._set_status(problem, error=True)
             return False
         self._invalidate_job()
         plane_note = ""
@@ -538,6 +586,8 @@ class MaskTab(QtWidgets.QWidget):
             self._set_warnings(upd.warnings)
         if upd.failed:
             reason = upd.message or "원인 불명"
+            if _INFINITY_MARKER in reason:
+                reason = f"{INFINITE_DISTANCE_MESSAGE} ({reason})"
             self._finish(False, f"결상 실패: {reason}", error=True, reason=reason)
         elif upd.cancelled:
             self._finish(True, f"취소됨 ({upd.n_done}/{upd.n_total}, {elapsed:.1f} s)")
@@ -585,5 +635,6 @@ class MaskTab(QtWidgets.QWidget):
     def closeEvent(self, e: QtGui.QCloseEvent) -> None:  # noqa: N802
         if self._running and self._session is not None and self._job_gen is not None:
             self._cancel_session_job(self._job_gen)
+        self._gen_timer.stop()
         self._invalidate_job()
         super().closeEvent(e)
