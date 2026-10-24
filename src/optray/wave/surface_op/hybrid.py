@@ -21,7 +21,9 @@ The result, ``map_energy_ratio`` included (contract v1.12), is the chosen operat
 
 Debug attributes (``PropResult`` has no key for them): ``selection`` (``"thin"``, ``"ray"`` or
 ``None`` before the first call), ``selection_reason`` and ``probe_rms_waves`` (``None`` when no probe
-ran) describe the last decision.
+ran) describe the last decision; with concurrent calls the last writer wins. They are informational only:
+each call runs the operator of its own decision (W7 M1). A probe a2 that raises is reported as such and
+not cached (W7 L6); a probe a1 refusal is cached as before.
 
 Decision reuse (W6 row 4a, replay): the decisions of the last ``DECISION_CACHE_SIZE`` probes are kept
 (thread-safe LRU), so the build's own input is not probed again. Any other envelope is probed afresh on its
@@ -162,24 +164,31 @@ class HybridOperator:
         probe = _probe_field(field, *_support_half_width(field))
         key = (probe.u.tobytes(), plane_key(probe, pilot))
         decision = self._decisions.get(key)
-        if decision is None:
+        if decision is not None:
+            return decision  # type: ignore[return-value]
+        try:
+            a1 = self._thin(probe, pilot).field
+        except ValueError as err:
+            decision = ("ray", None, f"a1 refused at call: {err}")
+        else:
             try:
-                rms = _rms_waves(self._thin(probe, pilot).field, self._probe_ray(probe, pilot).field)
-            except ValueError as err:
-                decision = ("ray", None, f"a1 refused at call: {err}")
+                a2 = self._probe_ray(probe, pilot).field
+            except ValueError as err:  # a2 then reports its own error; not cached, so the next call probes again
+                return "ray", None, f"a2 probe failed at call: {err}"
+            rms = _rms_waves(a1, a2)
+            if rms is None:
+                decision = ("ray", None, "a2 probe carries no power")
+            elif rms <= A3_RMS_THRESHOLD_WAVES:
+                decision = ("thin", rms, "a1 within the probe threshold of a2")
             else:
-                if rms is None:
-                    decision = ("ray", None, "a2 probe carries no power")
-                elif rms <= A3_RMS_THRESHOLD_WAVES:
-                    decision = ("thin", rms, "a1 within the probe threshold of a2")
-                else:
-                    decision = ("ray", rms, "a1 differs from a2 beyond the probe threshold")
-            self._decisions.put(key, decision)
-        return decision  # type: ignore[return-value]
+                decision = ("ray", rms, "a1 differs from a2 beyond the probe threshold")
+        self._decisions.put(key, decision)
+        return decision
 
     def __call__(self, field: Field, pilot: PilotState) -> PropResult:
-        self.selection, self.probe_rms_waves, self.selection_reason = self._decide(field, pilot)
-        op = self._thin if self.selection == "thin" else self._ray
+        selection, rms, reason = self._decide(field, pilot)
+        self.selection, self.probe_rms_waves, self.selection_reason = selection, rms, reason  # informational
+        op = self._thin if selection == "thin" else self._ray  # this call's own decision (W7 M1)
         assert op is not None
         return op(field, pilot)
 
