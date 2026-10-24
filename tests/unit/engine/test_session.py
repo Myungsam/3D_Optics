@@ -2130,3 +2130,31 @@ def test_a_laser_lit_mask_uses_the_session_object_distance():
         assert not last.cancelled and last.image is not None
     finally:
         s.close()
+
+
+def test_each_build_gets_the_session_end_when_its_factory_takes_s_end_mm(fake):
+    """v1.14 + lead decision b': the laser build gets the session's z-range end as ``s_end_mm`` (WavePipeline appends
+    a free segment to it); set_s_end rebuilds with the new end; a factory without the keyword is called as before."""
+    ends: list[float | None] = []
+
+    def factory(system, glass, source, grid, surface_model="ray", *, s_end_mm=None):
+        ends.append(s_end_mm)
+        return fake(system, glass, source, grid, surface_model)
+
+    s = Session(pipeline_factory=factory)
+    try:
+        s.set_system(_thin_lens())
+        gen = s.set_source(_laser())
+        _wait_state(s, ("ready",), gen)
+        assert ends[-1] == s.s_range()[1]
+        gen = s.set_s_end(400.0)
+        _wait_state(s, ("ready",), gen)
+        assert ends[-1] == 400.0
+    finally:
+        s.close()
+    plain = Session(pipeline_factory=fake)  # the fake has no s_end_mm: no keyword, as before
+    try:
+        plain.set_system(_thin_lens())
+        _wait_state(plain, ("ready",), plain.set_source(_laser()))
+    finally:
+        plain.close()

@@ -26,7 +26,10 @@ State rules:
   before the last finite vertex. Its end is ``set_s_end``'s value (finite, after the start, else
   ``ValueError``; a setter bumps the generation; ``open_lens`` / ``set_system`` restore the automatic
   end) or :func:`auto_s_end` (the paraxial image of the current source plus a margin, computed once
-  per generation). ``side_view().s_range`` is the same range.
+  per generation). ``side_view().s_range`` is the same range. Each laser / GSM build gets the end as
+  ``s_end_mm`` when its factory takes the keyword (``WavePipeline``: the cache appends one free segment
+  from the image-surface label to it, planes before it bit-identical; lead decision b'), so sections up
+  to the end are wave fields of the cache, not clamped.
 - Defaults (AC-22): ``open_lens`` and ``set_system`` set ``zmx_defaults()`` from the system (PWAV,
   SURF 0 DISZ, ENPD). ``open_lens`` resets the source to the default laser and the object distance
   to SURF 0 DISZ; ``set_system`` seeds the default laser only when no source is set and keeps an
@@ -122,6 +125,7 @@ from __future__ import annotations
 
 import dataclasses
 import importlib
+import inspect
 import math
 import threading
 import time
@@ -399,6 +403,18 @@ class _BuildInputs:
     grid: GridSpec
     model: SurfaceModel
     clear_caches: bool = False  # a new system: empty the FFT-layer caches before building (I6 R1 M3)
+    s_end_mm: float | None = None  # the session's z-range end: the cache's appended segment reaches it (v1.14)
+
+
+@lru_cache(maxsize=32)
+def _takes_s_end(factory: object) -> bool:
+    """True when ``factory`` accepts the ``s_end_mm`` keyword (WavePipeline, perf-cache; GsmPipeline once it passes it
+    on); an injected factory without it (a test fake) is called as before."""
+    try:
+        params = inspect.signature(factory).parameters.values()  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return False
+    return any(p.name == "s_end_mm" for p in params)  # by name: a **kwargs pass-through wrapper does not count
 
 
 class _TierToken:
@@ -517,10 +533,13 @@ def _build_job(
         clear_caches()
     factory = inputs.factory if inputs.factory is not None else _resolve(inputs.entrypoint)
     args = (inputs.system, inputs.glass, inputs.source, inputs.grid)
-    pipeline = factory(*args, surface_model=inputs.model)
+    kw: dict[str, object] = {"surface_model": inputs.model}
+    if inputs.s_end_mm is not None and _takes_s_end(factory):
+        kw["s_end_mm"] = inputs.s_end_mm
+    pipeline = factory(*args, **kw)
     preview_pipeline = pipeline
     if inputs.factory is None and inputs.entrypoint == "gsm_pipeline":
-        preview_pipeline = factory(*args, surface_model=inputs.model, max_modes=GSM_PREVIEW_MODES)
+        preview_pipeline = factory(*args, **kw, max_modes=GSM_PREVIEW_MODES)
     steps = _ONE_BUILD if inputs.grid.preview_n == inputs.grid.n else _BUILD_STEPS
     for preview, building, building_msg, built, built_msg in steps:
         if not _publish(ref, CacheStatus(gen, building, building_msg, time.perf_counter() - t0), on_status):
@@ -793,6 +812,7 @@ class Session:
                     self._grid,
                     self._surface_model,
                     self._clear_pending,
+                    self._s_range_locked()[1],
                 )
                 self._clear_pending = False
             self._cache = status
