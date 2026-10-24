@@ -339,3 +339,23 @@ def test_real_fixture_lenses_build_without_error(real_glass, name):
     view = build_lens_data(system, real_glass, wl)
     assert len(view.rows) == len(system.surfaces)
     assert view.paraxial.wl_um == wl
+
+
+def test_radius_column_is_the_zmx_radius_not_the_paraxial_one():
+    """W7 core L4 follow-up (lead): the table shows 1/CURV as Zemax's lens editor does. ACL3026 S2 (EVENASPH,
+    CURV 0.072152675..., PARM 1 = 7.9e-6) shows 13.8595, not the paraxial vertex radius 1/(c + 2·α1) = 13.8565;
+    the paraxial summary still uses the vertex curvature."""
+    c = 7.215267506042785700e-002
+    system = build_system(
+        [
+            make_surface(0, thickness=math.inf),
+            make_surface(1, thickness=5.0),
+            make_surface(2, "EVENASPH", curv=c, parm=((1, 7.9e-6),), thickness=11.0, glass_name="N-BK7", is_stop=True),
+            make_surface(3, thickness=22.6),
+            make_surface(4),
+        ]
+    )
+    rows = build_lens_data(system, _Glass(), _WL).rows
+    assert rows[2].radius_mm == 1.0 / c
+    assert round(rows[2].radius_mm, 4) == 13.8595
+    assert math.isinf(rows[1].radius_mm) and math.isinf(rows[3].radius_mm)
