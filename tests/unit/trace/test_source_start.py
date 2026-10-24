@@ -48,3 +48,10 @@ def test_no_source_finite_object_starts_at_the_object_vertex():
 def test_no_source_infinite_object_leads_by_a_fifth_of_the_system():
     assert start_s(_system(INF), VS, None) == -12.0
     assert start_s(_system(INF), [0.0, 1.0], None) == -MIN_LEAD_MM
+
+
+def test_infinite_image_gap_leads_by_a_fifth_of_the_last_finite_vertex():
+    """W7 core M1: with ``DISZ INFINITY`` before the image the last vertex is at s = inf; the lead is taken over the
+    last finite vertex, so the start stays finite."""
+    assert start_s(_system(INF), [0.0, 0.0, 60.0, INF], None) == -12.0
+    assert start_s(_system(INF), [0.0, 0.0, 1.0, INF], None) == -MIN_LEAD_MM

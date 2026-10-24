@@ -48,6 +48,7 @@ from optray.contracts.zmx_types import (
     build_system,
     parse_number,
 )
+from optray.util.paths import long_path
 from optray.zmx import nominal
 from optray.zmx.decode import decode, zip_zmx_members
 from optray.zmx.lexer import lex
@@ -309,7 +310,7 @@ def load_zmx(path: Path, *, glass: GlassProvider | None = None) -> LoadResult:
     try:
         path = Path(path)
         try:
-            data = path.read_bytes()
+            data = long_path(path).read_bytes()  # deep vendor parts may pass MAX_PATH (W7 core L5)
         except OSError as exc:
             return _failed(_reject(RejectReason.IO_ERROR, detail=_detail(exc)))
         is_zip = data[:2] == ZIP_MAGIC

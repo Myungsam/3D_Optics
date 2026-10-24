@@ -362,21 +362,29 @@ def test_pop_case_carries_the_pilot_to_the_end_plane():
 # --- W6 perf-fft: shared FFT layer (wave/fft.py) ---------------------------------------------------------------
 
 
+def _kinds() -> dict[str, int]:
+    """Entries of ``wave.fft.kernel_cache`` per kind: "asm" kernels and their ds-independent "asm_parts"."""
+    out: dict[str, int] = {}
+    for key in wfft.kernel_cache._entries:
+        out[key[0]] = out.get(key[0], 0) + 1
+    return out
+
+
 def test_kernel_is_cached_per_grid_distance_and_medium():
     wfft.kernel_cache.clear()
     f, p = _field(_gaussian(0.0)), _pilot()
     asm(f, p, 100.0, Medium(1.0, None))
-    assert wfft.kernel_cache.info()[:2] == (0, 1)
+    assert wfft.kernel_cache.info()[:2] == (0, 2) and _kinds() == {"asm": 1, "asm_parts": 1}
     asm(f, p, 100.0, Medium(1.0, None))
-    assert wfft.kernel_cache.info()[:2] == (1, 1)
-    asm(f, p, 101.0, Medium(1.0, None))
-    _asm(pad=1)(f, p, 100.0, Medium(1.0, None))  # other padded shape
-    _asm(limit=False)(f, p, 100.0, Medium(1.0, None))  # band limit is part of the kernel
-    assert wfft.kernel_cache.info()[:3] == (1, 4, 4)
+    assert wfft.kernel_cache.info()[:2] == (1, 2)
+    asm(f, p, 101.0, Medium(1.0, None))  # a new kernel from the same parts
+    _asm(pad=1)(f, p, 100.0, Medium(1.0, None))  # other padded shape: new parts too
+    _asm(limit=False)(f, p, 100.0, Medium(1.0, None))  # band limit is part of the kernel, not of the parts
+    assert _kinds() == {"asm": 4, "asm_parts": 2}
     fg, pg = _field(_gaussian(0.0, 1.5), 1.5), _pilot(1.5)
     asm(fg, pg, 100.0, Medium(1.5, "N-BK7"))
     asm(fg, pg, 100.0, Medium(1.5, None))  # glass name is not part of the key
-    assert wfft.kernel_cache.info()[:2] == (2, 5)
+    assert _kinds() == {"asm": 5, "asm_parts": 3}
 
 
 def test_cached_kernel_gives_the_cold_result_bit_for_bit():
@@ -395,9 +403,10 @@ def test_cached_kernel_is_a_read_only_quadrant_of_the_transfer_function():
     assert res.field.u.flags.writeable is False  # Field arrays are read-only (contract); the kernel too
     shape, wl = (2 * N_GRID, 2 * N_GRID), WL_UM * 1e-3
     q, ux, uy = cached_transfer_quadrant(shape, DX_MM, DX_MM, WL_UM * 1e-3, 100.0, Medium(1.0, None))
-    assert wfft.kernel_cache.info()[:2] == (1, 1)  # the propagator's own entry
+    assert wfft.kernel_cache.info().hits == 1 and _kinds()["asm"] == 1  # the propagator's own entry
     assert not q.flags.writeable and q.dtype == np.complex64 and q.shape == (N_GRID + 1, N_GRID + 1)
-    assert wfft.kernel_cache.info().nbytes == q.nbytes  # a quarter of the full grid
+    asm_bytes = sum(nbytes for key, (_, nbytes) in wfft.kernel_cache._entries.items() if key[0] == "asm")
+    assert asm_bytes == q.nbytes  # a quarter of the full grid
     h, hux, huy = transfer_function(shape, DX_MM, DX_MM, wl, 100.0)
     np.testing.assert_array_equal(h[: N_GRID + 1, : N_GRID + 1], q)
     assert (ux, uy) == (hux, huy)
@@ -470,3 +479,33 @@ def test_quadrant_kernel_keeps_evanescent_bins_at_zero():
     h, _, _ = transfer_function(shape, d, d, wl, 2e-3, limit=False)
     np.testing.assert_array_equal(h, _full_grid_transfer(shape, d, d, wl, 2e-3, False))
     assert np.count_nonzero(h == 0) > 0
+
+
+def test_ds_independent_parts_live_in_the_byte_bounded_kernel_cache():
+    """W7 wave L4: the |f| axes, phase per mm and evanescent mask of a grid are kept in ``wave.fft.kernel_cache``
+    (bytes counted, LRU, read-only), not in an uncapped lru_cache; a second ds reuses them."""
+    from optray.wave import fft as wfft
+    from optray.wave.propagators import asm as asm_mod
+
+    wfft.kernel_cache.clear()
+    parts = asm_mod._kernel((64, 48), 0.004, 0.005, 0.5e-3)
+    info = wfft.kernel_cache.info()
+    assert info.entries == 1 and info.nbytes == sum(a.nbytes for a in parts)
+    assert not any(a.flags.writeable for a in parts)
+    asm_mod.transfer_quadrant((64, 48), 0.004, 0.005, 0.5e-3, 3.0)
+    asm_mod.transfer_quadrant((64, 48), 0.004, 0.005, 0.5e-3, 7.0)
+    assert wfft.kernel_cache.info().entries == 1 and wfft.kernel_cache.info().hits == 2
+    wfft.kernel_cache.clear()
+
+
+def test_energy_ratio_is_summed_in_float64():
+    """W7 wave L5 (lead-approved, diagnostic only): P_out/P_in from float64 sums (complex64 sums drifted 4e-5 at
+    1024²); the field is unchanged."""
+    rng = np.random.default_rng(11)
+    n = 1024
+    u = (rng.standard_normal((n, n)) + 1j * rng.standard_normal((n, n))).astype(np.complex64)
+    field = Field(u, 0.002, 0.002, 0.6328, 1.0, 0.0, "plane", None, None, IDENTITY_FRAME)
+    pilot = pilot_from_waist((0.5, 0.5), (0.0, 0.0), 0.0, 1.0, 0.6328, IDENTITY_FRAME)
+    res = asm(field, pilot, 5.0, Medium(1.0, None))
+    p = lambda v: float(np.sum(np.abs(v.astype(np.complex128)) ** 2))  # noqa: E731
+    assert res.diagnostics["energy_ratio"] == pytest.approx(p(res.field.u) / p(u), rel=1e-9, abs=0)

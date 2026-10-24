@@ -20,7 +20,8 @@ Per surface k (``start_surface`` .. last):
    ``optics.paraxial_element.deflect`` plus the element OPL ``−r²/(2f)``, both converging for
    f > 0 in either propagation direction (Zemax; after a mirror too); mirror: ``d − 2(d·N)N``;
    otherwise vector Snell with ``glass.indices`` media (TIR → ``TIR``). Equal indices pass the
-   direction through unchanged.
+   direction through unchanged. A hit with no finite normal (exactly on a hemisphere's rim, where the sag gradient
+   is infinite) grazes the surface and is ``MISSED`` there.
 
 OPL accumulates ``n·t`` with t the signed path along the unit direction (the medium index is
 positive after a mirror, D4; the direction carries the fold). Failure rows: ``MISSED`` and
@@ -313,6 +314,8 @@ def trace(system: LensSystem, rays: RayBundle, glass: GlassProvider, *, start_su
                 idx = np.flatnonzero(go)
                 fail[idx[tir]] = RayFailure.TIR
                 new_d[idx[~tir]] = refr[~tir]
+            # no finite normal (a hit exactly on a hemisphere rim, infinite sag gradient): the ray grazes, MISSED here
+            fail[go & (fail == 0) & ~np.all(np.isfinite(new_d), axis=1)] = RayFailure.MISSED
         lost = (fail == RayFailure.MISSED) | (fail == RayFailure.NO_CONVERGENCE)
         hit_g = hit @ rot.T + origin
         hit_g[lost] = np.nan

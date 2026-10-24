@@ -10,7 +10,9 @@ index reported by ``GlassProvider.indices`` is multiplied by the running directi
 negative DISZ after a mirror then gives a positive ``t/n``. ``s`` is the unfolded path
 coordinate (mm), 0 at the SURF 1 vertex (D19), increasing by ``|t|`` per gap. Surface 0 (the
 object plane) contributes no element; the image surface and the gap before it are returned
-(``paraxial.cardinal`` drops them).
+(``paraxial.cardinal`` drops them). That image gap may be infinite (ZMX ``DISZ INFINITY`` before the image
+surface, e.g. the Edmund ball lenses; W7 core M1): it is then the translation ``[[1, ±inf], [0, 1]]`` and the image
+surface lies at ``s = inf``. Any other infinite gap past surface 0 raises.
 """
 
 from __future__ import annotations
@@ -46,8 +48,9 @@ def _translation(reduced_distance: float) -> np.ndarray:
 def element_matrices(system: LensSystem, wl_um: float, glass: GlassProvider, axis: AxisName) -> list[ElementMatrix]:
     """``ElementMatricesFn``: ``("S<i>", M, s)`` per surface i ≥ 1 and ``("gap<i>-<i+1>", M, s)``
     per finite gap between surfaces, in propagation order; ``s`` is the surface vertex (or the
-    gap start). Raises ``ValueError`` for an infinite gap past surface 0 and ``GlassRangeError``
-    through ``glass.indices``. Multiply right to left (``M = Mₙ ⋯ M₁``) for the system matrix."""
+    gap start). Raises ``ValueError`` for an infinite gap past surface 0 other than the image gap (module
+    docstring) and ``GlassRangeError`` through ``glass.indices``. Multiply right to left (``M = Mₙ ⋯ M₁``) for the
+    system matrix."""
     surfaces = system.surfaces
     media = glass.indices(system, wl_um)
     sign = 1.0
@@ -69,7 +72,7 @@ def element_matrices(system: LensSystem, wl_um: float, glass: GlassProvider, axi
         n_in = n_out
         if i < len(surfaces) - 1:
             t = surface.thickness
-            if math.isinf(t):
+            if math.isinf(t) and i < len(surfaces) - 2:  # only the image gap may be infinite
                 raise ValueError(f"infinite thickness after surface {i}")
             out.append((f"gap{i}-{i + 1}", _translation(t / n_in), s))
             s += abs(t)

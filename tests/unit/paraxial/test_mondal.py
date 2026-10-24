@@ -234,9 +234,34 @@ def test_coordbrk_gives_an_identity_element_like_reduced():
 
 
 def test_infinite_inner_gap_raises_like_reduced():
-    system = build_system([make_surface(0, thickness=math.inf), make_surface(1, thickness=math.inf), make_surface(2)])
+    system = build_system(
+        [
+            make_surface(0, thickness=math.inf),
+            make_surface(1, thickness=math.inf),
+            make_surface(2, thickness=5.0),
+            make_surface(3),
+        ]
+    )
     with pytest.raises(ValueError):
         element_matrices(system, 0.55, _agree_glass(), "y")
+
+
+def test_infinite_image_gap_is_kept_like_reduced():
+    """W7 core M1: the image gap may be infinite (Edmund ball lenses); e1 and e2 list the same labels and s."""
+    from optray.paraxial.reduced import element_matrices as reduced_matrices
+
+    system = build_system(
+        [
+            make_surface(0, thickness=math.inf),
+            make_surface(1, curv=2.0, thickness=1.0, glass_name="G", is_stop=True),
+            make_surface(2, curv=-2.0, thickness=math.inf),
+            make_surface(3),
+        ]
+    )
+    e1 = element_matrices(system, 0.55, _agree_glass(), "y")
+    e2 = reduced_matrices(system, 0.55, _agree_glass(), "y")
+    assert [r[2] for r in e1] == [r[2] for r in e2] == [0.0, 0.0, 1.0, 1.0, math.inf]
+    assert e1[3][1][0, 1] == math.inf and e1[3][1][1, 1] == 1.0
 
 
 def test_paraxial_zero_focal_length_raises_value_error():

@@ -68,9 +68,10 @@ def element_matrices(system: LensSystem, wl_um: float, glass: GlassProvider, axi
     ``paraxial_element.abcd``, always in air; COORDBRK: a flat interface, the identity in air),
     followed by the translation to the next surface unless it is the last one. Curvature per axis
     comes from ``reduced.axis_curvature`` (TOROIDAL x = 1/PARM 1). An infinite gap past surface 0
-    and a PARAXIAL ``f = 0`` raise ``ValueError``, as in the reduced form. A mirror flips the sign
-    of the running index; thicknesses are used as stored (negative after a mirror), so ``d/n`` stays
-    positive after conversion with :func:`to_reduced`.
+    other than the image gap, and a PARAXIAL ``f = 0``, raise ``ValueError``, as in the reduced form (an infinite
+    image gap is the translation ``[[1, inf], [0, 1]]`` and puts the image surface at ``s = inf``). A mirror
+    flips the sign of the running index; thicknesses are used as stored (negative after a mirror), so ``d/n``
+    stays positive after conversion with :func:`to_reduced`.
     """
     surfaces = system.surfaces
     indices = glass.indices(system, wl_um)
@@ -92,7 +93,7 @@ def element_matrices(system: LensSystem, wl_um: float, glass: GlassProvider, axi
             out.append((f"S{k} {kind}", refraction(n_before, n_cur, radius), s))
         if k < last:
             d = surf.thickness
-            if math.isinf(d):
+            if math.isinf(d) and k < last - 1:  # only the image gap may be infinite
                 raise ValueError(f"infinite thickness after surface {k}")
             out.append((f"T{k}", translation(d), s))
             s += abs(d)

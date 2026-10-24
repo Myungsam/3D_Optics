@@ -409,10 +409,10 @@ def test_clear_caches_empties_every_fft_layer_cache_and_results_stay_bit_identic
     wfft.clear_caches()
     first = (concentric(f, p, 20.0, AIR).field.u, asm_mod.asm(g, q, 30.0, AIR).field.u)
     assert wfft.kernel_cache.info().entries and cmod.input_cache.info().entries and cmod._scratch
-    assert asm_mod._kernel.cache_info().currsize
+    assert any(k[0] == "asm_parts" for k in wfft.kernel_cache._entries)
     wfft.clear_caches()
     assert wfft.kernel_cache.info() == (0, 0, 0, 0) and cmod.input_cache.info() == (0, 0, 0, 0)
-    assert not cmod._scratch and asm_mod._kernel.cache_info().currsize == 0
+    assert not cmod._scratch
     again = (concentric(f, p, 20.0, AIR).field.u, asm_mod.asm(g, q, 30.0, AIR).field.u)
     for x, y in zip(first, again, strict=True):
         np.testing.assert_array_equal(x, y)
@@ -456,11 +456,11 @@ def test_row_block_asm_quadrant_equals_the_whole_array_formula_bit_for_bit(budge
     np.cos(phase, out=want.real)
     np.sin(phase, out=want.imag)
     want[f2 >= a * a] = 0
-    asm_mod._kernel.cache_clear()
+    wfft.kernel_cache.clear()
     with wfft.fft_threads_scope(budget):
         got, *_ = asm_mod.transfer_quadrant(shape, dx, dy, wl, ds, limit=False)
         _, _, got_ppm, got_evan = asm_mod._kernel(shape, dx, dy, wl)
     np.testing.assert_array_equal(got_ppm.view(np.uint64), ppm.view(np.uint64))
     np.testing.assert_array_equal(got_evan, f2 >= a * a)
     np.testing.assert_array_equal(got.view(np.uint32), want.view(np.uint32))
-    asm_mod._kernel.cache_clear()
+    wfft.kernel_cache.clear()

@@ -692,3 +692,19 @@ def test_synthetic_name_mismatch_uses_primary_wavelength(kor_tmp_path, glass):
     result = _no_python_warning(lambda: load_zmx(path, glass=glass))
     efl = cardinal_points(result.system, 0.5876, glass, "y").efl_mm
     assert result.warnings == (NAME_MISMATCH_WARNING.format(stated=10.0, efl=efl, rel=abs(10.0 - efl) / efl),)
+
+
+def test_a_path_past_the_windows_path_limit_loads(kor_tmp_path, glass):
+    """W7 core L5: ``load_zmx`` reads through ``util.paths.long_path`` (this PC has LongPathsEnabled = 0), so a part
+    deeper than MAX_PATH loads like any other."""
+    from optray.util.paths import long_path
+
+    deep = kor_tmp_path
+    while len(str(deep)) < 280:
+        deep = deep / "Aspheric_Condenser_Lenses_UVFS_Mounted"
+    long_path(deep).mkdir(parents=True)
+    path = deep / "LA4306-YAG-ML.zmx"
+    long_path(path).write_bytes(_text().replace("\n", "\r\n").encode("ascii"))
+    assert len(str(path)) > 260
+    result = load_zmx(path, glass=glass)
+    assert result.ok, result.message

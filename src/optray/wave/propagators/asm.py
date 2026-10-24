@@ -20,7 +20,6 @@ exactly ``pad·n``: its size sets the band limit, so rounding it up to ``next_fa
 from __future__ import annotations
 
 import dataclasses
-import functools
 import math
 from dataclasses import dataclass
 
@@ -42,7 +41,6 @@ from optray.wave.fft import (
     kernel_cache,
     kernel_key,
     map_rows,
-    on_clear_caches,
     unfold_quadrant,
 )
 from optray.wave.propagators._common import check_inputs, make_result
@@ -54,10 +52,15 @@ def band_limit(n_pad: int, d_mm: float, wl_m_mm: float, ds_mm: float) -> float:
     return 1.0 / (wl_m_mm * math.sqrt((2.0 * df * ds_mm) ** 2 + 1.0))
 
 
-@functools.lru_cache(maxsize=8)
 def _kernel(shape: tuple[int, int], dx: float, dy: float, wl_m_mm: float):
     """ds-independent parts of H on the quadrant of FFT bins 0..n//2 per axis: |f|, phase per mm (rad/mm) and
-    the evanescent mask (``fft`` quadrant kernels: H depends on f² only)."""
+    the evanescent mask (``fft`` quadrant kernels: H depends on f² only), kept in the byte-bounded
+    ``fft.kernel_cache`` (W7 wave L4: 37.8 MB per grid at 2048², pad 2; the lru_cache had no byte cap)."""
+    key = ("asm_parts", tuple(shape), float(dx), float(dy), float(wl_m_mm))
+    return kernel_cache.get(key, lambda: _kernel_parts(shape, dx, dy, wl_m_mm))
+
+
+def _kernel_parts(shape: tuple[int, int], dx: float, dy: float, wl_m_mm: float):
     ny, nx = shape
     a = 1.0 / wl_m_mm
     fx, fy = freq_quadrant(nx, dx), freq_quadrant(ny, dy)
@@ -70,12 +73,7 @@ def _kernel(shape: tuple[int, int], dx: float, dy: float, wl_m_mm: float):
         evan[r] = f2 >= a * a
 
     map_rows(fy.size, fill)
-    for arr in (fx, fy, phase_per_mm, evan):
-        arr.flags.writeable = False
-    return fx, fy, phase_per_mm, evan
-
-
-on_clear_caches(_kernel.cache_clear)  # wave.fft.clear_caches empties it too (I6 R1 M3)
+    return fx, fy, phase_per_mm, evan  # kernel_cache makes them read-only
 
 
 def transfer_quadrant(
@@ -182,8 +180,8 @@ class AngularSpectrum:
             if pad != 1:
                 out = out[y0 : y0 + ny, x0 : x0 + nx].copy()
 
-        p_in = float(np.vdot(u, u).real)
-        p_out = float(np.vdot(out, out).real)
+        p_in = float(np.sum(np.abs(u) ** 2, dtype=np.float64))  # float64 sums (W7 wave L5; complex64 drifted)
+        p_out = float(np.sum(np.abs(out) ** 2, dtype=np.float64))
         s_end = field.s_mm + ds
         new_field = dataclasses.replace(field, u=out, n=medium.n, s_mm=s_end, frame=field.frame.translated_along_z(ds))
         new_pilot = PilotState(
