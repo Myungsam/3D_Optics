@@ -58,7 +58,7 @@ def _glass_cells(
 
 
 def _row(surf: Surface, system: LensSystem, glass: GlassProvider, wl_um: float, warnings: list[str]) -> LensDataRow:
-    c = axis_curvature(surf, "y")
+    c = surf.curv  # the ZMX radius 1/CURV, as Zemax's lens editor shows it (not the paraxial c + 2·α1, W7 core L4)
     name, match, n = _glass_cells(surf, system, glass, wl_um, warnings)
     return LensDataRow(
         index=surf.index,
