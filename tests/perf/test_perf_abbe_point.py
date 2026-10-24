@@ -20,6 +20,7 @@ Two measurements, both on the 512^2 cache of the real pipeline:
 from __future__ import annotations
 
 import importlib
+import os
 import statistics
 import time
 import tomllib
@@ -50,6 +51,11 @@ _LASER_WAIST_S_MM = -50.0
 def exclusive():
     """Perf exclusivity and the CPU idle check (as the AC-18 bench fixture)."""
     from tests._infra import idle, locks, semaphore
+
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        pytest.fail(
+            "perf tests need an exclusive machine: run with -n 0 (an xdist worker would wait for its own slots)"
+        )
 
     stack = getattr(semaphore, "_stack", None)
     if stack is not None:

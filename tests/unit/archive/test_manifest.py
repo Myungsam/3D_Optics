@@ -1,6 +1,8 @@
 import time
 from pathlib import Path
 
+import pytest
+
 from optray.archive.manifest import LensIndexImpl, _rebase, open_lens_index
 from optray.contracts.engine_api import LensIndex, ManifestEntry
 from optray.util.paths import exists
@@ -51,6 +53,7 @@ def test_search_semantics(data_root):
     assert any(e.category == cat for e in idx.search(cat.lower(), limit=500))
 
 
+@pytest.mark.perf  # wall-clock assert (duplicates the AC-20 budget); opt-in with --perf
 def test_search_under_50ms(data_root):
     idx = open_lens_index(data_root)
     worst = 0.0
