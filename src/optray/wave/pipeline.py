@@ -313,6 +313,7 @@ CLIP_RADII = 9  # an iris is tested on this many rings (centre included) of the 
 CLIP_AZIMUTHS = 32  # ... times this many azimuths
 S_TOL_MM = 1e-9  # labels this close are the same plane
 LRU_QUERIES = 8  # at/ideal_at/medium_mask of the last planes
+QUERY_WAIT_POLL_S = 0.02  # a query waiting for another thread's evaluation of its plane polls its token
 FROZEN_QUERIES = 64  # frozen at()/replay calls and waist-anchor decisions kept per segment
 MASK_SLAB_RADII = 65  # medium_mask: sag samples per radius and ...
 MASK_SLAB_AZIMUTHS = 64  # ... azimuths over each face's disc for the glass's bounding cylinder
@@ -849,9 +850,10 @@ class PipelineCache:
         return self._range
 
     def at(self, s_mm: float, *, cancel: CancelToken | None = None) -> Field:
-        """The field at ``s_mm`` (module docstring, "Field cache"). One transform per query: the per-query ``cancel``
-        (contract v1.12) is accepted and ignored."""
-        return self._query(s_mm)[0]
+        """The field at ``s_mm`` (module docstring, "Field cache"). The per-query ``cancel`` (contract v1.12) is
+        polled while a plane outside the LRU is evaluated (its first in-glass query runs an a2 element and a hop) or
+        while this call waits for another thread's evaluation of it: ``CancelledError``, nothing stored (W7 L3)."""
+        return self._query(s_mm, cancel)[0]
 
     def pilot_at(self, s_mm: float) -> PilotState:
         return self._query(s_mm)[1]
@@ -859,7 +861,7 @@ class PipelineCache:
     def warnings_at(self, s_mm: float, *, cancel: CancelToken | None = None) -> list[WaveWarning]:
         """Operator and propagator warnings that apply to the section at ``s_mm``: those accumulated from the
         source up to that plane (operators passed, grid adaptations, the free-segment call that reaches it)."""
-        return list(dict.fromkeys(self._query(s_mm)[2]))  # ``cancel`` ignored, as in at()
+        return list(dict.fromkeys(self._query(s_mm, cancel)[2]))  # ``cancel`` as in at()
 
     def ideal_at(self, s_mm: float) -> NDArray[np.float64]:
         field, pilot, _ = self._query(s_mm)
@@ -968,10 +970,13 @@ class PipelineCache:
         lo, hi = self._range
         return lo if abs(s_mm - lo) <= S_TOL_MM else hi if abs(s_mm - hi) <= S_TOL_MM else float(s_mm)
 
-    def _query(self, s_mm: float) -> tuple[Field, PilotState, tuple[WaveWarning, ...]]:
+    def _query(
+        self, s_mm: float, cancel: CancelToken | None = None
+    ) -> tuple[Field, PilotState, tuple[WaveWarning, ...]]:
         """The LRU entry of the snapped plane, evaluated once: a caller that finds the same plane being evaluated
         by another thread waits for it and takes the LRU hit; when that evaluation raised (or the entry is gone
-        again), it evaluates itself."""
+        again), it evaluates itself. ``cancel`` is polled while evaluating (``wave.cancel.scope``) and while
+        waiting; a cancelled evaluation stores nothing and wakes the waiters, which evaluate themselves."""
         s = self._snap(s_mm)
         key = s
         while True:
@@ -984,9 +989,12 @@ class PipelineCache:
                 if running is None:
                     running = self._running[key] = threading.Event()
                     break
-            running.wait()
+            while not running.wait(QUERY_WAIT_POLL_S):
+                if cancel is not None and cancel.is_cancelled():
+                    raise CancelledError(f"section at s = {s} mm cancelled")
         try:
-            field, pilot, warnings = self._evaluate(s)
+            with wcancel.scope(cancel):
+                field, pilot, warnings = self._evaluate(s)
             here = tuple(w for label, w in self.located if label <= s + S_TOL_MM)
             value = (field, pilot, (*here, *warnings))
             with self._lock:

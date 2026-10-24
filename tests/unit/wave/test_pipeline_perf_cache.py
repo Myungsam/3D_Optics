@@ -437,18 +437,88 @@ class _Token:
         return self.cancelled
 
 
-def test_a_set_query_token_is_ignored_by_the_one_transform_cache(la1131, glass):
-    """v1.12 ``at``/``warnings_at(s, cancel=...)``: one transform per query, so the token is accepted and ignored: a
-    set token gives the same field and warnings, on a new plane and on a kept one."""
-    plain = pl.WavePipeline(la1131, glass, LaserSource(WL_UM, (1.0, 1.0), -10.0, (1.0, 1.0)), GRID).build_cache(
-        preview=True
-    )
-    other = pl.WavePipeline(la1131, glass, LaserSource(WL_UM, (1.0, 1.0), -10.0, (1.0, 1.0)), GRID).build_cache(
-        preview=True
-    )
-    for s in (-5.0, 2.67, 30.0, 30.0):
-        np.testing.assert_array_equal(other.at(s, cancel=_Token(True)).u, plain.at(s).u)
-        assert other.warnings_at(s, cancel=_Token(True)) == plain.warnings_at(s)
+class _CountingToken:
+    """Set from its ``at``-th poll on (None: never)."""
+
+    def __init__(self, at=None):
+        self.at, self.polls = at, 0
+
+    def is_cancelled(self):
+        self.polls += 1
+        return self.at is not None and self.polls >= self.at
+
+
+def test_a_query_token_stops_an_in_glass_query_at_its_next_poll_and_stores_nothing(glass):
+    """W7 L3: ``at``/``warnings_at(s, cancel=token)`` evaluate a plane outside the LRU inside ``wave.cancel.scope``:
+    the first query of an unwarmed glass gap (entry a2 operator + hop) stops at the poll where the token is set,
+    raising CancelledError, and stores no entry and no LRU plane; a later query equals a fresh cache's. A never-set
+    token gives the token-free result bit for bit, and a kept plane is served whatever the token."""
+    from concurrent.futures import CancelledError
+
+    system = _load("45-089")
+    source = LaserSource(0.5876, (1.0, 1.0), -50.0, (1.0, 1.0))
+    grid = GridSpec(n=128, preview_n=64, auto_promote=False)
+
+    def build():
+        return pl.WavePipeline(system, glass, source, grid).build_cache()
+
+    fresh = build()
+    want = {s: (np.asarray(fresh.at(s).u).copy(), fresh.warnings_at(s)) for s in (1.0, 2.5, 30.0)}
+    full = _CountingToken()
+    probe = build()
+    probe.at(1.0, cancel=full)  # the polls of one unwarmed in-glass query
+    np.testing.assert_array_equal(probe.at(1.0).u, want[1.0][0])
+    assert full.polls > 5
+    entry = _CountingToken()
+    with pl.wcancel.scope(entry):
+        _interior(build()).entry(0)  # the polls of the entry alone: the hop's come after it
+    assert 2 < entry.polls < full.polls
+    for k in (1, entry.polls // 2, entry.polls, full.polls):
+        for query in ("at", "warnings_at"):
+            cache = build()
+            with pytest.raises(CancelledError):
+                getattr(cache, query)(1.0, cancel=_CountingToken(k))
+            piece = _interior(cache)
+            assert 1.0 not in cache._lru and cache._running == {}, (k, query)
+            assert piece.entries == ({} if k <= entry.polls else piece.entries), (k, query)  # whole entries only
+            if k > entry.polls:  # stopped in the hop: the entry made before it is a whole, valid one
+                np.testing.assert_array_equal(piece.entries[0][0].field.u, _interior(fresh).entry(0)[0].field.u)
+            np.testing.assert_array_equal(cache.at(1.0).u, want[1.0][0])
+    cache = build()
+    for s, (u, warned) in want.items():
+        np.testing.assert_array_equal(cache.at(s, cancel=_CountingToken()).u, u)
+        assert cache.warnings_at(s, cancel=_CountingToken()) == warned
+        np.testing.assert_array_equal(cache.at(s, cancel=_Token(True)).u, u)  # kept in the LRU: served
+
+
+def test_a_waiter_with_a_set_token_stops_waiting_for_another_threads_evaluation(glass, monkeypatch):
+    """W7 L3: a second query of a plane another thread is evaluating waits for it, but leaves once its own token is
+    set (CancelledError), while the evaluation completes for the first caller."""
+    from concurrent.futures import CancelledError
+
+    cache = pl.WavePipeline(
+        _load("LA1131"), glass, LaserSource(WL_UM, (1.0, 1.0), -10.0, (1.0, 1.0)), GRID
+    ).build_cache(preview=True)
+    release, real = threading.Event(), pl.PipelineCache._evaluate
+
+    def slow(self, s):
+        release.wait(5.0)
+        return real(self, s)
+
+    monkeypatch.setattr(pl.PipelineCache, "_evaluate", slow)
+    got = []
+    first = threading.Thread(target=lambda: got.append(cache.at(31.0)))
+    first.start()
+    deadline = time.monotonic() + 5.0
+    while 31.0 not in cache._running and time.monotonic() < deadline:
+        time.sleep(0.005)
+    t0 = time.monotonic()
+    with pytest.raises(CancelledError):
+        cache.at(31.0, cancel=_Token(True))
+    assert time.monotonic() - t0 < 2.0 and not release.is_set()
+    release.set()
+    first.join(10.0)
+    assert len(got) == 1 and 31.0 in cache._lru
 
 
 # --- replay memo (keyword extension for GsmCache, perf-sources) --------------------------------------------------------
