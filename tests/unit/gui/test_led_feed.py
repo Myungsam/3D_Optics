@@ -30,6 +30,7 @@ class FakeLedSession:
         self.starts: list[float] = []
         self.callbacks: list = []
         self.fail_with: Exception | None = None
+        self.attempts = 0  # start_led_section calls, including the ones that raise
         self.cancels: list[tuple[int | None, str | None]] = []
 
     def cancel(self, generation=None, kind=None) -> None:
@@ -39,6 +40,7 @@ class FakeLedSession:
         return (-40.0, 60.0)
 
     def start_led_section(self, s_mm, on_progress):
+        self.attempts += 1
         if self.fail_with is not None:
             raise self.fail_with
         self.starts.append(s_mm)
@@ -250,6 +252,57 @@ def test_a_start_that_raises_is_reported_as_a_failed_terminal(qtbot, feed, sessi
     assert last.kind == "led" and last.done and last.failed and not last.cancelled
     assert "ValueError" in last.message and "LED source" in last.message
     assert received["section"] == []
+
+
+# --- W7 w7-cr-app L2: a cancelled / failed job is re-run by the next request at the same (generation, s) ----
+
+
+@pytest.mark.parametrize("ending", ["cancelled", "failed"])
+def test_a_request_after_a_terminal_cancel_or_failure_reruns_the_same_s(qtbot, feed, session, received, ending):
+    feed.request(5.0)
+    _started(qtbot, session)
+    end = upd(image=False, done=True, cancelled=ending == "cancelled", failed=ending == "failed")
+    from_worker(session.callbacks[0], end)
+    qtbot.waitUntil(lambda: bool(received["progress"]) and received["progress"][-1].done, timeout=_TIMEOUT)
+    feed.request(5.0)  # the user returns to the same s (or a view refreshes)
+    _started(qtbot, session, 2)
+    assert session.starts == [5.0, 5.0]
+
+
+def test_a_finished_job_is_not_rerun_at_the_same_s(qtbot, feed, session, received):
+    feed.request(5.0)
+    _started(qtbot, session)
+    from_worker(session.callbacks[0], upd(done=True, preview=False))
+    qtbot.waitUntil(lambda: bool(received["section"]), timeout=_TIMEOUT)
+    feed.request(5.0)
+    qtbot.wait(3 * DEBOUNCE_MS)
+    assert session.starts == [5.0]
+
+
+def test_a_start_that_raises_is_retried_once_per_request_and_never_loops(qtbot, feed, session, received):
+    session.fail_with = RuntimeError("transient")
+    feed.request(5.0)
+    qtbot.waitUntil(lambda: session.attempts == 1, timeout=_TIMEOUT)
+    qtbot.wait(3 * DEBOUNCE_MS)
+    assert session.attempts == 1  # a persistent failure does not restart by itself
+    feed.request(5.0)
+    feed.request(5.0)  # one debounced burst = one retry
+    qtbot.waitUntil(lambda: session.attempts == 2, timeout=_TIMEOUT)
+    qtbot.wait(3 * DEBOUNCE_MS)
+    assert session.attempts == 2
+    session.fail_with = None
+    feed.request(5.0)
+    _started(qtbot, session)
+    assert session.starts == [5.0]
+
+
+def test_a_persistent_async_failure_does_not_loop(qtbot, feed, session, received):
+    feed.request(5.0)
+    _started(qtbot, session)
+    from_worker(session.callbacks[0], upd(image=False, done=True, failed=True))
+    qtbot.waitUntil(lambda: bool(received["progress"]) and received["progress"][-1].failed, timeout=_TIMEOUT)
+    qtbot.wait(3 * DEBOUNCE_MS)
+    assert session.starts == [5.0]  # only a new request re-runs it
 
 
 def test_a_laser_source_starts_nothing(qtbot, feed, session):

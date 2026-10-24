@@ -155,8 +155,14 @@ class SectionView(QtWidgets.QWidget):
         return self._s
 
     def set_current_s(self, s_mm: float) -> None:
-        """Move the cursor (clamped to the session's s range) and schedule a section fetch; never emits."""
-        self._s = self._clamped(float(s_mm))
+        """Move the cursor (clamped to the session's current s range) and schedule a section fetch; never emits."""
+        self._s = float(s_mm)
+        if self._session is not None:
+            try:  # the range, not a cached copy: set_s_end (v1.14) may have moved the end since the last fetch
+                self._update_s_range(self._session)
+            except Exception:  # noqa: BLE001 - the fetch reports it
+                pass
+        self._s = self._clamped(self._s)
         self._fetch_timer.start()
 
     def set_session(self, session: SessionProtocol) -> None:
@@ -196,6 +202,10 @@ class SectionView(QtWidgets.QWidget):
             self._poll_timer.stop()  # LED sections come from the feed, never from the cache
             self._refresh_led(session)
             return
+        try:  # v1.14: the z end is user-settable, so the cursor follows the range even while a cache builds
+            self._update_s_range(session)
+        except Exception:  # noqa: BLE001 - the section_at path below reports it
+            pass
         status = session.cache_status()
         current = status.generation == session.generation
         if current and status.state == "idle":  # nothing is built until a setter runs
