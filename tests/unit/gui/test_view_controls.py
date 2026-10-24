@@ -340,7 +340,8 @@ def test_manual_end_dropped_by_the_session_switches_back_to_auto(controls, sessi
     controls.refresh()
     assert controls.z_auto.isChecked() and not controls.z_end.isEnabled()
     assert controls.z_end.value() == pytest.approx(session.s_range()[1], abs=1e-3)
-    assert controls.message.text() != ""  # said, not silent
+    assert controls.message.text().startswith("z 끝이 자동으로 바뀌었습니다")  # said, not silent
+    assert f"{session.s_range()[1]:.3f}" in controls.message.text()
 
 
 def test_manual_end_the_session_still_has_is_kept(controls, session):

@@ -394,3 +394,104 @@ def test_even_ray_count_costs_one_trace_not_two(view):
     view.controls.n_rays.setValue(10)  # corrected to 11 inside valueChanged
     assert view.n_rays == 11
     assert s.calls == calls + 1
+
+
+# -- W7 r2-m5: valid rays are drawn on to the z end as straight continuations ----------------------------------
+
+
+def _extended_data(extra=20.0, **kw):
+    import dataclasses
+
+    d = make_data(**kw)
+    return dataclasses.replace(d, s_range=(d.s_range[0], d.s_range[1] + extra)), d.s_range[1] + extra
+
+
+def _drawn(view):
+    """Per ray item: the polylines (NaN separated) as (x, y) arrays."""
+    return [it.getData() for it in view._ray_items]
+
+
+def _polylines(x, y):
+    cuts = np.flatnonzero(np.isnan(x))
+    return [(a, b) for a, b in zip(np.split(x, cuts), np.split(y, cuts), strict=True)]
+
+
+def test_valid_rays_reach_the_z_end(view):
+    d, s_end = _extended_data()
+    view.set_data(d)
+    for x, y in _drawn(view):
+        for xs, _ in _polylines(x, y):
+            xs = xs[np.isfinite(xs)]
+            if xs.size:
+                assert xs.max() == pytest.approx(s_end)
+
+
+def test_extension_continues_the_last_segment_straight(view):
+    d, s_end = _extended_data()
+    view.set_data(d)
+    x, y = _drawn(view)[0]
+    for xs, ys in _polylines(x, y):
+        m = np.isfinite(xs)
+        xs, ys = xs[m], ys[m]
+        if xs.size < 3:
+            continue
+        slope_before = (ys[-2] - ys[-3]) / (xs[-2] - xs[-3])
+        slope_ext = (ys[-1] - ys[-2]) / (xs[-1] - xs[-2])
+        assert slope_ext == pytest.approx(slope_before)
+
+
+def test_no_extension_when_the_end_is_the_last_vertex(view):
+    d = make_data()
+    view.set_data(d)
+    for x, _ in _drawn(view):
+        assert np.nanmax(x) == pytest.approx(d.vertex_s_mm[-1])
+
+
+def test_failed_ray_is_not_extended_and_keeps_its_marker(view):
+    d, s_end = _extended_data()
+    d.ray_valid[3] = False
+    d.ray_fail_surface[3] = 1
+    d.ray_fail_reason[3] = RayFailure.VIGNETTED
+    d.ray_sh[3, 2:] = np.nan
+    view.set_data(d)
+    assert view.item_counts()["fail_markers"] == 1
+    mx, my = view._fail_item.getData()
+    assert mx[0] == pytest.approx(d.ray_sh[3, 1, 0]) and my[0] == pytest.approx(d.ray_sh[3, 1, 1])
+    # field 1 holds rays 1, 3, 5, 7, 9: the failed ray 3 is the only one that does not reach the z end
+    x, _ = _drawn(view)[1]
+    assert int(np.sum(x == s_end)) == 4
+
+
+def test_zero_image_gap_uses_the_last_distinct_segment(view):
+    d, s_end = _extended_data()
+    d.ray_sh[:, -1] = d.ray_sh[:, -2]  # image DISZ = 0: the last two columns coincide
+    view.set_data(d)
+    x, y = _drawn(view)[0]
+    xs = x[np.isfinite(x)]
+    assert xs.max() == pytest.approx(s_end)
+    assert np.isfinite(y[np.isfinite(x)]).all()
+
+
+def test_ray_batches_stay_one_per_field(view):
+    d, _ = _extended_data()
+    view.set_data(d)
+    assert view.item_counts()["ray_batches"] == 2
+
+
+def test_real_session_rays_reach_the_session_z_end(view):
+    from pathlib import Path
+
+    from optray.engine.session import Session
+
+    session = Session()
+    try:
+        assert session.open_lens(Path(__file__).parents[2] / "data" / "zmx" / "LA1131.zmx").ok
+        view.set_session(session)
+        end = session.s_range()[1]
+        assert end > session.side_view(3).vertex_s_mm[-1]
+        assert max(float(np.nanmax(it.getData()[0])) for it in view._ray_items) == pytest.approx(end)
+        session.set_s_end(end + 11.0)
+        view.set_session(session)
+        assert max(float(np.nanmax(it.getData()[0])) for it in view._ray_items) == pytest.approx(end + 11.0)
+    finally:
+        session.close()
