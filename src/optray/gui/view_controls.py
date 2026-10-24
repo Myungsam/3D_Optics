@@ -105,9 +105,9 @@ class ViewControls(QtWidgets.QWidget):
             if end is not None and abs(end - self._pinned) > _SAME_MM:
                 # the session no longer has the end we pinned (a lens or system change restored auto, or another
                 # caller set one): show what it has and say so
+                old, self._pinned = self._pinned, None
                 self._set_auto(True)
-                self._pinned = None
-                self.message.setText("z 끝이 세션 값으로 되돌아감 (자동)")
+                self.message.setText(f"z 끝이 자동으로 바뀌었습니다: {old:.3f} → {end:.3f} mm")
         if self.z_auto.isChecked():
             self._show_session_end()
 

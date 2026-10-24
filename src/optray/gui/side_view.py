@@ -48,6 +48,23 @@ def _is_dark(widget: QtWidgets.QWidget) -> bool:
     return widget.palette().color(QtGui.QPalette.ColorRole.Window).lightness() < 128
 
 
+def _extend_to_end(sh: np.ndarray, valid: np.ndarray, s_end: float) -> np.ndarray:
+    """``sh`` with one more column: each valid ray continued straight to ``s = s_end``.
+
+    The continuation follows the last segment of positive length (the image surface can coincide with the
+    previous one). Pure drawing geometry: rays that failed, or whose last segment does not advance in s, stay NaN.
+    """
+    out = np.full((sh.shape[0], 1, 2), np.nan)
+    last = sh[:, -1]
+    for r in np.flatnonzero(valid & np.isfinite(last).all(axis=1) & (last[:, 0] < s_end)):
+        for j in range(sh.shape[1] - 2, -1, -1):
+            seg = last[r] - sh[r, j]
+            if np.isfinite(seg).all() and seg[0] > 1e-9:
+                out[r, 0] = last[r] + seg * ((s_end - last[r, 0]) / seg[0])
+                break
+    return np.concatenate([sh, out], axis=1)
+
+
 def _polygon_item(poly: np.ndarray, brush: QtGui.QColor, pen: QtGui.QPen) -> QtWidgets.QGraphicsPathItem:
     path = QtGui.QPainterPath(QtCore.QPointF(float(poly[0, 0]), float(poly[0, 1])))
     for x, y in poly[1:]:
@@ -272,8 +289,9 @@ class SideView(pg.PlotWidget):
             return
         pal = self._theme["fields"]
         fields = np.asarray(data.ray_field)
-        sep = np.full((sh.shape[0], 1), np.nan)
-        xs, ys = np.concatenate([sh[..., 0], sep], 1), np.concatenate([sh[..., 1], sep], 1)
+        drawn = _extend_to_end(sh, np.asarray(data.ray_valid, bool), float(data.s_range[1]))
+        sep = np.full((drawn.shape[0], 1), np.nan)
+        xs, ys = np.concatenate([drawn[..., 0], sep], 1), np.concatenate([drawn[..., 1], sep], 1)
         # one batched curve per field (NaN-separated) keeps redraw cheap; do not add one item per ray
         for f in np.unique(fields):
             m = fields == f
