@@ -119,7 +119,14 @@ from optray.wave.pilot import (
 from optray.wave.propagators._common import PLANE_MATCH_TOL_MM, check_inputs, make_result
 from optray.wave.propagators.asm import AngularSpectrum
 from optray.wave.propagators.concentric import ConcentricTransfer
-from optray.wave.propagators.debye import REF_R_ISOTROPY_TOL, DebyeFocus, _defocused, energy_jacobian, pupil_na
+from optray.wave.propagators.debye import (
+    AIRY_R1_COEF,
+    REF_R_ISOTROPY_TOL,
+    DebyeFocus,
+    _defocused,
+    energy_jacobian,
+    pupil_na,
+)
 from optray.wave.propagators.fresnel1 import Fresnel1
 from optray.wave.propagators.fresnel1 import _support_box as _fresnel_support_box
 from optray.wave.propagators.fresnel2 import TwoStepFresnel, band_half_width_px, fresnel2_grids
@@ -1020,7 +1027,9 @@ class Pop4:
     """rca-mask C2 / R3b M1 / R3c F1: a bound leg plan ``(kind, s_from, s_to, pad, window)`` (the decisions a build
     call made, recorded with ``record``; ``window`` = an ASM leg's input ``(shape, dx, dy)`` after its window fit, a
     fresnel2 leg's realised ``(dx_waist, dy_waist, dx_out, dy_out)``, a caustic Debye leg's focal grid
-    ``(shape, dx_out, dy_out, N_wanted, fold)``, its fold warned again on replay; kind ``"skip"``: an ASM leg the build
+    ``(shape, dx_out, dy_out, N_wanted, fold)``, its fold warned again on replay, a Debye leg's focal pitch
+    ``(dx_out,)`` (``DebyeFocus.dx_out_mm``; drain #6: from each input's own NA every replayed mode landed on its own
+    grid; an input whose NA overfills it keeps its own grid, ``grid_promoted``); kind ``"skip"``: an ASM leg the build
     found below ``SKIP_PHASE_RAD``, run as the identity on its window), run as it is:
     no leg, alias or pad decision and no grid recompute (prof-mask fix A), so a replay keeps the build's legs, pads
     and grids."""
@@ -1184,6 +1193,13 @@ class Pop4:
                 res = _identity_leg(f_in, cur_pilot, d, medium)
             elif kind == "debye_caustic":
                 res = _caustic_debye(f_in, cur_pilot, d, medium, window)
+            elif kind == "debye" and window is not None:  # the build's focal grid (drain #6): a replay lands on it
+                try:
+                    res = DebyeFocus(pad=leg_pad, dx_out_mm=window[0])(f_in, cur_pilot, d, medium)
+                except ValueError:  # this input's NA overfills the build's direction-cosine grid: its own grid
+                    text = "replay: 입력 NA가 고정 Debye 초점 격자의 방향 코사인 범위를 넘음 → 자체 격자"
+                    warnings.append(("grid_promoted", f"[debye {a:.6g}→{b:.6g} mm] {text}"))
+                    res = props[kind](f_in, cur_pilot, d, medium)
             elif kind == "fresnel2" and window is not None:  # the build's waist and output grids (R3c F1)
                 dxw, dyw, dx2, dy2 = window
                 d1 = waist_plane_s_mm(cur_pilot) - a
@@ -1218,6 +1234,8 @@ class Pop4:
                 waist_field = res.extras.get("waist")
                 if waist_field is not None:
                     window = (waist_field.dx, waist_field.dy, res.field.dx, res.field.dy)
+            if kind == "debye" and window is None and self.record is not None:  # DebyeFocus.pupil's focal pitch
+                window = (AIRY_R1_COEF * (f_in.wl0_mm / f_in.n) / (pupil_na(f_in) * props[kind].px_per_r1),)
             if self.record is not None:
                 self.record.append((kind, a, b, leg_pad, window))
             tag = f"[{kind} {a:.6g}→{b:.6g} mm] "
