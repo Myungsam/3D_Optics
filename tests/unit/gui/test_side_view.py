@@ -385,3 +385,12 @@ def test_invalid_field_list_is_flagged_and_ignored(view, text):
 def test_controls_stay_in_the_top_band(view):
     view.show()
     assert view.controls.geometry().bottom() < view.height() // 3
+
+
+def test_even_ray_count_costs_one_trace_not_two(view):
+    s = _FakeSession()
+    view.set_session(s)
+    calls = s.calls
+    view.controls.n_rays.setValue(10)  # corrected to 11 inside valueChanged
+    assert view.n_rays == 11
+    assert s.calls == calls + 1

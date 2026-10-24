@@ -150,7 +150,10 @@ class SideView(pg.PlotWidget):
         self.addItem(self._cursor)
         self.controls = _Controls(self)
         self.controls.fan.currentIndexChanged.connect(lambda _i: self.refresh())
-        self.controls.n_rays.valueChanged.connect(lambda _v: self.refresh())
+        # an even meridional count is corrected to odd inside valueChanged (a nested emission refreshes); skip it here
+        self.controls.n_rays.valueChanged.connect(
+            lambda v: None if (self.controls.odd_only and v % 2 == 0) else self.refresh()
+        )
         self.controls.fields.editingFinished.connect(self._on_fields_edited)
         self._apply_theme()
         self._place_controls()
