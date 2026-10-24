@@ -1381,7 +1381,7 @@ def test_session_takes_start_s_from_the_trace_layer_not_the_gui():
     from optray.trace import source_start
 
     src = inspect.getsource(session_mod)
-    assert "from optray.trace.source_start import start_s" in src
+    assert "from optray.trace.source_start import MIN_LEAD_MM, start_s" in src
     assert "side_view_real import build_side_view, start_s" not in src
     assert session_mod.start_s is source_start.start_s
 
@@ -1938,5 +1938,195 @@ def test_every_led_update_carries_the_s_the_job_computes_and_mask_updates_none(p
         s.start_mask_imaging(Mask(t=np.ones((8, 8)), dx_mm=0.01, dy_mm=0.01), 150.0, sink)
         assert sink.done.wait(WAIT_S)
         assert {u.s_mm for u in sink.updates} == {None}
+    finally:
+        s.close()
+
+
+# --- W7: the z range end (v1.14 set_s_end; user decision 2026-10-24), app review L1 / L4 ---------------------
+
+
+def _carbide() -> LaserSource:
+    from optray.sources.presets import get_preset
+
+    return get_preset("CARBIDE CB3-120W").source
+
+
+def test_la1131_carbide_output_waist_lies_in_the_range():
+    """User decision: by default the range reaches the focus. LA1131 + the CARBIDE preset: the output waist
+    (~52.6 mm, past the image surface at 49.5 mm) lies inside s_range (the cache's own extension to the session end
+    is perf-cache's appended segment, lead decision b')."""
+    s = Session()
+    try:
+        s.set_grid(GridSpec(n=64, preview_n=32, auto_promote=False))
+        assert s.open_lens(LA1131).ok
+        gen = s.set_source(_carbide())
+        _wait_state(s, ("ready",), gen)
+        waist, z_r = session_mod.laser_output_waist(s.system, s._glass_provider(), _carbide())
+        assert 50.0 < waist < 55.0 and z_r > 0.0
+        lo, hi = s.s_range()
+        vs = vertex_s_mm(s.system)
+        assert hi > waist > vs[-1] and hi == pytest.approx(session_mod.auto_s_end(s.system, s._glass_provider(),
+                                                                                   _carbide()))  # fmt: skip
+    finally:
+        s.close()
+
+
+def test_set_s_end_moves_the_end_none_restores_it_and_open_lens_resets_it(sess):
+    sess.set_system(_thin_lens())
+    sess.set_source(_laser())
+    lo, auto = sess.s_range()
+    gen = sess.generation
+    assert sess.set_s_end(400.0) == gen + 1  # bumps (the cache is rebuilt over the new range)
+    assert sess.s_range() == (lo, 400.0)
+    sess.set_s_end(None)
+    assert sess.s_range() == (lo, auto)
+    sess.set_s_end(300.0)
+    sess.set_system(_thin_lens())  # a new system restores the automatic end
+    assert sess.s_range()[1] == pytest.approx(auto)
+    sess.set_s_end(300.0)
+    assert sess.open_lens(LA1131).ok
+    assert sess.s_range()[1] != 300.0
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf, -200.0, -11.0])
+def test_set_s_end_rejects_a_non_finite_end_or_one_before_the_start(sess, bad):
+    sess.set_system(_thin_lens())
+    sess.set_source(_laser(waist=-10.0))  # range start -10
+    gen = sess.generation
+    with pytest.raises(ValueError):
+        sess.set_s_end(bad)
+    assert sess.generation == gen
+
+
+def test_the_automatic_end_reaches_the_image_for_every_source_kind(sess):
+    """laser: its output waist + margin; LED / point source: the paraxial image of the object; plane wave: the back
+    focal point. The thin f = 100 mm lens at s = 0 with its image surface at 200 mm."""
+    sess.set_system(_thin_lens())
+    for source, s_img in (
+        (PointSource(wl_um=WL, xy_mm=(0.0, 0.0), distance_mm=150.0, na=0.02), 300.0),  # 1/150 + 1/300 = 1/100
+        (PlaneWaveSource(WL, 5.0), 100.0),
+    ):
+        sess.set_source(source)
+        assert sess.s_range()[1] == pytest.approx(max(200.0, s_img + 25.0))  # margin 0.25 |EFL|
+    sess.set_source(_laser(waist=-100.0))  # a waist at the front focal point: output waist at the back focal point
+    waist, z_r = session_mod.laser_output_waist(sess.system, sess._glass_provider(), _laser(waist=-100.0))
+    assert waist == pytest.approx(100.0)
+    assert sess.s_range()[1] == pytest.approx(max(200.0, waist + max(25.0, 3.0 * z_r, 5.0)))
+
+
+def test_a_lens_with_an_infinite_image_gap_gets_a_finite_range(sess):
+    """W7 core M1: ball lenses (67-380..396) have an infinite image gap, so start_s gives -inf behind an object at
+    infinity and the last vertex is infinite: the session range stays finite."""
+    ball = build_system(
+        (
+            make_surface(0, thickness=math.inf),
+            paraxial_surface(1, 20.0, math.inf, aperture_radius_mm=5.0, is_stop=True),
+            make_surface(2),
+        ),
+        wavelengths_um=(WL,),
+        enpd_mm=4.0,
+    )
+    sess.set_system(ball)
+    for source in (PlaneWaveSource(WL, 4.0), _laser(), PointSource(wl_um=WL, xy_mm=(0.0, 0.0), distance_mm=50.0,
+                                                                          na=0.02)):  # fmt: skip
+        sess.set_source(source)
+        lo, hi = sess.s_range()
+        assert math.isfinite(lo) and math.isfinite(hi) and lo < 0.0 < hi, (source, lo, hi)
+
+
+def test_a_stale_publish_returns_false_so_a_racing_build_stops(lens_sess):
+    """App review L1: a build of an overtaken generation stores nothing, and _publish tells it to stop."""
+    old = lens_sess.generation
+    lens_sess.rebuild_cache()
+    ref = session_mod.weakref.ref(lens_sess)
+    assert session_mod._publish(ref, CacheStatus(old, "preview_ready", "late"), None) is False
+
+
+def test_a_setter_racing_the_submit_cancels_the_build_it_overtook(sess, fake, monkeypatch):
+    """App review L1: thread B bumps the generation after thread A's submit check but before its submit: A's job
+    is cancelled right after the submit instead of building both tiers for a stale generation."""
+    sess.set_system(_thin_lens())
+    _wait_state(sess, ("ready",), sess.generation)
+    real_submit = sess._scheduler.submit
+    jobs = []
+
+    def submit(kind, generation, *a, **kw):
+        job = real_submit(kind, generation, *a, **kw)
+        jobs.append(job)
+        if kind == "cache" and not kw.get("helper"):
+            with sess._cond:
+                sess._bump_locked()  # B's setter lands here, with nothing of its own to submit
+        return job
+
+    monkeypatch.setattr(sess._scheduler, "submit", submit)
+    fake.preview_gate.clear()
+    sess.set_source(_laser(w0=2.0))
+    builds = [j for j in jobs if j.kind == "cache" and not j.helper]
+    assert builds and builds[0].cancelled
+    fake.preview_gate.set()
+
+
+def test_starts_after_close_deliver_one_cancelled_terminal(w5_sess):
+    """App review L4: after close(), start_led_section / start_mask_imaging do not raise; like a stale start they
+    return the generation and deliver one cancelled terminal update ("session closed")."""
+    w5_sess.set_source(_led())
+    w5_sess.close()
+    for start in (
+        lambda sink: w5_sess.start_led_section(10.0, sink),
+        lambda sink: w5_sess.start_mask_imaging(Mask(t=np.ones((8, 8)), dx_mm=0.01, dy_mm=0.01), 150.0, sink),
+    ):
+        sink = _Sink()
+        assert start(sink) == w5_sess.generation
+        assert len(sink.updates) == 1 and sink.last().done and sink.last().cancelled
+        assert "session closed" in sink.last().message
+
+
+def test_laser_envelope_through_an_infinite_image_gap_is_finite(monkeypatch):
+    """perf-fft's ball-lens fix emits the last gap as T = [[1, ±inf], [0, 1]] with the image surface at s = inf:
+    the infinite gap keeps the medium's rate (1/|n|, as a finite gap gives) and the element at s = inf is not
+    applied, so the envelope stays finite (red before: inf/inf -> NaN)."""
+    ball = build_system(
+        (
+            make_surface(0, thickness=math.inf),
+            paraxial_surface(1, 20.0, math.inf, aperture_radius_mm=5.0, is_stop=True),
+            make_surface(2),
+        ),
+        wavelengths_um=(WL,),
+        enpd_mm=4.0,
+    )
+    lens = np.array([[1.0, 0.0], [-1.0 / 20.0, 1.0]])
+
+    def element_matrices(system, wl_um, glass, axis):
+        return [
+            ("S1", lens, 0.0),
+            ("gap1-2", np.array([[1.0, math.inf], [0.0, 1.0]]), 0.0),
+            ("S2", np.eye(2), math.inf),
+        ]
+
+    monkeypatch.setattr(session_mod, "element_matrices", element_matrices)
+    s = np.array([-10.0, 0.0, 5.0, 20.0, 1000.0])
+    wx, wy = session_mod.laser_envelope(ball, default_glass_provider(), _laser(waist=-10.0), s)
+    assert np.all(np.isfinite(wx)) and np.all(np.isfinite(wy)) and np.all(wx > 0.0)
+    assert wx[3] < wx[1]  # focusing toward f = 20 mm
+
+
+def test_a_laser_lit_mask_uses_the_session_object_distance():
+    """W7 gui-mask: the GUI's laser object-distance control calls set_object_distance; the mask job gets the
+    session's system copy (SURF 0 DISZ = that distance, D12), so on LA1131 (object at infinity in the ZMX) the mask
+    plane is at -200 mm and the job runs instead of failing with "object plane is at infinity"."""
+    s = Session()
+    try:
+        s.set_grid(GridSpec(n=64, preview_n=32, auto_promote=False))
+        assert s.open_lens(LA1131).ok
+        s.set_object_distance(200.0)
+        assert isinstance(s.source, LaserSource)
+        image_s = s.paraxial().image_s_mm
+        assert math.isfinite(image_s)
+        sink = _Sink()
+        s.start_mask_imaging(Mask(t=np.ones((32, 32)), dx_mm=0.05, dy_mm=0.05), image_s, sink, n_points=1)
+        assert sink.done.wait(60.0)
+        last = sink.last()
+        assert not last.failed, last.message
+        assert not last.cancelled and last.image is not None
     finally:
         s.close()
