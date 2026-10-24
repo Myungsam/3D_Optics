@@ -437,18 +437,88 @@ class _Token:
         return self.cancelled
 
 
-def test_a_set_query_token_is_ignored_by_the_one_transform_cache(la1131, glass):
-    """v1.12 ``at``/``warnings_at(s, cancel=...)``: one transform per query, so the token is accepted and ignored: a
-    set token gives the same field and warnings, on a new plane and on a kept one."""
-    plain = pl.WavePipeline(la1131, glass, LaserSource(WL_UM, (1.0, 1.0), -10.0, (1.0, 1.0)), GRID).build_cache(
-        preview=True
-    )
-    other = pl.WavePipeline(la1131, glass, LaserSource(WL_UM, (1.0, 1.0), -10.0, (1.0, 1.0)), GRID).build_cache(
-        preview=True
-    )
-    for s in (-5.0, 2.67, 30.0, 30.0):
-        np.testing.assert_array_equal(other.at(s, cancel=_Token(True)).u, plain.at(s).u)
-        assert other.warnings_at(s, cancel=_Token(True)) == plain.warnings_at(s)
+class _CountingToken:
+    """Set from its ``at``-th poll on (None: never)."""
+
+    def __init__(self, at=None):
+        self.at, self.polls = at, 0
+
+    def is_cancelled(self):
+        self.polls += 1
+        return self.at is not None and self.polls >= self.at
+
+
+def test_a_query_token_stops_an_in_glass_query_at_its_next_poll_and_stores_nothing(glass):
+    """W7 L3: ``at``/``warnings_at(s, cancel=token)`` evaluate a plane outside the LRU inside ``wave.cancel.scope``:
+    the first query of an unwarmed glass gap (entry a2 operator + hop) stops at the poll where the token is set,
+    raising CancelledError, and stores no entry and no LRU plane; a later query equals a fresh cache's. A never-set
+    token gives the token-free result bit for bit, and a kept plane is served whatever the token."""
+    from concurrent.futures import CancelledError
+
+    system = _load("45-089")
+    source = LaserSource(0.5876, (1.0, 1.0), -50.0, (1.0, 1.0))
+    grid = GridSpec(n=128, preview_n=64, auto_promote=False)
+
+    def build():
+        return pl.WavePipeline(system, glass, source, grid).build_cache()
+
+    fresh = build()
+    want = {s: (np.asarray(fresh.at(s).u).copy(), fresh.warnings_at(s)) for s in (1.0, 2.5, 30.0)}
+    full = _CountingToken()
+    probe = build()
+    probe.at(1.0, cancel=full)  # the polls of one unwarmed in-glass query
+    np.testing.assert_array_equal(probe.at(1.0).u, want[1.0][0])
+    assert full.polls > 5
+    entry = _CountingToken()
+    with pl.wcancel.scope(entry):
+        _interior(build()).entry(0)  # the polls of the entry alone: the hop's come after it
+    assert 2 < entry.polls < full.polls
+    for k in (1, entry.polls // 2, entry.polls, full.polls):
+        for query in ("at", "warnings_at"):
+            cache = build()
+            with pytest.raises(CancelledError):
+                getattr(cache, query)(1.0, cancel=_CountingToken(k))
+            piece = _interior(cache)
+            assert 1.0 not in cache._lru and cache._running == {}, (k, query)
+            assert piece.entries == ({} if k <= entry.polls else piece.entries), (k, query)  # whole entries only
+            if k > entry.polls:  # stopped in the hop: the entry made before it is a whole, valid one
+                np.testing.assert_array_equal(piece.entries[0][0].field.u, _interior(fresh).entry(0)[0].field.u)
+            np.testing.assert_array_equal(cache.at(1.0).u, want[1.0][0])
+    cache = build()
+    for s, (u, warned) in want.items():
+        np.testing.assert_array_equal(cache.at(s, cancel=_CountingToken()).u, u)
+        assert cache.warnings_at(s, cancel=_CountingToken()) == warned
+        np.testing.assert_array_equal(cache.at(s, cancel=_Token(True)).u, u)  # kept in the LRU: served
+
+
+def test_a_waiter_with_a_set_token_stops_waiting_for_another_threads_evaluation(glass, monkeypatch):
+    """W7 L3: a second query of a plane another thread is evaluating waits for it, but leaves once its own token is
+    set (CancelledError), while the evaluation completes for the first caller."""
+    from concurrent.futures import CancelledError
+
+    cache = pl.WavePipeline(
+        _load("LA1131"), glass, LaserSource(WL_UM, (1.0, 1.0), -10.0, (1.0, 1.0)), GRID
+    ).build_cache(preview=True)
+    release, real = threading.Event(), pl.PipelineCache._evaluate
+
+    def slow(self, s):
+        release.wait(5.0)
+        return real(self, s)
+
+    monkeypatch.setattr(pl.PipelineCache, "_evaluate", slow)
+    got = []
+    first = threading.Thread(target=lambda: got.append(cache.at(31.0)))
+    first.start()
+    deadline = time.monotonic() + 5.0
+    while 31.0 not in cache._running and time.monotonic() < deadline:
+        time.sleep(0.005)
+    t0 = time.monotonic()
+    with pytest.raises(CancelledError):
+        cache.at(31.0, cancel=_Token(True))
+    assert time.monotonic() - t0 < 2.0 and not release.is_set()
+    release.set()
+    first.join(10.0)
+    assert len(got) == 1 and 31.0 in cache._lru
 
 
 # --- replay memo (keyword extension for GsmCache, perf-sources) --------------------------------------------------------
@@ -1062,3 +1132,86 @@ def test_route_fit_keeps_each_objective_point_and_gives_the_unkept_fit_bit_for_b
         monkeypatch.undo()
         assert (kept.curvature, kept.m2, kept.residual) == (again.curvature, again.m2, again.residual)
         np.testing.assert_array_equal(kept.q, again.q)
+
+
+# --- s_end_mm: an appended free segment past the image surface (W7, contract v1.14 set_s_end; lead design) ----------
+
+
+def _old_range_planes(cache):
+    lo, hi = cache.s_range()
+    labels = sorted({p.lo for p in cache._pieces} | {p.hi for p in cache._pieces})
+    return sorted({*np.linspace(lo, hi, 9).tolist(), *labels, 2.67, 0.5 * (lo + hi)})
+
+
+def test_s_end_appends_one_free_segment_and_keeps_every_old_plane_bitwise(la1131, glass):
+    """``s_end_mm`` past the image-surface label appends one free segment for the planes image label → s_end; it starts
+    on the last surface like the last free segment (its own route, windows, pilot and warnings over that whole span;
+    the last segment is not touched); ``s_range()`` ends at s_end. Every plane of the old range, the image label included (its field
+    is still the end of the segment before it), gives the same field and warnings bit for bit, and so do replays of
+    the build's own input; None or an end not past the image label is today's cache."""
+    source = LaserSource(WL_UM, (1.0, 1.0), -50.0, (1.0, 1.0))
+    grid = GridSpec(n=128, preview_n=64, n_max=512)
+    plane = pl.WavePipeline(la1131, glass, source, grid).input_plane()
+    given = _tem00_input(plane, 1.0, -50.0)
+    base = pl.WavePipeline(la1131, glass, source, grid, input_field=given).build_cache()
+    image = base.s_range()[1]
+    for same in (None, image, image - 1.0):
+        assert pl.WavePipeline(
+            la1131, glass, source, grid, input_field=given, s_end_mm=same
+        ).build_cache().s_range() == (base.s_range())
+    ext = pl.WavePipeline(la1131, glass, source, grid, input_field=given, s_end_mm=image + 30.0).build_cache()
+    assert ext.s_range() == (base.s_range()[0], image + 30.0)
+    appended, before = ext._pieces[-1], ext._pieces[-2]
+    assert isinstance(appended, pl._Segment) and appended.branch and len(ext._pieces) == len(base._pieces) + 1
+    assert (appended.lo, appended.hi) == (before.lo, image + 30.0)  # from the last surface: its own whole span
+    assert appended.length == pytest.approx(before.length + 30.0) and appended.start[1] is not before.end[1]
+    for s in _old_range_planes(base):
+        a, b = base.at(s), ext.at(s)
+        np.testing.assert_array_equal(b.u, a.u, err_msg=f"s = {s}")
+        assert (b.dx, b.dy, b.s_mm, b.frame, b.representation) == (a.dx, a.dy, a.s_mm, a.frame, a.representation)
+        assert ext.warnings_at(s) == base.warnings_at(s), s
+        np.testing.assert_array_equal(ext.replay(given[0], s).u, base.replay(given[0], s).u)
+    for s in (image + 1.0, image + 15.0, image + 30.0):  # the new planes: one field each, its own replay equal
+        np.testing.assert_array_equal(ext.replay(given[0], s).u, ext.at(s).u)
+        assert ext.at(s).s_mm == s
+
+
+@pytest.mark.parametrize(
+    ("source", "abcd"),
+    [
+        (LaserSource(0.6328, (1.0, 1.0), -50.0, (1.0, 1.0)), True),  # AC-11's beam: paraxial, ABCD holds
+        (LaserSource(1.030, (2.5, 2.5), 0.0, (1.0, 1.0)), False),  # CARBIDE-like: LA1131's spherical aberration
+    ],
+    ids=["ac11_beam", "carbide_like"],
+)
+def test_the_appended_segment_is_the_build_with_the_image_surface_moved_to_s_end(la1131, glass, source, abcd):
+    """The appended segment starts where the last free segment starts (the last surface), with its own route,
+    windows and focus padding over the whole span to s_end: past the image label its planes equal, bit for bit, a
+    build whose image surface sits at s_end (no frozen window of the image plane in between). On AC-11's beam the
+    second-moment radius at the ABCD output waist and around it agrees with ABCD q within [ac11].tol_rel (±2 %); the CARBIDE-like 5 mm beam is aberrated by LA1131, so only the moved-surface equality is asserted."""
+    from optray.engine.session import laser_envelope
+    from optray.wave.metrics import second_moment_radius
+
+    with (DATA / "ac_constants.toml").open("rb") as fh:
+        tol = tomllib.load(fh)["ac11"]["tol_rel"]
+    grid = GridSpec(n=256, preview_n=128)
+    image = pl.WavePipeline(la1131, glass, source, grid).build_cache().s_range()[1]
+    s = np.linspace(image, image + 80.0, 4001)
+    s_w = float(s[int(np.argmin(laser_envelope(la1131, glass, source, s)[0]))])
+    end = max(s_w + 10.0, image + 15.0)
+    ext = pl.WavePipeline(la1131, glass, source, grid, s_end_mm=end).build_cache()
+    last = len(la1131.surfaces) - 2
+    surfaces = tuple(
+        dataclasses.replace(x, thickness=x.thickness + (end - image)) if x.index == last else x for x in la1131.surfaces
+    )
+    moved = pl.WavePipeline(dataclasses.replace(la1131, surfaces=surfaces), glass, source, grid).build_cache()
+    assert ext.s_range()[1] == pytest.approx(moved.s_range()[1], abs=1e-9)
+    planes = (image + 0.5 * (s_w - image), s_w, s_w + 3.0, 0.5 * (s_w + end), end)
+    for q in planes:
+        a, b = ext.at(q), moved.at(q)
+        np.testing.assert_array_equal(a.u, b.u, err_msg=f"s = {q}")
+        assert (a.dx, a.dy) == (b.dx, b.dy)
+        assert {c for c, _ in ext.warnings_at(q)} == {c for c, _ in moved.warnings_at(q)}
+        if abcd:
+            want = laser_envelope(la1131, glass, source, np.array([q]))[0][0]
+            assert float(np.asarray(second_moment_radius(a))[0]) == pytest.approx(want, rel=tol), q
