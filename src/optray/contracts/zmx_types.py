@@ -352,6 +352,11 @@ class Surface:
       is ``exp(+i·k0·r²/(2f))`` under D18 (phase = −k0·OPL; plan L311's sign is superseded); ray map
       in the surface local frame ``n·t′ = n·t − h/f`` with t = (dx/dz, dy/dz), h = (x, y), then
       renormalise the direction. Air on both sides (enforced by :func:`build_system`).
+      The ray OPL ``−r²/(2f)`` is the thin-lens phase, not the perfect-lens one: past the element the
+      ray wavefront differs from the converging sphere by ``−h⁴/(8f³)`` (collimated input; −35.7 waves
+      at h = 20 mm, f = 100 mm, 0.55 µm), so ray OPD through PARAXIAL is valid only to O(h⁴/f³). No
+      consumer reads ray OPL across a PARAXIAL surface (W7 core L1); the wave code uses
+      ``ParaxialOperatorFn``.
     """
 
     index: int

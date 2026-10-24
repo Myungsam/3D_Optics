@@ -445,8 +445,11 @@ class ParaxialOperatorFn(Protocol):
     """``optics/paraxial_element.operator``: the ``SurfaceOperator`` of a PARAXIAL surface.
 
     Input and output planes are the surface's local z = 0 plane. It multiplies by
-    ``exp(+i·k0·ρ²/(2f))`` (D18; ρ = field-plane point in the surface local frame) and by the
-    aperture mask, and maps the pilot with ``abcd``.
+    ``exp(+i·k0·ρ²/(2f))`` (D18) and by the aperture mask, and maps the pilot with ``abcd``.
+    ρ = the field-plane point measured from the field grid centre, which is the surface vertex only when
+    the chief ray meets the surface on axis (W7 core L2): an off-vertex chief ray (decentred source) gets
+    the lens phase and the apertures centred on itself and no prism term ``−k·h·ρ/f``, and the operator
+    returns the input frames unchanged. Valid for on-axis use (every PARAXIAL system in tests/ACs).
     """
 
     def __call__(self, surface: Surface) -> SurfaceOperator: ...
