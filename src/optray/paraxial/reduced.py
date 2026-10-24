@@ -26,15 +26,21 @@ from optray.contracts.optics_types import AxisName, ElementMatrix
 from optray.contracts.zmx_types import LensSystem, Surface
 from optray.optics.paraxial_element import abcd
 
+_R2_PARM = {"EVENASPH": 1, "ODDASPHE": 2, "TOROIDAL": 2}
+"""PARM index of the r² coefficient (TOROIDAL: the y² coefficient α1 of the y profile)."""
+
 
 def axis_curvature(surface: Surface, axis: AxisName) -> float:
-    """Vertex curvature (1/mm) along ``axis``. TOROIDAL: ``curv`` is the y curve and PARM 1 the
-    x (rotation) radius, 0 meaning flat; every other kind uses ``curv`` for both axes. Shared with
-    ``paraxial.mondal`` so the e1 and e2 element lists agree."""
+    """Vertex curvature (1/mm) along ``axis``: ``curv`` plus twice the r² polynomial coefficient (EVENASPH PARM 1,
+    ODDASPHE PARM 2, TOROIDAL y: PARM 2), the second derivative of the sag at the vertex (W7 core L4, lead decision:
+    the paraxial EFL then equals the real-ray EFL; ACL3026 26.40402 → 26.39824 mm). TOROIDAL x is 1/PARM 1 (the
+    rotation radius, 0 meaning flat), unaffected by the y polynomial. Shared with ``paraxial.mondal`` so the e1 and
+    e2 element lists agree."""
     if surface.kind == "TOROIDAL" and axis == "x":
         radius = dict(surface.parm).get(1, 0.0)
         return 0.0 if radius == 0.0 else 1.0 / radius
-    return surface.curv
+    a2 = dict(surface.parm).get(_R2_PARM[surface.kind], 0.0) if surface.kind in _R2_PARM else 0.0
+    return surface.curv + 2.0 * a2 if a2 else surface.curv
 
 
 def _refraction(power: float) -> np.ndarray:

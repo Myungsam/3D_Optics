@@ -237,3 +237,38 @@ def test_infinite_image_gap_is_the_last_translation():
     assert s_gap == BALL_D_MM and gap[0, 1] == math.inf
     np.testing.assert_array_equal(gap[[0, 1, 1], [0, 0, 1]], [1.0, 0.0, 1.0])
     assert inf_rows[4][2] == math.inf
+
+
+R2_TERMS = [  # (kind, parm with an r² / y² coefficient, the axis whose curvature it adds to)
+    ("EVENASPH", ((1, 1.0e-3),), "y"),  # α1 r²
+    ("ODDASPHE", ((2, 1.0e-3),), "y"),  # β2 r²
+    ("TOROIDAL", ((1, 0.0), (2, 1.0e-3)), "y"),  # α1 y² of the y profile (PARM 1 = rotation radius, 0 = cylinder)
+]
+
+
+@pytest.mark.parametrize(("kind", "parm", "axis"), R2_TERMS)
+def test_r2_polynomial_term_is_part_of_the_vertex_curvature(kind, parm, axis):
+    """W7 core L4 (lead decision): the vertex curvature is c + 2·a₂ for an r² (TOROIDAL: y²) coefficient a₂, so the
+    paraxial EFL equals the real-ray EFL of a near-axis ray (ACL3026: 26.40402 → 26.39824 mm = its real-ray EFL)."""
+    from optray.contracts.optics_types import RayBundle
+    from optray.paraxial.cardinal import cardinal_points
+    from optray.trace.tracer import trace
+
+    system = build_system(
+        [
+            make_surface(0, thickness=math.inf),
+            make_surface(1, kind, curv=1 / 50.0, parm=parm, thickness=4.0, glass_name="G", is_stop=True),
+            make_surface(2, thickness=40.0),
+            make_surface(3),
+        ]
+    )
+    glass = FakeGlass({"G": 1.5})
+    c_eff = 1 / 50.0 + 2.0 * 1.0e-3
+    assert reduced.axis_curvature(system.surfaces[1], axis) == pytest.approx(c_eff, rel=1e-15)
+    h = 1e-4
+    res = trace(system, RayBundle(pos=np.array([[0.0, h, -1.0]]), dir=np.array([[0.0, 0.0, 1.0]]), wl_um=0.55), glass)
+    d = res.dir[2, 0]
+    real_efl = -h * d[2] / d[1]
+    efl = cardinal_points(system, 0.55, glass, axis).efl_mm
+    assert efl == pytest.approx(real_efl, rel=1e-6)
+    assert efl == pytest.approx(1.0 / (0.5 * c_eff), rel=1e-12)  # thin-surface power (n − 1)·c_eff, flat back
