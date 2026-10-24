@@ -1030,3 +1030,35 @@ def test_a_token_set_during_warm_stops_the_running_entry_and_stores_nothing(glas
         for s, u in want.items():
             np.testing.assert_array_equal(cache.at(s).u, u)
         assert sorted(piece.entries) == [0, 1]
+
+
+def test_route_fit_keeps_each_objective_point_and_gives_the_unkept_fit_bit_for_bit(monkeypatch):
+    """Nelder-Mead asks for the same few points again once its simplex has shrunk to the float resolution (45-089
+    preview: 1304 calls, 270 distinct points): the objective keeps each point's value. Every RouteFit field equals the
+    fit whose Nelder-Mead runs the plain sphere_cosines objective (every call recomputed), on random ray sets."""
+    import scipy.optimize
+
+    from optray.wave import pilot_m2
+
+    rng = np.random.default_rng(11)
+    real = scipy.optimize.minimize
+    for _ in range(40):
+        m = int(rng.integers(5, 1500))
+        xy = rng.normal(0.0, 3.0, (m, 2))
+        c = rng.normal(0.0, 0.05, 2)
+        u = 1.5 * np.stack(pilot_m2.sphere_cosines(xy[:, 0], xy[:, 1], (c[0], c[1])), 1) + rng.normal(0, 1e-4, (m, 2))
+        weight, n = rng.uniform(0.0, 1.0, m), 1.5
+        args = (xy, u, weight, n, 9930.0, float(rng.uniform(1.0, 3.0)))
+        kept = pilot_m2.fit_route(*args)
+        lit = weight >= pilot_m2.LIT_WEIGHT * float(weight.max())
+        x, y, ux, uy = xy[lit, 0], xy[lit, 1], u[lit, 0], u[lit, 1]
+
+        def plain(cc, x=x, y=y, ux=ux, uy=uy, n=n):
+            a, b = pilot_m2.sphere_cosines(x, y, (float(cc[0]), float(cc[1])))
+            return float(np.max(np.hypot(ux - n * a, uy - n * b)))
+
+        monkeypatch.setattr(pilot_m2, "minimize", lambda fun, x0, plain=plain, **kw: real(plain, x0, **kw))
+        again = pilot_m2.fit_route(*args)
+        monkeypatch.undo()
+        assert (kept.curvature, kept.m2, kept.residual) == (again.curvature, again.m2, again.residual)
+        np.testing.assert_array_equal(kept.q, again.q)

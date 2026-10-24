@@ -99,9 +99,16 @@ def fit_route(xy: F64, u: F64, weight: F64, n: float, k0: float, m2_in: float = 
 
     hx, hy = 0.5 * x, 0.5 * y  # sphere_cosines' leading factors, the same operations in the same order (bit for bit)
 
+    seen: dict[bytes, float] = {}
+
     def worst(c: F64) -> float:
-        """``max |u − n·(a, b)|`` with ``(a, b) = sphere_cosines(x, y, c)``, written out so the ~1300 Nelder-Mead
-        calls share its common terms (1 + t_x², 1/s_t, ½·x and ½·y)."""
+        """``max |u − n·(a, b)|`` with ``(a, b) = sphere_cosines(x, y, c)``, written out so the Nelder-Mead calls share
+        its common terms (1 + t_x², 1/s_t, ½·x and ½·y), and kept per point: once the simplex has shrunk to the float
+        resolution Nelder-Mead asks for the same few points again (45-089 preview: 1304 calls, 270 distinct points)."""
+        key = np.asarray(c, dtype=np.float64).tobytes()
+        hit = seen.get(key)
+        if hit is not None:
+            return hit
         cx, cy = float(c[0]), float(c[1])
         tx2, ty2 = (x * cx) ** 2, (y * cy) ** 2
         px = 1.0 + tx2
@@ -110,7 +117,8 @@ def fit_route(xy: F64, u: F64, weight: F64, n: float, k0: float, m2_in: float = 
         hxc, hyc = hx * cx, hy * cy
         a = hxc * (inv_st + 1.0 / sx) - hxc * cx * y * y * cy / (st * sx * (sx + st))
         b = hyc * (inv_st + 1.0 / sy) - hyc * cy * x * x * cx / (st * sy * (sy + st))
-        return float(np.max(np.hypot(ux - n * a, uy - n * b)))
+        value = seen[key] = float(np.max(np.hypot(ux - n * a, uy - n * b)))
+        return value
 
     scale = max(float(np.max(np.abs(c0))), 1e-12)
     simplex = np.array([c0, c0 + [0.1 * scale, 0.0], c0 + [0.0, 0.1 * scale]])
