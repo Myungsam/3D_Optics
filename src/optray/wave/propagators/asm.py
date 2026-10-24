@@ -41,6 +41,7 @@ from optray.wave.fft import (
     ifft2,
     kernel_cache,
     kernel_key,
+    map_rows,
     on_clear_caches,
     unfold_quadrant,
 )
@@ -60,9 +61,15 @@ def _kernel(shape: tuple[int, int], dx: float, dy: float, wl_m_mm: float):
     ny, nx = shape
     a = 1.0 / wl_m_mm
     fx, fy = freq_quadrant(nx, dx), freq_quadrant(ny, dy)
-    f2 = fy[:, None] ** 2 + fx[None, :] ** 2
-    phase_per_mm = 2.0 * math.pi * f2 / (a + np.sqrt(np.abs(a * a - f2)))
-    evan = f2 >= a * a
+    phase_per_mm = np.empty((fy.size, fx.size))
+    evan = np.empty((fy.size, fx.size), bool)
+
+    def fill(r: slice) -> None:  # row blocks on wave.fft.map_rows (elementwise: the same bits)
+        f2 = fy[r, None] ** 2 + fx[None, :] ** 2
+        phase_per_mm[r] = 2.0 * math.pi * f2 / (a + np.sqrt(np.abs(a * a - f2)))
+        evan[r] = f2 >= a * a
+
+    map_rows(fy.size, fill)
     for arr in (fx, fy, phase_per_mm, evan):
         arr.flags.writeable = False
     return fx, fy, phase_per_mm, evan
@@ -82,10 +89,14 @@ def transfer_quadrant(
 ) -> tuple[np.ndarray, float, float]:
     """``H`` on FFT bins 0..n//2 per axis of an FFT-ordered ``shape`` grid, and the (fx, fy) band limits."""
     fx, fy, phase_per_mm, evan = _kernel(shape, dx, dy, wl_m_mm)
-    phase = (phase_per_mm * ds).astype(np.float32)
-    h = np.empty(phase.shape, FIELD_DTYPE)
-    np.cos(phase, out=h.real)
-    np.sin(phase, out=h.imag)
+    h = np.empty(phase_per_mm.shape, FIELD_DTYPE)
+
+    def fill(r: slice) -> None:  # row blocks on wave.fft.map_rows (elementwise: the same bits)
+        phase = (phase_per_mm[r] * ds).astype(np.float32)
+        np.cos(phase, out=h.real[r])
+        np.sin(phase, out=h.imag[r])
+
+    map_rows(h.shape[0], fill)
     h[evan] = 0
     if limit:
         ux = band_limit(shape[1], dx, wl_m_mm, ds)

@@ -139,7 +139,15 @@ def _pre_chirp(
     def build():
         k0 = 2.0 * math.pi / wl0_mm
         x, y = _coords(shape, dx, dy)
-        return np.exp(-0.5j * k0 * (_quad(c, x, y) + (n / d) * (x * x + y * y))).astype(dtype, copy=False)
+
+        out = np.empty(shape, dtype)
+
+        def fill(r: slice) -> None:  # row blocks on wave.fft.map_rows (elementwise: the same bits)
+            yr = y[r]
+            out[r] = np.exp(-0.5j * k0 * (_quad(c, x, yr) + (n / d) * (x * x + yr * yr))).astype(dtype, copy=False)
+
+        wfft.map_rows(shape[0], fill)
+        return out
 
     key = wfft.kernel_key(
         "fresnel2_pre", shape, dx, dy, wl0_mm, d, n, np.asarray(c, np.float64).tobytes(), np.dtype(dtype).str
@@ -163,8 +171,16 @@ def _post_chirp(
     def build():
         k0 = 2.0 * math.pi / wl0_mm
         x, y = _coords(shape, dx, dy)
-        post = -0.5 * k0 * ((n / d) * (x * x + y * y) - _quad(c, x, y))
-        return np.exp(1j * post).astype(dtype, copy=False)
+
+        out = np.empty(shape, dtype)
+
+        def fill(r: slice) -> None:  # row blocks on wave.fft.map_rows (elementwise: the same bits)
+            yr = y[r]
+            post = -0.5 * k0 * ((n / d) * (x * x + yr * yr) - _quad(c, x, yr))
+            out[r] = np.exp(1j * post).astype(dtype, copy=False)
+
+        wfft.map_rows(shape[0], fill)
+        return out
 
     key = wfft.kernel_key(
         "fresnel2_post", shape, dx, dy, wl0_mm, d, n, np.asarray(c, np.float64).tobytes(), np.dtype(dtype).str
