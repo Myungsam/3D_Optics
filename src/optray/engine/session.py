@@ -18,7 +18,18 @@ State rules:
   generation, drop the caches, cancel every older job (``Scheduler.supersede``) and schedule a
   cache rebuild. Builds are submitted under a lock in strictly increasing generation order, and a
   generation already overtaken by a newer setter is not submitted at all (the scheduler's
-  same-kind supersession would otherwise let an older submit cancel a newer job).
+  same-kind supersession would otherwise let an older submit cancel a newer job); one overtaken
+  between that check and its submit (a setter on another thread) is cancelled right after it, and a
+  build whose publish finds its generation overtaken stops at that tier (W7 app L1).
+- Z range (v1.14): ``s_range()`` is always finite. Its start is the side view's rule (``start_s``),
+  or for a non-finite one (an infinite image gap behind an object at infinity) the plane-wave lead
+  before the last finite vertex. Its end is ``set_s_end``'s value (finite, after the start, else
+  ``ValueError``; a setter bumps the generation; ``open_lens`` / ``set_system`` restore the automatic
+  end) or :func:`auto_s_end` (the paraxial image of the current source plus a margin, computed once
+  per generation). ``side_view().s_range`` is the same range. Each laser / GSM build gets the end as
+  ``s_end_mm`` when its factory takes the keyword (``WavePipeline``: the cache appends one free segment
+  from the image-surface label to it, planes before it bit-identical; lead decision b'), so sections up
+  to the end are wave fields of the cache, not clamped.
 - Defaults (AC-22): ``open_lens`` and ``set_system`` set ``zmx_defaults()`` from the system (PWAV,
   SURF 0 DISZ, ENPD). ``open_lens`` resets the source to the default laser and the object distance
   to SURF 0 DISZ; ``set_system`` seeds the default laser only when no source is set and keeps an
@@ -57,8 +68,9 @@ State rules:
   results are kept per generation and cache, keyed by the requested s, so the panels that follow the
   same cursor share one computation: each call returns its own shallow copy (``dataclasses.replace``),
   so a panel that edits a result never changes another's, and the shared arrays are read-only. ``s`` is
-  clamped to ``s_range()`` and to the cache's own range (warning ``s_clamped``) and passed to the cache
-  unchanged, so a section at a surface's s is the post-surface field (``FieldCache.at``). The warnings
+  clamped to ``s_range()`` and to the cache's own range (warning ``s_clamped``) and passed to the
+  cache unchanged, so a section at a surface's s is the post-surface field (``FieldCache.at``). The
+  warnings
   are ``s_clamped`` followed by ``FieldCache.warnings_at(s)`` (v1.8), identical tuples once. Radii are
   ISO 11146 (``wave.metrics``); a dark section gets NaN radii. Every query gets its own token, passed
   to ``build_section`` and on to ``FieldCache.at`` / ``warnings_at`` (v1.12; a GSM cache checks it once
@@ -113,6 +125,7 @@ from __future__ import annotations
 
 import dataclasses
 import importlib
+import inspect
 import math
 import threading
 import time
@@ -169,9 +182,10 @@ from optray.gui.adapters.lens_data_real import build_lens_data
 from optray.gui.adapters.progressive_real import progressive_job
 from optray.gui.adapters.section_real import SECTION_HELPER_THREADS, build_section
 from optray.gui.adapters.side_view_real import build_side_view
+from optray.paraxial.cardinal import cardinal_points, conjugate
 from optray.paraxial.gaussian import q_from_waist
 from optray.paraxial.reduced import element_matrices
-from optray.trace.source_start import start_s
+from optray.trace.source_start import MIN_LEAD_MM, start_s
 from optray.wave.fft import clear_caches, fft_threads_scope
 from optray.zmx.load import load_zmx
 
@@ -179,6 +193,14 @@ F64 = NDArray[np.float64]
 
 DEFAULT_W0_MM = 1.0
 """Waist radius of the default laser when the ZMX has no ENPD."""
+AUTO_END_MIN_MARGIN_MM = 5.0
+"""Least margin past the paraxial image of the source in the automatic z-range end (:func:`auto_s_end`)."""
+AUTO_END_FALLBACK_MM = 50.0
+"""Automatic end past the last vertex when the image is undefined (afocal, infinite image gap)."""
+AUTO_END_CAP_EFL = 10.0
+"""The automatic end lies at most this many |EFL| past the last vertex ..."""
+AUTO_END_CAP_MM = 500.0
+"""... or this far without a finite EFL."""
 SECTION_WAIT_S = 10.0
 """Longest ``section_at`` waits for the first (preview) cache of the current generation (non-GUI callers)."""
 SECTION_LRU = 8
@@ -278,28 +300,88 @@ def laser_envelope(system: LensSystem, glass: GlassProvider, laser: LaserSource,
     value after that surface is returned. Raises ``ValueError`` / ``ArithmeticError`` when the system
     has no paraxial trace (unresolved glass, infinite gap, Q mapped to infinity)."""
     s = np.asarray(s_mm, dtype=np.float64)
-    n0 = abs(glass.indices(system, laser.wl_um)[0])
     out = []
     for a, axis in enumerate(("x", "y")):
-        # segment k: Q(s) = q[k] + (s - ref[k]) * rate[k] for start[k] <= s < start[k + 1]
-        start, ref = [-math.inf], [0.0]
-        q = [q_from_waist(laser.w0_mm[a], laser.wl_um, n0, -laser.waist_s_mm, laser.m2[a])]
-        rate = [1.0 / n0]
-        for label, m, s_el in element_matrices(system, laser.wl_um, glass, axis):
-            if label.startswith("gap"):
-                t = abs(system.surfaces[int(label[3:].split("-")[0])].thickness)
-                if t > 0.0:
-                    rate[-1] = float(m[0, 1]) / t
-                continue
-            qs = q[-1] + (s_el - ref[-1]) * rate[-1]
-            start.append(s_el)
-            ref.append(s_el)
-            q.append((m[0, 0] * qs + m[0, 1]) / (m[1, 0] * qs + m[1, 1]))
-            rate.append(rate[-1])
+        start, ref, q, rate = _q_segments(system, glass, laser, a, axis)
         k = np.searchsorted(np.asarray(start), s, side="right") - 1
         qq = np.asarray(q)[k] + (s - np.asarray(ref)[k]) * np.asarray(rate)[k]
         out.append(np.sqrt(laser.m2[a] * laser.wl_um * 1e-3 / (math.pi * -(1.0 / qq).imag)))
     return out[0], out[1]
+
+
+def _q_segments(
+    system: LensSystem, glass: GlassProvider, laser: LaserSource, a: int, axis: str
+) -> tuple[list[float], list[float], list[complex], list[float]]:
+    """Reduced-Q segments of axis ``a``: Q(s) = q[k] + (s - ref[k]) * rate[k] for start[k] <= s < start[k + 1]."""
+    indices = glass.indices(system, laser.wl_um)
+    n0 = abs(indices[0])
+    start, ref = [-math.inf], [0.0]
+    q = [q_from_waist(laser.w0_mm[a], laser.wl_um, n0, -laser.waist_s_mm, laser.m2[a])]
+    rate = [1.0 / n0]
+    for label, m, s_el in element_matrices(system, laser.wl_um, glass, axis):  # type: ignore[arg-type]
+        if label.startswith("gap"):
+            k = int(label[3:].split("-")[0])
+            t = abs(system.surfaces[k].thickness)
+            if math.isinf(t):  # an infinite gap (ball lens image gap): T = [[1, ±inf], [0, 1]], m01 / t is inf / inf
+                rate[-1] = 1.0 / abs(indices[k])  # the value a finite gap of that medium gives
+            elif t > 0.0:
+                rate[-1] = float(m[0, 1]) / t
+            continue
+        if not math.isfinite(s_el):  # the image surface behind an infinite gap: no element to apply
+            break
+        qs = q[-1] + (s_el - ref[-1]) * rate[-1]
+        start.append(s_el)
+        ref.append(s_el)
+        q.append((m[0, 0] * qs + m[0, 1]) / (m[1, 0] * qs + m[1, 1]))
+        rate.append(rate[-1])
+    return start, ref, q, rate
+
+
+def laser_output_waist(system: LensSystem, glass: GlassProvider, laser: LaserSource) -> tuple[float, float]:
+    """(s of the output waist, its Rayleigh range z_R) after the last surface, the further and longer of the x / y
+    axes, from the ABCD Q trace of :func:`laser_envelope`. A virtual (diverging) output waist lies before the last
+    surface. Raises ``ValueError`` / ``ArithmeticError`` as ``laser_envelope``, or when the output Q is degenerate."""
+    s_w, z_r = [], []
+    for a, axis in enumerate(("x", "y")):
+        _, ref, q, rate = _q_segments(system, glass, laser, a, axis)
+        if not (math.isfinite(rate[-1]) and rate[-1] > 0.0 and np.isfinite(q[-1])):
+            raise ArithmeticError("degenerate output beam (no finite Q after the last surface)")
+        s_w.append(ref[-1] - q[-1].real / rate[-1])
+        z_r.append(q[-1].imag / rate[-1])
+    return max(s_w), max(z_r)
+
+
+def auto_s_end(system: LensSystem, glass: GlassProvider, source: Source | None) -> float:
+    """The automatic end of the z range (v1.14, user decision 2026-10-24): ``max(last vertex, s_img + margin)``, with
+    ``s_img`` the paraxial image of the source (a laser's output waist; an LED / point source's object image; the back
+    focal point for an object at infinity) and margin ``max(0.25·|EFL|, 3·z_R (laser), AUTO_END_MIN_MARGIN_MM)``. An
+    undefined or infinite image (afocal, infinite image gap) gives ``last + max(0.25·|EFL|, AUTO_END_FALLBACK_MM)``
+    (``last + AUTO_END_FALLBACK_MM`` without a finite EFL). Capped at ``last + AUTO_END_CAP_EFL·|EFL|`` (or
+    ``+ AUTO_END_CAP_MM``). ``last`` is the last finite vertex. Always finite."""
+    vs = vertex_s_mm(system)
+    last = max(v for v in vs if math.isfinite(v))
+    wl = _source_wl(source) if source is not None else system.wavelengths_um[system.primary_wl_index]
+    try:
+        card = cardinal_points(system, wl, glass, "y")
+        efl = abs(card.efl_mm) if math.isfinite(card.efl_mm) and card.efl_mm != 0.0 else None
+    except (ValueError, ArithmeticError, np.linalg.LinAlgError):
+        card, efl = None, None
+    s_img, z_r = math.nan, 0.0
+    try:
+        if isinstance(source, LaserSource):
+            s_img, z_r = laser_output_waist(system, glass, source)
+        elif isinstance(source, LedSource | PointSource) and math.isfinite(source.distance_mm):
+            s_img = conjugate(system, wl, glass, -source.distance_mm)[0]
+        elif card is not None and efl is not None:  # plane wave, or an object at infinity: the back focal point
+            s_img = card.hp_s_mm + card.efl_mm
+    except (ValueError, ArithmeticError, np.linalg.LinAlgError):
+        s_img = math.nan
+    quarter = 0.25 * efl if efl is not None else 0.0
+    if math.isfinite(s_img):
+        end = max(last, s_img + max(quarter, 3.0 * z_r if math.isfinite(z_r) else 0.0, AUTO_END_MIN_MARGIN_MM))
+    else:
+        end = last + max(quarter, AUTO_END_FALLBACK_MM)
+    return float(min(end, last + (AUTO_END_CAP_EFL * efl if efl is not None else AUTO_END_CAP_MM)))
 
 
 def _emit(cb: Callable[[CacheStatus], None] | None, status: CacheStatus) -> None:
@@ -321,6 +403,18 @@ class _BuildInputs:
     grid: GridSpec
     model: SurfaceModel
     clear_caches: bool = False  # a new system: empty the FFT-layer caches before building (I6 R1 M3)
+    s_end_mm: float | None = None  # the session's z-range end: the cache's appended segment reaches it (v1.14)
+
+
+@lru_cache(maxsize=32)
+def _takes_s_end(factory: object) -> bool:
+    """True when ``factory`` accepts the ``s_end_mm`` keyword (WavePipeline, perf-cache; GsmPipeline once it passes it
+    on); an injected factory without it (a test fake) is called as before."""
+    try:
+        params = inspect.signature(factory).parameters.values()  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return False
+    return any(p.name == "s_end_mm" for p in params)  # by name: a **kwargs pass-through wrapper does not count
 
 
 class _TierToken:
@@ -408,13 +502,14 @@ def _publish(
     token: _TierToken | None = None,
 ) -> bool:
     """Store ``status`` (and a built cache with its build ``token``) if its generation is current. False when
-    the session is gone or the generation already ended (failed / cancelled): a late job publish never
-    revives it."""
+    the session is gone, the generation already ended (failed / cancelled), or it was overtaken (the status is
+    still delivered to ``on_status``, nothing is stored): a late or stale job stops at its next tier (L1)."""
     sess = ref()
     if sess is None:
         return False
     with sess._cond:
-        if sess._gen == status.generation:
+        current = sess._gen == status.generation
+        if current:
             if sess._cache.generation == status.generation and sess._cache.state in _TERMINAL:
                 return False
             sess._cache = status
@@ -427,7 +522,7 @@ def _publish(
             sess._cond.notify_all()
     del sess
     _emit(on_status, status)
-    return True
+    return current
 
 
 def _build_job(
@@ -438,10 +533,13 @@ def _build_job(
         clear_caches()
     factory = inputs.factory if inputs.factory is not None else _resolve(inputs.entrypoint)
     args = (inputs.system, inputs.glass, inputs.source, inputs.grid)
-    pipeline = factory(*args, surface_model=inputs.model)
+    kw: dict[str, object] = {"surface_model": inputs.model}
+    if inputs.s_end_mm is not None and _takes_s_end(factory):
+        kw["s_end_mm"] = inputs.s_end_mm
+    pipeline = factory(*args, **kw)
     preview_pipeline = pipeline
     if inputs.factory is None and inputs.entrypoint == "gsm_pipeline":
-        preview_pipeline = factory(*args, surface_model=inputs.model, max_modes=GSM_PREVIEW_MODES)
+        preview_pipeline = factory(*args, **kw, max_modes=GSM_PREVIEW_MODES)
     steps = _ONE_BUILD if inputs.grid.preview_n == inputs.grid.n else _BUILD_STEPS
     for preview, building, building_msg, built, built_msg in steps:
         if not _publish(ref, CacheStatus(gen, building, building_msg, time.perf_counter() - t0), on_status):
@@ -506,6 +604,8 @@ class Session:
         self._preimport_thread: threading.Thread | None = None
         self._led_floors: dict[Generation, float | None] = {}  # LED cache floor of the current generation
         self._clear_pending = False  # a new system since the last build: its job clears the FFT caches first
+        self._s_end: float | None = None  # set_s_end (v1.14); None: the automatic end
+        self._auto_end: tuple[Generation, float] | None = None  # auto_s_end of that generation
         self._sections: OrderedDict[tuple[Generation, int, float], SectionResult] = OrderedDict()
         self._closed = False
         self._submit_lock = threading.RLock()
@@ -594,6 +694,7 @@ class Session:
         def update() -> None:
             self._system = system
             self._clear_pending = True
+            self._s_end = None
             self._defaults = _defaults_of(system)
             self._source = _default_source(self._defaults)
             self._object_distance = self._defaults.object_distance_mm
@@ -607,6 +708,7 @@ class Session:
         def update() -> None:
             self._system = system
             self._clear_pending = True
+            self._s_end = None
             self._defaults = _defaults_of(system)
             if self._source is None:
                 self._source = _default_source(self._defaults)
@@ -649,6 +751,21 @@ class Session:
     def set_surface_model(self, model: SurfaceModel) -> Generation:
         def update() -> None:
             self._surface_model = model
+
+        return self._set_and_schedule(update)
+
+    def set_s_end(self, s_end_mm: float | None) -> Generation:
+        """v1.14: the end of the z range; ``None`` restores the automatic end (module docstring)."""
+        end = None if s_end_mm is None else float(s_end_mm)
+        if end is not None and not math.isfinite(end):
+            raise ValueError(f"the z range end must be finite, got {end!r}")
+
+        def update() -> None:
+            if end is not None:
+                start = self._s_range_locked()[0]
+                if not end > start:
+                    raise ValueError(f"the z range end {end} mm must lie after its start {start} mm")
+            self._s_end = end
 
         return self._set_and_schedule(update)
 
@@ -695,6 +812,7 @@ class Session:
                     self._grid,
                     self._surface_model,
                     self._clear_pending,
+                    self._s_range_locked()[1],
                 )
                 self._clear_pending = False
             self._cache = status
@@ -716,7 +834,9 @@ class Session:
                     lane="interactive",
                 )
             except RuntimeError:  # closed between the check above and the submit
-                pass
+                return
+            if self.generation != gen:  # a setter on another thread bumped meanwhile (L1): no stale two-tier build
+                self._scheduler.cancel(gen, "cache")
 
     # -- sections and views -----------------------------------------------------------------------
 
@@ -727,9 +847,19 @@ class Session:
         return _with_object_distance(self._system, self._object_distance)
 
     def _s_range_locked(self) -> tuple[float, float]:
+        """(start, end), both finite (v1.14): the side view's start rule (F-gui-8), with a non-finite start (a ball
+        lens's infinite image gap behind an object at infinity) replaced by the plane-wave lead before the last finite
+        vertex; the end is ``set_s_end``'s value or :func:`auto_s_end`, computed once per generation."""
         system = self._system_locked()
         vs = vertex_s_mm(system)
-        return (start_s(system, vs, self._source), vs[-1])  # the side view's rule (F-gui-8)
+        start = start_s(system, vs, self._source)
+        if not math.isfinite(start):
+            start = min(-0.2 * max(v for v in vs if math.isfinite(v)), -MIN_LEAD_MM)
+        if self._s_end is not None and self._s_end > start:  # a later source may move the start past it: then auto
+            return start, self._s_end
+        if self._auto_end is None or self._auto_end[0] != self._gen:
+            self._auto_end = (self._gen, auto_s_end(system, self._glass_provider(), self._source))
+        return start, self._auto_end[1]
 
     def s_range(self) -> tuple[float, float]:
         with self._cond:
@@ -815,10 +945,12 @@ class Session:
                 envelope = BeamEnvelope(s, *laser_envelope(system, glass, source, s))
             except (ValueError, ArithmeticError):  # no paraxial trace: the side view is still drawn
                 envelope = None
-        return build_side_view(
+        view = build_side_view(
             system, glass, _source_wl(source), n_rays, fields=fields, fan=fan, plane=plane, source=source,
             envelope=envelope, generation=gen,
         )  # fmt: skip
+        view.s_range = (lo, hi)  # F-gui-8: the session's range (v1.14: its end may lie past the last surface)
+        return view
 
     def lens_data(self) -> LensDataView:
         with self._cond:
@@ -935,9 +1067,10 @@ class Session:
         s_of: Callable[[], float] | None = None,
     ) -> Generation:
         """Submit a background job of ``gen`` under the submit lock (same-kind supersession, generations in
-        order). A start whose generation is already overtaken submits nothing and gets one cancelled
-        terminal update. A bump between that check and the submit (the setter's supersede may run first)
-        is caught by the check after it. ``warnings``, and those ``prepare`` returns (run on the job thread
+        order). A start whose generation is already overtaken, or one after ``close()`` (W7 app L4), submits
+        nothing and gets one cancelled terminal update ("cancelled: a newer generation exists" / "cancelled:
+        session closed"); it never raises. A bump between that check and the submit (the setter's supersede may
+        run first) is caught by the check after it. ``warnings``, and those ``prepare`` returns (run on the job thread
         before the iterator is made), ride on every update of the job. ``s_of`` gives the s the job computes
         (``ProgressUpdate.s_mm``, v1.13; an LED job, after ``prepare``'s floor clamp): it rides on every update,
         heartbeats and the terminal included; no heartbeat is sent before ``prepare`` has settled it (a
@@ -953,18 +1086,24 @@ class Session:
             job(ctx)
 
         s_now = s_of() if s_of is not None else None
+        why = ""
         with self._submit_lock:  # re-entrant: a sink may start a job from a terminal delivered in here
-            stale = self.generation != gen
-            if not stale:
-                self._scheduler.submit(
-                    kind, gen, fn, on_progress, lane="background", s_mm=s_now, s_pending=s_of is not None
-                )  # fmt: skip
-                if self.generation != gen:
-                    self._scheduler.cancel(gen, kind)
-        if stale:  # delivered outside the lock
+            if self.generation != gen:
+                why = "a newer generation exists"
+            else:
+                try:
+                    self._scheduler.submit(
+                        kind, gen, fn, on_progress, lane="background", s_mm=s_now, s_pending=s_of is not None
+                    )  # fmt: skip
+                except RuntimeError:  # the scheduler is shut down (L4): the same terminal as a stale start
+                    why = "session closed"
+                else:
+                    if self.generation != gen:
+                        self._scheduler.cancel(gen, kind)
+        if why:  # delivered outside the lock
             upd = ProgressUpdate(
                 kind, gen, 0.0, 0, 0, None, 0.0, 0.0, False, True, cancelled=True,
-                message="cancelled: a newer generation exists", warnings=warnings, s_mm=s_now,
+                message=f"cancelled: {why}", warnings=warnings, s_mm=s_now,
             )  # fmt: skip
             try:
                 on_progress(upd)

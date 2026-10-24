@@ -38,6 +38,8 @@ class Solver(Protocol):
 
 def f(a: int, b: str = "x") -> bool:
     return True
+
+ORIGIN = Pt(0.0)
 """
 
 _counter = itertools.count()
@@ -98,6 +100,7 @@ def test_stable_and_covers_kinds(make):
         ('b: str = "x"', 'b: str = "y"'),
         ("frozen=True", "frozen=False"),
         ("LIMIT = 3", "LIMIT = 4"),
+        ("ORIGIN = Pt(0.0)", "ORIGIN = Pt(1.0)"),  # W7 app L10: dataclass constants
     ],
 )
 def test_change_detected(make, old, new):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import threading
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -419,3 +420,99 @@ def test_map_energy_ratio_is_the_chosen_operators(part, w):
         lens.system, lens.glass, lens.chief, 1, WL_UM
     )
     assert res.diagnostics["map_energy_ratio"] == chosen(field, pilot).diagnostics["map_energy_ratio"]
+
+
+# --- W7 review M1 / L6: per-call decisions, a2-probe failures --------------------------------------------------------
+
+EVENT_WAIT_S = 30.0  # deadlock guard of the forced interleaving only (never a timing assert)
+
+
+class _Recording:
+    """A stand-in a1/a2 operator: records which thread ran it and returns its own name."""
+
+    def __init__(self, name, ran):
+        self.name, self.ran = name, ran
+
+    def __call__(self, field, pilot):
+        self.ran.append((threading.current_thread().name, self.name))
+        return self.name
+
+
+def test_each_concurrent_call_runs_its_own_decision(monkeypatch):
+    """W7 M1: two threads call one single-surface hybrid; A decides a1, B decides a2. The interleaving is forced
+    with events: B stores its decision in the shared ``selection`` attribute after A stored its own and before A
+    picks its operator. Each call must still run the model it decided (``selection`` is informational only)."""
+    ran: list[tuple[str, str]] = []
+    op = hybrid.HybridOperator(_Recording("ray", ran), _Recording("thin", ran), object(), 1, "")
+    decided = {"A": ("thin", 0.001, "forced a1"), "B": ("ray", 0.5, "forced a2")}
+    monkeypatch.setattr(op, "_decide", lambda field, pilot: decided[threading.current_thread().name])
+    a_stored, b_stored = threading.Event(), threading.Event()
+    slot = {"value": op.selection}
+
+    def get_selection(self):
+        return slot["value"]
+
+    def set_selection(self, value):
+        name = threading.current_thread().name
+        if name == "B":
+            assert a_stored.wait(EVENT_WAIT_S)
+        slot["value"] = value
+        if name == "A":
+            a_stored.set()
+            assert b_stored.wait(EVENT_WAIT_S)
+        elif name == "B":
+            b_stored.set()
+
+    monkeypatch.setattr(hybrid.HybridOperator, "selection", property(get_selection, set_selection), raising=False)
+    results = {}
+    threads = [threading.Thread(target=lambda n=n: results.update({n: op(None, None)}), name=n) for n in ("A", "B")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(EVENT_WAIT_S)
+    assert sorted(ran) == [("A", "thin"), ("B", "ray")]
+    assert results == {"A": "thin", "B": "ray"}
+
+
+def test_an_a2_probe_failure_is_neither_blamed_on_a1_nor_cached():
+    """W7 L6: when the probe a2 raises (the probe a1 worked), the call goes to a2, which reports its own error;
+    the reason names the a2 probe, not "a1 refused", and nothing is cached, so the next call probes again."""
+    ran: list[tuple[str, str]] = []
+    probes: list[int] = []
+
+    class _ThinProbe:
+        def __call__(self, field, pilot):
+            return type("R", (), {"field": field})()
+
+    def failing_probe(field, pilot):
+        probes.append(1)
+        raise ValueError("probe chief failed")
+
+    op = hybrid.HybridOperator(_Recording("ray", ran), _ThinProbe(), failing_probe, 1, "")
+    lens = _Lens("LA1131", 1)
+    field = lens.gaussian(WEAK_W_MM)
+    pilot = lens.pilot(field, WEAK_W_MM)
+    for _ in range(2):
+        assert op(field, pilot) == "ray"
+        assert op.selection == "ray" and "a2 probe" in op.selection_reason and "a1" not in op.selection_reason
+    assert len(probes) == 2 and op.decisions_cached == 0
+
+
+def test_an_a1_refusal_is_still_cached_and_named():
+    """W7 L6 counterpart: a probe a1 that refuses the field decides a2 with the "a1 refused" reason, cached as
+    before (the a1 refusal is a property of the plane, not of a failing probe)."""
+    ran: list[tuple[str, str]] = []
+    refusals: list[int] = []
+
+    def refusing_thin(field, pilot):
+        refusals.append(1)
+        raise ValueError("field z is not the chief ray")
+
+    op = hybrid.HybridOperator(_Recording("ray", ran), refusing_thin, lambda f, p: None, 1, "")
+    lens = _Lens("LA1131", 1)
+    field = lens.gaussian(WEAK_W_MM)
+    pilot = lens.pilot(field, WEAK_W_MM)
+    for _ in range(2):
+        assert op(field, pilot) == "ray"
+        assert op.selection_reason.startswith("a1 refused at call")
+    assert len(refusals) == 1 and op.decisions_cached == 1

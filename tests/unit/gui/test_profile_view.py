@@ -343,3 +343,52 @@ def test_theme_change_keeps_a_status_message(view):
     assert view._status.text() == before
     assert view._badge.isHidden()
     s.close()
+
+
+# --- W7: the z end is user-settable (v1.14 set_s_end); the view follows s_range changes -----------------------
+
+
+class _Building(_Counting):
+    def cache_status(self):
+        return CacheStatus(self.generation, "building_preview", "preview")
+
+
+def test_a_wider_z_range_lets_the_cursor_follow_past_the_old_end(view, qtbot):
+    s = _Counting()
+    view.set_session(s)
+    _, hi = s.s_range()
+    s.set_s_end(hi + 40.0)
+    view.set_current_s(hi + 20.0)
+    assert view.current_s == pytest.approx(hi + 20.0)
+    qtbot.waitUntil(lambda: any(abs(c - (hi + 20.0)) < 1e-9 for c in s.calls), timeout=_TIMEOUT)
+    s.close()
+
+
+def test_a_shorter_z_range_clamps_the_cursor_while_the_cache_rebuilds(view):
+    s = _Building()
+    view.set_session(s)
+    lo, hi = s.s_range()
+    view.set_current_s(hi)
+    new_hi = lo + 0.5 * (hi - lo)
+    s.set_s_end(new_hi)
+    view.set_session(s)  # main_window's refresh path after a setter
+    assert view.current_s == pytest.approx(new_hi)
+    assert "Building" in view._status.text()
+    s.close()
+
+
+def test_a_shorter_z_range_clamps_the_led_cursor(view, qtbot):
+    s = _Led()
+    feed = LedFeed()
+    feed.set_session(s)
+    view.attach_led_feed(feed)
+    view.set_session(s)
+    lo, hi = s.s_range()
+    view.set_current_s(hi)
+    qtbot.waitUntil(lambda: any(abs(x - hi) < 1e-9 for x in s.led_starts), timeout=_TIMEOUT)
+    new_hi = lo + 0.5 * (hi - lo)
+    s.set_s_end(new_hi)
+    view.set_session(s)
+    assert view.current_s == pytest.approx(new_hi)
+    qtbot.waitUntil(lambda: any(abs(x - new_hi) < 1e-9 for x in s.led_starts), timeout=_TIMEOUT)
+    s.close()

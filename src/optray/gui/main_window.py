@@ -14,8 +14,11 @@ from PySide6 import QtCore, QtGui, QtWidgets
 
 from optray.contracts.engine_api import S_PANELS, PanelFactory, SessionPanel, SessionProtocol
 from optray.gui.status_panel import StatusPanel
+from optray.gui.view_controls import ViewControls
 
-# a source edit must not reset the editor itself, the lens list or a running mask job
+# a source edit must not reset the editor itself, the lens list or the mask tab's display. set_source still
+# supersedes (cancels) a running mask job; the tab shows the cancelled update and keeps the partial image. The
+# tab follows generation changes itself (MaskTab.refresh_image_plane), so its auto out_s is not stale.
 _SOURCE_PUSH_SKIP = frozenset({"source_panel", "lens_browser", "mask_tab"})
 _log = logging.getLogger(__name__)
 POLL_INTERVAL_MS = 100
@@ -43,6 +46,8 @@ class MainWindow(QtWidgets.QMainWindow):
         for name, factory in factories.items():
             self.panels[name] = factory(parent=self)
 
+        self.view_controls = ViewControls(self)
+        self.view_controls.changed.connect(self._on_view_controls_changed)
         self.status_panel = StatusPanel(self)
         self.statusBar().addPermanentWidget(self.status_panel, 1)
         self.led_feed = self._make_led_feed()
@@ -121,21 +126,24 @@ class MainWindow(QtWidgets.QMainWindow):
         if session is None:
             return
         self.status_panel.poll()
-        generation = session.generation
-        if generation != self._last_generation:
-            self._refresh_lens_data()
-            self._last_generation = generation
+        if session.generation != self._last_generation:
+            # a setter ran outside the window's own paths: the same refresh as a source push
+            self._refresh_all(skip=_SOURCE_PUSH_SKIP)
 
-    def _refresh_lens_data(self) -> None:
-        refresh = getattr(self.panels.get("lens_data_tab"), "refresh", None)
-        if callable(refresh):
-            try:
-                refresh()
-            except Exception:  # noqa: BLE001
-                _log.exception("lens data refresh failed")
+    def _on_view_controls_changed(self) -> None:
+        self._refresh_all(skip=_SOURCE_PUSH_SKIP)
 
     def closeEvent(self, event: QtGui.QCloseEvent) -> None:  # noqa: N802
-        self._timer.stop()
+        """Stop the poll, panel and feed timers and the LED/mask jobs; the session itself belongs to the owner."""
+        for timer in self.findChildren(QtCore.QTimer):
+            timer.stop()
+        session = self._session
+        if session is not None:
+            for kind in ("led", "mask"):
+                try:
+                    session.cancel(None, kind)
+                except Exception:  # noqa: BLE001 - closing must not raise
+                    _log.exception("cancel(%s) failed on close", kind)
         super().closeEvent(event)
 
     def _widget(self, name: str) -> QtWidgets.QWidget:
@@ -144,6 +152,10 @@ class MainWindow(QtWidgets.QMainWindow):
         return w
 
     def _build_simulation_page(self) -> QtWidgets.QWidget:
+        page = QtWidgets.QWidget()
+        column = QtWidgets.QVBoxLayout(page)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.addWidget(self.view_controls)
         side = QtWidgets.QSplitter(QtCore.Qt.Orientation.Vertical)
         if "side_view" in self.panels:
             side.addWidget(self._widget("side_view"))
@@ -153,7 +165,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 lower.addWidget(self._widget(name))
         if lower.count():
             side.addWidget(lower)
-        return side
+        column.addWidget(side, 1)
+        return page
 
     @property
     def session(self) -> SessionProtocol | None:
@@ -177,6 +190,7 @@ class MainWindow(QtWidgets.QMainWindow):
             except Exception:  # noqa: BLE001
                 _log.exception("LedFeed failed to attach the session")
         self.status_panel.set_session(session)
+        self.view_controls.set_session(session)
         for name, panel in self.panels.items():
             if name in skip:
                 continue
@@ -189,6 +203,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _on_lens_opened(self, result: object) -> None:
         if getattr(result, "ok", False):
+            self.view_controls.refresh(reset_auto=True)  # open_lens restored the automatic z end
             self._refresh_all()
 
     def _forward_s(self, source: str, s_mm: float) -> None:

@@ -205,6 +205,11 @@ class ProfileView(QtWidgets.QWidget):
             self._poll_timer.stop()
             self.set_result(None)
             return
+        try:  # v1.14: the z end is user-settable, so the cursor follows the range in every state
+            lo, hi = session.s_range()
+            self._s = min(max(self._s, lo), hi)
+        except Exception:  # noqa: BLE001 - section_at reports it
+            pass
         if self._led_mode():
             self._poll_timer.stop()  # LED sections come from the feed, never from the cache
             self._refresh_led(session)

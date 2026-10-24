@@ -420,7 +420,8 @@ def test_failed_job_is_reported_not_completed(tab, qtbot, session):
     with qtbot.waitSignal(tab.job_finished, timeout=2_000) as sig:
         tab._post(tab._token, _failed(session.generation))
     assert sig.args == [False]
-    assert reasons == ["ValueError: object plane is at infinity"]
+    assert len(reasons) == 1 and "ValueError: object plane is at infinity" in reasons[0]
+    assert "물체 거리" in reasons[0]  # W7: points to the distance control
     assert "완료" not in tab.status_text()
     assert "실패" in tab.status_text() and "object plane is at infinity" in tab.status_text()
     assert not tab.running and tab._start_btn.isEnabled()
@@ -746,3 +747,88 @@ def test_periods_spin_follows_job_lifecycle(tab, qtbot):
         assert not tab._periods.isEnabled()
     assert tab._periods.isEnabled()
     assert "k" + str(tab._periods.value()) in tab.mask.name  # spin and mask agree after the run
+
+
+# -- W7 L3: out_s follows session changes; infinite object distance message ------------------------
+import math  # noqa: E402
+
+from optray.contracts.source_imaging_types import LaserSource, LedSource, Spectrum  # noqa: E402
+
+_LASER = LaserSource(wl_um=0.55, w0_mm=(1.0, 1.0), waist_s_mm=-100.0, m2=(1.0, 1.0))
+_LED = LedSource((1.0, 1.0), Spectrum(0.53, 0.03), "lambertian", 1.0, 100.0)
+
+
+def test_out_s_follows_object_distance_change_without_start(tab, session):
+    before = tab.out_s_mm()
+    session.set_object_distance(session.paraxial().object_distance_mm * 0.5)
+    tab.refresh_image_plane()
+    assert tab.out_s_mm() == pytest.approx(session.paraxial().image_s_mm)
+    assert tab.out_s_mm() != before
+
+
+def test_out_s_poll_follows_generation_changes(tab, session):
+    session.set_object_distance(session.paraxial().object_distance_mm * 0.5)  # bumps the generation
+    tab._poll_generation()
+    assert tab.out_s_mm() == pytest.approx(session.paraxial().image_s_mm)
+
+
+def test_typed_out_s_survives_generation_changes(tab, session):
+    tab.set_out_s_mm(33.0)
+    session.set_object_distance(session.paraxial().object_distance_mm * 0.5)
+    tab._poll_generation()
+    tab.refresh_image_plane()
+    assert tab.out_s_mm() == 33.0
+
+
+def test_refresh_does_not_touch_a_running_job_display(tab, qtbot, session):
+    tab.load_file("a.png")
+    tab._running = True
+    tab._post(tab._token, ProgressUpdate("mask", session.generation, 0.4, 2, 5, np.ones((4, 4)), 1.0, 1.0, True, False))
+    qtbot.waitUntil(lambda: tab._progress.value() == 400, timeout=2_000)
+    shown = tab.result_image()
+    status = tab.status_text()
+    tab.refresh_image_plane()
+    assert tab.result_image() is shown and tab.status_text() == status and tab._progress.value() == 400
+
+
+def test_infinite_object_distance_blocks_laser_start_with_message(qtbot, session):
+    session.set_source(_LASER)
+    session.set_object_distance(math.inf)
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    w.set_session(session)
+    w.load_file("a.png")
+    started = []
+    session.start_mask_imaging = lambda *a, **k: started.append(1)
+    assert not w.start()
+    assert not started and not w.running
+    assert "물체 거리" in w.status_text() and "무한대" in w.status_text()
+    assert "Object distance" in w.status_text() and "∞" in w.status_text()  # names the Source-panel control
+
+
+def test_infinite_object_distance_does_not_block_led(qtbot, session):
+    session.set_source(_LED)
+    w = MaskTab(load_mask=fake_loader)
+    qtbot.addWidget(w)
+    w.set_session(session)
+    w.load_file("a.png")
+    with qtbot.waitSignal(w.job_finished, timeout=10_000):
+        assert w.start()
+
+
+def test_failed_update_about_infinity_points_to_distance_control(tab, qtbot, session):
+    tab.load_file("a.png")
+    tab._running = True
+    tab._t_start = time.perf_counter()
+    msg = "ValueError: image_mask: the object plane is at infinity; the mask needs a finite object distance"
+    with qtbot.waitSignal(tab.job_finished, timeout=2_000):
+        tab._post(tab._token, _failed(session.generation, msg))
+    assert "물체 거리" in tab.status_text()
+
+
+def test_idle_hint_when_distance_becomes_infinite(tab, session):
+    tab.load_file("a.png")
+    session.set_source(_LASER)
+    session.set_object_distance(math.inf)
+    tab._poll_generation()
+    assert "물체 거리" in tab.status_text()
