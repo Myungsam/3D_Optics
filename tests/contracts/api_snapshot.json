@@ -984,7 +984,7 @@
           ],
           "kind": "protocol",
           "methods": {
-            "__call__": "(self, system: LensSystem, glass: GlassProvider, led: LedSource, s_mm: float, grid: GridSpec, patches: tuple[int, int] = (3, 3)) -> NDArray[np.float64]"
+            "__call__": "(self, system: LensSystem, glass: GlassProvider, led: LedSource, s_mm: float, grid: GridSpec, patches: tuple[int, int] = (3, 3), s_end_mm: float | None = None) -> NDArray[np.float64]"
           }
         },
         "LedSectionIterFn": {
@@ -993,7 +993,7 @@
           ],
           "kind": "protocol",
           "methods": {
-            "__call__": "(self, system: LensSystem, glass: GlassProvider, led: LedSource, s_mm: float, grid: GridSpec, patches: tuple[int, int] = (3, 3), cancel: CancelToken | None = None) -> Iterator[ProgressiveAccumulator]"
+            "__call__": "(self, system: LensSystem, glass: GlassProvider, led: LedSource, s_mm: float, grid: GridSpec, patches: tuple[int, int] = (3, 3), cancel: CancelToken | None = None, s_end_mm: float | None = None) -> Iterator[ProgressiveAccumulator]"
           }
         },
         "LedSource": {

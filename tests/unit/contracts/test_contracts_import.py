@@ -667,6 +667,7 @@ KO = inspect.Parameter.KEYWORD_ONLY
                 ("s_mm", PK, E),
                 ("grid", PK, E),
                 ("patches", PK, (3, 3)),
+                ("s_end_mm", KO, None),  # v1.14
             ],
         ),
         (
@@ -694,6 +695,7 @@ KO = inspect.Parameter.KEYWORD_ONLY
                 ("grid", PK, E),
                 ("patches", PK, (3, 3)),
                 ("cancel", KO, None),
+                ("s_end_mm", KO, None),  # v1.14
             ],
         ),
         (st.GratingMaskFn, "__call__", [("freq_lpmm", PK, E), ("n_periods", PK, E), ("profile", PK, E)]),

@@ -169,7 +169,9 @@ class LedSectionFn(Protocol):
     """``sources/led_section.led_section``: isoplanatic convolution intensity at ``s_mm``.
 
     At exactly a surface's s the section is taken just AFTER that surface (post-operator,
-    post-aperture), as ``FieldCache.at`` (v1.2, CCR ac13-led-coherent 2)."""
+    post-aperture), as ``FieldCache.at`` (v1.2, CCR ac13-led-coherent 2). v1.14: ``s_end_mm`` is the end of
+    the z range (``SessionProtocol.set_s_end``); past the image surface the section equals the same lens with
+    its image surface moved to ``s_end_mm``. ``None`` keeps the range at the image surface."""
 
     def __call__(
         self,
@@ -179,13 +181,16 @@ class LedSectionFn(Protocol):
         s_mm: float,
         grid: GridSpec,
         patches: tuple[int, int] = LED_PATCHES_DEFAULT,
+        *,
+        s_end_mm: float | None = None,
     ) -> NDArray[np.float64]: ...
 
 
 class LedSectionIterFn(Protocol):
     """v1.9 (C5) ``sources/led_section.led_section_iter``: the progressive form of ``led_section``.
     Yields the running accumulator after each (patch, λ) batch, preview first; ``cancel`` is
-    checked per batch. ``led_section`` returns the drained iterator's final image."""
+    checked per batch. ``led_section`` returns the drained iterator's final image. v1.14: ``s_end_mm`` as in
+    ``LedSectionFn``."""
 
     def __call__(
         self,
@@ -197,6 +202,7 @@ class LedSectionIterFn(Protocol):
         patches: tuple[int, int] = LED_PATCHES_DEFAULT,
         *,
         cancel: CancelToken | None = None,
+        s_end_mm: float | None = None,
     ) -> Iterator[ProgressiveAccumulator]: ...
 
 
