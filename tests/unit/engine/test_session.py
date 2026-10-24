@@ -2243,3 +2243,29 @@ def test_a_laser_still_takes_an_infinite_object_distance_and_an_led_then_brings_
     sess.set_source(_led(60.0))
     assert sess.source.distance_mm == 60.0 and sess.paraxial().object_distance_mm == 60.0
     sess.side_view()
+
+
+def test_an_led_job_gets_the_session_end_when_its_iterator_takes_s_end_mm(prog):
+    """r2-m1 (lead decision b' for LED): the LED point-source pipelines reach the session end too; the session passes
+    it as ``s_end_mm`` to an iterator that takes the keyword by name, and set_s_end changes it. An iterator without
+    the keyword (the C5 fake) is called as before."""
+    ends: list = []
+
+    def led_iter(system, glass, led, s_mm, grid, patches=LED_PATCHES_DEFAULT, *, cancel=None, s_end_mm=None):
+        ends.append(s_end_mm)
+        return prog.led(system, glass, led, s_mm, grid, patches, cancel=cancel)
+
+    s = Session(led_section_iter=led_iter)
+    try:
+        s.set_system(_thin_lens())
+        s.set_source(_led(80.0))
+        for set_end in (None, 400.0):
+            if set_end is not None:
+                s.set_s_end(set_end)
+            sink = _Sink()
+            s.start_led_section(10.0, sink)
+            assert sink.done.wait(WAIT_S)
+            assert ends[-1] == s.s_range()[1]
+        assert ends[-1] == 400.0
+    finally:
+        s.close()

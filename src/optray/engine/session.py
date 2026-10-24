@@ -26,10 +26,11 @@ State rules:
   before the last finite vertex. Its end is ``set_s_end``'s value (finite, after the start, else
   ``ValueError``; a setter bumps the generation; ``open_lens`` / ``set_system`` restore the automatic
   end) or :func:`auto_s_end` (the paraxial image of the current source plus a margin, computed once
-  per generation). ``side_view().s_range`` is the same range. Each laser / GSM build gets the end as
-  ``s_end_mm`` when its factory takes the keyword (``WavePipeline``: the cache appends one free segment
-  from the image-surface label to it, planes before it bit-identical; lead decision b'), so sections up
-  to the end are wave fields of the cache, not clamped.
+  per generation). ``side_view().s_range`` is the same range. Each laser / GSM build, and each LED job
+  (its point-source pipelines, r2-m1), gets the end as ``s_end_mm`` when its factory / iterator takes the
+  keyword (``WavePipeline``: the cache appends one free segment from the image-surface label to it,
+  planes before it bit-identical; lead decision b'), so sections up to the end are wave fields of the
+  cache, not clamped or extrapolated.
 - Defaults (AC-22): ``open_lens`` and ``set_system`` set ``zmx_defaults()`` from the system (PWAV,
   SURF 0 DISZ, ENPD). ``open_lens`` resets the source to the default laser and the object distance
   to SURF 0 DISZ; ``set_system`` seeds the default laser only when no source is set and keeps an
@@ -1001,6 +1002,7 @@ class Session:
         if not isinstance(led, LedSource):
             raise ValueError(LED_SECTION_NEEDS_LED)
         glass, fn, factory = self._glass_provider(), self._led_section_iter, self._pipeline_factory
+        s_end = self.s_range()[1]  # r2-m1: the LED point-source cache also reaches the session end (b')
         ref = weakref.ref(self)
         s_used = [s]
 
@@ -1015,7 +1017,8 @@ class Session:
 
         def make_iter(token: CancelToken) -> Iterable[ProgressiveAccumulator]:
             led_iter = fn if fn is not None else _resolve("led_section_iter")
-            return led_iter(system, glass, led, s_used[0], grid, LED_PATCHES_DEFAULT, cancel=token)
+            kw = {"s_end_mm": s_end} if _takes_s_end(led_iter) else {}
+            return led_iter(system, glass, led, s_used[0], grid, LED_PATCHES_DEFAULT, cancel=token, **kw)
 
         warnings = (("s_clamped", S_CLAMPED_WARNING),) if clamped else ()
         return self._start_progressive(
