@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from optray.contracts.zmx_types import (
+    REJECT_MESSAGES,
     Decenter,
     DecodedText,
     RejectReason,
@@ -96,9 +97,13 @@ def test_absent_and_malformed() -> None:
 
 
 def test_coordbrk_bad_order_rejected() -> None:
-    with pytest.raises(UnsupportedZmx) as exc:
-        parse_kind(block_of("  TYPE COORDBRK\n  PARM 6 2"))
-    assert exc.value.reason is RejectReason.SCBD_FLAGS
+    """W7 core L6: a COORDBRK order (PARM 6) outside {0, 1} is MALFORMED at its PARM line, not the SCBD message (the
+    surface has no SCBD line)."""
+    for value in ("2", "0.5"):
+        with pytest.raises(UnsupportedZmx) as exc:
+            parse_kind(block_of(f"  TYPE COORDBRK\n  PARM 6 {value}"))
+        assert exc.value.reason is RejectReason.MALFORMED
+        assert exc.value.message == REJECT_MESSAGES[RejectReason.MALFORMED].format(line=3)
 
 
 def test_coordbrk_missing_parms_default_zero() -> None:

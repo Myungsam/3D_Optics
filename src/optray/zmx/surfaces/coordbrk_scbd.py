@@ -70,9 +70,11 @@ def parse_decenters(block: SurfaceBlock) -> tuple[Decenter | None, Decenter | No
 
 
 def parse_kind(block: SurfaceBlock) -> SurfaceGeometry:
-    """TYPE COORDBRK block -> geometry: CURV and CONI are 0, PARM/XDAT verbatim (sorted)."""
+    """TYPE COORDBRK block -> geometry: CURV and CONI are 0, PARM/XDAT verbatim (sorted). An order (PARM 6)
+    outside ``SCBD_ALLOWED_ORDER`` is ``MALFORMED`` at its PARM line (W7 core L6: not the SCBD message)."""
     parm: dict[int, float] = {}
     xdat: dict[int, float] = {}
+    order_token: Token | None = None
     curv = conic = 0.0
     for token in block.tokens:
         if token.keyword == "TYPE":
@@ -89,7 +91,11 @@ def parse_kind(block: SurfaceBlock) -> SurfaceGeometry:
             except ValueError:
                 raise _malformed(token) from None
             (parm if token.keyword == "PARM" else xdat)[idx] = value
-    _order_flag(parm.get(6, 0.0), block.index)
+            if token.keyword == "PARM" and idx == 6:
+                order_token = token
+    order = parm.get(6, 0.0)
+    if order_token is not None and (int(order) != order or int(order) not in SCBD_ALLOWED_ORDER):
+        raise _malformed(order_token)
     return SurfaceGeometry(
         kind="COORDBRK",
         curv=curv,
