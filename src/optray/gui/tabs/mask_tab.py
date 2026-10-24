@@ -39,10 +39,10 @@ _GRATING_PERIODS_DEFAULT = 8
 N_PERIODS_MAX = 128  # grating_mask uses 8 px/period: 128 periods = 1024^2 px (8 MB), cheap on the GUI thread
 _OUT_S_LIMIT_MM = 1e6  # the out_s spin range
 _GENERATION_POLL_MS = 200
-OBJECT_DISTANCE_LABEL = "물체 거리"  # the source panel's control (gui-source)
+OBJECT_DISTANCE_LABEL = "Object distance"  # row on the laser page of the Source dock (gui-source)
 INFINITE_DISTANCE_MESSAGE = (
-    f"물체 거리가 무한대입니다. 마스크 결상에는 유한한 물체 거리가 필요합니다. "
-    f"소스 패널의 '{OBJECT_DISTANCE_LABEL}'를 설정하세요."
+    "물체 거리가 무한대입니다. 마스크 결상에는 유한한 물체 거리가 필요합니다. "
+    f"Source 패널의 {OBJECT_DISTANCE_LABEL}에서 ∞를 해제하고 거리를 입력하세요."
 )
 _INFINITY_MARKER = "object plane is at infinity"  # imager.mask_plane_s's ValueError
 BUILTIN_USAF = "USAF 1951"

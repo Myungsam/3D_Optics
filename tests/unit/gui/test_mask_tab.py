@@ -792,6 +792,7 @@ def test_infinite_object_distance_blocks_laser_start_with_message(qtbot, session
     assert not w.start()
     assert not started and not w.running
     assert "물체 거리" in w.status_text() and "무한대" in w.status_text()
+    assert "Object distance" in w.status_text() and "∞" in w.status_text()  # names the Source-panel control
 
 
 def test_infinite_object_distance_does_not_block_led(qtbot, session):
