@@ -776,3 +776,20 @@ def test_ray_exactly_tangent_at_the_vertex_hits_the_vertex():
     res = trace(system, bundle([0.0, -5.0, 0.0], [0.0, 1.0, 0.0]), glass)
     assert res.fail_reason[0] != RayFailure.NO_CONVERGENCE
     np.testing.assert_allclose(res.pos[1, 0], [0.0, 0.0, 0.0], atol=1e-12)
+
+
+def test_a_hit_exactly_on_a_hemisphere_rim_fails_at_that_surface():
+    """W7 core L3 (Edmund 67-380, R = 0.5, FLAP 0.5, a ray at h = 0.5): the sag gradient is infinite at the rim, so
+    no finite normal exists; the ray grazes the surface and is MISSED there (it was OK with a NaN direction and then
+    MISSED one surface later). A ray just inside the rim still traces."""
+    rim = Aperture("circ", 0.0, 0.5, 0.5, 0.0, 0.0, False)
+    system = zt.build_system(
+        [std(0, INF), std(1, 1.0, curv=2.0, apertures=(rim,)), std(2, 5.0, curv=-2.0, apertures=(rim,)), std(3)]
+    )
+    glass = FakeGlass((1.0, 1.4585, 1.0, 1.0))
+    res = trace(system, bundle([[0.0, 0.5, -5.0], [0.0, 0.4999, -5.0]], [0.0, 0.0, 1.0]), glass)
+    assert res.fail_reason[0] == RayFailure.MISSED and res.fail_surface[0] == 1
+    assert np.all(np.isnan(res.dir[1:, 0]))
+    assert res.fail_reason[1] == RayFailure.OK and np.all(np.isfinite(res.dir[:, 1]))
+    ok = res.fail_reason == RayFailure.OK
+    assert np.all(np.isfinite(res.dir[:, ok]))  # no OK ray carries a NaN direction
