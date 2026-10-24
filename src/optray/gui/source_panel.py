@@ -300,10 +300,11 @@ class SourcePanel(QtWidgets.QWidget):
         self._show_object_distance(d)
 
     def _show_object_distance(self, d: float) -> None:
-        """Echo ``d`` (mm, inf allowed) in the laser-page object distance widgets without pushing."""
+        """Echo ``d`` (mm, inf allowed) in both pages' distance widgets without pushing (one shared value, D12)."""
         infinite = not math.isfinite(d)
         if not infinite and d > 0:
             self._follow(self.laser_obj, d)
+            self._follow(self.led_dist, d)
         self._set_link(self.laser_obj_inf, infinite)
         self.laser_obj.setEnabled(not infinite)
 
@@ -399,6 +400,8 @@ class SourcePanel(QtWidgets.QWidget):
         self._set_error(reason)
         if reason is not None:
             return False
+        if isinstance(src, LedSource):  # an LED source writes the session distance (D12): echo it on the laser page
+            self._show_object_distance(src.distance_mm)
         self._update_distance_note(src)
         self.source_pushed.emit(src)
         return True
@@ -483,8 +486,7 @@ class SourcePanel(QtWidgets.QWidget):
             return False
         self._set_error(None)
         src = session.source
-        if isinstance(src, LedSource) and math.isfinite(d):  # D12: an LED source follows the object distance
-            self._follow(self.led_dist, d)
+        self._show_object_distance(d)
         self._update_distance_note(src)
         if src is not None:
             self.source_pushed.emit(src)  # lets the window refresh dependants (paraxial summary, mask plane)
@@ -500,6 +502,10 @@ class SourcePanel(QtWidgets.QWidget):
 
     def _kind_changed(self) -> None:
         self.stack.setCurrentIndex(0 if self.kind.currentData() == "laser" else 1)
+        if self.kind.currentData() == "led" and not self._loading:
+            d = self._session_distance()  # a page switch must not write a stale distance
+            if d is not None and math.isfinite(d) and d > 0:
+                self._follow(self.led_dist, d)
         self._edited()
 
     def _pattern_changed(self) -> None:
@@ -571,7 +577,7 @@ class SourcePanel(QtWidgets.QWidget):
             self._show_object_distance(d.object_distance_mm)
         finally:
             self._loading = False
+        self._push()  # source first: an LED must never be installed at an infinite distance
         current = self._session_distance()
         if current is None or current != d.object_distance_mm:  # a distance the LED page wrote stays otherwise
             self._write_object_distance(d.object_distance_mm)
-        self._push()
