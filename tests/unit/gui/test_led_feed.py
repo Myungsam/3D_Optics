@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import threading
 
@@ -131,6 +132,28 @@ def test_s_is_clamped_to_the_session_range(qtbot, feed, session, received):
     session.callbacks[0](upd())
     qtbot.waitUntil(lambda: bool(received["section"]), timeout=_TIMEOUT)
     assert received["section"][-1].s_mm == 60.0
+
+
+def test_the_section_carries_the_s_the_job_computed(qtbot, feed, session, received):
+    """I6 re-verify N1 (v1.13): the session clamps an s in front of the LED cache floor onto the floor and
+    reports it in ``ProgressUpdate.s_mm``; the section must show that s, not the requested one."""
+    feed.request(-13.1)
+    _started(qtbot, session)
+    assert session.starts == [-13.1]  # inside s_range: the feed itself does not move it
+    w = (("s_clamped", S_CLAMPED_WARNING),)
+    from_worker(session.callbacks[0], dataclasses.replace(upd(warnings=w), s_mm=0.0))
+    qtbot.waitUntil(lambda: bool(received["section"]), timeout=_TIMEOUT)
+    assert received["section"][-1].s_mm == 0.0
+    assert received["section"][-1].warnings == w
+    assert feed.result().s_mm == 0.0
+
+
+def test_an_update_without_s_keeps_the_requested_s(qtbot, feed, session, received):
+    feed.request(-13.1)
+    _started(qtbot, session)
+    from_worker(session.callbacks[0], upd())  # s_mm None: a producer that does not report it
+    qtbot.waitUntil(lambda: bool(received["section"]), timeout=_TIMEOUT)
+    assert received["section"][-1].s_mm == -13.1
 
 
 def test_worker_thread_update_arrives_on_the_gui_thread_as_a_section(qtbot, feed, session, received):

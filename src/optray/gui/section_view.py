@@ -66,6 +66,7 @@ class SectionView(QtWidgets.QWidget):
         self._s_range: tuple[float, float] | None = None  # known only once a session reports it
         self._result: SectionResult | None = None
         self._note = ""  # status note drawn with _result (e.g. "full section failed: ..."), kept for redraws
+        self._message: tuple[str, bool] | None = None  # (text, error) while a status message is shown
         self._shown_generation = -1
         self._feed = None  # gui.led_feed.LedFeed, duck-typed (request, result, section_updated, progress_updated)
 
@@ -141,8 +142,11 @@ class SectionView(QtWidgets.QWidget):
     def changeEvent(self, e: QtCore.QEvent) -> None:  # noqa: N802
         if e.type() == QtCore.QEvent.Type.PaletteChange and hasattr(self, "_notes"):
             self._apply_theme()
+            message = self._message  # the redraw below must not replace a message shown over the old picture
             if self._result is not None:
                 self._draw(self._result, led=self._led_mode(), note=self._note)
+            if message is not None:
+                self._set_message(message[0], error=message[1])
         super().changeEvent(e)
 
     # -- SPanel API -----------------------------------------------------------------
@@ -291,6 +295,7 @@ class SectionView(QtWidgets.QWidget):
             img.clear()
 
     def _set_message(self, text: str, *, error: bool = False) -> None:
+        self._message = (text, error)
         self._header.setText(text)
         self._notes.setText("")
         self._badge.hide()
@@ -299,6 +304,7 @@ class SectionView(QtWidgets.QWidget):
 
     def _draw(self, res: SectionResult, *, led: bool = False, note: str = "") -> None:
         self._note = note
+        self._message = None
         wave = np.asarray(res.wave, dtype=float)
         ideal = np.asarray(res.ideal, dtype=float)
         ny, nx = wave.shape
