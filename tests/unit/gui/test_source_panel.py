@@ -552,3 +552,75 @@ def test_real_session_la1131_object_distance_from_laser_page(qtbot, real_session
     assert real_session.paraxial().object_distance_mm == 300.0
     _w(panel, "source_reset").click()
     assert math.isinf(real_session.paraxial().object_distance_mm)
+
+
+# -- W7 round 2 ---------------------------------------------------------------------------------
+
+
+class _OrderSession(_InfSession):
+    """Records set_source / set_object_distance order and refuses an LED at a non-finite distance."""
+
+    def __init__(self):
+        self.events: list[str] = []
+        super().__init__()
+
+    def set_source(self, source):
+        self.events.append("source")
+        return super().set_source(source)
+
+    def set_object_distance(self, distance_mm):
+        self.events.append("distance")
+        if isinstance(self.source, LedSource) and not math.isfinite(distance_mm):
+            raise ValueError("an LED needs a finite distance")
+        return super().set_object_distance(distance_mm)
+
+
+def test_laser_page_distance_survives_switch_to_led(qtbot):
+    """R2-1: a distance written on the laser page must not be overwritten by a stale LED spin."""
+    panel, session = _inf_panel(qtbot)
+    _w(panel, "laser_object_infinity").setChecked(False)
+    _w(panel, "laser_object_distance_mm").setValue(200.0)
+    kind = _w(panel, "source_kind")
+    kind.setCurrentIndex(kind.findData("led"))
+    assert _w(panel, "led_distance_mm").value() == 200.0
+    assert session.source.distance_mm == 200.0
+    assert session.paraxial().object_distance_mm == 200.0
+
+
+def test_led_page_distance_survives_switch_to_laser_and_back(qtbot):
+    panel, session = _inf_panel(qtbot)
+    kind = _w(panel, "source_kind")
+    kind.setCurrentIndex(kind.findData("led"))
+    _w(panel, "led_distance_mm").setValue(80.0)
+    kind.setCurrentIndex(kind.findData("laser"))
+    assert _w(panel, "laser_object_distance_mm").value() == 80.0
+    assert session.paraxial().object_distance_mm == 80.0
+    _w(panel, "laser_object_distance_mm").setValue(90.0)
+    kind.setCurrentIndex(kind.findData("led"))
+    assert session.source.distance_mm == 90.0
+
+
+def test_switch_to_led_after_infinite_laser_distance_uses_a_finite_distance(qtbot):
+    panel, session = _inf_panel(qtbot)
+    assert _w(panel, "laser_object_infinity").isChecked()
+    kind = _w(panel, "source_kind")
+    kind.setCurrentIndex(kind.findData("led"))
+    assert math.isfinite(session.source.distance_mm)
+    assert not _w(panel, "source_error").isVisibleTo(panel)
+
+
+def test_reset_from_led_pushes_source_before_distance(qtbot):
+    """R2-2: never install an LED at infinite distance, not even briefly."""
+    session = _OrderSession()
+    panel = SourcePanel()
+    qtbot.addWidget(panel)
+    panel.set_session(session)
+    kind = _w(panel, "source_kind")
+    kind.setCurrentIndex(kind.findData("led"))
+    _w(panel, "led_distance_mm").setValue(150.0)
+    session.events.clear()
+    _w(panel, "source_reset").click()
+    assert session.events == ["source", "distance"]
+    assert isinstance(session.source, LaserSource)
+    assert math.isinf(session.paraxial().object_distance_mm)
+    assert not _w(panel, "source_error").isVisibleTo(panel)
