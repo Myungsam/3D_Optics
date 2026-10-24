@@ -285,3 +285,84 @@ def test_opening_a_lens_resets_the_z_end_to_auto(qtbot, session):
     w.view_controls.z_auto.setChecked(False)
     w.panels["lens_browser"].lens_opened.emit(Ok())
     assert w.view_controls.z_auto.isChecked()
+
+
+# -- W7 round 2: no lens is a normal state (R2-3); the controls never show a state the session dropped (R2-4) ----
+
+
+class _NoLens:
+    """Just enough session for ViewControls before a lens is opened: s_range() raises like the real one."""
+
+    system = None
+    generation = 0
+
+    def s_range(self):
+        raise ValueError("no lens: open a ZMX file first")
+
+    def set_s_end(self, v):
+        raise AssertionError("must not be called without a lens")
+
+    def set_grid(self, g):
+        raise AssertionError("must not be called without a lens")
+
+
+def test_no_lens_disables_the_controls_and_logs_nothing(qtbot, caplog):
+    c = ViewControls()
+    qtbot.addWidget(c)
+    with caplog.at_level("DEBUG"):
+        c.set_session(_NoLens())
+        c.refresh()
+    assert [r for r in caplog.records if r.levelname in ("ERROR", "WARNING")] == []
+    assert not any(w.isEnabled() for w in (c.z_end, c.z_auto, c.grid_n, c.auto_promote))
+    assert c.message.text() == ""
+
+
+def test_controls_enable_when_a_lens_appears(qtbot):
+    s = MockSession(step_s=0)
+    try:
+        s._system = None  # no lens yet
+        c = ViewControls()
+        qtbot.addWidget(c)
+        c.set_session(s)
+        assert not c.z_auto.isEnabled()
+        s._system = object()
+        c.refresh()
+        assert c.z_auto.isEnabled() and c.grid_n.isEnabled() and c.auto_promote.isEnabled()
+        assert not c.z_end.isEnabled()  # auto is on
+    finally:
+        s.close()
+
+
+def test_manual_end_dropped_by_the_session_switches_back_to_auto(controls, session):
+    controls.z_auto.setChecked(False)
+    _commit_z(controls, session.s_range()[1] + 20.0)
+    session.set_s_end(None)  # e.g. open_lens / set_system restored the automatic end
+    controls.refresh()
+    assert controls.z_auto.isChecked() and not controls.z_end.isEnabled()
+    assert controls.z_end.value() == pytest.approx(session.s_range()[1], abs=1e-3)
+    assert controls.message.text() != ""  # said, not silent
+
+
+def test_manual_end_the_session_still_has_is_kept(controls, session):
+    controls.z_auto.setChecked(False)
+    end = session.s_range()[1] + 20.0
+    _commit_z(controls, end)
+    controls.refresh()
+    assert not controls.z_auto.isChecked()
+    assert controls.z_end.value() == pytest.approx(end, abs=1e-3)
+    assert controls.message.text() == ""
+
+
+def test_manual_end_moved_by_the_session_shows_the_session_value(controls, session):
+    controls.z_auto.setChecked(False)
+    _commit_z(controls, session.s_range()[1] + 20.0)
+    session.set_s_end(90.0)  # someone else pinned another end
+    controls.refresh()
+    assert controls.z_end.value() == pytest.approx(90.0, abs=1e-3)
+
+
+def test_grid_choice_survives_a_lens_change(spy_controls):
+    c, s = spy_controls
+    c.grid_n.setCurrentIndex(c.grid_n.findData(1024))
+    c.refresh(reset_auto=True)  # open_lens does not reset the session's grid, so neither do the widgets
+    assert c.grid_n.currentData() == 1024
