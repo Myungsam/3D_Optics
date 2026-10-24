@@ -160,6 +160,10 @@ inside it. The LED full tier's 0.16 µm pilot-waist-to-plane leg (3.3e-3 rad) is
 ASTIG_SEPARATION_ZR = 1.0  # option (a): principal pilot waists farther apart than this × the larger zR
 SINGLE_ASM_ROUTE_NOTE = "단일 ASM 경로 (비점수차 확장 창)"
 SKIP_BOUND_RAD = 100.0 * SKIP_PHASE_RAD  # legs whose Nyquist-angle bound exceeds this are not band-checked (cost)
+LEG_CACHE_MAX_BYTES = 96 * 2**20
+"""Budget of ``leg_cache`` (drain #6): the input copy and output of an ASM leg that another leg follows, 4 MB each at
+512²: two per mode of a 9-mode GSM cache and mode 0, with room for a widened window."""
+LEG_KEY_SAMPLES = 4096  # strided input samples hashed into a ``leg_cache`` key (a hit is confirmed in full)
 ZOOM_CORE_MAX_FRACTION = 0.5
 """Lead decision (W6): a Fresnel1 leg whose input is zero outside a centred core of at most this fraction of each axis
 (the pipeline's focus padding, e.g. a 512² core in 1564²) runs as ``Fresnel1(out_grid=…)`` from the core onto the pad
@@ -901,6 +905,41 @@ def _zero_border_zoom(field: Field, pad: int, d: float, medium: Medium) -> tuple
     return core, out_grid
 
 
+leg_cache = wfft.KernelCache(LEG_CACHE_MAX_BYTES)
+"""Results of ASM legs that another leg follows, keyed by the leg's whole input (drain #6): past a focus, every plane
+of a call from the same anchor starts with the same leg through the ASM region (45-089: waist → waist + zR, then
+concentric), and a GSM mode replays it once per plane. Stored arrays are read-only; ``wave.fft.clear_caches`` empties
+it."""
+wfft.on_clear_caches(leg_cache.clear)
+
+
+def _asm_leg(prop: AngularSpectrum, f_in: Field, pilot: PilotState, d: float, medium: Medium) -> PropResult:
+    """``prop(f_in, pilot, d, medium)`` from ``leg_cache``: keyed by everything the leg reads (the grid spec, the
+    input's grid, plane, frame, wavelength and index, the pilot, the leg, the medium) and a strided sample of
+    ``f_in.u``; a key hit counts only when its stored input equals ``f_in.u`` exactly, so it is the result a fresh
+    call gives (otherwise the leg runs and is not stored)."""
+    u = np.asarray(f_in.u)
+    flat = u.reshape(-1)
+    sample = flat[:: max(1, flat.size // LEG_KEY_SAMPLES)]
+    key = (
+        "pop4-asm-leg", prop, u.shape, str(u.dtype), float(f_in.dx), float(f_in.dy), float(f_in.s_mm),
+        float(f_in.wl0_um), float(f_in.n), f_in.frame, np.asarray(pilot.Q, np.complex128).tobytes(),
+        float(pilot.s_mm), float(pilot.n), float(pilot.wl0_um), pilot.frame, float(d), medium,
+        hash(sample.tobytes()),
+    )  # fmt: skip
+    built = []
+
+    def build():
+        res = prop(f_in, pilot, d, medium)
+        built.append((u.copy(), res.field.u, res))
+        return built[0]
+
+    entry = leg_cache.get(key, build)
+    if not (built and entry is built[0]) and not np.array_equal(entry[0], u):
+        return prop(f_in, pilot, d, medium)
+    return entry[2]
+
+
 def _section_leg(seq) -> int | None:
     """Index of the plan's last ``fresnel`` row when every later row is a ``skip`` (its output is the end plane)."""
     for i in range(len(seq) - 1, -1, -1):
@@ -1227,6 +1266,8 @@ class Pop4:
                 elif zoom is not None:  # same leg, same output grid, from the nonzero core (W6 perf-fft)
                     core, out_grid = zoom
                     res = Fresnel1(pad=leg_pad, out_grid=out_grid)(core, cur_pilot, d, medium)
+                elif kind == "asm" and row < len(seq) - 1:  # a leg another leg follows: kept (drain #6)
+                    res = _asm_leg(props[kind], f_in, cur_pilot, d, medium)  # type: ignore[arg-type]
                 else:
                     prop = Fresnel1(pad=leg_pad) if kind == "fresnel" and leg_pad != pad else props[kind]
                     res = prop(f_in, cur_pilot, d, medium)
