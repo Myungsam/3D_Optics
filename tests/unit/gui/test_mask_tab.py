@@ -714,6 +714,7 @@ def test_progress_updated_reports_cancel_and_failed_start(qtbot, session):
 
 def test_periods_spin_is_disabled_while_a_job_runs(tab, session):
     """I6 N2: an edit during a run would leave the mask in use at the old period count."""
+    tab._builtin.setCurrentText(BUILTIN_SIN_AMP)
     tab.build_builtin(BUILTIN_SIN_AMP)
     assert tab._periods.isEnabled()
     tab._running = True
