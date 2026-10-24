@@ -289,6 +289,11 @@ class GsmCache:
         self._lock = threading.RLock()
         self._memos: dict[int, tuple[Field, dict]] = {}  # mode index -> (its input field, the base's replay memo)
         self._plain: set[int] = set()  # modes past GSM_MEMO_MAX_BYTES: plain replays from then on
+        # one replay per memo at a time (the PipelineCache.replay(memo=) contract): a cancelled query's still-running
+        # mode task keeps its mode's lock, so the next query's task for that mode waits for it (I6 R1 L2). Lock order:
+        # self._lock (the RLock) may be held when a mode lock is taken (_sum -> _trim_memos), never the reverse; a mode
+        # task holds its mode lock only inside _replay_mode, which never takes the RLock, so no cycle can form.
+        self._memo_locks = {k: threading.Lock() for k in range(1, len(modes))}
         replay = getattr(base, "replay", None)
         self._memo_ok = (
             len(modes) <= MEMO_MAX_MODES
@@ -352,16 +357,17 @@ class GsmCache:
     def _replay_mode(self, k: int, mode: Mode, s_mm: float, stop: _Either) -> tuple[Field, list[WaveWarning]]:
         """Mode ``k`` at ``s_mm`` by replay (a pool task; ``replay_warnings`` are the calling thread's, v1.11). Up
         to ``MEMO_MAX_MODES`` modes keep their input field and the base's replay memo, so a new plane costs the
-        target piece's own transform only (bit-identical to a plain replay); one task per mode at a time, as the
-        memo wants (queries are serialised)."""
+        target piece's own transform only (bit-identical to a plain replay). One task per mode memo at a time, as the
+        memo wants: queries are serialised, and the mode's lock also holds off a task a cancelled query left running."""
         _check(stop)
         if not self._memo_ok or k in self._plain:
             f = self.base.replay(self._mode_field(mode), s_mm)  # type: ignore[attr-defined]
         else:
-            entry = self._memos.get(k)
-            if entry is None:
-                entry = self._memos[k] = (self._mode_field(mode), {})
-            f = self.base.replay(entry[0], s_mm, memo=entry[1])  # type: ignore[attr-defined]
+            with self._memo_locks[k]:
+                entry = self._memos.get(k)
+                if entry is None:
+                    entry = self._memos[k] = (self._mode_field(mode), {})
+                f = self.base.replay(entry[0], s_mm, memo=entry[1])  # type: ignore[attr-defined]
         return f, self.base.replay_warnings()  # type: ignore[attr-defined]
 
     def _sum(self, s_mm: float, cancel: CancelToken | None = None) -> tuple[Field, list[WaveWarning]]:
@@ -399,11 +405,12 @@ class GsmCache:
         a mode past it drops its memo and replays plainly from then on (the same bits, more time)."""
         total = 0
         for k in sorted(self._memos):
-            field, memo = self._memos[k]
-            total += _held_bytes((field, memo), set())
-            if total > GSM_MEMO_MAX_BYTES:
-                del self._memos[k]
-                self._plain.add(k)
+            with self._memo_locks[k]:  # not while a cancelled query's leftover task still uses it
+                field, memo = self._memos[k]
+                total += _held_bytes((field, memo), set())
+                if total > GSM_MEMO_MAX_BYTES:
+                    del self._memos[k]
+                    self._plain.add(k)
 
     def at(self, s_mm: float, *, cancel: CancelToken | None = None) -> Field:
         """The mode sum at ``s_mm``; ``cancel`` (keyword extension, I5 re-review N2) is this query's own token,

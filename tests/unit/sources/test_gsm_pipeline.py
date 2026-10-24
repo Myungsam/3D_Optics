@@ -2,6 +2,7 @@
 C1/C2 Protocols; the real ``wave_pipeline`` is exercised in the AC runs once P1/P2 merge."""
 
 import math
+import threading
 from concurrent.futures import CancelledError
 from dataclasses import replace
 
@@ -26,6 +27,7 @@ from optray.wave.fft import fft_threads
 from optray.wave.metrics import second_moment_radius
 
 WL_UM = 0.633
+HANG_S = 120.0  # gated-thread tests: a deadlock fails after this, it never orders anything
 WL = WL_UM * 1e-3
 N = 512
 
@@ -628,3 +630,137 @@ def test_memo_bytes_count_every_stored_array_including_in_glass_entries(monkeypa
     _, capped = _build(_laser(m2=(1.2, 1.2)), _Recorder(3.0, cache_cls=_InGlassMemoCache))
     capped.at(5.0)
     assert sorted(capped._memos) == [1] and capped.memo_bytes() <= gsm_pipeline.GSM_MEMO_MAX_BYTES
+
+
+class _OneThreadMemoCache(_FakeCache):
+    """Records any memo entered by two threads at once. Query-A replays (``out_s_mm == A_S``) block: the one of
+    mode ``FIRST`` until ``first`` is set, every other until ``rest`` is set; query B never blocks."""
+
+    A_S, FIRST = 5.0, 1
+    cond = threading.Condition()
+    first, rest = threading.Event(), threading.Event()
+    active: dict = {}  # id(memo) -> threads inside a replay with it
+    entered_a = 0
+    violations: list = []
+    owner = None  # the GsmCache, to tell a memo's mode
+
+    def replay(self, field_in: Field, out_s_mm: float, *, memo: dict | None = None) -> Field:
+        cls = _OneThreadMemoCache
+        me = threading.get_ident()
+        with cls.cond:
+            if memo is not None:
+                inside = cls.active.setdefault(id(memo), set())
+                if inside:
+                    cls.violations.append((id(memo), sorted(inside), me))
+                inside.add(me)
+            if out_s_mm == cls.A_S:
+                cls.entered_a += 1
+            cls.cond.notify_all()
+        try:
+            if out_s_mm == cls.A_S:
+                k = next(k for k, (_, m) in cls.owner._memos.items() if m is memo)
+                assert (cls.first if k == cls.FIRST else cls.rest).wait(HANG_S)
+            return super().replay(field_in, out_s_mm)
+        finally:
+            with cls.cond:
+                if memo is not None:
+                    cls.active[id(memo)].discard(me)
+                cls.cond.notify_all()
+
+
+def test_a_cancelled_query_never_shares_a_mode_memo_with_the_next_query(monkeypatch):
+    # I6 R1 L2: after a cancel, the cancelled query's running mode tasks still hold their memos; the next query's
+    # task for the same mode must wait for them (the replay memo contract: one thread at a time). Lock order: a mode
+    # lock is never held while the cache's RLock is requested. Ordering is by events only; HANG_S just turns a
+    # deadlock into a failure. The pool (8 workers) and the query budget (4 chunks) are fixed here, so the scenario
+    # (3 leftover tasks of A + 4 chunks of B at once) is the same on any core count.
+    from concurrent.futures import ThreadPoolExecutor  # noqa: PLC0415
+
+    from optray.wave import fft as wfft  # noqa: PLC0415
+    from optray.wave.fft import fft_threads_scope  # noqa: PLC0415
+
+    pool = ThreadPoolExecutor(8, thread_name_prefix="test-gsm-l2")
+    monkeypatch.setattr(wfft, "_pool", pool)
+    cls = _OneThreadMemoCache
+    cls.first.clear()
+    cls.rest.clear()
+    cls.active, cls.violations, cls.entered_a = {}, [], 0
+    _, cache = _build(_laser(m2=(1.2, 1.2)), _Recorder(3.0, cache_cls=_OneThreadMemoCache))
+    assert len(cache.modes) - 1 == 8  # 8 replays: four chunks of two
+    cls.owner = cache
+    trying = threading.Event()  # query B reached a mode lock a leftover task holds (the fixed code has them)
+    held = threading.local()  # mode locks this thread holds
+    order_violations: list = []
+
+    class _Seen:
+        def __init__(self, inner):
+            self.inner = inner
+
+        def __enter__(self):
+            if self.inner.locked():
+                trying.set()
+                with cls.cond:
+                    cls.cond.notify_all()
+            self.inner.acquire()
+            held.n = getattr(held, "n", 0) + 1
+
+        def __exit__(self, *exc):
+            held.n -= 1
+            self.inner.release()
+
+    class _OrderedRLock:
+        """The cache's RLock, recording a request made while this thread holds a mode lock (the wrong order)."""
+
+        def __init__(self, inner):
+            self.inner = inner
+
+        def __enter__(self):
+            if getattr(held, "n", 0):
+                order_violations.append(threading.get_ident())
+            return self.inner.__enter__()
+
+        def __exit__(self, *exc):
+            return self.inner.__exit__(*exc)
+
+    for k, lock in dict(getattr(cache, "_memo_locks", {})).items():
+        cache._memo_locks[k] = _Seen(lock)
+    cache._lock = _OrderedRLock(cache._lock)
+    token = _Token()
+    done = {"a": None, "b": None}
+
+    def query(name, s, cancel):
+        with fft_threads_scope(4):  # four chunks of two modes, whatever the default budget
+            try:
+                cache.at(s, cancel=cancel)
+                done[name] = "ok"
+            except CancelledError:
+                done[name] = "cancelled"
+        with cls.cond:
+            cls.cond.notify_all()
+
+    def wait_for(predicate):
+        with cls.cond:
+            assert cls.cond.wait_for(predicate, HANG_S)
+
+    a = threading.Thread(target=query, args=("a", cls.A_S, token))
+    b = threading.Thread(target=query, args=("b", 9.0, None))
+    try:
+        a.start()
+        wait_for(lambda: cls.entered_a == 4)  # each chunk's first mode is inside its replay
+        token.flag = True
+        cls.first.set()  # chunk 1 ends its mode, sees the cancel before its next one: query A raises
+        wait_for(lambda: done["a"] is not None)
+        assert done["a"] == "cancelled"
+        b.start()
+        wait_for(lambda: done["b"] is not None or cls.violations or trying.is_set())
+    finally:
+        cls.first.set()
+        cls.rest.set()  # the leftover tasks of A end
+        a.join(HANG_S)
+        if b.is_alive() or b.ident is not None:
+            b.join(HANG_S)
+        pool.shutdown(wait=True)
+    assert cls.violations == []  # no memo ever had two threads inside a replay
+    assert done["b"] == "ok"
+    assert trying.is_set()  # not trivial: B did meet a mode a leftover of A still held
+    assert order_violations == []
