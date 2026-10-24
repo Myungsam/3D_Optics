@@ -870,7 +870,9 @@ class Session:
             return led_iter(system, glass, led, s_used[0], grid, LED_PATCHES_DEFAULT, cancel=token)
 
         warnings = (("s_clamped", S_CLAMPED_WARNING),) if clamped else ()
-        return self._start_progressive("led", gen, make_iter, on_progress, warnings, floor_clamp)
+        return self._start_progressive(
+            "led", gen, make_iter, on_progress, warnings, floor_clamp, s_of=lambda: s_used[0]
+        )  # fmt: skip
 
     def _led_floor(
         self,
@@ -929,30 +931,40 @@ class Session:
         on_progress: ProgressCallback,
         warnings: tuple[WaveWarning, ...] = (),
         prepare: Callable[[], tuple[WaveWarning, ...]] | None = None,
+        *,
+        s_of: Callable[[], float] | None = None,
     ) -> Generation:
         """Submit a background job of ``gen`` under the submit lock (same-kind supersession, generations in
         order). A start whose generation is already overtaken submits nothing and gets one cancelled
         terminal update. A bump between that check and the submit (the setter's supersede may run first)
         is caught by the check after it. ``warnings``, and those ``prepare`` returns (run on the job thread
-        before the iterator is made), ride on every update of the job."""
+        before the iterator is made), ride on every update of the job. ``s_of`` gives the s the job computes
+        (``ProgressUpdate.s_mm``, v1.13; an LED job, after ``prepare``'s floor clamp): it rides on every update,
+        heartbeats and the terminal included; no heartbeat is sent before ``prepare`` has settled it (a
+        cancel during ``prepare`` carries the s before the floor clamp)."""
         job = progressive_job(make_iter)
 
         def fn(ctx: JobContext) -> None:
             all_warnings = warnings + (prepare() if prepare is not None else ())
+            if s_of is not None:
+                ctx.set_s_mm(s_of())
             if all_warnings:
                 ctx.report(0.0, warnings=all_warnings)
             job(ctx)
 
+        s_now = s_of() if s_of is not None else None
         with self._submit_lock:  # re-entrant: a sink may start a job from a terminal delivered in here
             stale = self.generation != gen
             if not stale:
-                self._scheduler.submit(kind, gen, fn, on_progress, lane="background")
+                self._scheduler.submit(
+                    kind, gen, fn, on_progress, lane="background", s_mm=s_now, s_pending=s_of is not None
+                )  # fmt: skip
                 if self.generation != gen:
                     self._scheduler.cancel(gen, kind)
         if stale:  # delivered outside the lock
             upd = ProgressUpdate(
                 kind, gen, 0.0, 0, 0, None, 0.0, 0.0, False, True, cancelled=True,
-                message="cancelled: a newer generation exists", warnings=warnings,
+                message="cancelled: a newer generation exists", warnings=warnings, s_mm=s_now,
             )  # fmt: skip
             try:
                 on_progress(upd)

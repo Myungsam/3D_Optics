@@ -886,3 +886,28 @@ def test_a_queued_job_gets_no_heartbeat_before_it_has_run_for_heartbeat_s(sched)
     assert sink.done.wait(_WAIT)
     assert stamps["last_emit"] >= stamps["released"]
     releases[1].set()
+
+
+def test_a_jobs_s_mm_rides_on_every_update_and_a_pending_s_holds_heartbeats(sched):
+    """v1.13: ``submit(s_mm=...)`` puts the s on every update, heartbeats and the terminal included; with
+    ``s_pending`` no heartbeat is sent until the job settles its s with ``ctx.set_s_mm`` (event order)."""
+    sink = Sink()
+    settle, release = threading.Event(), threading.Event()
+
+    def fn(ctx: JobContext) -> None:
+        settle.wait(_WAIT)
+        ctx.set_s_mm(4.5)
+        ctx.report(0.1, image=np.zeros((1, 1)))
+        release.wait(_WAIT)
+
+    sched.submit("led", 1, fn, sink, s_mm=-3.0, s_pending=True)
+    time.sleep(5 * HEARTBEAT_S)  # long enough for several heartbeats, were they allowed
+    assert sink.updates() == []  # held while the s is pending
+    settle.set()
+    assert sink.wait_count(3, lambda u: u.image is None and not u.done)  # heartbeats after the s is settled
+    release.set()
+    assert sink.done.wait(_WAIT)
+    assert {u.s_mm for u in sink.updates()} == {4.5}
+    other = Sink()
+    sched.submit("mask", 1, lambda ctx: None, other)
+    assert other.done.wait(_WAIT) and {u.s_mm for u in other.updates()} == {None}
