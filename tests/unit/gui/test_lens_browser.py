@@ -149,14 +149,24 @@ def test_set_session_replaces_session(make):
     assert b.generation > gb and b.system.name == "LA1131"
 
 
-def test_search_of_large_index_is_fast(make):
+def _large_index_search(make):
     big = [ManifestEntry("thorlabs", f"P{i:05d}", "c", Path(f"/d/{i}.zmx")) for i in range(6500)]
     p = make(FakeIndex(big))
     edit = p.findChild(QtWidgets.QLineEdit)
     t0 = time.perf_counter()
     edit.setText("P0649")
-    assert time.perf_counter() - t0 < 0.5
-    assert len(_parts(p)) == 10
+    return time.perf_counter() - t0, _parts(p)
+
+
+def test_search_of_large_index_lists_the_matches(make):
+    _, parts = _large_index_search(make)
+    assert len(parts) == 10
+
+
+@pytest.mark.perf  # wall-clock assert: opt-in with --perf
+def test_search_of_large_index_is_fast(make):
+    elapsed, _ = _large_index_search(make)
+    assert elapsed < 0.5
 
 
 def test_unopenable_index_shows_its_reason(qtbot):

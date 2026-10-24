@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import threading
@@ -168,3 +169,21 @@ def test_no_deadlock_between_perf_and_six_slot_holders():
     t_perf.join(timeout=30)
     t_new.join(timeout=30)
     assert perf_done.is_set() and late_session.is_set()
+
+
+def test_perf_exclusive_leaves_a_flag_overwritten_by_another_runner():
+    """A second perf runner rewrites the flag with its pid; the first one's exit must not clear it."""
+    other = str(os.getppid())  # a live pid that is not ours
+    with locks.acquire_perf_exclusive(timeout=20):
+        locks.perf_flag_path().write_text(other)
+    try:
+        assert locks.perf_flag_path().read_text() == other
+        assert locks.perf_pending()
+    finally:
+        locks.perf_flag_path().unlink()
+
+
+def test_perf_exclusive_removes_its_own_flag():
+    with locks.acquire_perf_exclusive(timeout=20):
+        assert locks.perf_flag_path().read_text() == str(os.getpid())
+    assert not locks.perf_flag_path().exists()

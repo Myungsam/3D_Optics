@@ -28,6 +28,7 @@ import csv
 import importlib
 import importlib.util
 import math
+import os
 import sys
 import time
 import tomllib
@@ -118,6 +119,11 @@ def _percentile(values: list[float], q: float) -> float:
 def bench(tmp_path_factory):
     """Perf exclusivity, CPU idle check, and the bench CSV. Yields a ``record`` callable."""
     from tests._infra import idle, locks, semaphore
+
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        pytest.fail(
+            "perf tests need an exclusive machine: run with -n 0 (an xdist worker would wait for its own slots)"
+        )
 
     _session_factory()  # fail fast, before taking any lock, when the session module is missing
 

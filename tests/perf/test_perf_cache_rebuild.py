@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import os
 import statistics
 import sys
 import time
@@ -70,6 +71,11 @@ def _bench_module():
 def exclusive():
     """Perf exclusivity and the CPU idle check (as the AC-18 bench fixture)."""
     from tests._infra import idle, locks, semaphore
+
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        pytest.fail(
+            "perf tests need an exclusive machine: run with -n 0 (an xdist worker would wait for its own slots)"
+        )
 
     stack = getattr(semaphore, "_stack", None)
     if stack is not None:
@@ -135,8 +141,11 @@ def _timed_sections(session, positions: np.ndarray, tier: str) -> list[float]:
 
 
 def _min_p95(session, positions_of_pass, tier: str) -> float:
-    """Minimum over ``N_PASSES`` passes of the p95 section latency (after an untimed warm-up)."""
-    _timed_sections(session, positions_of_pass(0)[:N_WARMUP], tier)
+    """Minimum over ``N_PASSES`` passes of the p95 section latency (after an untimed warm-up).
+
+    The warm-up uses its own positions (pass index ``N_PASSES``, a seed no timed pass has), so no timed
+    sample is an LRU hit of the warm-up (session LRU key is ``(gen, cache, s)``)."""
+    _timed_sections(session, positions_of_pass(N_PASSES)[:N_WARMUP], tier)
     return min(_p95(_timed_sections(session, positions_of_pass(k), tier)) for k in range(N_PASSES))
 
 

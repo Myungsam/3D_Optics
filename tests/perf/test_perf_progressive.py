@@ -11,6 +11,7 @@ engine and not at the session scheduler. Limits: ``[perf].led_preview_max_s`` (L
 from __future__ import annotations
 
 import importlib
+import os
 import statistics
 import time
 import tomllib
@@ -46,6 +47,11 @@ def _resolve(key: str):
 def exclusive():
     """Perf exclusivity and the CPU idle check (as test_perf_abbe_point.py)."""
     from tests._infra import idle, locks, semaphore
+
+    if os.environ.get("PYTEST_XDIST_WORKER"):
+        pytest.fail(
+            "perf tests need an exclusive machine: run with -n 0 (an xdist worker would wait for its own slots)"
+        )
 
     stack = getattr(semaphore, "_stack", None)
     if stack is not None:
