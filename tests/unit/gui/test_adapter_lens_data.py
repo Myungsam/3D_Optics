@@ -359,3 +359,39 @@ def test_radius_column_is_the_zmx_radius_not_the_paraxial_one():
     assert rows[2].radius_mm == 1.0 / c
     assert round(rows[2].radius_mm, 4) == 13.8595
     assert math.isinf(rows[1].radius_mm) and math.isinf(rows[3].radius_mm)
+
+
+def _ball(image_gap: float):
+    """Edmund 67-380 shape (R = ±0.5 mm ball, SURF 2 DISZ = ``image_gap``), glass by the fixture."""
+    return build_system(
+        [
+            make_surface(0, thickness=math.inf),
+            make_surface(1, curv=2.0, thickness=1.0, glass_name="N-BK7", is_stop=True),
+            make_surface(2, curv=-2.0, thickness=image_gap),
+            make_surface(3),
+        ]
+    )
+
+
+def test_infinite_image_gap_gives_a_finite_system_matrix_to_the_last_vertex():
+    """W7 core round 2 N1: with ``DISZ INFINITY`` before the image (14 ball lenses) the e1 product stops at the last
+    real vertex, as cardinal does: finite, det 1, C = −1/EFL, and no RuntimeWarning (it was [[−inf, inf], [nan,
+    nan]]). The infinite gap stays its own row, with a note. A finite image gap keeps the product over every row."""
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        view = build_lens_data(_ball(math.inf), _Glass(), _WL)
+    mats = dict(view.element_matrices_e1)
+    total = mats["system"]
+    assert np.all(np.isfinite(total))
+    assert np.linalg.det(total) == pytest.approx(1.0, rel=1e-12)
+    assert total[1, 0] == pytest.approx(-1.0 / view.paraxial.cardinal_y.efl_mm, rel=1e-12)
+    assert mats["T2"][0, 1] == math.inf
+    assert any("image gap" in w for w in view.warnings)
+    finite = build_lens_data(_ball(7.0), _Glass(), _WL)
+    product = np.eye(2)
+    for _, m in finite.element_matrices_e1[:-1]:
+        product = m @ product
+    np.testing.assert_array_equal(dict(finite.element_matrices_e1)["system"], product)
+    assert not any("image gap" in w for w in finite.warnings)

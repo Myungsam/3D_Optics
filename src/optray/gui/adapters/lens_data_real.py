@@ -111,8 +111,13 @@ def build_lens_data(system: LensSystem, glass: GlassProvider, wl_um: float) -> L
                 image_s, mag = math.inf, math.nan
                 warnings.append("image at infinity: object at the front focal point")
         total = np.eye(2)
-        for _, m, _ in elements:
+        # an infinite image gap (DISZ INFINITY, the ball lenses): the product stops at the last real vertex, as
+        # cardinal does; the gap keeps its own ∞ row (W7 core round 2 N1: it was [[−inf, inf], [nan, nan]])
+        image_gap_inf = len(system.surfaces) > 2 and math.isinf(system.surfaces[-2].thickness)
+        for _, m, _ in elements[:-2] if image_gap_inf else elements:
             total = m @ total
+        if image_gap_inf:
+            warnings.append("infinite image gap (DISZ INFINITY): system matrix up to the last vertex")
         mats = (*((label, m) for label, m, _ in elements), ("system", total))
     except (ValueError, ArithmeticError, np.linalg.LinAlgError) as exc:
         # unresolved glass, GlassRangeError, infinite gap (ValueError); degenerate system numerics
