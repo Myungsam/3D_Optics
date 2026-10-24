@@ -1951,10 +1951,11 @@ def _carbide() -> LaserSource:
     return get_preset("CARBIDE CB3-120W").source
 
 
-def test_la1131_carbide_output_waist_lies_in_the_range():
-    """User decision: by default the range reaches the focus. LA1131 + the CARBIDE preset: the output waist
-    (~52.6 mm, past the image surface at 49.5 mm) lies inside s_range (the cache's own extension to the session end
-    is perf-cache's appended segment, lead decision b')."""
+def test_la1131_carbide_output_waist_lies_in_the_range_and_its_section_is_not_clamped():
+    """User decision: by default the range reaches the focus. LA1131 + the CARBIDE preset (M² 1.2, a GSM cache): the
+    output waist (~52.6 mm, past the image surface at 49.5 mm) lies inside s_range, and the section there is a wave
+    field of the cache (GsmPipeline forwards s_end_mm to its base, which appends a free segment; lead decision b'),
+    without s_clamped."""
     s = Session()
     try:
         s.set_grid(GridSpec(n=64, preview_n=32, auto_promote=False))
@@ -1967,6 +1968,8 @@ def test_la1131_carbide_output_waist_lies_in_the_range():
         vs = vertex_s_mm(s.system)
         assert hi > waist > vs[-1] and hi == pytest.approx(session_mod.auto_s_end(s.system, s._glass_provider(),
                                                                                    _carbide()))  # fmt: skip
+        res = s.section_at(waist)
+        assert res.s_mm == pytest.approx(waist) and not any(code == "s_clamped" for code, _ in res.warnings)
     finally:
         s.close()
 
@@ -2158,3 +2161,51 @@ def test_each_build_gets_the_session_end_when_its_factory_takes_s_end_mm(fake):
         _wait_state(plain, ("ready",), plain.set_source(_laser()))
     finally:
         plain.close()
+
+
+def _ac11_laser() -> LaserSource:
+    return LaserSource(wl_um=0.6328, w0_mm=(1.0, 1.0), waist_s_mm=-50.0, m2=(1.0, 1.0))
+
+
+def test_a_laser_section_past_the_image_surface_is_a_cache_plane_up_to_the_session_end():
+    """Lead decision b': the build gets the session end, the cache appends a free segment from the image-surface
+    label to it, so LA1131's output waist (past the image surface at 49.5 mm) is served unclamped."""
+    s = Session()
+    try:
+        s.set_grid(GridSpec(n=64, preview_n=32, auto_promote=False))
+        assert s.open_lens(LA1131).ok
+        gen = s.set_source(_ac11_laser())
+        _wait_state(s, ("ready",), gen)
+        waist, _ = session_mod.laser_output_waist(s.system, s._glass_provider(), _ac11_laser())
+        assert waist > vertex_s_mm(s.system)[-1]
+        assert s._full.s_range()[1] == pytest.approx(s.s_range()[1])  # the cache reaches the session end
+        res = s.section_at(waist)
+        assert res.s_mm == pytest.approx(waist) and not any(code == "s_clamped" for code, _ in res.warnings)
+    finally:
+        s.close()
+
+
+def test_the_appended_segment_equals_a_build_with_the_image_surface_moved_to_the_end():
+    """Accuracy of the extension (AC-11 style): past the image label the session's sections equal, bit for bit, those
+    of the same lens whose image surface is moved to the session end (perf-cache: the appended segment starts on
+    the last surface and is planned over its whole span, like a moved image gap)."""
+    a, b = Session(), Session()
+    try:
+        for s in (a, b):
+            s.set_grid(GridSpec(n=64, preview_n=32, auto_promote=False))
+        assert a.open_lens(LA1131).ok
+        _wait_state(a, ("ready",), a.set_source(_ac11_laser()))
+        end = a.s_range()[1]
+        image = vertex_s_mm(a.system)[-1]
+        surfs = list(a.system.surfaces)
+        surfs[-2] = replace(surfs[-2], thickness=surfs[-2].thickness + (end - image))
+        b.set_system(replace(a.system, surfaces=tuple(surfs)))
+        b.set_s_end(end)
+        _wait_state(b, ("ready",), b.set_source(_ac11_laser()))
+        for z in (image + 0.5 * (end - image), image + 0.9 * (end - image)):
+            ra, rb = a.section_at(z), b.section_at(z)
+            assert np.array_equal(ra.wave, rb.wave) and ra.dx_mm == rb.dx_mm, z
+            assert ra.radius_wave_mm == rb.radius_wave_mm
+    finally:
+        a.close()
+        b.close()
