@@ -15,7 +15,9 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from optray.contracts.engine_api import S_PANELS, PanelFactory, SessionPanel, SessionProtocol
 from optray.gui.status_panel import StatusPanel
 
-# a source edit must not reset the editor itself, the lens list or a running mask job
+# a source edit must not reset the editor itself, the lens list or the mask tab's display. set_source still
+# supersedes (cancels) a running mask job; the tab shows the cancelled update and keeps the partial image. The
+# tab follows generation changes itself (MaskTab.refresh_image_plane), so its auto out_s is not stale.
 _SOURCE_PUSH_SKIP = frozenset({"source_panel", "lens_browser", "mask_tab"})
 _log = logging.getLogger(__name__)
 POLL_INTERVAL_MS = 100
