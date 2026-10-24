@@ -350,7 +350,7 @@ def _convolve(image: F64, kernel: F64) -> F64:
 
 def _abcd_to(elements: list, d0: float, n0: float, s_mm: float) -> F64 | None:
     """Reduced 2×2 (``[y, n·θ]``) from the emitter plane ``d0`` before SURF 1 to the plane ``s_mm`` (post-surface
-    at a vertex), from ``element_matrices`` rows; None past the last element."""
+    at a vertex), from ``element_matrices`` rows; None past the last element and inside an infinite image gap."""
     m = np.array([[1.0, (d0 + min(s_mm, 0.0)) / n0], [0.0, 1.0]])
     if s_mm <= 0.0:
         return m
@@ -360,6 +360,8 @@ def _abcd_to(elements: list, d0: float, n0: float, s_mm: float) -> F64 | None:
         if name.startswith("S"):
             m = np.asarray(mat, dtype=np.float64) @ m
             continue
+        if math.isinf(mat[0][1]):  # an infinite image gap (DISZ INFINITY, W7 core M1): no paraxial J inside it
+            return m if s_mm <= s0 + S_TOL_MM else None
         end = elements[k + 1][2] if k + 1 < len(elements) else math.inf
         frac = 1.0 if s_mm >= end - S_TOL_MM else (s_mm - s0) / (end - s0)
         m = np.array([[1.0, frac * mat[0][1]], [0.0, 1.0]]) @ m

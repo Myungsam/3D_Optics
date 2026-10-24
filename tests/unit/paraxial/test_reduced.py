@@ -199,8 +199,41 @@ def test_infinite_inner_gap_rejected():
         [
             make_surface(0, thickness=math.inf),
             make_surface(1, thickness=math.inf),
-            make_surface(2),
+            make_surface(2, thickness=5.0),
+            make_surface(3),
         ]
     )
     with pytest.raises(ValueError):
         element_matrices(system, 0.55, FakeGlass({}), "y")
+
+
+BALL_N = 1.4585  # C79-80 (fused silica) near n_d
+BALL_D_MM = 1.0  # Edmund 67-380: R = ±0.5 mm
+
+
+def _ball(image_gap: float):
+    """A ball lens (Edmund 67-380 shape) with the image surface ``image_gap`` past its back vertex."""
+    return build_system(
+        [
+            make_surface(0, thickness=math.inf),
+            make_surface(1, curv=2.0 / BALL_D_MM, thickness=BALL_D_MM, glass_name="G", is_stop=True),
+            make_surface(2, curv=-2.0 / BALL_D_MM, thickness=image_gap),
+            make_surface(3),
+        ]
+    )
+
+
+def test_infinite_image_gap_is_the_last_translation():
+    """W7 core M1: ``SURF 2 DISZ INFINITY`` (14 Edmund ball lenses) is the image gap, not an inner one: it comes back
+    as an infinite translation at its start and the image surface at s = inf; every earlier element is unchanged."""
+    glass = FakeGlass({"G": BALL_N})
+    inf_rows = element_matrices(_ball(math.inf), 0.55, glass, "y")
+    finite_rows = element_matrices(_ball(10.0), 0.55, glass, "y")
+    assert [r[0] for r in inf_rows] == ["S1", "gap1-2", "S2", "gap2-3", "S3"]
+    for (la, ma, sa), (lb, mb, sb) in zip(inf_rows[:3], finite_rows[:3], strict=True):
+        assert (la, sa) == (lb, sb)
+        np.testing.assert_array_equal(ma, mb)
+    label, gap, s_gap = inf_rows[3]
+    assert s_gap == BALL_D_MM and gap[0, 1] == math.inf
+    np.testing.assert_array_equal(gap[[0, 1, 1], [0, 0, 1]], [1.0, 0.0, 1.0])
+    assert inf_rows[4][2] == math.inf

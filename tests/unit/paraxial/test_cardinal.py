@@ -370,3 +370,26 @@ def test_system_without_real_surface_raises():
     system = build_system([make_surface(0, thickness=math.inf), make_surface(1)])
     with pytest.raises(ValueError):
         cardinal_points(system, 0.55, _FixtureGlass())
+
+
+def test_ball_lens_with_an_infinite_image_distance_has_the_ball_lens_efl():
+    """W7 core M1 (Edmund 67-380..387, 391..396: ``SURF 2 DISZ INFINITY``): the image gap is dropped, so the paraxial
+    data exist; EFL = nD/(4(n−1)) and BFL = EFL − D/2 (the reviewer measured 0.7953 mm with a finite gap)."""
+    from optray.paraxial.cardinal import cardinal_points
+
+    n, d = 1.4585, 1.0
+    out = []
+    for gap in (math.inf, 7.0):
+        system = build_system(
+            [
+                make_surface(0, thickness=math.inf),
+                make_surface(1, curv=2.0 / d, thickness=d, glass_name="G", is_stop=True),
+                make_surface(2, curv=-2.0 / d, thickness=gap),
+                make_surface(3),
+            ]
+        )
+        out.append(cardinal_points(system, 0.5876, _Glass((1.0, n, 1.0, 1.0))))
+    card, finite = out
+    assert card.efl_mm == pytest.approx(n * d / (4.0 * (n - 1.0)), rel=FLOAT_REL)
+    assert card.bfl_mm == pytest.approx(card.efl_mm - d / 2.0, rel=FLOAT_REL)
+    assert card == finite

@@ -21,7 +21,8 @@ def start_s(system: LensSystem, vs: list[float], source: Source | None) -> float
     - ``LedSource`` / ``PointSource``: ``-distance_mm`` (the point itself).
     - no source and a finite object: the object surface vertex ``vs[0]``.
     - otherwise (plane wave, or an object at infinity without source): 20 % of the system length before
-      the SURF 1 vertex, but at least ``MIN_LEAD_MM``.
+      the SURF 1 vertex, but at least ``MIN_LEAD_MM``. The length is that of the last finite vertex: an infinite
+      image gap (``DISZ INFINITY``, W7 core M1) puts the image vertex at s = inf.
     """
     if isinstance(source, LaserSource):
         return min(source.waist_s_mm, -MIN_LEAD_MM)
@@ -29,4 +30,4 @@ def start_s(system: LensSystem, vs: list[float], source: Source | None) -> float
         return -source.distance_mm
     if source is None and math.isfinite(system.surfaces[0].thickness):
         return vs[0]
-    return min(-0.2 * vs[-1], -MIN_LEAD_MM)
+    return min(-0.2 * max(v for v in vs if math.isfinite(v)), -MIN_LEAD_MM)

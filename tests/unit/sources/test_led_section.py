@@ -1163,3 +1163,24 @@ def test_section_reports_the_plane_frame_of_a_tilted_system():
     )
     for acc in (accs[0], accs[-1]):  # preview and full tier
         np.testing.assert_allclose(np.asarray(acc.frame.matrix), expected, atol=1e-9)
+
+
+def test_paraxial_j_on_an_infinite_image_gap_is_finite_or_declined():
+    """W7 core M1: with ``DISZ INFINITY`` before the image (Edmund ball lenses) the image gap is an infinite
+    translation; a plane in it has no paraxial J here (None: J is measured by replay), never NaN. Planes in the lens
+    keep their J."""
+    glass = default_glass_provider()
+    ball = build_system(
+        [
+            make_surface(0, thickness=200.0),
+            make_surface(1, curv=2.0, thickness=1.0, glass_name="N-BK7", is_stop=True),
+            make_surface(2, curv=-2.0, thickness=math.inf),
+            make_surface(3),
+        ],
+        wavelengths_um=(0.53,),
+    )
+    inside = mod.paraxial_j(ball, glass, _def_led(), 0.53, 0.5)
+    assert inside is not None and np.all(np.isfinite(inside))
+    assert mod.paraxial_j(ball, glass, _def_led(), 0.53, 5.0) is None
+    at_vertex = mod.paraxial_j(ball, glass, _def_led(), 0.53, 1.0)  # the back vertex itself still has its J
+    assert at_vertex is not None and np.all(np.isfinite(at_vertex))
