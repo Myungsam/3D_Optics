@@ -312,6 +312,37 @@ def test_vertex_frames_origin_matches_surface_frames(name):
         assert np.max(np.abs(oa[finite] - ob[finite]), initial=0.0) <= TOL_FRAME
 
 
+def _origins_of(name):
+    sess, _ = _session(name)
+    return [_origin(f) for f in sess.side_view().vertex_frames]
+
+
+def test_vertex_frames_absolute_mirror_fold():
+    """Hand-computed origins, independent of ``surface_frames``: SURF 1 at 0, the fold (45 deg tilt, DISZ 50)
+    at z = 50, and the image 40 mm along +y from it after the mirror (Zemax: y' = z' x x')."""
+    o = _origins_of("mirror_fold")
+    expected = [(0.0, 0.0, 0.0), (0.0, 0.0, 50.0), (0.0, 0.0, 50.0), (0.0, 0.0, 50.0), (0.0, 40.0, 50.0)]
+    assert len(o) == 6
+    for k, e in enumerate(expected, start=1):
+        assert np.max(np.abs(o[k] - e)) <= TOL_FRAME, (k, o[k], e)
+
+
+def test_vertex_frames_absolute_tilted_plate():
+    """plate_coordbrk20: a 20 deg x-tilt, a 10 mm plate along the tilted axis, then the tilt is undone and
+    SURF 5 sits 20 mm further along global z. Right-handed rotation about +x maps z to (0, -sin, cos)."""
+    t = np.radians(20.0)
+    o = _origins_of("plate_coordbrk20")
+    expected = {
+        1: (0.0, 0.0, 0.0),
+        2: (0.0, 0.0, 0.0),
+        3: (0.0, -10.0 * np.sin(t), 10.0 * np.cos(t)),
+        4: (0.0, -10.0 * np.sin(t), 10.0 * np.cos(t)),
+        5: (0.0, -10.0 * np.sin(t), 10.0 * np.cos(t) + 20.0),
+    }
+    for k, e in expected.items():
+        assert np.max(np.abs(o[k] - e)) <= TOL_FRAME, (k, o[k], e)
+
+
 @pytest.mark.parametrize("name", SAG_SYSTEMS)
 def test_outline_axis_sample_sits_at_frame_origin(name):
     sess, _ = _session(name)
@@ -378,7 +409,7 @@ def test_mirror_fold_global_leg_after_mirror_is_perpendicular_with_disz_length()
     assert np.max(np.abs(p[5] - (0.0, 40.0, 50.0))) <= TOL_SAG
 
 
-# --- rendering (W6, offscreen): SURF 1 vertex pixel -----------------------------------------------
+# --- rendering (W6, offscreen): the drawn SURF 1 outline ------------------------------------------
 
 
 def _grab_gray(widget) -> np.ndarray:
@@ -390,7 +421,10 @@ def _grab_gray(widget) -> np.ndarray:
     return buf[..., :3].astype(float).sum(axis=2)
 
 
-def test_rendered_surf1_vertex_pixel_matches_view_transform_within_one_pixel():
+def test_rendered_surf1_outline_matches_view_transform_within_one_pixel():
+    """Render with and without the SURF 1 outline item; the pixels that differ ARE the drawn SURF 1. For every
+    pixel row of the curve, its measured column must be the view transform of the outline's (s, h) data."""
+    import pyqtgraph as pg
     from PySide6 import QtCore, QtWidgets
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
@@ -399,31 +433,54 @@ def test_rendered_surf1_vertex_pixel_matches_view_transform_within_one_pixel():
     panel.resize(900, 520)
     panel.show()
     panel.set_session(sess)
-    app.processEvents()
-
     sv = sess.side_view()
-    s1, s_end = sv.vertex_s_mm[1], sv.s_range[1]
-    vb = panel.getPlotItem().vb
-
-    # The z cursor is a 2 px line drawn at s; find its pixel column by differencing two renders.
-    panel.set_current_s(s1)
+    panel.set_current_s(sv.s_range[1])  # park the z cursor away from SURF 1
     app.processEvents()
-    at_s1 = _grab_gray(panel)
-    # Read the view transform of the rendered frame: the plot layout settles after the first paint.
+
+    vb = panel.getPlotItem().vb
+    pts = sv.outlines[1].points_sh
+    # the outline items are the only curves with one point per outline sample, added in surface order; they are
+    # found by position, not by their data, so a wrongly drawn curve is still the one measured
+    curves = [it for it in vb.addedItems if isinstance(it, pg.PlotCurveItem) and len(it.getData()[0]) == len(pts)]
+    assert len(curves) == len(sv.outlines)
+    item = curves[1]
+    _grab_gray(panel)  # the first paint is still settling (grid, ticks); compare two settled renders
+    app.processEvents()
+    with_curve = _grab_gray(panel)
+    assert np.array_equal(with_curve, _grab_gray(panel)), "render is not stable between two grabs"
     x0, x1 = vb.viewRange()[0]
+    y0, y1 = vb.viewRange()[1]
     rect = vb.sceneBoundingRect()
 
-    def expected_px(s: float) -> float:
-        scene_x = rect.left() + (s - x0) / (x1 - x0) * rect.width()
-        return panel.mapFromScene(QtCore.QPointF(scene_x, rect.center().y())).x()
+    def to_px(s: float, h: float) -> tuple[float, float]:
+        sx = rect.left() + (s - x0) / (x1 - x0) * rect.width()
+        sy = rect.top() + (y1 - h) / (y1 - y0) * rect.height()
+        p = panel.viewportTransform().map(QtCore.QPointF(sx, sy))  # exact (mapFromScene rounds to int pixels)
+        return p.x(), p.y()
 
-    panel.set_current_s(s_end)
+    item.setVisible(False)
     app.processEvents()
-    at_end = _grab_gray(panel)
-    cols = np.flatnonzero((np.abs(at_s1 - at_end) > 1.0).any(axis=0))
-    assert cols.size > 0
-    groups = np.split(cols, np.flatnonzero(np.diff(cols) > 3) + 1)
-    centers = [float(g.mean()) for g in groups]
-    measured = min(centers, key=lambda c: abs(c - expected_px(s1)))
-    assert abs(measured - expected_px(s1)) <= TOL_PX
+    without_curve = _grab_gray(panel)
+    delta = np.abs(with_curve - without_curve)
+    diff = delta > 1.0
+    assert diff.any(), "hiding the SURF 1 outline item changed nothing: it is not what is drawn"
+
+    px = np.array([to_px(s, h) for s, h in pts])
+    errs = []
+    for row in range(int(np.ceil(px[:, 1].min())) + 1, int(np.floor(px[:, 1].max()))):
+        cols = np.flatnonzero(diff[row])
+        if cols.size == 0:
+            continue
+        # expected column of the polyline on this pixel row (interpolated along the sampled outline)
+        order = np.argsort(px[:, 1])
+        expected = float(np.interp(row + 0.5, px[order, 1], px[order, 0]))
+        below = float(np.interp(row + 1.5, px[order, 1], px[order, 0]))
+        if abs(below - expected) > 1.0:  # near-horizontal stretch of the curve: its column is ill-defined per row
+            continue
+        near = cols[np.abs(cols - expected) <= 4]
+        if near.size:  # ink-weighted centroid of the pixels the outline added; pixel column c is centred at c + 0.5
+            centroid = float(np.average(near, weights=delta[row, near])) + 0.5
+            errs.append(abs(centroid - expected))
+    assert len(errs) >= 20, f"only {len(errs)} measurable rows of the drawn SURF 1"
+    assert max(errs) <= TOL_PX, f"drawn SURF 1 is off its (s, h) data by {max(errs):.2f} px"
     panel.close()

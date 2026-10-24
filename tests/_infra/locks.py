@@ -215,7 +215,10 @@ def acquire_slots(n: int, timeout: float | None = None) -> Iterator[list[int]]:
 
 @contextlib.contextmanager
 def acquire_perf_exclusive(timeout: float | None = None) -> Iterator[None]:
-    """flag -> archive.lock -> slots 0..5 -> yield -> release all -> delete flag."""
+    """flag -> archive.lock -> slots 0..5 -> yield -> release all -> delete flag (only if it still holds our pid).
+
+    Not usable from an xdist worker: the controller holds slots for the whole run, so the wait would last until
+    ``timeout``. The perf fixtures fail fast under xdist (``-n 0`` is required)."""
     timeout = default_timeout() if timeout is None else timeout
     deadline = time.monotonic() + timeout
     flag = perf_flag_path()
@@ -230,4 +233,5 @@ def acquire_perf_exclusive(timeout: float | None = None) -> Iterator[None]:
         for lock in reversed(held):
             lock.release()
         with contextlib.suppress(OSError):
-            flag.unlink()
+            if flag.read_text().strip() == str(os.getpid()):  # a second perf runner may have rewritten it
+                flag.unlink()

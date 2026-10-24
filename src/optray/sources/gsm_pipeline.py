@@ -136,7 +136,9 @@ class GsmPipeline:
     """``WavePipelineFactory`` for a partially coherent laser (module docstring).
 
     ``pipeline_factory`` (keyword extension, default ``ENTRYPOINTS["wave_pipeline"]``) builds the base pipeline;
-    ``max_modes`` keeps only that many heaviest modes on every tier.
+    ``max_modes`` keeps only that many heaviest modes on every tier; ``s_end_mm`` (W7, contract v1.14 ``set_s_end``)
+    is passed on to every base pipeline (``WavePipeline(..., s_end_mm=)``), so the cache, mode 0 and every mode
+    replay, covers the user's z range past the image label; None passes nothing.
     """
 
     def __init__(
@@ -150,6 +152,7 @@ class GsmPipeline:
         input_field: tuple[Field, PilotState] | None = None,
         pipeline_factory: Callable[..., WavePipeline] | None = None,
         max_modes: int | None = None,
+        s_end_mm: float | None = None,
     ) -> None:
         if not isinstance(source, LaserSource):
             raise ValueError("GsmPipeline needs a LaserSource")
@@ -163,13 +166,15 @@ class GsmPipeline:
         self.grid = grid
         self.surface_model = surface_model
         self.max_modes = max_modes
+        self.s_end_mm = s_end_mm
         self._factory = pipeline_factory
 
     def _make(self, source: Source, input_field: tuple[Field, PilotState] | None = None) -> WavePipeline:
         factory = self._factory or cast(Callable[..., WavePipeline], _resolve("wave_pipeline"))
-        if input_field is None:
-            return factory(self.system, self.glass, source, self.grid, self.surface_model)
-        return factory(self.system, self.glass, source, self.grid, self.surface_model, input_field=input_field)
+        kw: dict[str, object] = {} if self.s_end_mm is None else {"s_end_mm": self.s_end_mm}
+        if input_field is not None:
+            kw["input_field"] = input_field
+        return factory(self.system, self.glass, source, self.grid, self.surface_model, **kw)
 
     def _plane(self, win_src: LaserSource, preview: bool) -> InputPlane:
         return cast(InputPlane, self._make(win_src).input_plane(preview))  # type: ignore[attr-defined]

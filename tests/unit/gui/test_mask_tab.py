@@ -116,7 +116,8 @@ def test_progress_is_monotonic_in_display(qtbot):
     s.close()
 
 
-def test_cancel_ends_job_within_limit(qtbot):
+def _cancel_running_job(qtbot) -> float:
+    """Cancel a running job; returns the seconds from the click to ``job_finished`` (hang guard 3 s)."""
     s = MockSession(step_s=0.2)
     w = MaskTab(load_mask=fake_loader)
     qtbot.addWidget(w)
@@ -129,9 +130,19 @@ def test_cancel_ends_job_within_limit(qtbot):
     with qtbot.waitSignal(w.job_finished, timeout=3_000) as sig:
         w._cancel_btn.click()
     assert sig.args == [True]
-    assert time.perf_counter() - t0 <= 1.0
+    elapsed = time.perf_counter() - t0
     assert not w.running and "취소됨" in w.status_text()
     s.close()
+    return elapsed
+
+
+def test_cancel_ends_job(qtbot):
+    _cancel_running_job(qtbot)  # the waitSignal timeout is a hang guard; no wall-clock assert
+
+
+@pytest.mark.perf  # wall-clock assert: opt-in with --perf
+def test_cancel_ends_job_within_limit(qtbot):
+    assert _cancel_running_job(qtbot) <= 1.0
 
 
 def test_restart_supersedes_previous_job(qtbot):

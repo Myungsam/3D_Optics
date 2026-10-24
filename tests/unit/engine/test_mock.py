@@ -352,6 +352,7 @@ def test_callback_exception_stops_task_quietly(sess):
     assert sess.generation == 0  # start_* does not bump (F-mock-7)
 
 
+@pytest.mark.perf  # wall-clock assert: opt-in with --perf
 def test_section_under_20ms_at_256():
     s = MockSession()
     s.set_grid(GridSpec(n=256))
