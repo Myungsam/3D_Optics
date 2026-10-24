@@ -180,8 +180,8 @@ class AngularSpectrum:
             if pad != 1:
                 out = out[y0 : y0 + ny, x0 : x0 + nx].copy()
 
-        p_in = float(np.vdot(u, u).real)
-        p_out = float(np.vdot(out, out).real)
+        p_in = float(np.sum(np.abs(u) ** 2, dtype=np.float64))  # float64 sums (W7 wave L5; complex64 drifted)
+        p_out = float(np.sum(np.abs(out) ** 2, dtype=np.float64))
         s_end = field.s_mm + ds
         new_field = dataclasses.replace(field, u=out, n=medium.n, s_mm=s_end, frame=field.frame.translated_along_z(ds))
         new_pilot = PilotState(

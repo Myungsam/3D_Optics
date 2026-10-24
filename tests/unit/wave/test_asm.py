@@ -496,3 +496,16 @@ def test_ds_independent_parts_live_in_the_byte_bounded_kernel_cache():
     asm_mod.transfer_quadrant((64, 48), 0.004, 0.005, 0.5e-3, 7.0)
     assert wfft.kernel_cache.info().entries == 1 and wfft.kernel_cache.info().hits == 2
     wfft.kernel_cache.clear()
+
+
+def test_energy_ratio_is_summed_in_float64():
+    """W7 wave L5 (lead-approved, diagnostic only): P_out/P_in from float64 sums (complex64 sums drifted 4e-5 at
+    1024²); the field is unchanged."""
+    rng = np.random.default_rng(11)
+    n = 1024
+    u = (rng.standard_normal((n, n)) + 1j * rng.standard_normal((n, n))).astype(np.complex64)
+    field = Field(u, 0.002, 0.002, 0.6328, 1.0, 0.0, "plane", None, None, IDENTITY_FRAME)
+    pilot = pilot_from_waist((0.5, 0.5), (0.0, 0.0), 0.0, 1.0, 0.6328, IDENTITY_FRAME)
+    res = asm(field, pilot, 5.0, Medium(1.0, None))
+    p = lambda v: float(np.sum(np.abs(v.astype(np.complex128)) ** 2))  # noqa: E731
+    assert res.diagnostics["energy_ratio"] == pytest.approx(p(res.field.u) / p(u), rel=1e-9, abs=0)
