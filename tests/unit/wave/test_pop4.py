@@ -1462,3 +1462,50 @@ def test_led_full_tier_zero_border_zoom_stays_within_1e_6(monkeypatch):
         assert w_z == w_p and u_z.shape == u_p.shape
         a, b = u_p.astype(np.complex128), u_z.astype(np.complex128)
         assert np.linalg.norm(b - a) / np.linalg.norm(a) <= ZOOM_REL_L2
+
+
+# --- drain #6: a leg another leg follows is kept (leg_cache) ----------------------------------------------------------
+
+
+def _tight_waist(n=128, dx=0.0005, w0=0.002):
+    """A 2 µm waist on its waist plane: past zR the route is ASM through the region, then concentric."""
+    pilot = pilot_from_waist((w0, w0), (0.0, 0.0), 0.0, 1.0, GAUSS_WL_UM, IDENTITY_FRAME)
+    x = (np.arange(n) - n // 2) * dx
+    u = np.exp(-(x[None, :] ** 2 + x[:, None] ** 2) / w0**2).astype(FIELD_DTYPE)
+    return Field(u, dx, dx, GAUSS_WL_UM, 1.0, 0.0, "plane", None, None, IDENTITY_FRAME), pilot
+
+
+@pytest.mark.parametrize("bound", [False, True], ids=["planned", "bound_plan"])
+def test_an_asm_leg_another_leg_follows_is_kept_and_its_calls_stay_bit_identical(bound, monkeypatch):
+    """The ASM leg through the region (waist → zR) is the same for every plane past it: the second call from the same
+    input (planned, or on a bound plan as a replay runs) takes it from ``leg_cache`` (one AngularSpectrum run, not
+    two) and both calls equal fresh ones (nothing kept) bit for bit; a last leg (a plane inside the region) is not
+    kept."""
+    from optray.wave.propagators import asm as asm_mod
+    from optray.wave.propagators import pop4 as pop4_mod
+
+    f, p = _tight_waist()
+    prop = Pop4(grid=GridSpec(n=128, preview_n=64, auto_promote=False))
+    planes = (0.2, 0.15)
+    calls = []
+    with monkeypatch.context() as m:
+        m.setattr(pop4_mod, "leg_cache", pop4_mod.wfft.KernelCache(0))  # nothing kept: the fresh calls
+        fresh = []
+        for ds in planes:
+            record: list = []
+            fresh.append(dataclasses.replace(prop, record=record)(f, p, ds, AIR))
+            assert [row[0] for row in record] == ["asm", "concentric"]
+            calls.append(dataclasses.replace(prop, plan=tuple(record)) if bound else prop)
+    runs = []
+    real = asm_mod.AngularSpectrum.__call__
+    monkeypatch.setattr(asm_mod.AngularSpectrum, "__call__", lambda self, *a: runs.append(1) or real(self, *a))
+    pop4_mod.leg_cache.clear()
+    for call, ds, want in zip(calls, planes, fresh, strict=True):
+        res = call(f, p, ds, AIR)
+        np.testing.assert_array_equal(res.field.u, want.field.u)
+        assert (res.field.dx, res.field.ref_R, res.field.frame) == (want.field.dx, want.field.ref_R, want.field.frame)
+        assert res.diagnostics == want.diagnostics and res.warnings == want.warnings
+    assert runs == [1] and pop4_mod.leg_cache.info().hits == 1
+    pop4_mod.leg_cache.clear()
+    prop(f, p, 0.01, AIR)  # inside the region: one ASM leg, the last
+    assert pop4_mod.leg_cache.info().entries == 0

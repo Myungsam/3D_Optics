@@ -44,10 +44,14 @@ lit-pixel step and sinθ_max) depends on the residual alone. A replay that sends
 mode's memoised anchor, W6 P1) reuses it from ``input_cache``, a byte-budget LRU (``CONCENTRIC_INPUT_CACHE_MAX_BYTES``)
 whose stored arrays are read-only. The key holds the grid, the radii, the padding and a strided sample of the
 residual; a hit counts only when the stored input equals the residual exactly, so it returns the bits a fresh build
-would. The kernel product is written to a separate buffer, never into the cached spectrum. That buffer comes from a
-lock-protected free list (at most ``SCRATCH_MAX_PER_SHAPE`` per padded shape, W6 P2a): a fresh 16 MB array per call
-page-faults in the product and the inverse FFT. A call holds its buffer alone and returns it after the cropped result
-is copied out; the product overwrites every element, so a reused buffer gives the bits a new one would.
+would. A ``plane`` input is keyed by the plane field itself (its grid, plane, wavelength, the pilot and the medium
+index, the same strided sample, confirmed in full against a stored copy of ``u``), so a hit also skips building its
+residual against the pilot sphere (``_plane_residual``; drain #6: past a focus every plane of a GSM mode's replay
+starts from the same ASM-leg output). The kernel product is written to a separate buffer, never into the cached
+spectrum. That buffer comes from a lock-protected free list (at most ``SCRATCH_MAX_PER_SHAPE`` per padded shape,
+W6 P2a): a fresh 16 MB array per call page-faults in the product and the inverse FFT. A call holds its buffer alone
+and returns it after the cropped result is copied out; the product overwrites every element, so a reused buffer gives
+the bits a new one would.
 """
 
 from __future__ import annotations
@@ -182,6 +186,33 @@ def _input_side(res, du, dv, ref_R, pad, workers):
     if not (built and entry is built[0]) and not np.array_equal(entry[0], res):
         entry = _input_entry(res, du, dv, ref_R, pad, workers)
     return entry[1:]
+
+
+def _plane_input_side(field: Field, pilot: PilotState, n: float, pad: int, workers):
+    """``(shape, radii, θ, du, dv, spectrum, lit step, sinθ_max)`` of a ``plane`` input from ``input_cache``, keyed by
+    the plane field (module docstring, "Input cache"); a key hit counts only when its stored ``u`` equals the field's
+    exactly, otherwise the entry is built afresh (and not stored)."""
+    u = np.asarray(field.u)
+    flat = u.reshape(-1)
+    sample = flat[:: max(1, flat.size // INPUT_KEY_SAMPLES)]
+    key = (
+        "concentric-plane-input", u.shape, str(u.dtype), float(field.dx), float(field.dy), float(field.s_mm),
+        float(field.wl0_um), float(n), np.asarray(pilot.Q, np.complex128).tobytes(), float(pilot.s_mm),
+        float(pilot.wl0_um), pad, hash(sample.tobytes()),
+    )  # fmt: skip
+    built = []
+
+    def build():
+        res, r1, theta, du, dv = _plane_residual(field, pilot, n)
+        _, spec, lit, sin_theta = _input_entry(res, du, dv, r1, pad, workers)
+        built.append((u.copy(), spec, lit, sin_theta, res.shape, r1, theta, du, dv))
+        return built[0]
+
+    entry = input_cache.get(key, build)
+    if not (built and entry is built[0]) and not np.array_equal(entry[0], u):
+        entry = (None, *build()[1:])
+    _, spec, lit, sin_theta, shape, r1, theta, du, dv = entry
+    return shape, r1, theta, du, dv, spec, lit, sin_theta
 
 
 def _residual_asm(spec, shape, du, dv, wl0_mm, n, zu, zv, limit, workers):
@@ -336,10 +367,13 @@ class ConcentricTransfer:
         if self.pad not in (1, 2):
             raise ValueError(f"pad must be 1 or 2, got {self.pad}")
         n = medium.n
+        cached = None  # a plane input's input side, residual included (module docstring, "Input cache")
         if field.representation == "sphere_exact":
             r1 = (float(field.ref_R[0]), float(field.ref_R[1]))
             res = np.asarray(field.u, np.complex128)
             theta, du, dv = 0.0, field.dx, field.dy
+        elif field.representation == "plane" and ds != 0.0:
+            shape, r1, theta, du, dv, *cached = _plane_input_side(field, pilot, n, self.pad, self.workers)
         elif field.representation == "plane":
             res, r1, theta, du, dv = _plane_residual(field, pilot, n)
         else:
@@ -361,10 +395,14 @@ class ConcentricTransfer:
             out, lu, lv = res.copy(), math.inf, math.inf
             lit_in, sin_theta = lit_phase_step(res), _sin_theta_max(res, du, dv, r1)
         else:
-            spec, lit_in, sin_theta = _input_side(res, du, dv, r1, self.pad, self.workers)
+            if cached is None:
+                spec, lit_in, sin_theta = _input_side(res, du, dv, r1, self.pad, self.workers)
+                shape = res.shape
+            else:
+                spec, lit_in, sin_theta = cached
             wcancel.poll()  # between the input FFT and the residual ASM (I6 R2; reads the token only)
             out, lu, lv = _residual_asm(
-                spec, res.shape, du, dv, field.wl0_mm, n, ds / mu, ds / mv, self.limit, self.workers
+                spec, shape, du, dv, field.wl0_mm, n, ds / mu, ds / mv, self.limit, self.workers
             )
         out /= math.sqrt(mu * mv)
         dx2, dy2 = du * mu, dv * mv

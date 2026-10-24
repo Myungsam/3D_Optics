@@ -283,6 +283,28 @@ def test_concentric_input_cache_hits_on_the_same_input_and_stays_bit_identical(r
     assert cmod.input_cache.info().misses == 2 and cmod.input_cache.info().entries == 2
 
 
+def test_a_plane_input_cache_hit_skips_its_residual_and_stays_bit_identical(monkeypatch):
+    """Drain #6: a ``plane`` input is keyed by the plane field, so a hit also skips ``_plane_residual`` (the
+    pilot-sphere residual: an exp over the grid); a fresh call (nothing cached) gives the same bits."""
+    f, p = _beam(-60.0, 0.05, 128, 0.02)
+    cmod.input_cache.clear()
+    calls = []
+    real = cmod._plane_residual
+    monkeypatch.setattr(cmod, "_plane_residual", lambda *a: calls.append(1) or real(*a))
+    for ds in (20.0, 7.5, 33.0):
+        got = concentric(f, p, ds, AIR)
+        assert calls == [1]
+        want = _fresh(concentric, f, p, ds, monkeypatch)
+        np.testing.assert_array_equal(got.field.u, want.field.u)
+        assert (got.field.dx, got.field.ref_R, got.field.frame) == (want.field.dx, want.field.ref_R, want.field.frame)
+        assert got.diagnostics == want.diagnostics and got.warnings == want.warnings
+        calls.clear()
+        calls.append(1)
+    finer = dataclasses.replace(f, dx=0.019, dy=0.019)  # same samples on another grid: another residual
+    concentric(finer, p, 20.0, AIR)
+    assert calls == [1, 1] and cmod.input_cache.info().entries == 2
+
+
 def test_concentric_input_cache_key_collision_recomputes(monkeypatch):
     f, p = _beam(-60.0, 0.05, 128, 0.02)
     u = f.u.copy()
@@ -298,10 +320,11 @@ def test_concentric_input_cache_key_collision_recomputes(monkeypatch):
     assert got.diagnostics == want.diagnostics
 
 
-def test_concentric_input_cache_evicts_past_its_budget(monkeypatch):
-    f, p = _beam(-60.0, 0.05, 64, 0.02)
-    g, _ = _beam(-60.0, 0.06, 64, 0.02)
-    entry = 64 * 64 * 16 * 5  # input copy + 2× padded complex128 spectrum
+@pytest.mark.parametrize(("rep", "copy_bytes"), [("plane", 8), ("sphere_exact", 16)])
+def test_concentric_input_cache_evicts_past_its_budget(monkeypatch, rep, copy_bytes):
+    f, p = _beam(-60.0, 0.05, 64, 0.02, rep=rep)
+    g, _ = _beam(-60.0, 0.06, 64, 0.02, rep=rep)
+    entry = 64 * 64 * (copy_bytes + 16 * 4)  # input copy (a plane field's c64 u, else the c128 residual) + spectrum
     monkeypatch.setattr(cmod, "input_cache", wfft.KernelCache(int(1.5 * entry)))
     first = concentric(f, p, 20.0, AIR)
     concentric(g, p, 20.0, AIR)
@@ -403,17 +426,27 @@ def test_concentric_free_buffers_stay_within_the_byte_cap_across_shapes(monkeypa
 
 def test_clear_caches_empties_every_fft_layer_cache_and_results_stay_bit_identical():
     from optray.wave.propagators import asm as asm_mod
+    from optray.wave.propagators import pop4 as pop4_mod
 
     f, p = _beam(-60.0, 0.05, 128, 0.02, rep="sphere_exact")
     g, q = _beam(0.0, 0.2, 128, 0.02)
+    h, r = _beam(0.0, 0.002, 128, 0.0005)  # a 2 µm waist: ASM through its region, then concentric (pop4.leg_cache)
     wfft.clear_caches()
-    first = (concentric(f, p, 20.0, AIR).field.u, asm_mod.asm(g, q, 30.0, AIR).field.u)
+
+    def run():
+        return (
+            concentric(f, p, 20.0, AIR).field.u,
+            asm_mod.asm(g, q, 30.0, AIR).field.u,
+            pop4_mod.pop4(h, r, 0.2, AIR).field.u,
+        )
+
+    first = run()
     assert wfft.kernel_cache.info().entries and cmod.input_cache.info().entries and cmod._scratch
-    assert any(k[0] == "asm_parts" for k in wfft.kernel_cache._entries)
+    assert any(k[0] == "asm_parts" for k in wfft.kernel_cache._entries) and pop4_mod.leg_cache.info().entries
     wfft.clear_caches()
     assert wfft.kernel_cache.info() == (0, 0, 0, 0) and cmod.input_cache.info() == (0, 0, 0, 0)
-    assert not cmod._scratch
-    again = (concentric(f, p, 20.0, AIR).field.u, asm_mod.asm(g, q, 30.0, AIR).field.u)
+    assert not cmod._scratch and pop4_mod.leg_cache.info() == (0, 0, 0, 0)
+    again = run()
     for x, y in zip(first, again, strict=True):
         np.testing.assert_array_equal(x, y)
 

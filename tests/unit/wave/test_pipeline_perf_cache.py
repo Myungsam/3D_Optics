@@ -188,6 +188,57 @@ def test_waist_anchor_is_decided_once_per_plane(replay_cases, monkeypatch):
     assert seg._waist_anchor(d) == first
 
 
+def _routed_waist_anchor(seg, d):
+    """``_Segment._waist_anchor``'s leg check run in full (``_route`` + ``_legs``), for a plane nearer the waist."""
+    prop, (f0, p0) = seg.prop, seg.start
+    _, _, route, cur = prop._route(f0, p0, d - seg.origin_d)
+    legs = prop._legs(route, cur, p0)
+    if [kind for kind, _, _ in legs] != ["concentric"]:
+        return True
+    cut = prop.handoff[0] if prop.handoff else None
+    return cut is not None and min(legs[0][1], legs[0][2]) < cut < max(legs[0][1], legs[0][2])
+
+
+def test_a_plane_across_the_start_pilots_waist_plane_takes_the_waist_anchor_without_routing(
+    replay_cases, la1131, glass, monkeypatch
+):
+    """Drain #6: a span from the start across its pilot's waist plane never routes as one concentric leg, so a plane
+    nearer the waist whose span crosses that plane takes the waist anchor with no ``_route`` (an FFT and a
+    re-reference per new plane: most planes of the appended segment); the other planes keep the leg check. The answer
+    is the full check's on both sides of the waist (a focusing paraxial lens; LA1131's appended segment)."""
+    from optray.wave.pilot import waist_plane_s_mm
+
+    source = LaserSource(WL_UM, (1.0, 1.0), -50.0, (1.0, 1.0))
+    image = pl.WavePipeline(la1131, glass, source, GRID).build_cache().s_range()[1]
+    ext = pl.WavePipeline(la1131, glass, source, GRID, s_end_mm=image + 15.0).build_cache()
+    segs = [next(p for p in _segments(replay_cases[1][0]) if p.waist is not None), ext._pieces[-1]]
+    assert segs[1].branch and segs[1].waist is not None
+    routes = []
+    real = Pop4._route
+
+    def counting(self, *args, **kw):
+        routes.append(1)
+        return real(self, *args, **kw)
+
+    crossed = 0
+    for seg in segs:
+        p0 = seg.start[1]
+        w = waist_plane_s_mm(p0) - p0.s_mm
+        half = 0.5 * abs(seg.waist_d - seg.origin_d)
+        for d in np.linspace(seg.waist_d - 0.9 * half, min(seg.length, seg.waist_d + 0.9 * half), 9):
+            if not abs(d - seg.waist_d) < abs(d - seg.origin_d):
+                continue
+            across = min(0.0, d - seg.origin_d) < w < max(0.0, d - seg.origin_d)
+            monkeypatch.setattr(Pop4, "_route", counting)
+            routes.clear()
+            got = seg._waist_anchor(float(d))
+            monkeypatch.setattr(Pop4, "_route", real)
+            assert routes == ([] if across else [1]), (seg.lo, d)
+            assert got == _routed_waist_anchor(seg, float(d)), (seg.lo, d)
+            crossed += across
+    assert crossed >= 6
+
+
 # --- per-replay work kept (prof-mask cause 2) --------------------------------------------------------------------------
 
 
@@ -1215,3 +1266,26 @@ def test_the_appended_segment_is_the_build_with_the_image_surface_moved_to_s_end
         if abcd:
             want = laser_envelope(la1131, glass, source, np.array([q]))[0][0]
             assert float(np.asarray(second_moment_radius(a))[0]) == pytest.approx(want, rel=tol), q
+
+
+@pytest.mark.parametrize("promote", [False, True], ids=["fixed_grid", "auto_promote"])
+def test_replays_past_the_image_label_land_on_the_builds_grid(la1131, glass, promote):
+    """Drain #6 (correctness): a replay of another input (a wider TEM00, as a GSM mode is) through the appended
+    segment runs the build's frozen plan with its grids, the Debye leg's focal grid included: its field has at(s)'s
+    shape, pitch and frame and no "격자 간격" note, as on the old range; the build's own input still gives at(s) bit
+    for bit. (The Debye leg used to pick its focal pitch from each input's NA: every mode landed on its own grid, was
+    resampled by GsmCache and warned nyquist.)"""
+    source = LaserSource(WL_UM, (1.0, 1.0), -50.0, (1.0, 1.0))
+    grid = GridSpec(n=128, preview_n=64, n_max=512, auto_promote=promote)
+    plane = pl.WavePipeline(la1131, glass, source, grid).input_plane()
+    given = _tem00_input(plane, 1.0, -50.0)
+    image = pl.WavePipeline(la1131, glass, source, grid, input_field=given).build_cache().s_range()[1]
+    ext = pl.WavePipeline(la1131, glass, source, grid, input_field=given, s_end_mm=image + 15.0).build_cache()
+    assert any(row[0] == "debye" for prop in ext._pieces[-1].plans.values() for row in prop.plan)
+    other = _tem00_input(plane, 1.15, -50.0)[0]
+    for s in (image - 2.0, image, image + 2.0, image + 8.0, image + 15.0):
+        ref = ext.at(s)
+        out = ext.replay(other, s)
+        assert (out.u.shape, out.dx, out.dy, out.frame) == (ref.u.shape, ref.dx, ref.dy, ref.frame), s
+        assert not [t for _, t in ext.replay_warnings() if "격자 간격" in t], s
+        np.testing.assert_array_equal(ext.replay(given[0], s).u, ref.u, err_msg=f"s = {s}")
