@@ -246,6 +246,7 @@ Cancel: :meth:`WavePipeline.build_cache` checks the token between operators and 
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import importlib
 import math
@@ -994,7 +995,8 @@ class PipelineCache:
         """The LRU entry of the snapped plane, evaluated once: a caller that finds the same plane being evaluated
         by another thread waits for it and takes the LRU hit; when that evaluation raised (or the entry is gone
         again), it evaluates itself. ``cancel`` is polled while evaluating (``wave.cancel.scope``) and while
-        waiting; a cancelled evaluation stores nothing and wakes the waiters, which evaluate themselves."""
+        waiting; a cancelled evaluation stores nothing and wakes the waiters, which evaluate themselves. Without
+        ``cancel`` the evaluation keeps the caller's own scope (W7 round 2 R2-L2)."""
         s = self._snap(s_mm)
         key = s
         while True:
@@ -1011,7 +1013,7 @@ class PipelineCache:
                 if cancel is not None and cancel.is_cancelled():
                     raise CancelledError(f"section at s = {s} mm cancelled")
         try:
-            with wcancel.scope(cancel):
+            with wcancel.scope(cancel) if cancel is not None else contextlib.nullcontext():
                 field, pilot, warnings = self._evaluate(s)
             here = tuple(w for label, w in self.located if label <= s + S_TOL_MM)
             value = (field, pilot, (*here, *warnings))

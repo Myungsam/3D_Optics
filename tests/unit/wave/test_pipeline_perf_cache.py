@@ -542,6 +542,25 @@ def test_a_query_token_stops_an_in_glass_query_at_its_next_poll_and_stores_nothi
         np.testing.assert_array_equal(cache.at(s, cancel=_Token(True)).u, u)  # kept in the LRU: served
 
 
+def test_a_token_free_query_keeps_an_enclosing_scope_token(glass):
+    """W7 round 2 R2-L2: ``at(s)`` without ``cancel`` evaluates under the caller's own ``wave.cancel.scope`` (it does
+    not clear it): inside a scope whose token is set, an uncached plane stops at its first poll (CancelledError)
+    and stores nothing; outside it, the same plane gives the plain result."""
+    from concurrent.futures import CancelledError
+
+    system = _load("45-089")
+    source = LaserSource(0.5876, (1.0, 1.0), -50.0, (1.0, 1.0))
+    grid = GridSpec(n=128, preview_n=64, auto_promote=False)
+    cache, fresh = (pl.WavePipeline(system, glass, source, grid).build_cache() for _ in range(2))
+    for s in (1.0, 30.0):  # an in-glass plane and a free-segment plane, both uncached
+        with pl.wcancel.scope(_Token(True)), pytest.raises(CancelledError):
+            cache.at(s)
+        assert s not in cache._lru and cache._running == {}, s
+        with pl.wcancel.scope(_Token(False)):
+            inside = np.asarray(cache.at(s).u).copy()
+        np.testing.assert_array_equal(inside, fresh.at(s).u)
+
+
 def test_a_waiter_with_a_set_token_stops_waiting_for_another_threads_evaluation(glass, monkeypatch):
     """W7 L3: a second query of a plane another thread is evaluating waits for it, but leaves once its own token is
     set (CancelledError), while the evaluation completes for the first caller."""
