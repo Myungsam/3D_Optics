@@ -154,6 +154,13 @@ class SourcePanel(QtWidgets.QWidget):
         self.laser_m2_link = QtWidgets.QCheckBox("y = x")
         self.laser_m2_link.setObjectName("laser_m2_linked")
         self.laser_m2_link.setChecked(True)
+        self.laser_obj = _spin("laser_object_distance_mm", 1e-3, 1e9, _FALLBACK_DISTANCE_MM, " mm")
+        self.laser_obj.setToolTip(
+            "Object (mask) distance from the SURF 1 vertex. Any source can set it; the ZMX value is the initial one."
+        )
+        self.laser_obj_inf = QtWidgets.QCheckBox("\u221e")
+        self.laser_obj_inf.setObjectName("laser_object_infinity")
+        self.laser_obj_inf.setToolTip("Object at infinity (a mask needs a finite distance)")
         for link in (self.laser_w0_link, self.laser_m2_link):
             link.setToolTip("While checked, y follows x; editing y directly unchecks it")
         laser_page = QtWidgets.QWidget()
@@ -165,6 +172,7 @@ class SourcePanel(QtWidgets.QWidget):
         lf.addRow("Waist position s", self.laser_waist)
         lf.addRow("M² x", self.laser_m2)
         lf.addRow("M² y", self._with_link(self.laser_m2_y, self.laser_m2_link))
+        lf.addRow("Object distance", self._with_link(self.laser_obj, self.laser_obj_inf))
 
         # led
         self.led_x = _spin("led_emitter_x_mm", _MIN_EMITTER_MM, 1e4, 1.0, " mm")
@@ -223,6 +231,8 @@ class SourcePanel(QtWidgets.QWidget):
         self.laser_m2.valueChanged.connect(self._m2_edited)
         self.laser_m2_y.valueChanged.connect(lambda _v: self._y_edited(self.laser_m2_link))
         self.laser_d.valueChanged.connect(self._d_edited)
+        self.laser_obj.valueChanged.connect(self._object_edited)
+        self.laser_obj_inf.toggled.connect(self._object_edited)
         self.laser_w0_link.toggled.connect(lambda on: self._relink(on, self.laser_w0, self.laser_w0_y))
         self.laser_m2_link.toggled.connect(lambda on: self._relink(on, self.laser_m2, self.laser_m2_y))
         self.kind.currentIndexChanged.connect(self._kind_changed)
@@ -283,8 +293,19 @@ class SourcePanel(QtWidgets.QWidget):
 
     def _show_session_distance(self) -> None:
         d = self._session_distance()
-        if d is not None and math.isfinite(d) and d > 0:
+        if d is None:
+            return
+        if math.isfinite(d) and d > 0:
             self.led_dist.setValue(d)
+        self._show_object_distance(d)
+
+    def _show_object_distance(self, d: float) -> None:
+        """Echo ``d`` (mm, inf allowed) in the laser-page object distance widgets without pushing."""
+        infinite = not math.isfinite(d)
+        if not infinite and d > 0:
+            self._follow(self.laser_obj, d)
+        self._set_link(self.laser_obj_inf, infinite)
+        self.laser_obj.setEnabled(not infinite)
 
     def _seed_from_defaults(self) -> None:
         d = self._defaults
@@ -442,6 +463,33 @@ class SourcePanel(QtWidgets.QWidget):
             self._follow(y, x.value())
             self._edited()
 
+    def _object_edited(self, *_args: object) -> None:
+        """Object (mask) distance for any source: ``set_object_distance`` (D12: a laser keeps its position)."""
+        session = self._session
+        if self._loading or session is None:
+            return
+        infinite = self.laser_obj_inf.isChecked()
+        self.laser_obj.setEnabled(not infinite)
+        self._write_object_distance(math.inf if infinite else self.laser_obj.value())
+
+    def _write_object_distance(self, d: float) -> bool:
+        session = self._session
+        if session is None:
+            return False
+        try:
+            session.set_object_distance(d)
+        except (ValueError, TypeError) as exc:
+            self._set_error(str(exc) or type(exc).__name__)
+            return False
+        self._set_error(None)
+        src = session.source
+        if isinstance(src, LedSource) and math.isfinite(d):  # D12: an LED source follows the object distance
+            self._follow(self.led_dist, d)
+        self._update_distance_note(src)
+        if src is not None:
+            self.source_pushed.emit(src)  # lets the window refresh dependants (paraxial summary, mask plane)
+        return True
+
     def _mark_custom(self) -> None:
         if self.preset.currentIndex() != 0 and not self._loading:
             self.preset.blockSignals(True)
@@ -520,6 +568,10 @@ class SourcePanel(QtWidgets.QWidget):
             self.laser_m2_y.setValue(1.0)
             self._set_link(self.laser_m2_link, True)
             self.preset.setCurrentIndex(0)
+            self._show_object_distance(d.object_distance_mm)
         finally:
             self._loading = False
+        current = self._session_distance()
+        if current is None or current != d.object_distance_mm:  # a distance the LED page wrote stays otherwise
+            self._write_object_distance(d.object_distance_mm)
         self._push()

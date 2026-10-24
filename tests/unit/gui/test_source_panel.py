@@ -437,3 +437,118 @@ def test_refused_preset_reverts_combo_to_last_accepted_entry(qtbot):
     _w(panel, "laser_m2").setValue(2.0)  # an edit returns to Custom, which becomes the last accepted entry
     combo.setCurrentIndex(2)
     assert combo.currentIndex() == 0
+
+
+# -- W7 M1: object (mask) distance for every source ---------------------------------------------
+
+
+class _InfSession(MockSession):
+    """Mock whose ZMX object is at infinity, like LA1131."""
+
+    def zmx_defaults(self):
+        return SourceDefaults(wl_um=0.5876, object_distance_mm=math.inf, beam_diameter_mm=22.86)
+
+    def __init__(self):
+        super().__init__()
+        self.set_object_distance(math.inf)
+        self.distances: list[float] = []
+
+    def set_object_distance(self, distance_mm):
+        if hasattr(self, "distances"):
+            self.distances.append(distance_mm)
+        return super().set_object_distance(distance_mm)
+
+
+def _inf_panel(qtbot):
+    session = _InfSession()
+    panel = SourcePanel()
+    qtbot.addWidget(panel)
+    panel.set_session(session)
+    return panel, session
+
+
+def test_laser_page_shows_zmx_object_at_infinity(qtbot):
+    panel, _ = _inf_panel(qtbot)
+    assert _w(panel, "laser_object_infinity").isChecked()
+    assert not _w(panel, "laser_object_distance_mm").isEnabled()
+
+
+def test_laser_object_distance_calls_set_object_distance(qtbot):
+    panel, session = _inf_panel(qtbot)
+    inf = _w(panel, "laser_object_infinity")
+    inf.setChecked(False)
+    assert math.isfinite(session.paraxial().object_distance_mm)
+    assert _w(panel, "laser_object_distance_mm").isEnabled()
+    _w(panel, "laser_object_distance_mm").setValue(250.0)
+    assert session.paraxial().object_distance_mm == 250.0
+    assert isinstance(session.source, LaserSource)  # the laser keeps its own position (D12)
+    inf.setChecked(True)
+    assert math.isinf(session.paraxial().object_distance_mm)
+    assert not _w(panel, "laser_object_distance_mm").isEnabled()
+
+
+def test_object_distance_echoes_external_write_on_refresh(qtbot):
+    panel, session = _inf_panel(qtbot)
+    session.set_object_distance(80.0)
+    panel.refresh()
+    assert not _w(panel, "laser_object_infinity").isChecked()
+    assert _w(panel, "laser_object_distance_mm").value() == 80.0
+    session.set_object_distance(math.inf)
+    panel.refresh()
+    assert _w(panel, "laser_object_infinity").isChecked()
+
+
+def test_reset_restores_object_distance_written_by_led_page(qtbot):
+    """AC-22 style: ZMX values are the initial values; Reset brings the distance back, not only wl/beam."""
+    panel, session = _inf_panel(qtbot)
+    kind = _w(panel, "source_kind")
+    kind.setCurrentIndex(kind.findData("led"))
+    _w(panel, "led_distance_mm").setValue(150.0)
+    assert session.paraxial().object_distance_mm == 150.0
+    _w(panel, "source_reset").click()
+    assert isinstance(session.source, LaserSource)
+    assert math.isinf(session.paraxial().object_distance_mm)
+    assert _w(panel, "laser_object_infinity").isChecked()
+
+
+def test_reset_restores_finite_zmx_distance_after_laser_override(qtbot):
+    session = MockSession()
+    panel = SourcePanel()
+    qtbot.addWidget(panel)
+    panel.set_session(session)
+    zmx_d = session.zmx_defaults().object_distance_mm
+    _w(panel, "laser_object_infinity").setChecked(True)
+    assert math.isinf(session.paraxial().object_distance_mm)
+    _w(panel, "source_reset").click()
+    assert session.paraxial().object_distance_mm == zmx_d
+    assert _w(panel, "laser_object_distance_mm").value() == zmx_d
+
+
+def test_object_distance_rejection_is_shown(qtbot):
+    class _Rejecting(_InfSession):
+        def set_object_distance(self, distance_mm):
+            if distance_mm == 123.0:
+                raise ValueError("bad distance")
+            return super().set_object_distance(distance_mm)
+
+    session = _Rejecting()
+    panel = SourcePanel()
+    qtbot.addWidget(panel)
+    panel.set_session(session)
+    _w(panel, "laser_object_infinity").setChecked(False)
+    _w(panel, "laser_object_distance_mm").setValue(123.0)
+    assert "bad distance" in _w(panel, "source_error").text()
+
+
+def test_real_session_la1131_object_distance_from_laser_page(qtbot, real_session):
+    lens = Path(__file__).resolve().parents[2] / "data" / "zmx" / "LA1131.zmx"
+    assert real_session.open_lens(lens).ok
+    panel = SourcePanel()
+    qtbot.addWidget(panel)
+    panel.set_session(real_session)
+    assert _w(panel, "laser_object_infinity").isChecked()
+    _w(panel, "laser_object_infinity").setChecked(False)
+    _w(panel, "laser_object_distance_mm").setValue(300.0)
+    assert real_session.paraxial().object_distance_mm == 300.0
+    _w(panel, "source_reset").click()
+    assert math.isinf(real_session.paraxial().object_distance_mm)
