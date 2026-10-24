@@ -899,6 +899,7 @@
         }
       },
       "constants": {
+        "IDENTITY_FRAME": "Frame(matrix=((1.0, 0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0), (0.0, 0.0, 0.0, 1.0)))",
         "INTERSECT_MAX_ITER": "30",
         "INTERSECT_TOL_MM": "1e-12",
         "PARABASAL_EPS": "(0.001, 1e-05)"
