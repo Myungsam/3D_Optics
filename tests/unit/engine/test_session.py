@@ -2314,3 +2314,34 @@ def test_an_led_section_in_the_old_range_is_unchanged_by_the_session_end():
         assert plain.is_preview and np.array_equal(img_old, np.asarray(plain.image()))
     finally:
         s.close()
+
+
+def test_an_led_section_past_the_image_surface_equals_a_moved_image_surface():
+    """r2-m1 (lead decision b' for LED): with the session end passed to the LED point pipelines, an LED section past
+    LA1131's image surface equals, bit for bit, the same lens with its image surface moved to that end (preview tier,
+    real pipelines). The end is 80.0 mm: an end that rounds like thickness + delta, so the appended segment and the
+    moved image gap sum their path in the same order (other ends differ by float summation only, ~1e-13 relative)."""
+    grid = GridSpec(n=64, preview_n=32, auto_promote=False)
+    a, b = Session(), Session()
+    try:
+        assert a.open_lens(LA1131).ok
+        for s in (a, b):
+            s.set_grid(grid)
+        a.set_source(_small_led(80.0))
+        image = vertex_s_mm(a.system)[-1]
+        end = 80.0
+        a.set_s_end(end)
+        surfs = list(a.system.surfaces)
+        surfs[-2] = replace(surfs[-2], thickness=surfs[-2].thickness + (end - image))
+        b.set_system(replace(a.system, surfaces=tuple(surfs)))
+        b.set_source(_small_led(80.0))
+        b.set_s_end(end)
+        for z in (image + 0.5 * (end - image), image + 0.9 * (end - image)):
+            img_a, upd_a = _led_preview(a, z)
+            img_b, upd_b = _led_preview(b, z)
+            assert upd_a.s_mm == upd_b.s_mm == z
+            assert (upd_a.dx_mm, upd_a.dy_mm) == (upd_b.dx_mm, upd_b.dy_mm), z
+            assert np.array_equal(img_a, img_b), z
+    finally:
+        a.close()
+        b.close()
