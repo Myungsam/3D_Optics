@@ -2246,27 +2246,28 @@ def test_a_laser_still_takes_an_infinite_object_distance_and_an_led_then_brings_
 
 
 def test_an_led_job_gets_the_session_end_when_its_iterator_takes_s_end_mm(prog):
-    """r2-m1 (lead decision b' for LED): the LED point-source pipelines reach the session end too; the session passes
-    it as ``s_end_mm`` to an iterator that takes the keyword by name, and set_s_end changes it. An iterator without
+    """r2-m1 (lead decision b' for LED): for a plane past the image surface the LED point-source pipelines reach the
+    session end; the session passes it as ``s_end_mm`` to an iterator that takes the keyword by name, and set_s_end
+    changes it. A plane inside the old range (up to the image surface) gets no ``s_end_mm``: bitwise the same result
+    without the extension, which only cost the first preview (drain #8: AC-19 LED 165 -> 231 ms). An iterator without
     the keyword (the C5 fake) is called as before."""
-    ends: list = []
+    calls: list = []
 
     def led_iter(system, glass, led, s_mm, grid, patches=LED_PATCHES_DEFAULT, *, cancel=None, s_end_mm=None):
-        ends.append(s_end_mm)
+        calls.append((s_mm, s_end_mm))
         return prog.led(system, glass, led, s_mm, grid, patches, cancel=cancel)
 
     s = Session(led_section_iter=led_iter)
     try:
-        s.set_system(_thin_lens())
+        s.set_system(_thin_lens())  # image surface at s = 200
         s.set_source(_led(80.0))
-        for set_end in (None, 400.0):
-            if set_end is not None:
-                s.set_s_end(set_end)
+        for s_end, s_req, expect in ((400.0, 300.0, 400.0), (450.0, 300.0, 450.0), (450.0, 200.0, None),
+                                     (450.0, 10.0, None)):  # fmt: skip
+            s.set_s_end(s_end)
             sink = _Sink()
-            s.start_led_section(10.0, sink)
+            s.start_led_section(s_req, sink)
             assert sink.done.wait(WAIT_S)
-            assert ends[-1] == s.s_range()[1]
-        assert ends[-1] == 400.0
+            assert calls[-1] == (s_req, expect), calls[-1]
     finally:
         s.close()
 

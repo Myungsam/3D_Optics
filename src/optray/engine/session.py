@@ -30,7 +30,9 @@ State rules:
   (its point-source pipelines, r2-m1), gets the end as ``s_end_mm`` when its factory / iterator takes the
   keyword (``WavePipeline``: the cache appends one free segment from the image-surface label to it,
   planes before it bit-identical; lead decision b'), so sections up to the end are wave fields of the
-  cache, not clamped or extrapolated.
+  cache, not clamped or extrapolated. An LED job gets it only for a plane past the image surface: one
+  inside the old range is bitwise the same without the extension, which only costs its first preview
+  (drain #8).
 - Defaults (AC-22): ``open_lens`` and ``set_system`` set ``zmx_defaults()`` from the system (PWAV,
   SURF 0 DISZ, ENPD). ``open_lens`` resets the source to the default laser and the object distance
   to SURF 0 DISZ; ``set_system`` seeds the default laser only when no source is set and keeps an
@@ -199,6 +201,8 @@ F64 = NDArray[np.float64]
 
 DEFAULT_W0_MM = 1.0
 """Waist radius of the default laser when the ZMX has no ENPD."""
+_IMAGE_LABEL_TOL_MM = 1e-9
+"""An LED plane within this of the image surface is the point cache's own range end (no appended segment)."""
 AUTO_END_MIN_MARGIN_MM = 5.0
 """Least margin past the paraxial image of the source in the automatic z-range end (:func:`auto_s_end`)."""
 AUTO_END_FALLBACK_MM = 50.0
@@ -1003,6 +1007,7 @@ class Session:
             raise ValueError(LED_SECTION_NEEDS_LED)
         glass, fn, factory = self._glass_provider(), self._led_section_iter, self._pipeline_factory
         s_end = self.s_range()[1]  # r2-m1: the LED point-source cache also reaches the session end (b')
+        label = vertex_s_mm(system)[-1]  # the image surface: the point cache's own range ends there
         ref = weakref.ref(self)
         s_used = [s]
 
@@ -1017,7 +1022,10 @@ class Session:
 
         def make_iter(token: CancelToken) -> Iterable[ProgressiveAccumulator]:
             led_iter = fn if fn is not None else _resolve("led_section_iter")
-            kw = {"s_end_mm": s_end} if _takes_s_end(led_iter) else {}
+            # only a plane past the image label needs the appended segment; one inside the old range is bitwise the
+            # same without it, and the extension costs the first preview (drain #8: 165 -> 231 ms on AC-19)
+            past = math.isfinite(label) and s_used[0] > label + _IMAGE_LABEL_TOL_MM
+            kw = {"s_end_mm": s_end} if past and _takes_s_end(led_iter) else {}
             return led_iter(system, glass, led, s_used[0], grid, LED_PATCHES_DEFAULT, cancel=token, **kw)
 
         warnings = (("s_clamped", S_CLAMPED_WARNING),) if clamped else ()
