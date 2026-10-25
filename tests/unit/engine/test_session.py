@@ -2269,3 +2269,48 @@ def test_an_led_job_gets_the_session_end_when_its_iterator_takes_s_end_mm(prog):
         assert ends[-1] == 400.0
     finally:
         s.close()
+
+
+def _small_led(distance: float = 80.0) -> LedSource:
+    return LedSource(
+        emitter_mm=(0.05, 0.05),
+        spectrum=Spectrum(center_um=0.53, fwhm_um=0.0),
+        pattern="lambertian",
+        pattern_param=1.0,
+        distance_mm=distance,
+    )
+
+
+def _led_preview(s: Session, z: float) -> tuple[np.ndarray, ProgressUpdate]:
+    """The first (preview) image of an LED job at ``z``; the job is cancelled after it (keeps the test quick)."""
+    sink = _Sink()
+    gen = s.start_led_section(z, sink)
+    _wait_for(lambda: any(u.image is not None or u.done for u in sink.updates), "the LED preview")
+    first = next(u for u in sink.updates if u.image is not None or u.done)
+    s.cancel(gen, "led")
+    assert first.image is not None and first.is_preview and not first.failed, first.message
+    return np.asarray(first.image), first
+
+
+def test_an_led_section_in_the_old_range_is_unchanged_by_the_session_end():
+    """r2-m1: with the session end passed to the LED point pipelines (s_end_mm), a section inside the old range (before
+    the image surface) equals the plain iterator's (s_end_mm None), bit for bit (the preview tier; real pipelines)."""
+    from optray.sources.led_section import led_section_iter
+
+    grid = GridSpec(n=64, preview_n=32, auto_promote=False)
+    s = Session()
+    try:
+        assert s.open_lens(LA1131).ok
+        s.set_grid(grid)
+        s.set_source(_small_led(80.0))
+        image = vertex_s_mm(s.system)[-1]
+        s.set_s_end(image + 20.0)
+        z_old = image - 5.0
+        img_old, upd_old = _led_preview(s, z_old)
+        assert upd_old.s_mm == z_old
+        it = led_section_iter(s._system_locked(), s._glass_provider(), _small_led(80.0), z_old, grid)
+        plain = next(it)  # the preview accumulator (one patch, the centre wavelength, preview grid)
+        it.close()
+        assert plain.is_preview and np.array_equal(img_old, np.asarray(plain.image()))
+    finally:
+        s.close()
