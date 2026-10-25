@@ -1221,3 +1221,39 @@ def test_s_end_reaches_the_point_pipelines_and_extends_the_led_range():
         np.testing.assert_array_equal(
             mod.led_section(system, glass, led, s, grid, s_end_mm=s_end), mod.led_section(system, glass, led, s, grid)
         )
+
+
+def _moved_image_surface(system, image, end):
+    surfs = list(system.surfaces)
+    surfs[-2] = dataclasses.replace(surfs[-2], thickness=surfs[-2].thickness + (end - image))
+    return dataclasses.replace(system, surfaces=tuple(surfs))
+
+
+def test_the_preview_j_past_the_image_label_follows_s_up_to_s_end():
+    # W7 round 2 (perf-session test (b)): with s_end_mm the preview tier's paraxial J carries the image gap on past the
+    # image label, as the point pipeline's appended segment does, so on a grid without pitch (the preview picks the
+    # window the full tier keeps) the iterator equals LA1131 with its image surface moved to s_end, preview and final.
+    # It used to measure J by replay there (0.4 % off in pitch, 13 % in L2 for the session's Lambertian LED). Bit for
+    # bit at an end whose label sum aligns (80 mm); at image + 20 mm this point source's pipeline itself differs from
+    # the moved lens by ~1e-14 (summation order), bounded here by 1e-11. Without s_end_mm and past s_end, J is None
+    system = load_zmx(Path(__file__).resolve().parents[2] / "data" / "zmx" / "LA1131.zmx").system
+    glass = default_glass_provider()
+    led = LedSource((0.05, 0.05), Spectrum(0.53, 0.0), "gaussian", 0.01, 200.0)
+    grid = GridSpec(n=64, preview_n=32, auto_promote=False)
+    image = 49.54486329487
+    z = image + 12.0
+    for end, rtol in ((80.0, 0.0), (image + 20.0, 1e-11)):
+        moved = _moved_image_surface(system, image, end)
+        got = list(led_section_iter(system, glass, led, z, grid, s_end_mm=end))
+        ref = list(led_section_iter(moved, glass, led, z, grid))
+        for a, b in ((got[0], ref[0]), (got[-1], ref[-1])):
+            assert a.dx_mm == pytest.approx(b.dx_mm, rel=rtol, abs=0.0), end
+            if rtol == 0.0:
+                np.testing.assert_array_equal(a.image(), b.image())
+            else:
+                assert np.linalg.norm(a.image() - b.image()) <= rtol * np.linalg.norm(b.image()), end
+        for q in (image + 3.0, z, end):
+            want = mod.paraxial_j(moved, glass, led, 0.53, q)
+            np.testing.assert_allclose(mod.paraxial_j(system, glass, led, 0.53, q, s_end_mm=end), want, rtol=1e-15)
+            assert mod.paraxial_j(system, glass, led, 0.53, q) is None
+        assert mod.paraxial_j(system, glass, led, 0.53, end + 1.0, s_end_mm=end) is None
