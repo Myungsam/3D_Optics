@@ -349,9 +349,11 @@ def _convolve(image: F64, kernel: F64) -> F64:
 # --- the preview tier's paraxial J and the output window ---------------------------------------------
 
 
-def _abcd_to(elements: list, d0: float, n0: float, s_mm: float) -> F64 | None:
+def _abcd_to(elements: list, d0: float, n0: float, s_mm: float, s_end_mm: float | None = None) -> F64 | None:
     """Reduced 2×2 (``[y, n·θ]``) from the emitter plane ``d0`` before SURF 1 to the plane ``s_mm`` (post-surface
-    at a vertex), from ``element_matrices`` rows; None past the last element and inside an infinite image gap."""
+    at a vertex), from ``element_matrices`` rows; None past the last element and inside an infinite image gap. Up to
+    ``s_end_mm`` (the point pipeline's range end, W7 r2-m1) a plane past the image label continues the image gap, as
+    the pipeline's appended free segment does: the matrix of the lens with its image surface moved there."""
     m = np.array([[1.0, (d0 + min(s_mm, 0.0)) / n0], [0.0, 1.0]])
     if s_mm <= 0.0:
         return m
@@ -365,21 +367,30 @@ def _abcd_to(elements: list, d0: float, n0: float, s_mm: float) -> F64 | None:
             return m if s_mm <= s0 + S_TOL_MM else None
         end = elements[k + 1][2] if k + 1 < len(elements) else math.inf
         frac = 1.0 if s_mm >= end - S_TOL_MM else (s_mm - s0) / (end - s0)
+        if k + 2 == len(elements) and s_end_mm is not None and end + S_TOL_MM < s_mm <= s_end_mm + S_TOL_MM:
+            frac = (s_mm - s0) / (end - s0)  # the image gap (the image surface's row follows) carried on to s_mm
         m = np.array([[1.0, frac * mat[0][1]], [0.0, 1.0]]) @ m
-        if frac < 1.0:
+        if frac != 1.0:
             return m
     return m if s_mm <= elements[-1][2] + S_TOL_MM else None
 
 
 def paraxial_j(
-    system: LensSystem, glass: GlassProvider, led: LedSource, wl_um: float, s_mm: float
+    system: LensSystem,
+    glass: GlassProvider,
+    led: LedSource,
+    wl_um: float,
+    s_mm: float,
+    *,
+    s_end_mm: float | None = None,
 ) -> NDArray[np.float64] | None:
     """``J_eff`` of the preview tier from the paraxial system (prof-led C2: no replays): per axis the height at
     ``s_mm`` of the ray from an emitter point at unit height that carries the centroid of its light,
     ``A − B·A_L/B_L``, ``L`` the limiting surface (the stop when it has a clipping aperture, else the first
     beam-bounding surface of :func:`_first_rim`, else SURF 1). A Gaussian pattern with no clipping stop keeps
     its axis-parallel mean ray, ``A``. None (measure J by replay instead) for mirrors, COORDBRK, decentred
-    surfaces, a plane past the image surface or an emitter conjugate to ``L`` (``B_L = 0``)."""
+    surfaces, a plane past the image surface (past ``s_end_mm`` when given: up to it the image gap goes on, as in the
+    point pipeline's appended segment, :func:`_abcd_to`) or an emitter conjugate to ``L`` (``B_L = 0``)."""
     surfaces = system.surfaces
     if any(s.is_mirror or s.kind == "COORDBRK" or s.before is not None or s.after is not None for s in surfaces):
         return None
@@ -398,7 +409,7 @@ def paraxial_j(
     j = np.zeros((2, 2))
     for axis, name in ((0, "x"), (1, "y")):
         elements = _resolve("element_matrices")(system, wl_um, glass, name)
-        m = _abcd_to(elements, led.distance_mm, n0, s_mm)
+        m = _abcd_to(elements, led.distance_mm, n0, s_mm, s_end_mm)
         if m is None:
             return None
         if s_lim is None:
@@ -517,7 +528,7 @@ def _led_iter(
             _check_cancel(stop)
             cache, plane = _build(system, glass, led, wl0, grid, True, stop, factory)
             notes = [*cap, *cache.warnings_at(s_mm)]
-            j = paraxial_j(system, glass, led, wl0, s_mm)
+            j = paraxial_j(system, glass, led, wl0, s_mm, s_end_mm=s_end_mm)
             if j is None:
                 field, j = measure_j_eff(
                     cache, plane, led, wl0, (0.0, 0.0), led.emitter_mm, s_mm, notes, na, cancel=stop
