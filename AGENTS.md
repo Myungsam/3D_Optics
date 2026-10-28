@@ -80,7 +80,7 @@ Zemax `.zmx` 렌즈 파일을 읽어 가상 광원(레이저, LED)에 대해 **�
 
 ### Testing Requirements
 - 코드가 생기면 pytest 기준. 검증 기준 렌즈 예: Thorlabs `LA1131`(평볼록), Edmund `45-089`(색지움 이중렌즈),
-  Thorlabs `AL100200G`(EVENASPH 비구면, EFL 200.0 mm @532 nm). 근축 초점거리를 **스펙 PDF**의 공칭값과, PDF에 적힌 설계 파장에서 비교한다
+  Thorlabs `AL100200G`(EVENASPH 비구면, EFL 200.0 mm @532 nm). 근축 초점거리를 **스펙 PDF**의 공칭값과, PDF에 적힌 설계 파장에서 비교한다(PDF는 아카이브와 함께 삭제됨; 공칭값은 v1.0 때 PDF에서 옮긴 `tests/data/nominal_values.csv`에 있다)
   (LA 구면 단렌즈 587.6 nm: LA1131 f = 49.8 / bf = 46.3 mm, AL 비구면 532 nm). ZMX `NAME` 줄은 틀릴 수 있다
   (예: `AL100200G.zmx`의 NAME은 "AL75150G-A f = 150 mm"이지만 렌즈 데이터와 PDF는 200 mm). ZMX 이미지면 `DISZ`는 근축 BFL이 아닐 수 있다 (LA1131: 44.20 vs 46.3).
 
@@ -90,6 +90,6 @@ Zemax `.zmx` 렌즈 파일을 읽어 가상 광원(레이저, LED)에 대해 **�
 - Python 3.12.10 (`py -3.12`), uv 0.11.20, Node 24, git 2.54
 - 전역 Python에 numpy/scipy/matplotlib 등 과학 패키지가 **설치되어 있지 않다**. 프로젝트 가상환경(uv)으로 설치한다.
 - NVIDIA GPU 확인 안 됨 (`nvidia-smi` 없음) → CPU(numpy) 기준으로 설계.
-- PDF 렌더링 도구(poppler) 없음. PDF 텍스트는 `uv run --with pypdf`로 추출한다.
+- PDF 렌더링 도구(poppler) 없음. PDF 텍스트가 필요하면 `uv run --with pypdf`로 추출한다(프로젝트 의존성에는 없음).
 
 <!-- MANUAL: Any manually added notes below this line are preserved on regeneration -->

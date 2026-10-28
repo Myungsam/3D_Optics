@@ -1,6 +1,7 @@
 """Named source presets (laser datasheets and generic LED) for the GUI source panel.
 
-Vendor values come from ``lightconversion/.../specs.csv``. Beam diameter there is the full
+Vendor values were taken from ``lightconversion/.../specs.csv`` (the vendor archive was removed
+on 2026-10-28; each preset's provenance string keeps the datasheet values). Beam diameter there is the full
 1/e² width, so ``w0 = diameter / 2``. M² is the datasheet upper bound ("< 1.2" -> 1.2).
 The waist is placed at the SURF 1 vertex (s = 0, D19); the user moves it in the GUI.
 """
