@@ -4,16 +4,14 @@ from __future__ import annotations
 
 import importlib
 import inspect
-import logging
 import sys
 from collections.abc import Sequence
 from functools import partial
 from typing import Any
 
 from optray.config import data_root
-from optray.contracts.engine_api import ENTRYPOINTS, LensIndex, PanelName
+from optray.contracts.engine_api import ENTRYPOINTS, PanelName
 
-_log = logging.getLogger(__name__)
 _PANEL_NAMES: tuple[PanelName, ...] = (
     "side_view",
     "section_view",
@@ -44,28 +42,11 @@ def build_factories(extras: dict[str, dict[str, Any]] | None = None) -> dict[str
     return {name: partial(make, name) for name in _PANEL_NAMES}
 
 
-class _EmptyIndex:
-    """Stands in for the archive index when it cannot be opened, so the window still starts. The lens browser
-    shows ``error`` instead of a bare "No matching lens"."""
-
-    def __init__(self, error: str = "") -> None:
-        self.error = error
-
-    def search(self, term: str, limit: int = 50) -> list[Any]:
-        return []
-
-
-def default_extras(lens_index: LensIndex | None = None) -> dict[str, dict[str, Any]]:
-    """Keyword dependencies of the panels, bound by ``build_factories``. ``lens_index`` defaults to the
-    archive index built from the configured data root (``open_lens_index``)."""
-    if lens_index is None:
-        try:
-            lens_index = _resolve("lens_index")(data_root())
-        except Exception as exc:  # noqa: BLE001 - a missing archive must not stop the app from starting
-            _log.exception("lens index unavailable; the lens browser will list nothing")
-            lens_index = _EmptyIndex(f"{type(exc).__name__}: {exc}")
+def default_extras() -> dict[str, dict[str, Any]]:
+    """Keyword dependencies of the panels, bound by ``build_factories``. The lens browser's file dialog
+    starts in the configured data root (only a start folder: nothing is scanned)."""
     return {
-        "lens_browser": {"lens_index": lens_index},
+        "lens_browser": {"start_dir": data_root()},
         "source_panel": {"presets": _resolve("sources.presets")()},
         "mask_tab": {"load_mask": _resolve("load_mask")},
     }

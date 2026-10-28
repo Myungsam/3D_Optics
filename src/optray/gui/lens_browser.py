@@ -1,89 +1,152 @@
-"""Lens browser panel (plan M7, AC-20 GUI part), contract v1.
+"""Lens browser panel (plan M7, AC-20 GUI part; user decision 2026-10-28: manual ZMX selection).
 
-A search box over an injected :class:`LensIndex` plus a result list; activating a result
-(double click / Enter) calls ``session.open_lens`` with the entry's ZMX path. The index is bound
-with ``functools.partial(LensBrowser, lens_index=index)`` (the panel never imports the archive).
+The user picks ZMX files by hand ("ZMX 파일 추가…", multi-select). Each file is opened into the session
+and, when it loads, appended to the "Loaded lenses" list; a rejected file is not listed. Activating an
+item (double click / Enter) re-reads that file into the session. The list lives for the app session only.
+The file dialog is injectable (``pick_files``) so tests never open one; ``start_dir`` is only the folder
+the first dialog starts in (nothing is scanned).
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable, Sequence
+from pathlib import Path
+
 from PySide6 import QtCore, QtWidgets
 
-from optray.contracts.engine_api import LensIndex, ManifestEntry, SessionProtocol
+from optray.contracts.engine_api import SessionProtocol
 from optray.contracts.zmx_types import LoadResult
 
-RESULT_LIMIT = 200
-_ENTRY_ROLE = QtCore.Qt.ItemDataRole.UserRole
+PickFiles = Callable[[QtWidgets.QWidget, Path | None], Sequence[Path]]
+_PATH_ROLE = QtCore.Qt.ItemDataRole.UserRole
 
 
-def _label(entry: ManifestEntry) -> str:
-    return f"{entry.part}    {entry.vendor} / {entry.category}" if entry.category else f"{entry.part}    {entry.vendor}"
+def _pick_with_dialog(parent: QtWidgets.QWidget, start_dir: Path | None) -> list[Path]:
+    names, _ = QtWidgets.QFileDialog.getOpenFileNames(
+        parent, "ZMX 파일 열기", str(start_dir or ""), "Zemax lens (*.zmx *.ZMX);;All files (*)"
+    )
+    return [Path(n) for n in names]
+
+
+def _label(path: Path, result: LoadResult) -> str:
+    name = result.system.name.strip() if result.system is not None else ""
+    return f"{path.stem}    {name}" if name and name != path.stem else path.stem
+
+
+def _warned(text: str, n_warnings: int) -> str:
+    return f"{text} ({n_warnings} warning(s))" if n_warnings else text
+
+
+def _failure(path: Path, result: LoadResult) -> str:
+    return f"Cannot open {path.stem}: {result.message}"
 
 
 class LensBrowser(QtWidgets.QWidget):
-    lens_opened = QtCore.Signal(object)  # LoadResult of the last open attempt (ok or not)
+    lens_opened = QtCore.Signal(object)  # LoadResult of every open attempt (ok or not)
 
     def __init__(
         self,
         parent: QtWidgets.QWidget | None = None,
         *,
-        lens_index: LensIndex,
-        result_limit: int = RESULT_LIMIT,
+        pick_files: PickFiles | None = None,
+        start_dir: Path | None = None,
     ) -> None:
         super().__init__(parent)
-        self._index = lens_index
-        self._limit = result_limit
+        self._pick = pick_files or _pick_with_dialog
+        self._start_dir = start_dir
         self._session: SessionProtocol | None = None
 
-        self._edit = QtWidgets.QLineEdit()
-        self._edit.setPlaceholderText("Part number or keyword (e.g. LA1131)")
-        self._edit.setClearButtonEnabled(True)
-        self._edit.setAccessibleName("Lens search")
+        self._add = QtWidgets.QPushButton("ZMX 파일 추가…")
+        self._add.setAccessibleName("Add ZMX files")
         self._list = QtWidgets.QListWidget()
-        self._list.setAccessibleName("Lens search results")
+        self._list.setAccessibleName("Loaded lenses")
+        self._list.setSelectionMode(QtWidgets.QAbstractItemView.SelectionMode.ExtendedSelection)
+        self._remove = QtWidgets.QPushButton("목록에서 제거")
+        self._remove.setAccessibleName("Remove from list")
+        self._remove.setEnabled(False)
         self._status = QtWidgets.QLabel()
         self._status.setWordWrap(True)
 
         layout = QtWidgets.QVBoxLayout(self)
-        layout.addWidget(self._edit)
+        layout.addWidget(self._add)
         layout.addWidget(self._list, 1)
+        layout.addWidget(self._remove)
         layout.addWidget(self._status)
 
-        self._edit.textChanged.connect(self._refresh)
+        self._add.clicked.connect(self._on_add)
+        self._remove.clicked.connect(self._on_remove)
+        self._list.itemSelectionChanged.connect(lambda: self._remove.setEnabled(bool(self._list.selectedItems())))
         self._list.itemActivated.connect(self._on_activated)
-        self._refresh(self._edit.text())
 
     def set_session(self, session: SessionProtocol) -> None:
         self._session = session
 
-    def _refresh(self, term: str) -> None:
-        hits = self._index.search(term.strip(), limit=self._limit)
-        self._list.clear()
-        for entry in hits:
-            item = QtWidgets.QListWidgetItem(_label(entry))
-            item.setData(_ENTRY_ROLE, entry)
-            item.setToolTip(str(entry.zmx_path))
-            self._list.addItem(item)
-        if hits:
-            more = " (limit reached, refine the search)" if len(hits) >= self._limit else ""
-            self._status.setText(f"{len(hits)} result(s){more}")
-        else:
-            error = getattr(self._index, "error", "")  # an index that could not be opened says why
-            self._status.setText(f"렌즈 목록을 열 수 없음: {error}" if error else "No matching lens")
+    def add_files(self, paths: Iterable[Path]) -> list[LoadResult]:
+        """Open each file into the session in order. A file that loads is listed once (a file already
+        listed is re-opened and selected instead); a rejected one is not listed. ``lens_opened`` is
+        emitted for every attempt; with several files the last one that loads ends up current."""
+        if self._session is None:
+            self._status.setText("No session attached")
+            return []
+        attempts: list[tuple[Path, LoadResult]] = []
+        for raw in paths:
+            path = Path(raw)
+            item = self._find(path.resolve())
+            result = self._session.open_lens(path if item is None else item.data(_PATH_ROLE))
+            if item is None and result.ok:
+                item = QtWidgets.QListWidgetItem(_label(path, result))
+                item.setData(_PATH_ROLE, path.resolve())
+                item.setToolTip(str(path.resolve()))
+                self._list.addItem(item)
+            if item is not None:
+                self._list.setCurrentItem(item)
+            attempts.append((path, result))
+            self.lens_opened.emit(result)
+        if attempts:
+            self._report(attempts)
+        return [result for _, result in attempts]
+
+    def _find(self, resolved: Path) -> QtWidgets.QListWidgetItem | None:
+        for row in range(self._list.count()):
+            item = self._list.item(row)
+            if item.data(_PATH_ROLE) == resolved:
+                return item
+        return None
+
+    def _report(self, attempts: list[tuple[Path, LoadResult]]) -> None:
+        if len(attempts) == 1:
+            path, result = attempts[0]
+            ok_text = _warned(f"Opened {path.stem}", len(result.warnings))
+            self._status.setText(ok_text if result.ok else _failure(path, result))
+            return
+        ok = [r for _, r in attempts if r.ok]
+        failed = [(p, r) for p, r in attempts if not r.ok]
+        text = _warned(f"Opened {len(ok)} lens(es)", sum(len(r.warnings) for r in ok))
+        if failed:
+            text += f", {len(failed)} failed; {_failure(*failed[0])}"
+        self._status.setText(text)
+
+    def _on_add(self) -> None:
+        if self._session is None:
+            self._status.setText("No session attached")
+            return
+        paths = [Path(p) for p in self._pick(self, self._start_dir)]
+        if not paths:
+            return
+        self._start_dir = paths[-1].parent
+        self.add_files(paths)
+
+    def _on_remove(self) -> None:
+        for row in sorted((self._list.row(i) for i in self._list.selectedItems()), reverse=True):
+            self._list.takeItem(row)
 
     def _on_activated(self, item: QtWidgets.QListWidgetItem) -> None:
-        entry = item.data(_ENTRY_ROLE)
-        if entry is None:
+        path = item.data(_PATH_ROLE)
+        if path is None:
             return
         if self._session is None:
             self._status.setText("No session attached")
             return
-        result: LoadResult = self._session.open_lens(entry.zmx_path)
-        if result.ok:
-            text = f"Opened {entry.part}"
-            if result.warnings:
-                text += f" ({len(result.warnings)} warning(s))"
-        else:
-            text = f"Cannot open {entry.part}: {result.message}"
-        self._status.setText(text)
+        result: LoadResult = self._session.open_lens(path)
+        self._report([(path, result)])
         self.lens_opened.emit(result)

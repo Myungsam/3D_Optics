@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import partial
+from pathlib import Path
 
 import pytest
 from PySide6 import QtCore, QtWidgets
@@ -118,22 +119,12 @@ def test_app_factories_build_real_side_view(qtbot):
     assert isinstance(w.panels["side_view"], SideView)
 
 
-class _FakeIndex:
-    """Stands in for the archive LensIndex: ``search`` is all the browser uses."""
-
-    def __init__(self, entries=()) -> None:
-        self.entries = list(entries)
-
-    def search(self, term: str, limit: int = 50) -> list:
-        return self.entries[:limit]
-
-
 def test_default_extras_builds_all_seven_factories(qtbot):
     """Review R7 H1/M2: the extras app.main binds must satisfy every panel constructor."""
     from optray.gui.app import _PANEL_NAMES, build_factories, default_extras
 
-    extras = default_extras(_FakeIndex())
-    assert extras["lens_browser"]["lens_index"].search("x") == []  # an index instance, not the opener function
+    extras = default_extras()
+    assert isinstance(extras["lens_browser"]["start_dir"], Path)  # only the file dialog's start folder
     assert callable(extras["mask_tab"]["load_mask"])
     assert len(extras["source_panel"]["presets"]) > 0
     factories = build_factories(extras)
@@ -149,28 +140,22 @@ def test_default_extras_builds_all_seven_factories(qtbot):
     assert w.panels["mask_tab"]._load_mask is extras["mask_tab"]["load_mask"]
 
 
-def _real_window(qtbot, session, entries=()):
+def _real_window(qtbot, session):
     from optray.gui.app import build_factories
 
-    extras = {"lens_browser": {"lens_index": _FakeIndex(entries)}}
-    w = MainWindow(session, build_factories(extras))
+    w = MainWindow(session, build_factories())
     qtbot.addWidget(w)
     return w
 
 
 def test_opening_a_lens_refreshes_every_panel(qtbot):
     """Review R7 H2: opening a lens from the browser must redraw side view and lens data."""
-    from pathlib import Path
-
-    from optray.contracts.engine_api import ManifestEntry
-
-    entry = ManifestEntry("thorlabs", "LA1131", "lens", Path("LA1131.zmx"))
     session = MockSession(step_s=0)
     session._system = None  # MockSession starts with a lens; this test begins without one
-    w = _real_window(qtbot, session, [entry])
+    w = _real_window(qtbot, session)
     side, data_tab, browser = w.panels["side_view"], w.panels["lens_data_tab"], w.panels["lens_browser"]
     assert side._data is None and data_tab.view is None
-    browser._list.itemActivated.emit(browser._list.item(0))
+    browser.add_files([Path("LA1131.zmx")])
     assert session.system is not None
     assert side._data is not None and side._data.generation == session.generation
     assert data_tab.view is not None
@@ -260,7 +245,7 @@ def test_window_creates_led_feed_and_attaches_it_to_both_views(qtbot):
     mod.LedFeed = Spy
     try:
         session = MockSession(step_s=0)
-        w = MainWindow(session, build_factories({"lens_browser": {"lens_index": _FakeIndex()}}))
+        w = MainWindow(session, build_factories())
         qtbot.addWidget(w)
     finally:
         mod.LedFeed = orig
@@ -357,7 +342,7 @@ def test_close_stops_every_timer_and_cancels_led_and_mask_jobs(qtbot):
 
     session = Recording(step_s=0)
     try:
-        w = MainWindow(session, build_factories({"lens_browser": {"lens_index": _FakeIndex()}}))
+        w = MainWindow(session, build_factories())
         qtbot.addWidget(w)
         w.show()
         timers = w.findChildren(QtCore.QTimer)

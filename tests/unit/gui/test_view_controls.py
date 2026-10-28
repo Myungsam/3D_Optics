@@ -207,11 +207,6 @@ class _SPanel(QtWidgets.QWidget):
         self._s = s_mm
 
 
-class _NoIndex:
-    def search(self, term, limit=50):
-        return []
-
-
 def _window(qtbot, session, factories=None):
     from optray.gui.main_window import MainWindow
 
@@ -241,7 +236,7 @@ def test_z_end_change_moves_the_real_side_view_range(qtbot):
 
     s = MockSession(step_s=0)
     try:
-        w = _window(qtbot, s, build_factories({"lens_browser": {"lens_index": _NoIndex()}}))
+        w = _window(qtbot, s, build_factories())
         end = s.s_range()[1] + 30.0
         w.view_controls.z_auto.setChecked(False)
         _commit_z(w.view_controls, end)
