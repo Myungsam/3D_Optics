@@ -79,8 +79,7 @@ def _same_file(a, b) -> bool:
 def test_picked_files_load_in_order_and_only_loaded_ones_are_listed(session):
     picks = [FIXTURES / n for n in OK_FILES + REJECT_FILES]
     _, panel, lst, emitted = _browser(session, picks)
-    assert [r.ok for r in emitted] == [True] * len(OK_FILES) + [False] * len(REJECT_FILES)  # one signal per file
-    assert all(r.message for r in emitted if not r.ok)  # a rejection says why
+    assert len(emitted) == 1 and emitted[0].ok  # one refresh per batch, with the lens the session ends on
     assert [p.resolve() for p in _listed(lst)] == [(FIXTURES / n).resolve() for n in OK_FILES]
     for i, name in enumerate(OK_FILES):
         assert lst.item(i).text().startswith(Path(name).stem)

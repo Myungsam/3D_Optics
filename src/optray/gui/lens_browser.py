@@ -55,6 +55,7 @@ class LensBrowser(QtWidgets.QWidget):
         self._pick = pick_files or _pick_with_dialog
         self._start_dir = start_dir
         self._session: SessionProtocol | None = None
+        self._open_item: QtWidgets.QListWidgetItem | None = None  # item of the lens last opened from here
 
         self._add = QtWidgets.QPushButton("ZMX 파일 추가…")
         self._add.setAccessibleName("Add ZMX files")
@@ -93,18 +94,30 @@ class LensBrowser(QtWidgets.QWidget):
             path = Path(raw)
             item = self._find(path.resolve())
             result = self._session.open_lens(path if item is None else item.data(_PATH_ROLE))
-            if item is None and result.ok:
-                item = QtWidgets.QListWidgetItem(_label(path, result))
-                item.setData(_PATH_ROLE, path.resolve())
-                item.setToolTip(str(path.resolve()))
-                self._list.addItem(item)
-            if item is not None:
-                self._list.setCurrentItem(item)
+            if result.ok:
+                if item is None:
+                    item = QtWidgets.QListWidgetItem()
+                    item.setData(_PATH_ROLE, path.resolve())
+                    item.setToolTip(str(path.resolve()))
+                    self._list.addItem(item)
+                item.setText(_label(path, result))
+                self._open_item = item
             attempts.append((path, result))
-            self.lens_opened.emit(result)
         if attempts:
+            self._show_open_item()
             self._report(attempts)
+            # one refresh per batch: the result that decides the final state (the last ok one, else the last)
+            ok = [r for _, r in attempts if r.ok]
+            self.lens_opened.emit(ok[-1] if ok else attempts[-1][1])
         return [result for _, result in attempts]
+
+    def _show_open_item(self) -> None:
+        """Highlight the item of the lens the session holds (a failed open keeps the previous lens)."""
+        if self._open_item is not None and self._list.row(self._open_item) >= 0:
+            self._list.setCurrentItem(self._open_item)
+        else:
+            self._list.setCurrentItem(None)
+            self._list.clearSelection()
 
     def _find(self, resolved: Path) -> QtWidgets.QListWidgetItem | None:
         for row in range(self._list.count()):
@@ -138,7 +151,8 @@ class LensBrowser(QtWidgets.QWidget):
 
     def _on_remove(self) -> None:
         for row in sorted((self._list.row(i) for i in self._list.selectedItems()), reverse=True):
-            self._list.takeItem(row)
+            if self._list.takeItem(row) is self._open_item:
+                self._open_item = None
 
     def _on_activated(self, item: QtWidgets.QListWidgetItem) -> None:
         path = item.data(_PATH_ROLE)
@@ -148,5 +162,9 @@ class LensBrowser(QtWidgets.QWidget):
             self._status.setText("No session attached")
             return
         result: LoadResult = self._session.open_lens(path)
+        if result.ok:
+            item.setText(_label(path, result))
+            self._open_item = item
+        self._show_open_item()
         self._report([(path, result)])
         self.lens_opened.emit(result)

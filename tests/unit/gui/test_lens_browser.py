@@ -174,7 +174,7 @@ def test_failed_file_is_not_listed_but_signal_and_status_say_why(make, tmp_path,
     assert _status(p) == "Cannot open BAD: boom"
 
 
-def test_several_files_with_a_failure_emit_for_each_and_summarise(make, tmp_path):
+def test_several_files_emit_once_with_the_final_lens_and_summarise(make, tmp_path):
     s = FailingSession(bad=("BAD", "WORSE"), step_s=0)
     p = make(s)
     emitted: list[LoadResult] = []
@@ -182,7 +182,7 @@ def test_several_files_with_a_failure_emit_for_each_and_summarise(make, tmp_path
     picks = [tmp_path / "LA1131.zmx", tmp_path / "BAD.zmx", tmp_path / "45-089.zmx", tmp_path / "WORSE.zmx"]
     results = p.add_files(picks)
     assert [r.ok for r in results] == [True, False, True, False]
-    assert [r.ok for r in emitted] == [True, False, True, False]
+    assert len(emitted) == 1 and emitted[0].ok and emitted[0].system.name == "45-089"  # one refresh per batch
     assert _texts(p) == ["LA1131", "45-089"]
     assert _list(p).currentRow() == 1 and s.system.name == "45-089"
     text = _status(p)
@@ -248,6 +248,17 @@ def test_activation_failure_keeps_the_item_and_reports(make, tmp_path, qtbot):
     assert _texts(p) == ["LA1131", "45-089"]
     assert s.system.name == "45-089"
     assert _status(p) == "Cannot open LA1131: boom"
+    assert lst.currentRow() == 1  # the highlight stays on the lens the session holds
+
+
+def test_failed_reopen_of_a_listed_file_keeps_the_highlight_on_the_open_lens(make, tmp_path):
+    s = FailingSession(step_s=0)
+    p = make(s)
+    p.add_files([tmp_path / "LA1131.zmx", tmp_path / "45-089.zmx"])
+    s.bad.add("LA1131")
+    p.add_files([tmp_path / "AL100200G.zmx", tmp_path / "LA1131.zmx"])
+    assert s.system.name == "AL100200G"
+    assert _list(p).currentItem().text() == "AL100200G"
 
 
 def test_without_session_nothing_is_added(make, tmp_path):
