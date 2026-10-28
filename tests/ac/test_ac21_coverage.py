@@ -3,8 +3,10 @@
 Static AST/marker scan of ``tests/``; imports no implementation code.
   - every AC in [ac_first, ac_last] has >= 1 test carrying ``@pytest.mark.ac("AC-n")``
   - every AC in [ac_first, headless_ac_last] has >= 1 test that needs no GUI
+  - an AC is exempt from both only when it is explicitly retired: its ``[acNN]`` table carries a
+    ``retired`` record and ``[ac21].retired_acs`` lists it (AC-1, vendor archive removed 2026-10-28)
   - no ``wip`` marker, no skip/skipif/xfail anywhere under tests/, except the conftest
-    ``--archive`` / ``--perf`` opt-in gate
+    ``--perf`` opt-in gate
   - ac_constants.toml hash equals the contract snapshot hash
 
 This file carries no ``wip`` marker itself, so it runs in the default gate.
@@ -45,14 +47,23 @@ GUI_MODULES = ("PySide6", "pyqtgraph", "pytestqt", "optray.gui")
 GUI_FIXTURES = {"qtbot", "qapp", "qt_app", "qapplication"}
 # The one sanctioned gate: conftest.pytest_collection_modifyitems adds mark.skip(reason="needs --<flag>")
 GATE_FUNC = "pytest_collection_modifyitems"
-GATE_FLAGS = {"archive", "perf"}
+GATE_FLAGS = {"perf"}
 
 pytestmark = [pytest.mark.ac("AC-21")]
 
 
+def _constants() -> dict:
+    return tomllib.loads(CONSTANTS.read_text(encoding="utf-8"))
+
+
 def _ac21() -> dict:
     # [ac21] in ac_constants.toml
-    return tomllib.loads(CONSTANTS.read_text(encoding="utf-8"))["ac21"]
+    return _constants()["ac21"]
+
+
+def _retired() -> set[int]:
+    """[ac21].retired_acs: the ACs exempt from the coverage checks (each also has an [acNN].retired record)."""
+    return set(_ac21()["retired_acs"])
 
 
 def _test_files() -> list[Path]:
@@ -367,7 +378,7 @@ def test_every_ac_from_first_to_last_has_a_marked_test():
     covered: set[int] = set()
     for t in _all_tests():
         covered |= t.ac_numbers
-    missing = [n for n in range(c["ac_first"], c["ac_last"] + 1) if n not in covered]
+    missing = [n for n in range(c["ac_first"], c["ac_last"] + 1) if n not in covered | _retired()]
     assert missing == [], f"ACs without any @pytest.mark.ac test: {[f'AC-{n}' for n in missing]}"
 
 
@@ -377,8 +388,23 @@ def test_ac_1_through_17_each_have_a_headless_test():
     for t in _all_tests():
         if t.headless:
             headless |= t.ac_numbers
-    missing = [n for n in range(c["ac_first"], c["headless_ac_last"] + 1) if n not in headless]
+    missing = [n for n in range(c["ac_first"], c["headless_ac_last"] + 1) if n not in headless | _retired()]
     assert missing == [], f"ACs lacking a GUI-free test: {[f'AC-{n}' for n in missing]}"
+
+
+def test_retired_acs_are_exactly_the_tables_with_a_retired_record():
+    c = _constants()
+    first, last = c["ac21"]["ac_first"], c["ac21"]["ac_last"]
+    recorded = {n for n in range(first, last + 1) if "retired" in c[f"ac{n:02d}"]}
+    assert recorded == _retired()
+    for n in recorded:
+        table = c[f"ac{n:02d}"]
+        assert isinstance(table["retired"], str) and table["retired"].strip(), f"[ac{n:02d}].retired is empty"
+
+
+def test_no_test_is_marked_with_a_retired_ac():
+    marked = sorted({f"{t.path.name}::{t.name}" for t in _all_tests() if t.ac_numbers & _retired()})
+    assert marked == [], f"tests still marked with a retired AC: {marked}"
 
 
 def test_no_wip_markers_remain_in_tests():
@@ -401,7 +427,7 @@ def test_ac_constants_hash_matches_contract_snapshot():
 # --------------------------------------------------------------------------- tests: the scanner itself
 
 
-def test_conftest_gate_is_exactly_the_archive_and_perf_opt_in():
+def test_conftest_gate_is_exactly_the_perf_opt_in():
     tree = _parse(CONFTEST)
     gate = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == GATE_FUNC)
     loops = [n for n in ast.walk(gate) if isinstance(n, ast.For)]
@@ -631,7 +657,7 @@ def test_collect_only_wip_selects_nothing():
 
 
 def test_no_collected_item_has_skip_or_xfail_when_the_opt_in_flags_are_given():
-    """With --perf and --archive the conftest gate adds no skip marker, so any left comes from a test file."""
-    res = _collect("--perf", "--archive", "-m", "", "tests")
+    """With --perf the conftest gate adds no skip marker, so any left comes from a test file."""
+    res = _collect("--perf", "-m", "", "tests")
     assert res["n"] > 0
     assert res["bad"] == []

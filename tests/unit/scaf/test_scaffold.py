@@ -29,10 +29,6 @@ def test_output_dir_named_optray():
     assert config.output_dir().name == "optray"
 
 
-def test_data_root_fixture(data_root):
-    assert data_root.is_dir()
-
-
 def test_korean_tmp_path(kor_tmp_path):
     f = kor_tmp_path / "렌즈.txt"
     f.write_text("유리 N-BK7", encoding="utf-8")

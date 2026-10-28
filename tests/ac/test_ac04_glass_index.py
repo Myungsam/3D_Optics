@@ -3,19 +3,15 @@
 Everything goes through the GlassProvider built via ``ENTRYPOINTS["default_glass_provider"]``.
 Tolerances and reference values come from ``tests/data/ac_constants.toml`` ``[ac04]``.
 
-Plan l.780 also asks that the unresolved names of ``resolution_report.csv`` be 0, or match the rejected
-files. The archive-marked tests at the end regenerate that M1 report for the whole manifest with
-``scripts/batch_load_archive.py`` into a temporary directory (``--archive``). After the user decision of
-2026-10-22 (six names became proxy aliases) one name stays unresolved: PTFE, in 5 Thorlabs THz lenses
-that are GLASS_UNRESOLVED rejects (``[ac04.resolution_report]``).
+Plan l.780 also asked that the unresolved names of the archive-wide ``resolution_report.csv`` be 0 or
+match the rejected files. Those archive-batch tests were removed with the vendor archive (user decision
+2026-10-28); per-file glass resolution stays covered here and in ``tests/unit/glass``.
 """
 
 from __future__ import annotations
 
-import csv
 import importlib
 import json
-import sys
 import tomllib
 from pathlib import Path
 
@@ -33,7 +29,6 @@ LAMBDA_F = AC04["lambda_F_um"]  # [ac04].lambda_F_um
 LAMBDA_C = AC04["lambda_C_um"]  # [ac04].lambda_C_um
 CATALOG = AC04["catalog_values"]  # [ac04.catalog_values]
 MATCH = AC04["match_type"]  # [ac04.match_type]
-REPORT = AC04["resolution_report"]  # [ac04.resolution_report]
 
 pytestmark = [pytest.mark.ac("AC-4")]  # wip removed at I2
 
@@ -231,54 +226,3 @@ def test_n_bk7_provenance_cites_db_path():
     resolution = _provider().resolve("N-BK7")
     assert resolution.record is not None
     assert resolution.record.db_path in resolution.provenance
-
-
-# --- resolution_report.csv over the archive (plan l.780, i2-r1 MED-2) ---------------------------
-
-
-def _read_csv(path: Path) -> list[dict[str, str]]:
-    with path.open(newline="", encoding="utf-8") as fh:
-        return list(csv.DictReader(fh))
-
-
-@pytest.fixture(scope="module")
-def batch_reports(data_root, tmp_path_factory):
-    """(load_report rows, resolution_report rows) of the M1 batch over every unique manifest file."""
-    scripts = str(Path(__file__).resolve().parents[2] / "scripts")
-    if scripts not in sys.path:
-        sys.path.insert(0, scripts)  # a regular import: the batch's process pool pickles its worker by module
-    batch = importlib.import_module("batch_load_archive")
-    entries = _load("lens_index")(data_root).search("", limit=1_000_000)
-    out = tmp_path_factory.mktemp("batch")
-    summary = batch.run_batch([(e.vendor, e.part, e.zmx_path) for e in entries], out, jobs=REPORT["batch_jobs"])
-    assert summary["n_exceptions"] == summary["n_io_error"] == summary["n_internal_error"] == 0, summary
-    return _read_csv(out / "load_report.csv"), _read_csv(out / "resolution_report.csv")
-
-
-def _unresolved_rows(rows: list[dict[str, str]]) -> list[dict[str, str]]:
-    return [r for r in rows if r["match_type"] == "missing"]
-
-
-@pytest.mark.archive
-def test_resolution_report_unresolved_names_are_the_glass_unresolved_rejects(batch_reports):
-    # [ac04.resolution_report].unresolved_names
-    load_rows, rows = batch_reports
-    unresolved = _unresolved_rows(rows)
-    assert {r["glass_name"] for r in unresolved} == set(REPORT["unresolved_names"])
-    rejected = {f"{r['vendor']}/{r['part']}" for r in load_rows if r["reason"] == "glass_unresolved"}
-    assert {f for r in unresolved for f in r["files"].split(";")} == rejected
-
-
-@pytest.mark.archive
-def test_resolution_report_has_no_unresolved_row_for_an_ok_file(batch_reports):
-    load_rows, rows = batch_reports
-    ok_files = {f"{r['vendor']}/{r['part']}" for r in load_rows if r["ok"] == "True"}
-    assert not ok_files & {f for r in _unresolved_rows(rows) for f in r["files"].split(";")}
-
-
-@pytest.mark.archive
-def test_resolution_report_lists_the_six_proxies(batch_reports):
-    # [ac04.resolution_report].proxy_names: every row of each name is a proxy
-    _, rows = batch_reports
-    match_types = {name: {r["match_type"] for r in rows if r["glass_name"] == name} for name in REPORT["proxy_names"]}
-    assert match_types == {name: {"proxy"} for name in REPORT["proxy_names"]}

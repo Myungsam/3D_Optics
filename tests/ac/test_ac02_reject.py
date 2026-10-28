@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import csv
 import importlib
 import re
 import tomllib
@@ -36,19 +35,6 @@ def _fixture(name: str) -> Path:
     path = _FIXTURES / name
     assert path.is_file(), f"missing fixture {path}"
     return path
-
-
-def _vendor_zmx(data_root: Path, part: str) -> Path:
-    """Resolve a Thorlabs part through download_manifest.csv (never scan the vendor tree)."""
-    manifest = data_root / "thorlabs" / "download_manifest.csv"
-    with open(manifest, encoding="utf-8-sig", newline="") as fh:
-        for row in csv.DictReader(fh):
-            if row["PartNumber"] == part and row["ZmxPath"]:
-                rel = row["ZmxPath"].replace("\\", "/")
-                path = data_root / "thorlabs" / rel
-                assert path.is_file(), f"manifest path missing on disk: {path}"
-                return path
-    pytest.fail(f"{part} not found in thorlabs manifest with a ZmxPath")
 
 
 def _assert_rejected(result, reason: RejectReason, message: str) -> None:
@@ -99,14 +85,6 @@ def test_zip_without_zmx_message_matches_reject_messages_table():
     assert _CASES["zip_no_zmx_message"] == REJECT_MESSAGES[RejectReason.ZIP_NO_ZMX]
 
 
-def test_all_six_zip_no_zmx_archive_parts_rejected_identically(data_root):
-    parts = _AC["zip_no_zmx_parts"]  # ac02.zip_no_zmx_parts
-    assert len(parts) == _AC["n_zip_no_zmx"]
-    for part in parts:
-        result = _load(_vendor_zmx(data_root, part))
-        _assert_rejected(result, RejectReason.ZIP_NO_ZMX, _CASES["zip_no_zmx_message"])
-
-
 # --- (4) ZIP with inner NSC (upper-case .ZMX) -------------------------------------
 
 
@@ -120,14 +98,6 @@ def test_zip_inner_message_is_zip_inner_template_with_mode_nsc_detail():
     assert expected == _CASES["zip_inner_nsc_message"]
 
 
-def test_all_six_zip_inner_nsc_archive_parts_rejected_identically(data_root):
-    parts = _AC["zip_inner_nsc_parts"]  # ac02.zip_inner_nsc_parts
-    assert len(parts) == _AC["n_zip_inner_nsc"]
-    for part in parts:
-        result = _load(_vendor_zmx(data_root, part))
-        _assert_rejected(result, RejectReason.ZIP_INNER, _CASES["zip_inner_nsc_message"])
-
-
 # --- (5) Binary -------------------------------------------------------------------
 
 
@@ -139,15 +109,6 @@ def test_ec03_binary_rejected_as_zos_container():
 def test_ec03_fixture_header_is_the_ec03_magic():
     head = _fixture(_CASES["binary_ec03_file"]).read_bytes()[:4]
     assert head.hex().upper() == _AC["ec03_header_hex"]
-
-
-def test_all_thirteen_ec03_archive_parts_rejected_with_same_message(data_root):
-    parts = _AC["binary_ec03_parts"]  # ac02.binary_ec03_parts
-    assert len(parts) == _AC["n_binary_ec03"]
-    for part in parts:
-        path = _vendor_zmx(data_root, part)
-        assert path.read_bytes()[:4].hex().upper() == _AC["ec03_header_hex"]
-        _assert_rejected(_load(path), RejectReason.ZOS_BINARY, _CASES["binary_ec03_message"])
 
 
 def test_ec03_detected_before_bom_sniffing(kor_tmp_path):

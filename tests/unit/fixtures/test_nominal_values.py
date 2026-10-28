@@ -1,15 +1,14 @@
-"""tests/data/nominal_values.csv 스키마와 PDF 추출 회귀 테스트 (AC-6 입력 데이터)."""
+"""tests/data/nominal_values.csv 스키마 테스트 (AC-6 입력 데이터).
+
+PDF 추출 회귀 테스트는 벤더 아카이브(PDF)와 함께 삭제했다 (사용자 결정 2026-10-28). CSV 값은 그때 추출한 기록이다.
+"""
 
 from __future__ import annotations
 
 import csv
-import importlib.util
-import sys
 from pathlib import Path
 
 import pytest
-
-from optray import config
 
 ROOT = Path(__file__).resolve().parents[3]
 CSV_PATH = ROOT / "tests" / "data" / "nominal_values.csv"
@@ -26,15 +25,6 @@ COLUMNS = [
 ]
 QUANTITIES = {"efl", "bfl", "wd"}
 KINDS = {"nominal", "self_consistency", "nominal_ref"}
-
-_spec = importlib.util.spec_from_file_location(
-    "extract_nominal_from_pdf", ROOT / "scripts" / "extract_nominal_from_pdf.py"
-)
-extract = importlib.util.module_from_spec(_spec)
-sys.modules[_spec.name] = extract
-_spec.loader.exec_module(extract)
-
-_data_root = str(config.data_root())
 
 
 @pytest.fixture(scope="module")
@@ -80,37 +70,3 @@ def test_required_parts(rows):
 def test_a6_discrepancy_recorded(rows):
     notes = [r["note"] for r in rows if r["part"] == "AL100200G" and r["quantity"] == "efl"]
     assert any("6.696119e-13" in n and "6.9611893658e-13" in n for n in notes)
-
-
-def test_parse_text_garbled_sign():
-    text = "DESIGN WAVELENGTH: 587.6nm1.\nFOCAL LENGTH: f=49.8mm �� 1%2.\nBACK FOCAL LENGTH(REF): bf=46.3mm3.\n"
-    nom = extract.parse_text(text)
-    assert nom.ref_lambda_um == pytest.approx(0.5876)
-    assert (nom.efl_mm, nom.efl_tol_rel, nom.bfl_mm) == (49.8, 0.01, 46.3)
-
-
-@pytest.mark.parametrize(
-    "part, lam, efl, bfl, wd",
-    [
-        ("LA1131", 0.5876, 49.8, 46.3, None),
-        ("AL100200G", 0.532, 200.0, None, 187.5),
-    ],
-)
-def test_extraction_regression(part, lam, efl, bfl, wd):
-    found = extract.pdf_path_for(part, Path(_data_root))
-    assert found is not None
-    nom = extract.parse_text(extract.pdf_text(found[0]))
-    assert nom.ref_lambda_um == pytest.approx(lam)
-    assert nom.efl_mm == efl and nom.efl_tol_rel == 0.01
-    assert nom.bfl_mm == bfl and nom.wd_mm == wd
-
-
-def test_csv_matches_pdfs(rows):
-    """CSV의 PDF 출처 행은 현재 추출 결과와 같아야 한다."""
-    for r in rows:
-        if not r["source"].endswith(".pdf"):
-            continue
-        nom = extract.parse_text(extract.pdf_text(Path(_data_root) / r["source"]))
-        got = {"efl": nom.efl_mm, "bfl": nom.bfl_mm, "wd": nom.wd_mm}[r["quantity"]]
-        assert got == float(r["value_mm"]), r["part"]
-        assert nom.ref_lambda_um == pytest.approx(float(r["ref_lambda_um"])), r["part"]

@@ -2,7 +2,6 @@
 
 import csv
 import hashlib
-import os
 import zipfile
 from pathlib import Path
 
@@ -88,20 +87,6 @@ def test_row_file_sha_size_encoding(row):
     assert row["purpose"]
     assert row["vendor"] in {"thorlabs", "edmundoptics", "synthetic"}
     assert (row["vendor"] == "synthetic") == (row["source_path"] == "synthetic")
-
-
-def test_vendor_rows_match_data_root():
-    from optray import config
-
-    root = config.data_root()
-    assert (root / "thorlabs").is_dir(), f"vendor data root missing: {root}"
-    for row in ROWS:
-        if row["source_path"] == "synthetic":
-            continue
-        src = Path(os.path.abspath(Path(root) / row["source_path"]))
-        # 일부 경로는 260자를 넘으므로 확장 경로 접두사를 쓴다
-        src = Path("\\\\?\\" + str(src)) if os.name == "nt" else src
-        assert hashlib.sha256(src.read_bytes()).hexdigest() == row["sha256"], row["file"]
 
 
 @pytest.mark.parametrize(

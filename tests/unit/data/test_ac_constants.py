@@ -33,6 +33,16 @@ def test_every_ac_has_table(n):
     assert isinstance(data.get(key), dict), f"missing table [{key}]"
 
 
+def test_retired_ac_tables_hold_only_a_source_and_the_retired_record():
+    """An AC retired by a user decision keeps its table as a record (``source`` + ``retired``), no constants."""
+    data = _load()
+    retired = {key: table for key, table in data.items() if key.startswith("ac") and "retired" in table}
+    assert set(retired) == {f"ac{n:02d}" for n in data["ac21"]["retired_acs"]}
+    for key, table in retired.items():
+        assert set(table) == {"source", "retired"}, f"[{key}] keeps constants of a retired AC: {sorted(table)}"
+        assert isinstance(table["retired"], str) and table["retired"].strip(), f"[{key}].retired is empty"
+
+
 @pytest.mark.parametrize("name", ["decisions", "operator", "_open"])
 def test_auxiliary_tables_present(name):
     assert isinstance(_load().get(name), dict)

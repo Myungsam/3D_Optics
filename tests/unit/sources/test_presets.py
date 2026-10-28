@@ -1,30 +1,20 @@
-import csv
 import re
 
 import pytest
 
-from optray.config import data_root
 from optray.contracts.source_imaging_types import LaserSource, LedSource
 from optray.sources.presets import get_preset, list_presets
 
-
-def _specs(rel: str) -> dict[str, str]:
-    path = data_root() / "lightconversion" / "Femtosecond_Lasers" / rel / "specs.csv"
-    with path.open(encoding="utf-8-sig", newline="") as fh:
-        return {r[0]: r[1] for r in csv.reader(fh) if len(r) >= 2}
+_DATASHEET = re.compile(r": (\d+(?:\.\d+)?) nm, beam diameter (\d+(?:\.\d+)?) mm \(FW 1/e2\), M2 < (\d+(?:\.\d+)?)$")
 
 
-def _first_float(text: str) -> float:
-    return float(re.search(r"\d+(?:\.\d+)?", text).group())
-
-
-@pytest.mark.parametrize("name,rel", [("CARBIDE CB3-120W", "CARBIDE/CB3-120W"), ("PHAROS PH2-10W", "PHAROS/PH2-10W")])
-def test_laser_presets_match_datasheet(name, rel):
-    specs = _specs(rel)
-    wl_nm = _first_float(next(v for k, v in specs.items() if k.startswith("Center wavelength")))
-    diam = _first_float(next(v for k, v in specs.items() if k.startswith("Beam diameter")))
-    m2 = _first_float(next(v for k, v in specs.items() if k.startswith("Beam quality")))
-    src = get_preset(name).source
+@pytest.mark.parametrize("name", ["CARBIDE CB3-120W", "PHAROS PH2-10W"])
+def test_laser_presets_match_their_recorded_datasheet_values(name):
+    # The lightconversion specs.csv datasheets left the data root (user decision 2026-10-28); the values copied
+    # from them live in the preset provenance ("1030 nm, beam diameter 5 mm (FW 1/e2), M2 < 1.2").
+    preset = get_preset(name)
+    wl_nm, diam, m2 = map(float, _DATASHEET.search(preset.provenance).groups())
+    src = preset.source
     assert isinstance(src, LaserSource)
     assert src.wl_um == pytest.approx(wl_nm / 1000.0)
     assert src.w0_mm == pytest.approx((diam / 2, diam / 2))

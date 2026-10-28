@@ -332,6 +332,16 @@ def test_sweep_positions_include_extras_and_stay_17() -> None:
     assert len(br.sweep_positions(0.0, 1.0, extra=[0.5] * 40)) == 17
 
 
+@pytest.mark.parametrize("name", ["LA1131", "45-089", "AL100200G", "AL100200G.zmx"])
+def test_resolve_lens_finds_the_bundled_fixture_copy(name: str) -> None:
+    assert br.resolve_lens(name) == ROOT / "tests" / "data" / "zmx" / f"{Path(name).stem}.zmx"
+
+
+def test_resolve_lens_without_a_fixture_copy_is_not_found() -> None:
+    with pytest.raises(FileNotFoundError, match="tests/data/zmx"):
+        br.resolve_lens("LA1002")
+
+
 def test_la1131_sweep_covers_the_glass_and_spans_first_to_last_surface() -> None:
     from optray.glass.catalog import default_glass_provider
     from optray.zmx.load import load_zmx

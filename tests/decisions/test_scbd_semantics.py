@@ -24,7 +24,6 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from optray.archive.manifest import open_lens_index
 from optray.contracts.optics_types import RayBundle
 from optray.geometry import frames
 from optray.geometry.frames import DEFAULT_SCBD_AFTER, surface_frames
@@ -34,6 +33,8 @@ from optray.zmx.load import load_zmx
 
 _CONST = tomllib.loads((Path(__file__).resolve().parents[1] / "data" / "ac_constants.toml").read_text(encoding="utf-8"))
 C = _CONST["decisions"]["scbd_semantics"]
+_ZMX = Path(__file__).resolve().parents[1] / "data" / "zmx"
+"""Bundled byte-identical copies of the vendor files (tests/data/zmx/MANIFEST.csv sha256)."""
 
 RING_RAYS = 360
 PUPIL_FILL = 0.9
@@ -57,9 +58,8 @@ def rule(request, monkeypatch):
     return request.param
 
 
-def _load(data_root, part):
-    entry = next(e for e in open_lens_index(data_root).search(part, limit=5) if e.part == part)
-    result = load_zmx(entry.zmx_path)
+def _load(part):
+    result = load_zmx(_ZMX / f"{part}.zmx")
     assert result.ok, result.message
     return result.system
 
@@ -110,12 +110,12 @@ def test_default_rule_is_keep():
     assert frames.SCBD_AFTER_RULES == ("keep", "restore")
 
 
-def test_loaded_data_matches_the_oracle_premises(data_root):
-    mpd = _load(data_root, "MPD124-M01")
+def test_loaded_data_matches_the_oracle_premises():
+    mpd = _load("MPD124-M01")
     assert mpd.surfaces[2].before.dy == pytest.approx(C["mpd124_scbd_decenter_mm"], abs=DECENTER_ABS_TOL_MM)
     assert mpd.surfaces[4].semi_diameter == pytest.approx(C["mpd124_surf4_auto_diam_mm"], rel=MPD_DIAM_REL_TOL, abs=0)
     assert mpd.surfaces[4].semi_diameter_auto
-    ps = _load(data_root, "PS810-A")
+    ps = _load("PS810-A")
     assert ps.surfaces[3].before.tx_deg == pytest.approx(C["ps810_tilt_deg"], abs=TILT_ABS_TOL_DEG)
     assert ps.surfaces[4].before.tx_deg == pytest.approx(-C["ps810_tilt_deg"], abs=TILT_ABS_TOL_DEG)
     assert ps.surfaces[4].semi_diameter == pytest.approx(C["ps810_surf4_auto_diam_mm"], rel=PS_DIAM_REL_TOL)
@@ -123,22 +123,22 @@ def test_loaded_data_matches_the_oracle_premises(data_root):
 
 
 @pytest.mark.parametrize("rule", ["keep"], indirect=True)
-def test_keep_focuses_mpd124(data_root, rule):
-    system = _load(data_root, "MPD124-M01")
+def test_keep_focuses_mpd124(rule):
+    system = _load("MPD124-M01")
     rms = _mpd124_rms_spot_mm(system, default_glass_provider(), rule)
     assert rms <= C["max_mpd124_rms_spot_mm"], f"MPD124-M01 RMS spot {rms:.3e} mm under {rule}"
 
 
 @pytest.mark.parametrize("rule", ["restore"], indirect=True)
-def test_restore_fails_mpd124(data_root, rule):
-    system = _load(data_root, "MPD124-M01")
+def test_restore_fails_mpd124(rule):
+    system = _load("MPD124-M01")
     rms = _mpd124_rms_spot_mm(system, default_glass_provider(), rule)
     assert rms > C["max_mpd124_rms_spot_mm"], f"MPD124-M01 would focus under {rule} (RMS {rms:.3e} mm)"
 
 
 @pytest.mark.parametrize("rule", ["keep"], indirect=True)
-def test_keep_reproduces_ps810_auto_diam(data_root, rule):
-    system = _load(data_root, "PS810-A")
+def test_keep_reproduces_ps810_auto_diam(rule):
+    system = _load("PS810-A")
     height = _ps810_surf4_max_height_mm(system, default_glass_provider(), rule)
     assert _ps810_within(height), (
         f"PS810-A SURF 4 max height {height:.5f} mm vs {C['ps810_surf4_auto_diam_mm']} under {rule}"
@@ -146,20 +146,20 @@ def test_keep_reproduces_ps810_auto_diam(data_root, rule):
 
 
 @pytest.mark.parametrize("rule", ["restore"], indirect=True)
-def test_restore_fails_ps810(data_root, rule):
-    system = _load(data_root, "PS810-A")
+def test_restore_fails_ps810(rule):
+    system = _load("PS810-A")
     height = _ps810_surf4_max_height_mm(system, default_glass_provider(), rule)
     assert not _ps810_within(height), f"PS810-A would match its auto DIAM under {rule} ({height:.5f} mm)"
 
 
-def test_default_rule_focuses_mpd124(data_root):
+def test_default_rule_focuses_mpd124():
     """No rule is passed or patched anywhere: the shipped default (``keep``) must reach the same result."""
-    system = _load(data_root, "MPD124-M01")
+    system = _load("MPD124-M01")
     rms = _mpd124_rms_spot_mm(system, default_glass_provider(), DEFAULT_SCBD_AFTER)
     assert rms <= C["max_mpd124_rms_spot_mm"], f"MPD124-M01 RMS spot {rms:.3e} mm under the default rule"
 
 
-def test_default_rule_reproduces_ps810_auto_diam(data_root):
-    system = _load(data_root, "PS810-A")
+def test_default_rule_reproduces_ps810_auto_diam():
+    system = _load("PS810-A")
     height = _ps810_surf4_max_height_mm(system, default_glass_provider(), DEFAULT_SCBD_AFTER)
     assert _ps810_within(height), f"PS810-A SURF 4 max height {height:.5f} mm under the default rule"

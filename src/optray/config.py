@@ -1,4 +1,4 @@
-"""Runtime locations: vendor data root and output/cache directory."""
+"""Runtime locations: data root and output/cache directory."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ def repo_root() -> Path:
 
 
 def data_root() -> Path:
-    """Folder holding the vendor archives (thorlabs/, edmundoptics/, ...).
+    """User data folder (the GUI's ZMX file-dialog start folder; nothing is scanned).
 
     Uses OPTRAY_DATA_ROOT when set, otherwise the repository root.
     """

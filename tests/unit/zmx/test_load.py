@@ -550,45 +550,6 @@ def test_bad_glas_pickup_is_malformed_at_the_first_bad_line(kor_tmp_path, glass,
     assert result.message == _reject_message(RejectReason.MALFORMED, line=_line_of(text, f"GLAS {glas[0]}"))
 
 
-def _archive_system(data_root, part: str):
-    from optray.archive.manifest import open_lens_index
-
-    entry = next(e for e in open_lens_index(data_root).search(part) if e.part == part)
-    result = load_zmx(entry.zmx_path)
-    assert result.ok, result.message
-    return result
-
-
-@pytest.mark.parametrize("part", ["PS875-A", "PS879-A", "PS883-A"])
-def test_anamorphic_prism_pair_dummy_pickups_are_air(data_root, part):
-    # SURF 8/16/18 "GLAS ___BLANK 2 <from> 1.5 40" pick up air (SURF 6/14, or SURF 16 itself a pickup of air)
-    result = _archive_system(data_root, part)
-    system = result.system
-    for i in (8, 16, 18):
-        assert _medium(system.surfaces[i]) == (None, None, False), (part, i)
-    assert system.surfaces[4].glass_name == system.surfaces[12].glass_name == "N-KZFS8"
-    n = _default_provider().indices(system, system.wavelengths_um[system.primary_wl_index])
-    assert (n[8], n[16], n[18]) == (1.0, 1.0, 1.0)
-    assert not [w for w in result.warnings if w.startswith(("모델 유리", "픽업"))]
-
-
-@pytest.mark.parametrize("part", ["F810APC-405", "F810FC-405", "F810SMA-405"])
-def test_silica_pickups_keep_the_source_glass(data_root, part):
-    # SURF 4 "GLAS SILICA 2 2 1.4584... 67.795..." picks up SURF 2 SILICA: same medium, no warning
-    result = _archive_system(data_root, part)
-    system = result.system
-    assert _medium(system.surfaces[4]) == _medium(system.surfaces[2]) == ("SILICA", None, False)
-    n = _default_provider().indices(system, system.wavelengths_um[system.primary_wl_index])
-    assert n[4] == n[2] > 1.0
-    assert not [w for w in result.warnings if w.startswith("픽업")]
-
-
-def _default_provider():
-    from optray.glass.catalog import default_glass_provider
-
-    return default_glass_provider()
-
-
 def test_glass_resolution_warnings_are_reported_once(kor_tmp_path):
     proxy = "대체 재료(proxy): N-BK7 → N-BK7"
 
