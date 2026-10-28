@@ -1,10 +1,7 @@
-# Vendor data archives (read-only, ~190 GB). Keep only their AGENTS.md docs.
-/thorlabs/*
-!/thorlabs/AGENTS.md
-/edmundoptics/*
-!/edmundoptics/AGENTS.md
-/lightconversion/*
-!/lightconversion/AGENTS.md
+# Vendor data folders (user data, not versioned; the archive was removed 2026-10-28)
+/thorlabs/
+/edmundoptics/
+/lightconversion/
 
 # Reference PDF (copyrighted book chapter)
 /Ray_and_Matrix_Optics.pdf
