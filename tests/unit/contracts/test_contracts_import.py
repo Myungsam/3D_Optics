@@ -121,7 +121,6 @@ FROZEN_VALUE_TYPES = [
     ea.CacheStatus(1, "ready"),
     ea.SourceDefaults(0.5876, math.inf, 22.86),
     ea.LensDataRow(1, "STANDARD", 25.8, 5.3, "N-BK7", "exact", 1.5168, 12.7, 0.0, True),
-    ea.ManifestEntry("thorlabs", "LA1131", "Lenses", Path("x/LA1131.zmx")),
 ]
 
 
@@ -714,8 +713,6 @@ KO = inspect.Parameter.KEYWORD_ONLY
         ),  # v1.9 C1
         (wt.InputFieldPipeline, "input_plane", [("preview", PK, False)]),  # v1.9 C1
         (wt.ReplayableFieldCache, "replay", [("field_in", PK, E), ("out_s_mm", PK, E)]),  # v1.9 C2
-        (ea.LensIndex, "search", [("term", PK, E), ("limit", PK, 50)]),
-        (ea.OpenLensIndexFn, "__call__", [("data_root", PK, E)]),
         (ea.SessionProtocol, "section_at", [("s_mm", PK, E), ("tier", KO, "auto")]),
         (ea.SessionProtocol, "cancel", [("generation", PK, None), ("kind", PK, None)]),  # v1.12 kind-scoped
         (wt.FieldCache, "at", [("s_mm", PK, E), ("cancel", KO, None)]),  # v1.12 per-query cancel
@@ -860,7 +857,6 @@ def test_entrypoints():
         "load_mask",
         "wave_pipeline",
         "session",
-        "lens_index",
         "mondal_to_reduced",
         "paraxial_element.abcd",
         "paraxial_element.deflect",

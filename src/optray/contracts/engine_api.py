@@ -222,32 +222,6 @@ class LensDataView:
     warnings: tuple[str, ...] = ()
 
 
-# --- Lens index (V6.5) -------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class ManifestEntry:
-    vendor: str  # "thorlabs" | "edmundoptics"
-    part: str
-    category: str
-    zmx_path: Path  # absolute, under OPTRAY_DATA_ROOT
-
-
-@runtime_checkable
-class LensIndex(Protocol):
-    """``archive/manifest`` index over both vendor manifests (the W1 registry's "ManifestIndex");
-    duplicate ZMX paths are dropped (6,503 rows -> 6,500 entries). ``search`` ≤ 50 ms (AC-20);
-    a row's file is ``entry.zmx_path``."""
-
-    def search(self, term: str, limit: int = 50) -> list[ManifestEntry]: ...
-
-
-class OpenLensIndexFn(Protocol):
-    """``archive/manifest.open_lens_index``: build the index from ``data_root``'s manifest CSVs."""
-
-    def __call__(self, data_root: Path) -> LensIndex: ...
-
-
 # --- Pipeline and session ---------------------------------------------------------
 
 
@@ -510,9 +484,8 @@ ENTRYPOINTS: MappingProxyType[str, str] = MappingProxyType(
             f"imaging.{name}": f"optray.imaging.analysis:{name}"
             for name in ("centroid", "magnification", "contrast", "mtf_cutoff_fit")
         },
-        # engine and archive
+        # engine (v1.15: the vendor-archive lens index is gone; the user picks ZMX files by hand)
         "session": "optray.engine.session:Session",
-        "lens_index": "optray.archive.manifest:open_lens_index",
         # GUI panel factories (classes; extra dependencies bound by app.main)
         "gui.side_view": "optray.gui.side_view:SideView",
         "gui.section_view": "optray.gui.section_view:SectionView",
@@ -529,8 +502,7 @@ implementations only through these names.
 
 - ``propagator.*`` names a module-level ``Propagator`` instance with default options.
 - ``surface_op.*`` names a ``SurfaceOperatorFactory``; ``wave_pipeline`` a
-  ``WavePipelineFactory``; ``session`` a zero-argument ``SessionProtocol`` constructor;
-  ``lens_index`` an ``OpenLensIndexFn``.
+  ``WavePipelineFactory``; ``session`` a zero-argument ``SessionProtocol`` constructor.
 - ``sag.*`` names a ``SagFn`` (the SurfaceKind registry the tracer dispatches on); ``zmx.*`` the
   parser stage Fns of ``zmx_types``.
 - ``paraxial_element.*``: ``ParaxialAbcdFn``, ``ParaxialElementFn``, ``ParaxialOperatorFn``;

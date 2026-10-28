@@ -113,47 +113,6 @@
           "kind": "dataclass",
           "order": false
         },
-        "LensIndex": {
-          "bases": [
-            "Protocol"
-          ],
-          "kind": "protocol",
-          "methods": {
-            "search": "(self, term: str, limit: int = 50) -> list[ManifestEntry]"
-          }
-        },
-        "ManifestEntry": {
-          "bases": [
-            "object"
-          ],
-          "eq": true,
-          "fields": {
-            "category": {
-              "type": "str"
-            },
-            "part": {
-              "type": "str"
-            },
-            "vendor": {
-              "type": "str"
-            },
-            "zmx_path": {
-              "type": "Path"
-            }
-          },
-          "frozen": true,
-          "kind": "dataclass",
-          "order": false
-        },
-        "OpenLensIndexFn": {
-          "bases": [
-            "Protocol"
-          ],
-          "kind": "protocol",
-          "methods": {
-            "__call__": "(self, data_root: Path) -> LensIndex"
-          }
-        },
         "PanelFactory": {
           "bases": [
             "Protocol"
