@@ -588,13 +588,13 @@ max_cancel_s = 1.0
 max_abbe_point_ms = 50.0                   # tests/perf/test_perf_abbe_point.py (M4 gate)
 
 # ---------------------------------------------------------------------------
-# AC-20  Manifest index / lens browser
+# AC-20  Lens browser: hand-picked ZMX files
 # ---------------------------------------------------------------------------
 [ac20]
-source = "plan L806 (AC-20), F3 L26, spec L108"
-n_index_rows = 6500
-search_terms = ["LA1131", "45-089"]
-max_search_ms = 50.0
+source = "user decision 2026-10-28: manual ZMX selection (replaces plan L806 manifest index; spec L108)"
+fixture_dir = "tests/data/zmx"
+ok_files = ["LA1131.zmx", "45-089.zmx"]   # load and are listed
+reject_files = ["GRIN2306A.zmx"]          # GRINSUR9: rejected, not listed
 
 # ---------------------------------------------------------------------------
 # AC-21  Coverage gate
