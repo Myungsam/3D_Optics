@@ -10,7 +10,7 @@ Zemax `.zmx` 렌즈 파일을 읽어 가상 광원(레이저, LED)에 대해 **�
 2. Ray tracing과 ray-transfer(ABCD) matrix 방법에 파동 광학(Gaussian beam, 회절)을 더해 빔 단면 계산
 3. 대상 이미지가 렌즈를 통과한 뒤 어떻게 변형되는지(왜곡, 흐림, PSF) 재현
 
-현재(2026-10-25) git 저장소이고 소스는 `src/optray/`에 있다. 합의 계획(`.omc/plans/optical-ray-simulation-plan.md`)의 wave W0–W7을 모두 마쳤다: `main` = 태그 `v1.0` = `wave-7`(게이트 I7 통과: W7 최종 리뷰 5명 승인, drain #9 전부 통과). 사용법과 알려진 제한은 `README.md`. 최신 상태는 `.omc/handoffs/gate-I*.md`와 `team-exec-W*.md`를 본다.
+현재(2026-10-28) git 저장소이고 소스는 `src/optray/`에 있다. 합의 계획(`.omc/plans/optical-ray-simulation-plan.md`)의 wave W0–W7을 모두 마쳤다: 태그 `v1.0` = `wave-7`(게이트 I7 통과: W7 최종 리뷰 5명 승인, drain #9 전부 통과). 그 뒤 사용자 결정(2026-10-28)으로 벤더 아카이브를 삭제하고 렌즈는 ZMX 파일을 직접 골라 여는 방식으로 바꿨다(계약 v1.15, AC-1 폐기, AC-20 재작성). 사용법과 알려진 제한은 `README.md`. 최신 상태는 `.omc/handoffs/gate-I*.md`와 `team-exec-W*.md`를 본다.
 **확정 사양: `.omc/specs/deep-interview-optical-ray-simulation.md`** (deep-interview 2026-10-21, ambiguity 15.2%). 요약:
 - Python 3.12 + uv, PySide6 데스크톱 GUI, numpy/scipy (CPU; CUDA 없음)
 - ZMX `MODE SEQ`, 표면 STANDARD·EVENASPH·ODDASPHE·COORDBRK·TOROIDAL만 지원 (그 외는 이유 표시 후 거부)
@@ -29,20 +29,19 @@ Zemax `.zmx` 렌즈 파일을 읽어 가상 광원(레이저, LED)에 대해 **�
 ## Subdirectories
 | Directory | Purpose |
 |-----------|---------|
-| `thorlabs/` | Thorlabs 부품 아카이브: ZMX 5,684개, STEP, PDF (see `thorlabs/AGENTS.md`) |
-| `edmundoptics/` | Edmund Optics 부품 아카이브: ZMX 816개, STEP (see `edmundoptics/AGENTS.md`) |
-| `lightconversion/` | Light Conversion 펨토초 레이저 사양·데이터시트 (광원 파라미터 참고용, see `lightconversion/AGENTS.md`) |
+| `src/optray/` | 프로그램 소스 |
+| `tests/` | pytest. 대표 렌즈 ZMX 사본과 합성 파일은 `tests/data/zmx/` (`MANIFEST.csv`에 출처·sha256) |
+| `data/glass/` | 번들 유리 DB (refractiveindex.info) |
+
+벤더 아카이브(`thorlabs/`, `edmundoptics/`, `lightconversion/`, 약 190 GB)는 사용자가 2026-10-28에 삭제했다. 남은 벤더 폴더는 사용자 데이터이며 `.gitignore`로 제외되고, 프로그램과 테스트는 읽지 않는다.
 
 ## For AI Agents
 
 ### Working In This Directory
-- 세 벤더 폴더는 **읽기 전용 데이터**다. 파일을 이동·이름변경·삭제하지 말 것. 합계 약 190 GB, 파일 약 9만 개.
-- 벤더 폴더 아래 부품 폴더(수만 개)에는 AGENTS.md를 만들지 않는다. 각 벤더 폴더의 `README.md`가 사용 설명서다.
-- 폴더 전체를 재귀 탐색(`Get-ChildItem -Recurse`, `find .`)하지 말 것. 매우 느리고, 일부 경로는 Windows 260자 제한을 넘어
-  PowerShell에서 `DirectoryNotFound` 오류가 난다. 부품을 찾을 때는 manifest CSV를 먼저 본다
-  (`thorlabs/download_manifest.csv`의 `ZmxPath`, `edmundoptics/download_manifest.csv`의 `ZmxPath`).
+- 사용자가 남겨 둔 벤더 폴더(`thorlabs/` 등)는 사용자 데이터다. 이동·이름변경·삭제하지 말고, 재귀 탐색하지 않는다(경로가 260자를 넘을 수 있다).
+- 렌즈를 찾는 코드(폴더 구조 탐색, manifest 색인)를 다시 넣지 않는다. 사용자 결정(2026-10-28): 렌즈는 GUI에서 ZMX 파일을 직접 골라 열고, 연 파일은 Lens browser 목록에 쌓인다.
 - 폴더가 OneDrive 아래에 있다. 대용량 출력물(시뮬레이션 결과 이미지·캐시)은 동기화 부담을 고려해 별도 출력 폴더에 두고 무시 목록에 넣는다.
-- git 저장소다(벤더 폴더와 출력물은 `.gitignore`로 제외, 벤더 AGENTS.md만 추적). 대용량 출력은 `%LOCALAPPDATA%\optray\`에 둔다(batch 보고서, venv, worktree).
+- git 저장소다(벤더 폴더와 출력물은 `.gitignore`로 제외). 대용량 출력은 `%LOCALAPPDATA%\optray\`에 둔다(venv, worktree).
 - 경로에 한글(`문서`)이 있다. 파일 I/O는 항상 UTF-8 / `pathlib`로 처리한다.
 
 ### Team 실행 규칙 (W0–W3에서 확정)
@@ -51,10 +50,11 @@ Zemax `.zmx` 렌즈 파일을 읽어 가상 광원(레이저, LED)에 대해 **�
 - `--perf`는 다른 lane이 돌지 않을 때만(W6 drain) 실행한다. 중단된 perf 실행이 lock을 잡아 모든 lane을 멈춘 적이 있다. 시간 측정 assert는 `perf` 마커.
 - 계약(`src/optray/contracts/`)은 lead만 고친다. 바꾸면 `scripts/contracts_snapshot.py --write`로 snapshot을 갱신한다. lane은 `ccr/<lane>.md`로 요청한다.
 - 버그 수정은 재현 테스트(red) 먼저. skip/xfail 금지.
-- 사용자 결정(2026-10-22): 대체 유리 6종(BAFN11→Hoya BAF11, SK5→N-SK5, FD10→E-FD10, ECO550_E/ECO550M→ECO550, VIG06→Vitron IG6, 모두 proxy), PTFE 거부 → 아카이브 ok 6,334 / 거부 166. BD-2는 원본(3–14 µm) 유지, 알려진 범위 오류 78건은 `tests/data/ac01_known_range_errors.csv`. AC-11은 w = 1 mm 유지, 파동 반경의 BFL±zR 평면만 ±3%(`[ac11].tol_rel_wave_focus_pm_zR`; LA1131 실제 구면수차로 초점 22 µm 이동), 나머지는 ±2%. LED 발광면은 모든 모듈에서 **직사각형**(emitter_mm = x/y 전체 크기; 마스크 결상의 Abbe 광원도 직사각형, AC-15 Hopkins/점 개수는 이에 맞춰 수정).
+- 사용자 결정(2026-10-22): 대체 유리 6종(BAFN11→Hoya BAF11, SK5→N-SK5, FD10→E-FD10, ECO550_E/ECO550M→ECO550, VIG06→Vitron IG6, 모두 proxy), PTFE 거부 → (v1.0 당시) 아카이브 ok 6,334 / 거부 166. BD-2는 원본(3–14 µm) 유지(v1.0 아카이브에서 알려진 범위 오류 78건). AC-11은 w = 1 mm 유지, 파동 반경의 BFL±zR 평면만 ±3%(`[ac11].tol_rel_wave_focus_pm_zR`; LA1131 실제 구면수차로 초점 22 µm 이동), 나머지는 ±2%. LED 발광면은 모든 모듈에서 **직사각형**(emitter_mm = x/y 전체 크기; 마스크 결상의 Abbe 광원도 직사각형, AC-15 Hopkins/점 개수는 이에 맞춰 수정).
 - 사용자 결정(2026-10-23):
   - **렌즈 내부 단면**은 유리 간격 입사면까지 a2를 계산한 뒤 같은 매질에서 파동 전파(hop)한다. 회절이 반영되고, 기하 a2 단면과의 차이(LA1131 ≈ 4e-4, AL100200G ≈ 1.6e-3, 45-089 ≈ 2.7e-2 complex rel L2)는 물리로 본다. 렌즈별 상한은 테스트에 고정한다.
   - **LED 미소 구간 생략**: 위상 효과가 1e-2 rad 미만인 ASM 구간은 건너뛴다(LED 전체 단면 rel L2 ≈ 3.4e-4, 테스트 상한 5e-4). 경고는 바뀌지 않고, waist를 지나는 구간은 생략하지 않는다.
+- 사용자 결정(2026-10-28): 벤더 아카이브 삭제. 렌즈 검색 대신 ZMX 파일을 직접 골라 로드하고 Lens browser 목록에 쌓는다(실행 중에만 유지). 아카이브 코드·테스트는 삭제했다(`src/optray/archive/`, batch 스크립트, AC-1 → `[ac01].retired`, `[ac21].retired_acs`). 사본이 있는 렌즈 테스트는 `tests/data/zmx/`로 옮겼고, 사본이 없는 부품의 테스트(proxy EFL 보고 등)는 지웠다.
 - Zemax 규약: SCBD 면 뒤 좌표는 `keep`; PARAXIAL f>0은 진행 방향과 무관하게 수렴; COORDBRK는 앞 매질을 유지; 거울 뒤 횡단 기저 x′=reflect(x), y′=z′×x′.
 
 ### ZMX 파일 사실 (2026-10-21, 6,500개 전수 조사)

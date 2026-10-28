@@ -31,16 +31,6 @@ retired = "2026-10-28 user decision: vendor archive removed; per-file loading is
 [ac02]
 source = "plan L778 (AC-2), F2 L21-25, §3.2 L413-417, M1 L455-459"
 ec03_header_hex = "EC030000"               # detected before BOM sniffing
-n_zip_no_zmx = 6
-n_zip_inner_nsc = 6
-n_binary_ec03 = 13
-zip_no_zmx_parts = ["M365L2", "M385L2", "M405L2", "M660L3", "M735L3", "MWWHL3"]
-zip_inner_nsc_parts = ["M455L3", "M505L3", "M530L3", "M617L3", "M850L3", "M940L3"]
-binary_ec03_parts = [
-    "RC04SMA-P01", "RC08FC-P01", "RC12APC-P01", "RC12FC-P01", "RC12SMA-P01",
-    "RC02APC-F01", "RC12APC-F01", "RC12FC-F01", "RC12SMA-F01",
-    "MVL7002", "LMUL-10X-UVB", "TTL200-UVB", "TTL200MP",
-]
 
 [ac02.cases]
 source = "plan L778 (AC-2 cases 1-8)"
@@ -48,9 +38,7 @@ grinsur9_file = "GRIN2306A.zmx"
 grinsur9_regex = '^미지원: TYPE GRINSUR9 \(SURF \d+\)$'
 nsc_file = "BSF2550.zmx"
 nsc_message = "미지원: MODE NSC"
-zip_no_zmx_file = "M365L2.zmx"
 zip_no_zmx_message = "미지원: ZIP 컨테이너 (렌즈 ZMX 없음)"
-zip_inner_nsc_file = "M505L3.zmx"
 zip_inner_nsc_message = "미지원: ZIP 내부 ZMX — MODE NSC"
 binary_ec03_file = "RC04SMA-P01.zmx"
 binary_ec03_message = "미지원: 바이너리 ZOS 계열 컨테이너 (텍스트 ZMX 아님)"
@@ -69,8 +57,6 @@ ascii_crlf_source_file = "LA1131.zmx"      # ASCII CRLF (F17) -> re-save as UTF-
 legacy_ascii_source_file = "22-155.zmx"    # legacy format -> re-save as UTF-16 LE BOM
 line_ending_variants = ["CRLF", "LF"]
 equality_excludes = ["source_path", "encoding"]
-n_utf16_bom_files = 4197
-n_other_encoding_files = 2303
 
 # ---------------------------------------------------------------------------
 # AC-4  Glass refractive index
@@ -107,12 +93,6 @@ C79-80 = "proxy"
 QUARTZ = "alias"
 n_proxy_warnings_C79-80 = 1
 quartz_warning = "복굴절: o만"
-
-[ac04.resolution_report]
-source = "plan L780 (resolution_report.csv unresolved = the rejected files), user decision 2026-10-22, i2-r1 MED-2"
-unresolved_names = ["PTFE"]                # GLASS_UNRESOLVED rejects only; no ok file has an UNRESOLVED row
-proxy_names = ["BAFN11", "ECO550M", "ECO550_E", "FD10", "SK5", "VIG06"]   # the six user proxies (match_type proxy)
-batch_jobs = 4                             # process pool size of the archive batch (output does not depend on it)
 
 # ---------------------------------------------------------------------------
 # AC-5  Plane-parallel plate lateral shift
@@ -645,13 +625,6 @@ ps810_surf4_auto_diam_mm = 12.4316
 tol_rel_ps810_height = 0.001
 ps810_tilt_deg = 3.883
 mpd124_scbd_decenter_mm = -35.92102
-semidiameter_diag_tol_rel = 0.005          # diagnostic only, not an AC
-semidiameter_diag_target_fraction = 0.95
-
-[decisions.proxy_efl]
-source = "plan R4 L826 (report-only, no AC marker)"
-tol_rel_report = 0.005
-proxy_glasses = ["C79-80", "D-ZK3M", "ZNSE"]
 
 # ---------------------------------------------------------------------------
 # Surface / propagation operator tests (K1, RC-1)
@@ -708,7 +681,6 @@ tol_rms_waves_anamorphic = 0.05
 source = "W0-consts review of plan vs lead brief, 2026-10-21; resolved by lead at I0 (see resolution keys)"
 resolution_ac15_parameter_set = "Plan row L801 is authoritative (NA 0.01, λ 0.5, f_c 20 lp/mm). The lead brief values were the planning-time numerics check; they remain only as [ac15.numerics_check]."
 resolution_ac12_beta_renorm_digits = "Keep β′ = 0.0929 as written; tests gate on M²_eff ±0.5%, not on β′ digits."
-resolution_ac01_denominator = "Stays provisional; fixed at gate I2 from resolution_report.csv. ___BLANK occurs in 4 files (PS875-A, PS879-A, PS883-A, 45-759) with nd 1.5/1.5597, not nd = 0."
 resolution_ac04_fc_wavelengths = "Added [ac04].lambda_F_um = 0.4861327 and lambda_C_um = 0.6562725 (Schott catalog F/C lines)."
 resolution_ac13_cross_check_1 = "Intended: the 256-point explicit sum is a valid reference for the coherent-limit case (few coherence cells at s = 0.05 mm). §10.4 #1 only removed it from the defocus/stop test."
 resolution_ac10_free_space_beam = "Added [ac10].free_space_lambda_um = 0.6328 and free_space_w0_mm = 1.0."
@@ -728,10 +700,6 @@ source-point counts and the 30 s budget, so it needs a contract decision."""
 [_open.ac12_beta_renorm_digits]
 source = "plan M5 L523, R6 L1018"
 note = "Plan gives β′ = 0.0929 (4 digits). The lead brief quotes 0.09289, which is not in the plan. Frozen as 0.0929; no tolerance on β′ itself is defined (the gate is M²_eff ±0.5%)."
-
-[_open.ac01_denominator]
-source = "plan L776-777, §2.3(d) L213, §10.4 #6 L1062"
-note = "n_ok = 6339 is provisional. Final value = 6339 minus unique files with unresolved glass after alias/proxy (83..87, depends on ___BLANK nd = 0 count 4 or 0 and OQ-3), fixed by M1 resolution_report.csv at gate I2."
 
 [_open.ac04_fc_wavelengths]
 source = "plan L780"

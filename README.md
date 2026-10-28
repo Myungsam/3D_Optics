@@ -7,7 +7,7 @@ Zemax `.zmx` 렌즈 파일을 읽어 레이저·LED 광원의 빔이 렌즈 **�
 
 할 수 있는 일:
 
-- 렌즈 아카이브(Thorlabs, Edmund Optics)에서 부품을 검색해 연다.
+- `.zmx` 파일을 직접 골라 연다. 연 렌즈는 목록에 쌓여 다시 고를 수 있다.
 - 측면도에서 광선 다발과 빔 포락선을 보고, z 커서를 끌어 원하는 위치의 빔 단면을 본다.
 - 같은 위치에서 **파동 계산 단면**(면별 회절 전파, 렌즈 내부 포함)과 **이상 기준 단면**(근축 ABCD / Gaussian q)을 나란히 비교한다.
 - x/y 세기 프로파일, 빔 반경을 읽는다.
@@ -46,35 +46,22 @@ uv sync
 가상환경 위치는 환경 변수 `UV_PROJECT_ENVIRONMENT`가 정한다. 이 PC에는 사용자 환경 변수로
 `%LOCALAPPDATA%\optray\venv`가 설정되어 있어, OneDrive 폴더 안에 `.venv`가 생기지 않는다.
 
-### 렌즈 아카이브 위치
+### ZMX 파일 위치
 
-렌즈 브라우저는 다음 두 manifest CSV를 읽어 부품 목록을 만든다. ZMX 파일 경로는 CSV의 `ZmxPath` 열에서 온다.
+렌즈는 `.zmx` 파일을 하나씩 직접 골라 연다(아래 "Lens browser" 참조). 프로그램은 폴더 구조를 탐색하거나 부품 목록을 미리 만들지 않으므로 ZMX 파일은 아무 폴더에나 두어도 된다.
 
-```
-<데이터 루트>\thorlabs\download_manifest.csv
-<데이터 루트>\edmundoptics\download_manifest.csv
-```
+파일 대화상자가 처음 열리는 폴더는 `src/optray/config.py`의 `data_root()`가 정한다. 그다음부터는 마지막으로 고른 파일의 폴더에서 열린다.
 
-데이터 루트는 `src/optray/config.py`의 `data_root()`가 정한다.
-
-| 조건 | 데이터 루트 |
-|------|-------------|
+| 조건 | 처음 여는 폴더 |
+|------|----------------|
 | 환경 변수 `OPTRAY_DATA_ROOT`가 있음 | 그 폴더 |
 | 없음 (기본) | 저장소 루트 |
 
-OneDrive의 `Optical_Ray_Simulation` 폴더에서 실행하면 `thorlabs\`, `edmundoptics\`가 저장소 루트에 있으므로 따로 설정할 것이 없다.
-저장소를 다른 곳에 두었다면 벤더 폴더가 있는 곳을 지정한다.
-
-```powershell
-$env:OPTRAY_DATA_ROOT = "C:\Users\watqd\OneDrive\문서\Optical_Ray_Simulation"
-```
-
-아카이브를 찾지 못해도 프로그램은 뜬다. 이때 렌즈 브라우저에 `렌즈 목록을 열 수 없음: <오류>`가 표시된다.
-벤더 폴더(`thorlabs\`, `edmundoptics\`, `lightconversion\`)는 읽기만 하며 수정하지 않는다.
+검증용 대표 렌즈(LA1131, 45-089, AL100200G 등)의 사본이 `tests\data\zmx\`에 있어 바로 열어 볼 수 있다.
 
 ### 출력 위치
 
-큰 출력물은 OneDrive 밖의 `%LOCALAPPDATA%\optray` 아래에 둔다(가상환경, `scripts/batch_load_archive.py`의 batch 보고서 등).
+큰 출력물은 OneDrive 밖의 `%LOCALAPPDATA%\optray` 아래에 둔다(가상환경 등).
 GUI는 계산 결과를 파일로 저장하지 않는다.
 
 ## 3. 실행
@@ -97,7 +84,7 @@ uv run python -m optray
 
 | 위치 | 내용 |
 |------|------|
-| 왼쪽 dock **Lens browser** | 렌즈 검색과 열기 |
+| 왼쪽 dock **Lens browser** | ZMX 파일 추가와 연 렌즈 목록 |
 | 오른쪽 dock **Source** | 광원 설정 |
 | 가운데 탭 **Simulation** | 범위·격자 막대, 측면도, 단면, 프로파일 |
 | 가운데 탭 **Mask imaging** | 마스크 결상 |
@@ -106,23 +93,25 @@ uv run python -m optray
 
 ### 빠른 시작
 
-1. **Lens browser** 검색창에 `LA1131`을 입력한다.
-2. 결과 줄을 더블클릭(또는 Enter)한다. 아래에 `Opened LA1131`이 뜬다.
+1. **Lens browser**의 **ZMX 파일 추가…**를 누른다.
+2. 대화상자에서 `tests\data\zmx\LA1131.zmx`를 고른다. 목록에 `LA1131`이 추가되고 아래에 `Opened LA1131`이 뜬다.
 3. **Source**에서 광원을 고른다(기본은 ZMX의 주 파장과 입사동 지름으로 만든 레이저).
 4. 측면도의 빨간 세로선(z 커서)을 끌어 단면과 프로파일을 본다.
 5. **Mask imaging** 탭에서 내장 USAF 표적으로 결상을 해 본다(아래 "Mask imaging 탭" 참조).
 
 ### Lens browser (렌즈 열기)
 
-- 검색창(`Part number or keyword (e.g. LA1131)`)에 부품 번호나 키워드를 입력하면 바로 목록이 갱신된다.
-- 각 줄은 `부품번호    벤더 / 분류` 형식이다. 줄 위에 마우스를 올리면 ZMX 경로가 보인다.
-- 결과는 최대 200개다. 더 많으면 `(limit reached, refine the search)`가 붙는다.
-- 줄을 더블클릭하거나 Enter를 누르면 렌즈가 열린다.
-  - 성공: `Opened <부품>`. 경고가 있으면 `(n warning(s))`가 붙고, 경고 내용은 **Lens data** 탭에 나온다.
-  - 거부: `Cannot open <부품>: <이유>`. **Lens data** 탭에도 `⛔ Load rejected [코드]: 이유`가 표시되고, 이전에 열린 렌즈는 그대로 남는다.
+- **ZMX 파일 추가…**를 누르면 파일 대화상자가 열린다. 여러 파일을 한 번에 고를 수 있다.
+- 고른 파일은 순서대로 바로 로드된다.
+  - 성공: 목록 맨 아래에 추가되고 그 렌즈가 열린다. 상태 줄에 `Opened <파일 이름>`이 뜬다. 경고가 있으면 `(n warning(s))`가 붙고, 경고 내용은 **Lens data** 탭에 나온다.
+  - 거부: 목록에 추가되지 않는다. 상태 줄에 `Cannot open <파일 이름>: <이유>`가 뜨고, **Lens data** 탭에도 `⛔ Load rejected [코드]: 이유`가 표시된다. 이전에 열린 렌즈는 그대로 남는다.
+  - 여러 파일을 고르면 상태 줄에 `Opened n lens(es), m failed; …`처럼 요약이 나오고, 마지막으로 성공한 렌즈가 열린 상태가 된다.
+- 목록의 각 줄은 `파일 이름    ZMX NAME` 형식이다. 줄 위에 마우스를 올리면 전체 경로가 보인다. ZMX의 `NAME` 줄은 틀릴 수 있다(아래 "AL100200G" 참조).
+- 이미 목록에 있는 파일을 다시 고르면 줄을 새로 만들지 않고 기존 줄을 다시 연다.
+- 줄을 더블클릭하거나 Enter를 누르면 그 파일을 디스크에서 다시 읽어 연다. 파일이 지워졌거나 바뀌어 거부되면 이유를 표시하고 줄은 남겨 둔다.
+- **목록에서 제거**는 선택한 줄을 목록에서만 뺀다(파일은 지우지 않는다). 여러 줄을 함께 선택할 수 있다.
+- 목록은 프로그램을 실행하는 동안만 유지된다.
 - 렌즈를 열면 광원, 물체 거리, 파장이 그 ZMX의 기본값으로 돌아가고, z 범위 끝이 **자동**으로 돌아간다.
-
-렌즈는 이 브라우저(아카이브 manifest)로만 연다. 임의 위치의 `.zmx`를 여는 파일 대화상자는 없다.
 
 ### Source (광원)
 
@@ -263,7 +252,7 @@ z 커서 위치의 세기 단면 두 개가 나란히 나온다.
 
 ## 6. 데이터 결정
 
-- **아카이브**: ZMX 6,500개 중 6,334개를 읽고 166개를 거부한다(NSC, 미지원 표면 등). 거부 이유는 화면에 표시된다.
+- **벤더 아카이브 (폐기)**: v1.0까지는 Thorlabs·Edmund Optics 아카이브 ZMX 6,500개를 전수 로드해 검증했다(6,334개 성공, 166개 거부: NSC, 미지원 표면 등). 사용자가 아카이브를 삭제해(2026-10-28) 이 검증(AC-1)과 manifest 기반 렌즈 검색은 없어졌다. 대표 렌즈는 `tests\data\zmx\`의 사본으로 계속 검증한다.
 - **대체 유리 (proxy)**: 번들 DB에 없는 이름은 가까운 유리로 대신한다. **Lens data**의 Match가 `proxy !`로 표시된다.
 
   | ZMX 유리 | 대체 |
@@ -275,12 +264,12 @@ z 커서 위치의 세기 단면 두 개가 나란히 나온다.
   | VIG06 | Vitron IG6 |
 
 - **PTFE**: 거부한다.
-- **BD-2**: 벤더 파일의 데이터(3–14 µm)를 그대로 쓴다. 범위를 벗어나는 알려진 오류 78건은 `tests/data/ac01_known_range_errors.csv`에 있다.
+- **BD-2**: 벤더 파일의 데이터(3–14 µm)를 그대로 쓴다. 이 범위 밖 파장에서는 범위 오류를 표시한다(v1.0 아카이브 기준 78건).
 - **LED 발광면**: 모든 계산에서 직사각형이다(**Emitter size X/Y** = 전체 크기).
 - **AL100200G**:
   - ZMX의 `NAME` 줄은 `AL75150G-A … f = 150.0000 mm`로 다른 부품의 이름이 복사되어 있다. 렌즈 데이터와 스펙 PDF는 EFL 200 mm(532 nm)이고, 검증은 PDF 값으로 한다. 이 파일을 열면 경고 `NAME 초점거리 불일치: NAME f = 150 mm, 계산 EFL = … mm (…%)`가 나온다.
   - 비구면 계수 A6가 다르다. PDF에 인쇄된 값은 6.696119e-13, ZMX `PARM 3`은 6.9611893658e-13이다(자릿수 전치로 보이며 약 4 % 차이). 계산에는 ZMX 값을 쓴다.
-- **대체·별칭 유리의 EFL 오차** (공칭값 대비, 모두 ±0.5 % 이내):
+- **대체·별칭 유리의 EFL 오차** (공칭값 대비, 모두 ±0.5 % 이내; v1.0 아카이브로 측정한 기록이며, 이 부품들의 파일이 없어 지금은 다시 시험하지 않는다):
 
   | 유리 | 사용 데이터 | 부품 | EFL 오차 |
   |------|-------------|------|----------|
@@ -310,17 +299,16 @@ z 커서 위치의 세기 단면 두 개가 나란히 나온다.
 ## 8. 개발자용
 
 ```powershell
-uv run pytest                                    # 기본: wip, archive, perf 마커 제외
+uv run pytest                                    # 기본: wip, perf 마커 제외
 uv run pytest -n 6                               # pytest-xdist 병렬
 $env:QT_QPA_PLATFORM = "offscreen"; uv run pytest tests/unit/gui
 uv run pytest tests/ac/test_ac15_cutoff.py       # 하나의 AC
-uv run pytest --archive -m archive               # 전체 아카이브 (벤더 데이터 필요)
 uv run pytest --perf -m perf -n 0                # 성능 (다른 작업이 없는 유휴 PC에서만)
 uv run ruff check src tests
 ```
 
-- 테스트 폴더: 수용 기준 `tests/ac/`(`test_ac01_archive_load.py` … `test_ac23_z_cursor.py`), 단위 `tests/unit/<모듈>/`, 결정 기록 `tests/decisions/`, 성능 `tests/perf/`, 계약 `tests/contracts/`.
-- `--archive` 테스트는 데이터 루트에 벤더 폴더가 있어야 한다(`OPTRAY_DATA_ROOT` 참조).
+- 테스트 폴더: 수용 기준 `tests/ac/`(`test_ac02_reject.py` … `test_ac23_z_cursor.py`; AC-1은 폐기), 단위 `tests/unit/<모듈>/`, 결정 기록 `tests/decisions/`, 성능 `tests/perf/`, 계약 `tests/contracts/`.
+- 테스트는 벤더 아카이브 없이 `tests/data/`의 사본과 합성 파일만 쓴다.
 - `--perf`는 `-n 0`으로, 다른 무거운 작업이 없을 때만 실행한다. 시간 측정 assert는 모두 `perf` 마커 아래에 있다.
 - 계약은 `src/optray/contracts/`에 있다. 바꾸면 `uv run python scripts/contracts_snapshot.py --write`로 snapshot을 갱신한다.
 
