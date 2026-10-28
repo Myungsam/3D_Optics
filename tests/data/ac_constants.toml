@@ -16,45 +16,14 @@
 #   through the contract-change procedure (plan L639).
 
 # ---------------------------------------------------------------------------
-# AC-1  Archive batch load
+# AC-1  Archive batch load (retired)
 # ---------------------------------------------------------------------------
+# AC-1 batch-loaded every vendor-manifest ZMX (6,500 rows; I2 counts n_ok 6,334 / rejected 166). The user
+# removed the vendor archive on 2026-10-28, so the AC and its archive-wide constants are retired; the
+# [ac21] coverage gate skips an AC only when its table carries `retired` and [ac21].retired_acs lists it.
 [ac01]
-source = "plan L775-777 (AC-1), F2 L21-25, §2.3(d) L210-216, §3.2 L422, M1 L469, spec L79"
-# source: I2 archive run (scripts/batch_load_archive.py) after the user decision of 2026-10-22:
-# BAFN11, SK5, FD10, ECO550_E, ECO550M, VIG06 resolve as proxy aliases; PTFE stays unresolved.
-status = "final"                           # I2 real counts (6,339 was provisional before the M1 resolution_report)
-n_manifest_rows = 6500
-n_ok = 6334                                # 6,500 - 161 structural rejects - 5 PTFE
-n_rejected = 166                           # 161 structural (61 + 75 + 12 + 13) + 5 GLASS_UNRESOLVED
-n_reject_nsc = 61
-n_reject_type = 75
-n_reject_zip = 12
-n_reject_binary_ec03 = 13
-n_scbd_files_must_load = 155
-n_ok_without_scbd_support = 6179           # counterfactual n_ok - 155, plan L422 / L976
-n_ok_mode_seq_supported = 6267             # breakdown of the 6,334 (F2): ok files with a MODE SEQ line
-n_ok_no_mode_line = 67                     # 66 legacy + 1 LA1116-AB (F4)
-n_text_parseable = 6475                    # 6,500 - 25 (binary + ZIP), plan L211
-# n_missing_glass_files_max (87) and n_missing_glass_files_named (83) were plan estimates, removed at the I2 fix
-# round (i2-r1 LOW-8): the real count is n_glass_resolution_errors (5 PTFE files after the 2026-10-22 decision).
-# I2 fix round (i2-r1 HIGH-1): the 13 archive "GLAS ___BLANK" lines are 4 model glasses (45-759, nd > 1) and 9
-# pickups of air (PS875-A/PS879-A/PS883-A); none has nd = 0, so no ___BLANK placeholder is a GLASS_UNRESOLVED reject.
-n_blank_nd0_placeholders = 0               # plan L461: was "max 4 (glass agent) or 0 (Critic)"
-n_glass_resolution_errors = 5              # PTFE only (Thorlabs LAT075/115/150/151/200 THz lenses)
-glass_unresolved_names = ["PTFE"]
-# source: user decision 2026-10-22: keep BD-2 (LightPath table 3-14 um) as is, no substitution; the
-# 78 (file, wavelength) range errors are listed in tests/data/ac01_known_range_errors.csv (I2 archive run).
-n_glass_range_errors_active_wl = 78        # all BD-2: 2.0 um 42, 2.3 um 3, 2.5 um 9, 15.0 um 24
-n_glass_range_errors_primary_wl = 17       # of the 78, at the file's primary (design) wavelength
-n_exceptions = 0
-
-[ac01.reject_type_breakdown]
-source = "plan F2 L21"
-BIRE = 24
-GRINSUR9 = 19
-BLACKBOX = 18
-FRESNELS = 8
-QED_TYPE = 6
+source = "plan L775-777 (AC-1); retired by user decision 2026-10-28 (vendor archive removed)"
+retired = "2026-10-28 user decision: vendor archive removed; per-file loading is covered by AC-2/AC-3 and fixtures"
 
 # ---------------------------------------------------------------------------
 # AC-2  Reject messages (returned, not raised)
@@ -603,7 +572,8 @@ max_search_ms = 50.0
 source = "plan L807 (AC-21), spec L109"
 ac_first = 1
 ac_last = 23
-headless_ac_last = 17                      # AC-1..17 need >= 1 non-GUI test each
+headless_ac_last = 17                      # AC-1..17 need >= 1 non-GUI test each (retired ACs excepted)
+retired_acs = [1]                          # must equal the ACs whose [acNN] table has `retired` (2026-10-28)
 max_wip_markers = 0
 max_skip_xfail = 0
 

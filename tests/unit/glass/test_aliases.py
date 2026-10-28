@@ -1,4 +1,3 @@
-import csv
 import fnmatch
 import importlib.util
 import tomllib
@@ -10,7 +9,6 @@ import yaml
 from optray.contracts.glass_types import AliasEntry
 
 ROOT = Path(__file__).parents[3]
-SPECIAL_NAMES = {"MIRROR", "___BLANK"}
 
 
 def _load_script(name: str):
@@ -44,15 +42,6 @@ def db_data() -> Path:
 def catalog_stems(db_data) -> set[str]:
     """specs/<제조사>/<구분>/<이름>.yml 의 이름(대소문자 유지). 카탈로그 정확 일치 대상."""
     return {p.stem for p in (db_data / "specs").glob("*/*/*.yml") if p.name != "about.yml"}
-
-
-@pytest.fixture(scope="module")
-def zmx_names() -> list[str]:
-    path = _load_script("glass_name_coverage").reports_dir() / "glass_names.csv"
-    if not path.is_file():
-        pytest.fail(f"GLAS 이름 보고서가 없다: {path} - scripts/glass_name_coverage.py를 먼저 실행한다")
-    with open(path, encoding="utf-8", newline="") as f:
-        return [row["glas_name"] for row in csv.DictReader(f)]
 
 
 def test_schema(doc, entries):
@@ -129,17 +118,8 @@ def test_known_mappings(entries):
     assert by["ACRYLIC"].target_db_path.startswith("organic/")
 
 
-def test_zmx_glas_names_all_accounted(entries, doc, catalog_stems, zmx_names):
-    assert len(zmx_names) == 113
-    alias_names = {e.name for e in entries if not e.wildcard}
+def test_missing_names_are_pinned_and_not_catalog_names(doc, catalog_stems):
+    # The archive-wide GLAS-name coverage check left with the vendor archive (user decision 2026-10-28).
     missing_names = {m["name"] for m in doc["missing"]}
-    unaccounted = [
-        n
-        for n in zmx_names
-        if n not in SPECIAL_NAMES and n not in catalog_stems and n not in alias_names and n not in missing_names
-    ]
-    assert unaccounted == []
-    # 미해결 이름은 alias 하지 않으며 실제 보고서에 있는 이름이다.
-    assert missing_names <= set(zmx_names)
     assert not missing_names & catalog_stems
     assert missing_names == {"ECO550", "SLW-1.8", "PTFE"}  # 6 became proxies (user decision 2026-10-22)

@@ -206,8 +206,8 @@ class SectionProvider(Protocol):
 
 
 def resolve_lens(lens: str) -> Path:
-    """A file path, or a bare name looked up in ``tests/data/zmx`` then the vendor manifests."""
-    from optray.config import data_root, repo_root
+    """A file path, or a bare name looked up in ``tests/data/zmx`` (the bundled vendor-lens copies)."""
+    from optray.config import repo_root
 
     p = Path(lens)
     if p.suffix.lower() == ".zmx" and p.is_file():
@@ -216,17 +216,7 @@ def resolve_lens(lens: str) -> Path:
     cand = repo_root() / "tests" / "data" / "zmx" / f"{stem}.zmx"
     if cand.is_file():
         return cand
-    for vendor in ("thorlabs", "edmundoptics"):
-        manifest = data_root() / vendor / "download_manifest.csv"
-        if not manifest.is_file():
-            continue
-        with manifest.open(encoding="utf-8-sig", newline="") as fh:
-            for row in csv.DictReader(fh):
-                zp = row.get("ZmxPath") or ""
-                if zp and Path(zp).stem.lower() == stem.lower():
-                    q = Path(zp)
-                    return q if q.is_absolute() else data_root() / q
-    raise FileNotFoundError(f"lens {lens!r} not found (path, tests/data/zmx, vendor manifests)")
+    raise FileNotFoundError(f"lens {lens!r} not found (path, tests/data/zmx)")
 
 
 class GaussianAsmProvider:

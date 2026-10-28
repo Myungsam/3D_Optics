@@ -7,7 +7,7 @@ param(
     [string]$BaseRef = "HEAD",
     # Repo used for `git worktree add`; defaults to the checkout containing this script.
     [string]$RepoRoot,
-    # Original OneDrive folder that holds the vendor data (not in git).
+    # Original OneDrive folder (the data root: GUI file-dialog start folder; not in git).
     [string]$DataRoot = $env:OPTRAY_DATA_ROOT,
     [switch]$NoSync
 )

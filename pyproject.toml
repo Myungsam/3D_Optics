@@ -26,7 +26,6 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "psutil>=7.2.2",
-    "pypdf>=6.21.1",
     "pytest>=9.1.1",
     "pytest-qt>=4.5.0",
     "pytest-xdist>=3.8.0",
@@ -36,12 +35,11 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "."]
-addopts = "-m 'not wip and not archive and not perf'"
+addopts = "-m 'not wip and not perf'"
 markers = [
     "ac: acceptance criteria test (tests/ac)",
     "wip: test-first AC not yet released; excluded by default",
     "slow: long-running test (e.g. AC-15 cutoff)",
-    "archive: full-archive batch test; requires --archive",
     "perf: performance measurement; requires --perf and an idle machine",
     "gui: needs PySide6; run with QT_QPA_PLATFORM=offscreen",
 ]
