@@ -7,7 +7,7 @@ param(
     [string]$BaseRef = "HEAD",
     # Repo used for `git worktree add`; defaults to the checkout containing this script.
     [string]$RepoRoot,
-    # Original OneDrive folder (the data root: GUI file-dialog start folder; not in git).
+    # Project folder (the data root: GUI file-dialog start folder).
     [string]$DataRoot = $env:OPTRAY_DATA_ROOT,
     [switch]$NoSync
 )
@@ -15,7 +15,7 @@ param(
 $ErrorActionPreference = "Stop"
 if (-not $RepoRoot) { $RepoRoot = (Resolve-Path (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "..\..")).Path }
 if ($Lane -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]*$') { throw "Invalid lane id: $Lane" }
-if (-not $DataRoot) { throw "OPTRAY_DATA_ROOT is not set; pass -DataRoot <original OneDrive folder>" }
+if (-not $DataRoot) { throw "OPTRAY_DATA_ROOT is not set; pass -DataRoot <project folder>" }
 
 $optrayHome = Join-Path $env:LOCALAPPDATA "optray"
 $worktree = Join-Path $optrayHome ("worktrees\" + $Lane)

@@ -44,7 +44,7 @@ uv sync
 `uv sync`는 numpy, scipy, PySide6, pyqtgraph 등 의존 패키지를 가상환경에 설치한다. `main`을 새로 받은 뒤에도 다시 실행한다.
 
 가상환경 위치는 환경 변수 `UV_PROJECT_ENVIRONMENT`가 정한다. 이 PC에는 사용자 환경 변수로
-`%LOCALAPPDATA%\optray\venv`가 설정되어 있어, OneDrive 폴더 안에 `.venv`가 생기지 않는다.
+`%LOCALAPPDATA%\optray\venv`가 설정되어 있어, 프로젝트 폴더 안에 `.venv`가 생기지 않는다.
 
 ### ZMX 파일 위치
 
@@ -61,7 +61,7 @@ uv sync
 
 ### 출력 위치
 
-큰 출력물은 OneDrive 밖의 `%LOCALAPPDATA%\optray` 아래에 둔다(가상환경 등).
+큰 출력물은 `%LOCALAPPDATA%\optray` 아래에 둔다(가상환경 등).
 GUI는 계산 결과를 파일로 저장하지 않는다.
 
 ## 3. 실행

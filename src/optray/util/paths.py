@@ -1,4 +1,4 @@
-"""Long-path-safe Path helpers (the project lives under a Korean OneDrive path)."""
+"""Long-path-safe Path helpers (the project path may contain non-ASCII characters and long vendor paths)."""
 
 from __future__ import annotations
 

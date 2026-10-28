@@ -40,12 +40,12 @@ Zemax `.zmx` 렌즈 파일을 읽어 가상 광원(레이저, LED)에 대해 **�
 ### Working In This Directory
 - 사용자가 남겨 둔 벤더 폴더(`thorlabs/` 등)는 사용자 데이터다. 이동·이름변경·삭제하지 말고, 재귀 탐색하지 않는다(경로가 260자를 넘을 수 있다).
 - 렌즈를 찾는 코드(폴더 구조 탐색, manifest 색인)를 다시 넣지 않는다. 사용자 결정(2026-10-28): 렌즈는 GUI에서 ZMX 파일을 직접 골라 열고, 연 파일은 Lens browser 목록에 쌓인다.
-- 폴더가 OneDrive 아래에 있다. 대용량 출력물(시뮬레이션 결과 이미지·캐시)은 동기화 부담을 고려해 별도 출력 폴더에 두고 무시 목록에 넣는다.
+- 프로젝트 폴더는 `C:\Users\watqd\Optical_Ray_Simulation`이다(사용자 결정 2026-10-28: OneDrive `문서` 아래에서 옮김). 대용량 출력물(시뮬레이션 결과 이미지·캐시)은 별도 출력 폴더에 두고 무시 목록에 넣는다.
 - git 저장소다(벤더 폴더와 출력물은 `.gitignore`로 제외). 대용량 출력은 `%LOCALAPPDATA%\optray\`에 둔다(venv, worktree).
-- 경로에 한글(`문서`)이 있다. 파일 I/O는 항상 UTF-8 / `pathlib`로 처리한다.
+- 사용자가 고르는 ZMX 파일 경로에는 한글이 있을 수 있다. 파일 I/O는 항상 UTF-8 / `pathlib`로 처리한다.
 
 ### Team 실행 규칙 (W0–W3에서 확정)
-- lane은 `%LOCALAPPDATA%\optray\worktrees\<lane>`(브랜치 `lane/<lane>`)에서만 작업한다. **OneDrive checkout(통합 브랜치)을 직접 고치지 않는다.** 환경 변수 prefix는 `.omc/handoffs/lane-preamble.md`.
+- lane은 `%LOCALAPPDATA%\optray\worktrees\<lane>`(브랜치 `lane/<lane>`)에서만 작업한다. **프로젝트 폴더의 checkout(통합 브랜치)을 직접 고치지 않는다.** 환경 변수 prefix는 `.omc/handoffs/lane-preamble.md`.
 - `wip` 마커는 `tests/ac/`와 wip 결정 테스트 2개에만 쓴다(`tests/unit/infra/test_no_wip_outside_ac.py`가 강제). unit 테스트에 wip를 달면 기본 실행에서 빠져 버그를 숨긴다.
 - `--perf`는 다른 lane이 돌지 않을 때만(W6 drain) 실행한다. 중단된 perf 실행이 lock을 잡아 모든 lane을 멈춘 적이 있다. 시간 측정 assert는 `perf` 마커.
 - 계약(`src/optray/contracts/`)은 lead만 고친다. 바꾸면 `scripts/contracts_snapshot.py --write`로 snapshot을 갱신한다. lane은 `ccr/<lane>.md`로 요청한다.
