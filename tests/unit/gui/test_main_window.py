@@ -119,10 +119,11 @@ def test_app_factories_build_real_side_view(qtbot):
     assert isinstance(w.panels["side_view"], SideView)
 
 
-def test_default_extras_builds_all_seven_factories(qtbot):
+def test_default_extras_builds_all_seven_factories(qtbot, monkeypatch, tmp_path):
     """Review R7 H1/M2: the extras app.main binds must satisfy every panel constructor."""
     from optray.gui.app import _PANEL_NAMES, build_factories, default_extras
 
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))  # never read or write the user's real lens list
     extras = default_extras()
     assert isinstance(extras["lens_browser"]["start_dir"], Path)  # only the file dialog's start folder
     assert callable(extras["mask_tab"]["load_mask"])

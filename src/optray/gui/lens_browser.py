@@ -2,23 +2,35 @@
 
 The user picks ZMX files by hand ("ZMX 파일 추가…", multi-select). Each file is opened into the session
 and, when it loads, appended to the "Loaded lenses" list; a rejected file is not listed. Activating an
-item (double click / Enter) re-reads that file into the session. The list lives for the app session only.
-The file dialog is injectable (``pick_files``) so tests never open one; ``start_dir`` is only the folder
-the first dialog starts in (nothing is scanned).
+item (double click / Enter) re-reads that file into the session. The file dialog is injectable
+(``pick_files``) so tests never open one; ``start_dir`` is only the folder the first dialog starts in
+(nothing is scanned).
+
+With ``list_file`` (user decision 2026-10-30) the list is remembered between runs: every change is
+written there as JSON, and the next start lists the same files again without opening any of them. A
+file that has gone missing since is listed with a "(파일 없음)" marker. An unreadable or malformed list
+file starts an empty list; a failed write is logged and never interrupts the panel.
 """
 
 from __future__ import annotations
 
+import json
+import logging
+import os
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from optray.contracts.engine_api import SessionProtocol
 from optray.contracts.zmx_types import LoadResult
 
 PickFiles = Callable[[QtWidgets.QWidget, Path | None], Sequence[Path]]
 _PATH_ROLE = QtCore.Qt.ItemDataRole.UserRole
+_LABEL_ROLE = QtCore.Qt.ItemDataRole.UserRole + 1  # label without the missing-file marker (what is saved)
+_LIST_VERSION = 1
+_MISSING = "  (파일 없음)"
+_log = logging.getLogger(__name__)
 
 
 def _pick_with_dialog(parent: QtWidgets.QWidget, start_dir: Path | None) -> list[Path]:
@@ -50,10 +62,12 @@ class LensBrowser(QtWidgets.QWidget):
         *,
         pick_files: PickFiles | None = None,
         start_dir: Path | None = None,
+        list_file: Path | None = None,
     ) -> None:
         super().__init__(parent)
         self._pick = pick_files or _pick_with_dialog
         self._start_dir = start_dir
+        self._list_file = Path(list_file) if list_file is not None else None
         self._session: SessionProtocol | None = None
         self._open_item: QtWidgets.QListWidgetItem | None = None  # item of the lens last opened from here
 
@@ -78,6 +92,7 @@ class LensBrowser(QtWidgets.QWidget):
         self._remove.clicked.connect(self._on_remove)
         self._list.itemSelectionChanged.connect(lambda: self._remove.setEnabled(bool(self._list.selectedItems())))
         self._list.itemActivated.connect(self._on_activated)
+        self._restore()
 
     def set_session(self, session: SessionProtocol) -> None:
         self._session = session
@@ -96,14 +111,12 @@ class LensBrowser(QtWidgets.QWidget):
             result = self._session.open_lens(path if item is None else item.data(_PATH_ROLE))
             if result.ok:
                 if item is None:
-                    item = QtWidgets.QListWidgetItem()
-                    item.setData(_PATH_ROLE, path.resolve())
-                    item.setToolTip(str(path.resolve()))
-                    self._list.addItem(item)
-                item.setText(_label(path, result))
+                    item = self._new_item(path.resolve())
+                self._set_label(item, _label(path, result))
                 self._open_item = item
             attempts.append((path, result))
         if attempts:
+            self._save()
             self._show_open_item()
             self._report(attempts)
             # one refresh per batch: the result that decides the final state (the last ok one, else the last)
@@ -118,6 +131,62 @@ class LensBrowser(QtWidgets.QWidget):
         else:
             self._list.setCurrentItem(None)
             self._list.clearSelection()
+
+    def _new_item(self, resolved: Path) -> QtWidgets.QListWidgetItem:
+        item = QtWidgets.QListWidgetItem()
+        item.setData(_PATH_ROLE, resolved)
+        item.setToolTip(str(resolved))
+        self._list.addItem(item)
+        return item
+
+    def _set_label(self, item: QtWidgets.QListWidgetItem, label: str, *, missing: bool = False) -> None:
+        item.setData(_LABEL_ROLE, label)
+        item.setText(label + _MISSING if missing else label)
+        if missing:
+            item.setForeground(self.palette().brush(QtGui.QPalette.ColorGroup.Disabled, QtGui.QPalette.ColorRole.Text))
+        else:
+            item.setData(QtCore.Qt.ItemDataRole.ForegroundRole, None)
+
+    def _restore(self) -> None:
+        if self._list_file is None:
+            return
+        try:
+            data = json.loads(self._list_file.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError):
+            _log.warning("lens list %s is unreadable; starting with an empty list", self._list_file, exc_info=True)
+            return
+        entries = data.get("items") if isinstance(data, dict) else None
+        if not isinstance(entries, list):
+            _log.warning("lens list %s has no item list; starting with an empty list", self._list_file)
+            return
+        for entry in entries:
+            raw = entry.get("path") if isinstance(entry, dict) else None
+            if not isinstance(raw, str) or not raw:
+                continue
+            path = Path(raw)
+            if self._find(path) is not None:
+                continue
+            label = entry.get("label")
+            item = self._new_item(path)
+            self._set_label(item, label if isinstance(label, str) and label else path.stem, missing=not path.is_file())
+
+    def _save(self) -> None:
+        if self._list_file is None:
+            return
+        items = [self._list.item(row) for row in range(self._list.count())]
+        data = {
+            "version": _LIST_VERSION,
+            "items": [{"path": str(i.data(_PATH_ROLE)), "label": i.data(_LABEL_ROLE)} for i in items],
+        }
+        tmp = self._list_file.with_name(self._list_file.name + ".tmp")
+        try:
+            self._list_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+            os.replace(tmp, self._list_file)  # atomic: a crash mid-write never leaves a half-written list
+        except OSError:
+            _log.warning("could not save the lens list to %s", self._list_file, exc_info=True)
 
     def _find(self, resolved: Path) -> QtWidgets.QListWidgetItem | None:
         for row in range(self._list.count()):
@@ -153,6 +222,7 @@ class LensBrowser(QtWidgets.QWidget):
         for row in sorted((self._list.row(i) for i in self._list.selectedItems()), reverse=True):
             if self._list.takeItem(row) is self._open_item:
                 self._open_item = None
+        self._save()
 
     def _on_activated(self, item: QtWidgets.QListWidgetItem) -> None:
         path = item.data(_PATH_ROLE)
@@ -163,8 +233,9 @@ class LensBrowser(QtWidgets.QWidget):
             return
         result: LoadResult = self._session.open_lens(path)
         if result.ok:
-            item.setText(_label(path, result))
+            self._set_label(item, _label(path, result))
             self._open_item = item
+            self._save()
         self._show_open_item()
         self._report([(path, result)])
         self.lens_opened.emit(result)

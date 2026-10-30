@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from functools import partial
 from typing import Any
 
-from optray.config import data_root
+from optray.config import data_root, output_dir
 from optray.contracts.engine_api import ENTRYPOINTS, PanelName
 
 _PANEL_NAMES: tuple[PanelName, ...] = (
@@ -44,9 +44,10 @@ def build_factories(extras: dict[str, dict[str, Any]] | None = None) -> dict[str
 
 def default_extras() -> dict[str, dict[str, Any]]:
     """Keyword dependencies of the panels, bound by ``build_factories``. The lens browser's file dialog
-    starts in the configured data root (only a start folder: nothing is scanned)."""
+    starts in the configured data root (only a start folder: nothing is scanned), and its list of picked
+    files is remembered in the output dir (off the repository)."""
     return {
-        "lens_browser": {"start_dir": data_root()},
+        "lens_browser": {"start_dir": data_root(), "list_file": output_dir() / "lens_browser.json"},
         "source_panel": {"presets": _resolve("sources.presets")()},
         "mask_tab": {"load_mask": _resolve("load_mask")},
     }

@@ -296,13 +296,128 @@ def test_default_picker_is_the_multi_select_file_dialog(make, tmp_path, monkeypa
     assert _texts(p) == ["LA1131"]
 
 
-def test_default_extras_binds_the_data_root_as_dialog_start(qtbot, monkeypatch, tmp_path):
+def test_default_extras_binds_the_data_root_as_dialog_start_and_the_list_file(qtbot, monkeypatch, tmp_path):
     from optray.gui import app
 
     monkeypatch.setenv("OPTRAY_DATA_ROOT", str(tmp_path))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "appdata"))
     extras = app.default_extras()
-    assert extras["lens_browser"] == {"start_dir": tmp_path.resolve()}
+    list_file = tmp_path / "appdata" / "optray" / "lens_browser.json"
+    assert extras["lens_browser"] == {"start_dir": tmp_path.resolve(), "list_file": list_file}
     browser = app.build_factories(extras)["lens_browser"](parent=None)
     qtbot.addWidget(browser)
     assert isinstance(browser, LensBrowser)
     assert browser._start_dir == tmp_path.resolve()
+    assert not list_file.exists()  # nothing is written until the list changes
+
+
+# --- the list is remembered between runs (user decision 2026-10-30) ---------------------------------
+
+
+def _touch(*paths: Path) -> list[Path]:
+    for p in paths:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text("", encoding="utf-8")
+    return list(paths)
+
+
+def test_list_is_saved_and_restored_in_order_without_opening_any_lens(make, tmp_path):
+    store = tmp_path / "state" / "lens_browser.json"
+    la, ach = _touch(tmp_path / "LA1131.zmx", tmp_path / "45-089.zmx")
+    p = make(list_file=store)
+    p.add_files([la, ach])
+    assert store.is_file()
+    s = FailingSession(step_s=0)
+    q = make(s, list_file=store)
+    assert _texts(q) == ["LA1131", "45-089"]
+    assert [_list(q).item(i).data(_ROLE) for i in range(2)] == [la.resolve(), ach.resolve()]
+    assert s.opened == []  # restoring opens nothing
+    assert _list(q).currentItem() is None
+    _list(q).itemActivated.emit(_list(q).item(1))  # a restored item opens like any other
+    assert s.system.name == "45-089"
+
+
+def test_restored_list_keeps_the_zmx_name_label(make, tmp_path):
+    class Named(MockSession):
+        def open_lens(self, path):
+            r = super().open_lens(path)
+            return LoadResult(ok=True, system=replace(r.system, name="N-BK7 Plano-Convex Lens"), message=r.message)
+
+    store = tmp_path / "lens_browser.json"
+    (la,) = _touch(tmp_path / "LA1131.zmx")
+    make(Named(step_s=0), list_file=store).add_files([la])
+    assert _texts(make(list_file=store)) == ["LA1131    N-BK7 Plano-Convex Lens"]
+
+
+def test_removal_is_saved(make, tmp_path):
+    store = tmp_path / "lens_browser.json"
+    paths = _touch(tmp_path / "LA1131.zmx", tmp_path / "45-089.zmx", tmp_path / "AL100200G.zmx")
+    p = make(list_file=store)
+    p.add_files(paths)
+    lst = _list(p)
+    lst.clearSelection()
+    lst.item(1).setSelected(True)
+    _button(p, "Remove from list").click()
+    assert _texts(make(list_file=store)) == ["LA1131", "AL100200G"]
+
+
+def test_missing_file_is_restored_marked_and_reopening_reports_it(make, tmp_path):
+    store = tmp_path / "lens_browser.json"
+    la, ach = _touch(tmp_path / "LA1131.zmx", tmp_path / "45-089.zmx")
+    make(list_file=store).add_files([la, ach])
+    la.unlink()
+    s = FailingSession(step_s=0)
+    q = make(s, list_file=store)
+    assert _texts(q) == ["LA1131  (파일 없음)", "45-089"]
+    s.bad.add("LA1131")
+    _list(q).itemActivated.emit(_list(q).item(0))
+    assert _status(q) == "Cannot open LA1131: boom" and _list(q).count() == 2
+
+
+def test_missing_marker_clears_when_the_file_opens_again(make, tmp_path):
+    store = tmp_path / "lens_browser.json"
+    (la,) = _touch(tmp_path / "LA1131.zmx")
+    make(list_file=store).add_files([la])
+    la.unlink()
+    q = make(list_file=store)
+    assert _texts(q) == ["LA1131  (파일 없음)"]
+    _touch(la)
+    _list(q).itemActivated.emit(_list(q).item(0))
+    assert _texts(q) == ["LA1131"]
+    assert _texts(make(list_file=store)) == ["LA1131"]
+
+
+def test_corrupt_list_file_starts_empty_and_is_replaced_on_the_next_change(make, tmp_path):
+    store = tmp_path / "lens_browser.json"
+    store.write_text("{not json", encoding="utf-8")
+    p = make(list_file=store)
+    assert _list(p).count() == 0
+    (la,) = _touch(tmp_path / "LA1131.zmx")
+    p.add_files([la])
+    assert _texts(make(list_file=store)) == ["LA1131"]
+
+
+@pytest.mark.parametrize(
+    "content",
+    ['{"version": 1, "items": "nope"}', '{"version": 1, "items": [{"label": "no path"}, 3]}', "[]", '"x"'],
+)
+def test_malformed_entries_are_ignored(make, tmp_path, content):
+    store = tmp_path / "lens_browser.json"
+    store.write_text(content, encoding="utf-8")
+    assert _list(make(list_file=store)).count() == 0
+
+
+def test_unwritable_list_file_does_not_break_the_panel(make, tmp_path):
+    store = tmp_path / "a_directory"
+    store.mkdir()  # writing a file at a directory path fails
+    p = make(list_file=store)
+    (la,) = _touch(tmp_path / "LA1131.zmx")
+    assert [r.ok for r in p.add_files([la])] == [True]
+    assert _texts(p) == ["LA1131"]
+
+
+def test_without_list_file_nothing_is_written(make, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    p = make()
+    p.add_files(_touch(tmp_path / "LA1131.zmx"))
+    assert sorted(x.name for x in tmp_path.iterdir()) == ["LA1131.zmx"]
