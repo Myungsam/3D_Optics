@@ -292,8 +292,32 @@ def test_default_picker_is_the_multi_select_file_dialog(make, tmp_path, monkeypa
     monkeypatch.setattr(QtWidgets.QFileDialog, "getOpenFileNames", staticmethod(fake_dialog))
     p = make(start_dir=tmp_path)
     _button(p, "Add ZMX files").click()
-    assert calls == [(p, "ZMX 파일 열기", str(tmp_path), "Zemax lens (*.zmx *.ZMX);;All files (*)")]
+    assert calls == [(p, "ZMX 파일 열기", str(tmp_path), "Zemax lens (*.zmx *.zip);;All files (*)")]
     assert _texts(p) == ["LA1131"]
+
+
+def test_a_zip_packed_zmx_picked_in_the_dialog_loads_and_is_listed(qtbot, tmp_path):
+    """The dialog shows *.zip too (user request 2026-10-30): a vendor ZIP holding the lens ZMX loads."""
+    import zipfile
+
+    from optray.contracts.engine_api import ENTRYPOINTS
+
+    fixture = Path(__file__).resolve().parents[2] / "data" / "zmx" / "LA1131.zmx"
+    packed = tmp_path / "LA1131.zip"
+    with zipfile.ZipFile(packed, "w") as zf:
+        zf.write(fixture, "LA1131.zmx")
+    module, attr = ENTRYPOINTS["session"].split(":")
+    session = getattr(__import__(module, fromlist=[attr]), attr)()
+    try:
+        p = LensBrowser(parent=None, pick_files=Picker([packed]))
+        qtbot.addWidget(p)
+        p.set_session(session)
+        _button(p, "Add ZMX files").click()
+        assert _list(p).count() == 1 and _list(p).item(0).data(_ROLE) == packed.resolve()
+        assert _texts(p)[0].startswith("LA1131")
+        assert session.system is not None and session.system.source_path.resolve() == packed.resolve()
+    finally:
+        session.close()
 
 
 def test_default_extras_binds_the_data_root_as_dialog_start_and_the_list_file(qtbot, monkeypatch, tmp_path):

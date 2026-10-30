@@ -37,7 +37,10 @@ _log = logging.getLogger(__name__)
 
 def _pick_with_dialog(parent: QtWidgets.QWidget, start_dir: Path | None) -> list[Path]:
     names, _ = QtWidgets.QFileDialog.getOpenFileNames(
-        parent, "ZMX 파일 열기", str(start_dir or ""), "Zemax lens (*.zmx *.ZMX);;All files (*)"
+        parent,
+        "ZMX 파일 열기",
+        str(start_dir or ""),
+        "Zemax lens (*.zmx *.zip);;All files (*)",  # Windows filters ignore case; a ZIP holds the lens ZMX
     )
     return [Path(n) for n in names]
 
