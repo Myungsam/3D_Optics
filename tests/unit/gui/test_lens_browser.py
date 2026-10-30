@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtTest import QTest
 
 from optray.contracts.engine_api import SessionPanel
@@ -387,7 +387,7 @@ def test_missing_marker_clears_when_the_file_opens_again(make, tmp_path):
     assert _texts(make(list_file=store)) == ["LA1131"]
 
 
-def test_corrupt_list_file_starts_empty_and_is_replaced_on_the_next_change(make, tmp_path):
+def test_corrupt_list_file_starts_empty_and_is_kept_aside_before_the_next_save(make, tmp_path):
     store = tmp_path / "lens_browser.json"
     store.write_text("{not json", encoding="utf-8")
     p = make(list_file=store)
@@ -395,6 +395,83 @@ def test_corrupt_list_file_starts_empty_and_is_replaced_on_the_next_change(make,
     (la,) = _touch(tmp_path / "LA1131.zmx")
     p.add_files([la])
     assert _texts(make(list_file=store)) == ["LA1131"]
+    assert (tmp_path / "lens_browser.json.bad").read_text(encoding="utf-8") == "{not json"  # never silently lost
+
+
+def test_unknown_version_is_kept_aside_not_overwritten(make, tmp_path):
+    store = tmp_path / "lens_browser.json"
+    future = '{"version": 2, "items": [{"path": "C:/x/LA1131.zmx", "label": "LA1131"}]}'
+    store.write_text(future, encoding="utf-8")
+    p = make(list_file=store)
+    assert _list(p).count() == 0
+    p.add_files(_touch(tmp_path / "45-089.zmx"))
+    assert (tmp_path / "lens_browser.json.bad").read_text(encoding="utf-8") == future
+
+
+def test_a_read_error_keeps_the_list_file_aside(make, tmp_path, monkeypatch):
+    store = tmp_path / "lens_browser.json"
+    (la,) = _touch(tmp_path / "LA1131.zmx")
+    make(list_file=store).add_files([la])
+    saved = store.read_text(encoding="utf-8")
+    real_read = Path.read_text
+
+    def locked(self, *a, **kw):  # e.g. a scanner holding the file at start-up
+        if self == store:
+            raise PermissionError(13, "locked")
+        return real_read(self, *a, **kw)
+
+    monkeypatch.setattr(Path, "read_text", locked)
+    q = make(list_file=store)
+    monkeypatch.setattr(Path, "read_text", real_read)
+    assert _list(q).count() == 0
+    q.add_files(_touch(tmp_path / "45-089.zmx"))
+    assert (tmp_path / "lens_browser.json.bad").read_text(encoding="utf-8") == saved
+
+
+def test_a_path_that_cannot_be_checked_is_listed_as_missing_instead_of_crashing(make, tmp_path, monkeypatch):
+    store = tmp_path / "lens_browser.json"
+    la, ach = _touch(tmp_path / "LA1131.zmx", tmp_path / "45-089.zmx")
+    make(list_file=store).add_files([la, ach])
+    real_is_file = Path.is_file
+
+    def denied(self):  # a folder or share that now denies access
+        if self.name == "LA1131.zmx":
+            raise PermissionError(5, "Access is denied")
+        return real_is_file(self)
+
+    monkeypatch.setattr(Path, "is_file", denied)
+    q = make(list_file=store)
+    assert _texts(q) == ["LA1131  (파일 없음)", "45-089"]
+
+
+def test_deeply_nested_json_starts_empty(make, tmp_path):
+    store = tmp_path / "lens_browser.json"
+    store.write_text("[" * 100_000 + "]" * 100_000, encoding="utf-8")
+    assert _list(make(list_file=store)).count() == 0
+
+
+def test_list_file_saved_with_a_bom_is_read(make, tmp_path):
+    store = tmp_path / "lens_browser.json"
+    (la,) = _touch(tmp_path / "LA1131.zmx")
+    make(list_file=store).add_files([la])
+    store.write_text(store.read_text(encoding="utf-8"), encoding="utf-8-sig")  # e.g. re-saved in Notepad
+    assert _texts(make(list_file=store)) == ["LA1131"]
+
+
+def test_missing_items_are_greyed_and_the_grey_clears(make, tmp_path):
+    fg = QtCore.Qt.ItemDataRole.ForegroundRole
+    store = tmp_path / "lens_browser.json"
+    (la,) = _touch(tmp_path / "LA1131.zmx")
+    make(list_file=store).add_files([la])
+    assert _list(make(list_file=store)).item(0).data(fg) is None
+    la.unlink()
+    q = make(list_file=store)
+    assert q.palette().brush(QtGui.QPalette.ColorGroup.Disabled, QtGui.QPalette.ColorRole.Text) == _list(q).item(
+        0
+    ).data(fg)
+    _touch(la)
+    _list(q).itemActivated.emit(_list(q).item(0))
+    assert _list(q).item(0).data(fg) is None
 
 
 @pytest.mark.parametrize(
@@ -414,6 +491,7 @@ def test_unwritable_list_file_does_not_break_the_panel(make, tmp_path):
     (la,) = _touch(tmp_path / "LA1131.zmx")
     assert [r.ok for r in p.add_files([la])] == [True]
     assert _texts(p) == ["LA1131"]
+    assert [x.name for x in tmp_path.iterdir() if x.name.endswith(".tmp")] == []  # no temp file left behind
 
 
 def test_without_list_file_nothing_is_written(make, tmp_path, monkeypatch):

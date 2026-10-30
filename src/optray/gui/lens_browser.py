@@ -8,8 +8,10 @@ item (double click / Enter) re-reads that file into the session. The file dialog
 
 With ``list_file`` (user decision 2026-10-30) the list is remembered between runs: every change is
 written there as JSON, and the next start lists the same files again without opening any of them. A
-file that has gone missing since is listed with a "(파일 없음)" marker. An unreadable or malformed list
-file starts an empty list; a failed write is logged and never interrupts the panel.
+file that has gone missing since (or cannot be checked) is listed with a "(파일 없음)" marker. An
+unreadable, malformed or unknown-version list file starts an empty list and is moved to ``*.bad`` before
+the first save, so it is never silently overwritten; a failed write is logged and never interrupts the
+panel. Several app windows share one file: the last one to save wins.
 """
 
 from __future__ import annotations
@@ -68,6 +70,7 @@ class LensBrowser(QtWidgets.QWidget):
         self._pick = pick_files or _pick_with_dialog
         self._start_dir = start_dir
         self._list_file = Path(list_file) if list_file is not None else None
+        self._keep_aside = False  # the list file could not be used: move it to *.bad before the first save
         self._session: SessionProtocol | None = None
         self._open_item: QtWidgets.QListWidgetItem | None = None  # item of the lens last opened from here
 
@@ -151,30 +154,51 @@ class LensBrowser(QtWidgets.QWidget):
         if self._list_file is None:
             return
         try:
-            data = json.loads(self._list_file.read_text(encoding="utf-8"))
+            data = json.loads(self._list_file.read_text(encoding="utf-8-sig"))  # tolerate a BOM (Notepad)
         except FileNotFoundError:
             return
-        except (OSError, ValueError):
-            _log.warning("lens list %s is unreadable; starting with an empty list", self._list_file, exc_info=True)
+        except (OSError, ValueError, RecursionError):
+            self._unusable("is unreadable", exc_info=True)
             return
-        entries = data.get("items") if isinstance(data, dict) else None
+        if not isinstance(data, dict) or data.get("version") != _LIST_VERSION:
+            self._unusable("has an unknown format or version")
+            return
+        entries = data.get("items")
         if not isinstance(entries, list):
-            _log.warning("lens list %s has no item list; starting with an empty list", self._list_file)
+            self._unusable("has no item list")
             return
         for entry in entries:
             raw = entry.get("path") if isinstance(entry, dict) else None
             if not isinstance(raw, str) or not raw:
                 continue
-            path = Path(raw)
+            path = Path(raw).absolute()
             if self._find(path) is not None:
                 continue
+            try:
+                missing = not path.is_file()
+            except (OSError, ValueError):  # e.g. a folder or share that now denies access
+                missing = True
             label = entry.get("label")
-            item = self._new_item(path)
-            self._set_label(item, label if isinstance(label, str) and label else path.stem, missing=not path.is_file())
+            self._set_label(
+                self._new_item(path), label if isinstance(label, str) and label else path.stem, missing=missing
+            )
+
+    def _unusable(self, why: str, *, exc_info: bool = False) -> None:
+        """Start empty, and keep the file aside before the first save overwrites it."""
+        _log.warning("lens list %s %s; starting with an empty list", self._list_file, why, exc_info=exc_info)
+        self._keep_aside = True
 
     def _save(self) -> None:
         if self._list_file is None:
             return
+        if self._keep_aside:  # a list that could not be read is never silently lost
+            self._keep_aside = False
+            try:
+                os.replace(self._list_file, self._list_file.with_name(self._list_file.name + ".bad"))
+            except FileNotFoundError:
+                pass
+            except OSError:
+                _log.warning("could not keep %s aside", self._list_file, exc_info=True)
         items = [self._list.item(row) for row in range(self._list.count())]
         data = {
             "version": _LIST_VERSION,
@@ -184,9 +208,10 @@ class LensBrowser(QtWidgets.QWidget):
         try:
             self._list_file.parent.mkdir(parents=True, exist_ok=True)
             tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-            os.replace(tmp, self._list_file)  # atomic: a crash mid-write never leaves a half-written list
+            os.replace(tmp, self._list_file)  # readers see the old list or the new one, never a partial write
         except OSError:
             _log.warning("could not save the lens list to %s", self._list_file, exc_info=True)
+            tmp.unlink(missing_ok=True)
 
     def _find(self, resolved: Path) -> QtWidgets.QListWidgetItem | None:
         for row in range(self._list.count()):
