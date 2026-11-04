@@ -80,6 +80,8 @@ LIMIT_MS = 16.7
 """Plan row 408."""
 EVENT_LIMIT_MS = 16.0
 """Plan 345: a Qt event delay above this is an early signal of scenario 3."""
+FENCE_OWN_MS = 1.0
+"""The fence's own copy, map and poll, allowed on top of the CPU's part in the clock cross-check."""
 VSYNC_MISS_LIMIT = 10
 """The p95 of 200 frames in missed refreshes: frame starts jitter under vsync, so p95 of intervals says nothing."""
 N_PARTS = 10
@@ -1145,9 +1147,9 @@ def build_criteria(
             "타임스탬프 눈금이 크게 틀리면 음수가 된다",
         ),
         common.Criterion(
-            "시계 대조: 펜스 p50 - GPU 타임스탬프 p50 ≤ CPU 기록 p50",
+            "시계 대조: 펜스 p50 - GPU 타임스탬프 p50 ≤ CPU 기록 p50 + 1 ms",
             fence_gap if fence else "미측정",
-            fence_cpu,
+            fence_cpu + FENCE_OWN_MS,
             "<=",
             "fence",
             "ms",

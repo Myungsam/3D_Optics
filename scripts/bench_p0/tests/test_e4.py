@@ -237,7 +237,7 @@ def test_other_inputs_can_fail_too():
     assert sum(not c.passed for c in _criteria(final={**_good_final(), "unused_cells_nan": False})) == 1
     assert sum(not c.passed for c in _criteria(pixels=10)) == 1
     # the timestamps' scale, both ways, against the fence: GPU p50 is 10.0 ms and the CPU's part is 5.0 ms
-    for fence_p50, fails in ((12.0, 0), (9.0, 1), (16.0, 1)):
+    for fence_p50, fails in ((12.0, 0), (9.0, 1), (17.0, 1)):
         fence = _good_summary()
         fence["fence_ms"] = {"p50": fence_p50, "p95": fence_p50}
         assert sum(not c.passed for c in _criteria(fence=fence)) == fails, fence_p50
