@@ -187,3 +187,45 @@ def test_perf_exclusive_removes_its_own_flag():
     with locks.acquire_perf_exclusive(timeout=20):
         assert locks.perf_flag_path().read_text() == str(os.getpid())
     assert not locks.perf_flag_path().exists()
+
+
+def test_gpu_lock_is_one_file_shared_between_processes(lock_dir):
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import sys\n"
+            "from tests._infra import locks\n"
+            "with locks.gpu_lock():\n"
+            "    print('held', flush=True)\n"
+            "    sys.stdin.readline()\n",
+        ],
+        cwd=REPO_ROOT,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert holder.stdout.readline().strip() == "held"
+    assert locks.gpu_lock().path == lock_dir.resolve() / "gpu.lock"
+    try:
+        with pytest.raises(locks.LockTimeout):
+            locks.gpu_lock().acquire(timeout=0.6)  # blocked while the other process holds it
+    finally:
+        holder.stdin.write("\n")
+        holder.stdin.flush()
+        holder.wait(timeout=10)
+    probe = locks.gpu_lock()
+    assert probe.try_acquire()  # free once the holder exits
+    probe.release()
+
+
+def test_gpu_lock_is_independent_of_slots_and_perf():
+    gpu = locks.gpu_lock()
+    assert gpu.try_acquire()
+    try:
+        with locks.acquire_slots(locks.N_SLOTS, timeout=1):  # no slot is the GPU lock
+            pass
+        with locks.acquire_perf_exclusive(timeout=5):  # perf waits for the GPU only when a caller also asks for it
+            pass
+    finally:
+        gpu.release()

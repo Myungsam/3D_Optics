@@ -115,6 +115,10 @@ def archive_lock() -> FileLock:
     return FileLock("archive.lock")
 
 
+def gpu_lock() -> FileLock:
+    return FileLock("gpu.lock")
+
+
 # ---- flags (perf-pending, drain) -------------------------------------------
 
 
