@@ -138,6 +138,13 @@ def test_real_bridge_is_innocent_where_v11_has_no_boundary_and_cured_where_it_ha
     assert worst(e1i.bridge_table(0.0)) <= 1e-6
     with e1i.counterfactual():
         assert worst(e1i.bridge_table(45.0)) <= 1e-6
+        assert max(r["rel_raw"] for r in e1i.bridge_random(45.0, 2)) <= 1e-6
+
+
+def test_random_bridge_poses_are_seeded_and_report_the_reference_order():
+    first, again = e1i.bridge_random(45.0, 1), e1i.bridge_random(45.0, 1)
+    assert first[0]["pose"] == again[0]["pose"]
+    assert isinstance(first[0]["swapped"], bool)
 
 
 def test_counterfactual_keeps_the_bits_of_a_spherical_lens():

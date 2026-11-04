@@ -67,6 +67,7 @@ from tests.data.bench_scenes import Source as SceneSource
 
 EXP = "E1i"
 REV = 1  # part of every checkpoint key: bump when a section's code changes
+SECTION_REV = {"real_bridge": 2}  # a section that changed on its own; the others keep their finished runs
 EPS_DEG = 1e-10  # F38's perturbation of tz
 GRID_F38 = GridSpec(n=256, preview_n=256, n_max=512)  # the grid F38 was measured on
 GRID_USER = GridSpec()  # what Session uses
@@ -956,8 +957,45 @@ def bridge_table(tz: float) -> list[dict[str, Any]]:
     return rows
 
 
+def bridge_random(tz: float, n: int, seed: int = 0) -> list[dict[str, Any]]:
+    """Seeded random rigid poses through ``proto.bridge``, the file against the bridge at s = 1.5 in the glass: does a
+    pose push tz = 45 across the range boundary of ``axes_angle_rad``? Four fixed poses cannot say."""
+    original = tz_system(tz)
+    source = laser()
+    a = build(original, source)[1].at(1.5)
+    options = BenchOptions(extent_apertures=False)
+    rng = np.random.default_rng(seed)
+    rows: list[dict[str, Any]] = []
+    for i in range(n):
+        rx, ry, rz = (float(v) for v in rng.uniform(-180.0, 180.0, 3))
+        shift = tuple(float(v) for v in rng.uniform(-500.0, 500.0, 3))
+        m = pose(rx, ry, rz, shift)  # type: ignore[arg-type]
+        path = build_path_system(
+            [whole_file(original, m)], BenchSource(source, m @ pose(0.0, 0.0, 0.0, (0.0, 0.0, -10.0))), options
+        )
+        if isinstance(path, BridgeRejected):
+            rows.append({"i": i, "rejected": path.code})
+            continue
+        b = bridge_pipeline(path, GRID_F38).build_cache().at(1.5)
+        rows.append(
+            {
+                "i": i,
+                "pose": [rx, ry, rz, *shift],
+                "rel_raw": rel_raw(a, b),
+                "rel_intensity": rel_intensity(a, b),
+                "swapped": bool(a.ref_R[0] * b.ref_R[0] < 0.0),
+                "ref_R": b.ref_R,
+            }
+        )
+    return rows
+
+
 def section_real_bridge() -> dict[str, Any]:
     out: dict[str, Any] = {"v11": []}
+    n_random = 5 if common.quick() else 40
+    out["random"] = bridge_random(45.0, n_random)
+    with counterfactual():
+        out["random_cf"] = bridge_random(45.0, n_random)
     for tz in pick((45.0, 45.0 + EPS_DEG, 30.0, 0.0), (45.0,)):
         out["v11"].extend(bridge_table(tz))
     out["counterfactual"] = []
@@ -1629,6 +1667,14 @@ def summarize(sec: dict[str, Any], ac: dict[str, Any] | None) -> dict[str, Any]:
         for p in r["planes"]
         if p["rel_raw"] == p["rel_raw"]
     )
+    kept = [r for r in bridge["random"] if "rel_raw" in r]
+    v["bridge_random"] = {
+        "n": len(kept),
+        "rejected": len(bridge["random"]) - len(kept),
+        "swapped": sum(r["swapped"] for r in kept),
+        "worst": max(r["rel_raw"] for r in kept),
+        "cf_worst": max(r["rel_raw"] for r in bridge["random_cf"] if "rel_raw" in r),
+    }
     v["bridge_cf_nan"] = sum(
         p["rel_raw"] != p["rel_raw"] for r in bridge["counterfactual"] if "planes" in r for p in r["planes"]
     )
@@ -1748,12 +1794,27 @@ def build_criteria(v: dict[str, Any]) -> list[common.Criterion]:
             note="계획 상태 B′ 기준값",
         ),
         c(
-            "실제 브리지: tz = 45 유리 안 rel L2 (v1.1)",
+            "실제 브리지: tz = 45 유리 안 rel L2, 고정 네 포즈 (v1.1)",
             v["bridge_tz45_glass"],
             1e-6,
             "<=",
             "proto.bridge, tz = 45, 45 + 1e-10",
-            note="경계 위의 v1.1 결함이 그대로 보임. 고치지 않으면 AC-50 B′에서 제외 대상",
+            note="F38의 프로토타입 재구성과 다른 결과. 무작위 포즈는 다음 행",
+        ),
+        c(
+            "실제 브리지: 무작위 강체 포즈에서 기준이 뒤바뀐 수 (v1.1)",
+            v["bridge_random"]["swapped"],
+            0,
+            "==",
+            f"proto.bridge, tz = 45, {v['bridge_random']['n']}개, s = 1.5",
+            note=f"그 rel L2 최악 {v['bridge_random']['worst']:.3g}",
+        ),
+        c(
+            "실제 브리지: 무작위 강체 포즈 반사실 rel L2 최악",
+            v["bridge_random"]["cf_worst"],
+            1e-6,
+            "<=",
+            f"proto.bridge, tz = 45, {v['bridge_random']['n']}개, s = 1.5",
         ),
         c("실제 브리지: 반사실 rel L2 최악", v["bridge_cf"], 1e-6, "<=", "proto.bridge, tz = 45, 30, 0"),
         c("평판 + 타원 레이저에서 같은 법칙", v["plate_law"], LAW_LIMIT, "<=", "TOROIDAL 아님", note="실험 내부 기준"),
@@ -1903,6 +1964,29 @@ def notes_ko(v: dict[str, Any]) -> list[str]:
     )
     wave_tests = cov["of_those_also_naming_the_wave_path"]
     swap_poses = ", ".join(v["bridge_swap_poses"]) if v["bridge_swap_poses"] else "없음"
+    rnd = v["bridge_random"]
+    ok_ratio = max(r for _, _, r, e in v["waist_user"] if abs(e) < 0.01)
+    bad_ratio = min(r for _, _, r, e in v["waist_user"] if abs(e) >= 0.01)
+    bridge_flip = (
+        f"실제 브리지에서도 tz = 45 파일은 포즈에 따라 뒤바뀐다(무작위 강체 포즈 {rnd['n']}개 중 {rnd['swapped']}개, "
+        f"rel L2 최악 {rnd['worst']:.2f})."
+        if rnd["swapped"]
+        else f"실제 브리지는 COORDBRK를 그대로 복사하며, 무작위 강체 포즈 {rnd['n']}개에서 뒤바뀌지 않았다"
+        f"(rel L2 최악 {rnd['worst']:.1e})."
+    )
+    ac50 = (
+        f"AC-50b와 B′는 고치지 않으면 tz = 45 cyl45의 유리 안 평면이 포즈에 따라 뒤바뀌어(무작위 포즈 {rnd['n']}개 중 "
+        f"{rnd['swapped']}개, rel L2 최악 {rnd['worst']:.2f}) 1e-6을 넘으므로, 계획대로 기록과 함께 제외해야 한다."
+        if rnd["swapped"]
+        else f"AC-50 B′ 비교 자체는 cyl45에서 통과한다(무작위 포즈 {rnd['n']}개, rel L2 최악 "
+        f"{rnd['worst']:.1e}). 그러나 "
+        "파일과 브리지가 같이 틀린 값을 주어서 통과하는 것이므로, 이 동등성은 값이 맞다는 근거가 아니다."
+    )
+    option_c = (
+        "해당 평면을 AC-50 동등성에서 기록과 함께 제외하고 README에 제한으로 적는다."
+        if rnd["swapped"]
+        else "측정 범위에서 AC-50 B′는 통과하므로 제외할 평면은 없고, README에 제한으로 적는다."
+    )
     return [
         (
             "[결론] v1.1 결함이다. 브리지 문제가 아니다. src/는 고치지 않았고 측정은 전부 src/ 그대로다. 반사실은 이 "
@@ -1945,11 +2029,11 @@ def notes_ko(v: dict[str, Any]) -> list[str]:
             "s_waist_mm은 그 주축 순서를 따른다. 그런데 ref_R은 프레임 x, y축 값이다(concentric.py:21-25에 '회전된 "
             "비점수차 기준은 ref_R로 표현 불가'라고 적혀 있다). 그래서 평평한 축의 반경이 tz ≤ 45°면 x로, tz > 45°면 "
             f"y로 간다. tz = 45 ± 1e-10°의 기준은 ({lo_ref[0]:.2f}, {lo_ref[1]:.2f}) ↔ ({hi_ref[0]:.2f}, "
-            f"{hi_ref[1]:.2f}), 저장 배열 rel L2 {v['flip_rel']:.2f}, 세기 rel L2 {v['flip_rel_I']:.2f}. 강체 포즈는 "
-            f"frame 오차 {v['pose_frame_err']:.1e} mm의 반올림만 넣는다. 그 반올림이 Re(Q⁻¹) 대각 차를 "
-            f"{v['pose_flip'][2]:.1e} → {v['pose_flip'][3]:.1e}로 바꿔 같은 뒤바뀜을 일으킨다(rel L2 "
-            f"{v['pose_rel_raw']:.2f}, F38의 1.40). tz = 0에는 뒤바뀔 경계가 없어 같은 포즈의 rel L2가 "
-            f"{v['pose_tz0_rel']:.1e}이다."
+            f"{hi_ref[1]:.2f}), 저장 배열 rel L2 {v['flip_rel']:.2f}, 세기 rel L2 {v['flip_rel_I']:.2f}. F38의 강체 "
+            f"포즈는 그때의 프로토타입이 프레임을 다시 조립한 것으로, frame 오차 {v['pose_frame_err']:.1e} mm의 "
+            f"반올림만 넣는다. 그 반올림이 Re(Q⁻¹) 대각 차를 {v['pose_flip'][2]:.1e} → {v['pose_flip'][3]:.1e}로 바꿔 "
+            f"같은 뒤바뀜을 일으킨다(rel L2 {v['pose_rel_raw']:.2f}, F38의 1.40). tz = 0에는 뒤바뀔 경계가 없어 같은 "
+            f"포즈의 rel L2가 {v['pose_tz0_rel']:.1e}이다. {bridge_flip}"
         ),
         (
             "[공기 쪽이 멀쩡해 보인 이유] 소자 뒤 라우팅 맞춤(pipeline.py:1615, 1658)은 M² > 2일 때 필드를 맞춤 "
@@ -1961,13 +2045,13 @@ def notes_ko(v: dict[str, Any]) -> list[str]:
         ),
         (
             "[배제한 대안] (1) 브리지: ZMX 그대로, 그리고 COORDBRK도 파서도 없이 make_surface로 만든 원통에서 같은 "
-            f"폭(차이 {v['no_bridge_spread']:.1e} mm). 실제 벤치 브리지(proto.bridge)를 통과시키면 tz = 0은 어느 "
-            f"포즈든 파일과 같고(rel L2 {v['bridge_tz0']:.1e}), tz = 45 유리 안에서만 v1.1의 경계가 드러난다(rel L2 "
-            f"{v['bridge_tz45_glass']:.2f}, 기준이 뒤바뀐 포즈 {swap_poses}, tz = 30은 {v['bridge_tz30']:.1e}). (2) "
-            "TOROIDAL과 렌즈 굴절력: 평판 + 타원 레이저 w0 (1, 0.02)에서 같은 법칙(s = 20 폭 "
-            f"{v['plate_rows'][20.0]:.3f}, 최악 {100 * v['plate_law']:.1f} %). (3) pilot, 프레임, 근축 행렬: 독립 q "
-            f"해석해 대비 {v['pilot_err']:.1e}, 프레임 {v['frame_err']:.1e}. (4) a2 광선 사상: 입구 평면 폭 오차 "
-            f"{v['entry_err']:.1e}, 위상 RMS {v['entry_rms']:.4f} 파장, a2로 평면까지 직접 가면 "
+            f"폭(차이 {v['no_bridge_spread']:.1e} mm). 실제 벤치 브리지(proto.bridge)를 통과시켜도 tz = 0은 어느 "
+            f"포즈든 파일과 같은 값, 곧 같은 오차를 준다(rel L2 {v['bridge_tz0']:.1e}). tz = 30은 "
+            f"{v['bridge_tz30']:.1e}, tz = 45와 45 + 1e-10은 정해 둔 네 포즈에서 {v['bridge_tz45_glass']:.1e}(뒤바뀐 "
+            f"포즈 {swap_poses}). {bridge_flip} (2) TOROIDAL과 렌즈 굴절력: 평판 + 타원 레이저 w0 (1, 0.02)에서 같은 "
+            f"법칙(s = 20 폭 {v['plate_rows'][20.0]:.3f}, 최악 {100 * v['plate_law']:.1f} %). (3) pilot, 프레임, 근축 "
+            f"행렬: 독립 q 해석해 대비 {v['pilot_err']:.1e}, 프레임 {v['frame_err']:.1e}. (4) a2 광선 사상: 입구 평면 "
+            f"폭 오차 {v['entry_err']:.1e}, 위상 RMS {v['entry_rms']:.4f} 파장, a2로 평면까지 직접 가면 "
             f"{v['direct_err']:.1e}. (5) 추정기와 경로: Session.section_at도 같은 값이고(s = 43 "
             f"{v['session'][43.0]:.2f}, 이상값 {v['session_ideal'][43.0]:.2f}), Session의 ISO 반경과 이 스크립트의 "
             f"2차 모멘트 차이는 {v['session_estimator']:.1e}. (6) 격자: (n, 상한, s = 2.7, s = 43) = {grids}, 계층 "
@@ -1979,10 +2063,11 @@ def notes_ko(v: dict[str, Any]) -> list[str]:
             f"[영향 범위] tz = 0 원통을 기본 광원(w0 {v['default_tz0_w0'][0]:g} mm, 허리 s = 0)으로 그냥 열면 s = 10 "
             f"{d_tz0[10.0][0]:.2f} vs 이상값 {d_tz0[10.0][1]:.2f}, s = 20 {d_tz0[20.0][0]:.2f} vs "
             f"{d_tz0[20.0][1]:.2f}다. 단면 그림과 파동 vs ABCD 비교에 그대로 보인다. 기본 격자는 상한까지 "
-            f"세밀해지므로 조건이 있다. 평평한 축의 zR/|z|에 따른 s = 43 오차: {thresholds}. M² 레이저(GSM)도 같다(s "
-            f"= 43 {v['m2'][43.0][0]:.2f} vs {v['m2'][43.0][1]:.2f}). 뒤에 소자가 있으면 틀린 필드가 그 소자의 입력이 "
-            f"된다: 원통 + f 50 이상 렌즈에서 렌즈 입사 s = 52.9 폭 {beh[52.9][0]:.2f}(참값 {beh[52.9][1]:.2f}), 끝 s "
-            f"= 153 {beh[153.0][0]:.2f}(참값 {beh[153.0][1]:.2f}), 전력 비 s = 80 {beh[80.0][2]:.2f}, s = 103 "
+            f"세밀해지므로 조건이 있다. 평평한 축의 zR/|z|가 {ok_ratio:.0f} 이하면 맞고 {bad_ratio:.0f} 이상이면 "
+            f"틀린다(s = 43 오차: {thresholds}). M² 레이저(GSM)도 같다(s = 43 {v['m2'][43.0][0]:.2f} vs "
+            f"{v['m2'][43.0][1]:.2f}). 뒤에 소자가 있으면 틀린 필드가 그 소자의 입력이 된다: 원통 + f 50 이상 "
+            f"렌즈에서 렌즈 입사 s = 52.9 폭 {beh[52.9][0]:.2f}(참값 {beh[52.9][1]:.2f}), 끝 s = 153 "
+            f"{beh[153.0][0]:.2f}(참값 {beh[153.0][1]:.2f}), 전력 비 s = 80 {beh[80.0][2]:.2f}, s = 103 "
             f"{beh[103.0][2]:.2f}. 평면파 원반 광원도 같다(s = 43 {v['disc'][43.0]:.2f} vs 2.00). 점 광원은 두 축 "
             f"모두 근접장 밖이라 영향 없음(최악 {100 * v['point_err']:.1f} %). 구면 렌즈, 거울, 평판과 일반 레이저는 "
             "해당 없음(아래 bit 동일). 파일 그대로의 cyl45(tz = 45)와 기본 광원은 허리가 s = 0이라 우연히 피한다(s = "
@@ -2005,11 +2090,11 @@ def notes_ko(v: dict[str, Any]) -> list[str]:
             f"{100 * v['cf_behind_flat']:.1f} %, 강한 축까지 포함 {100 * v['cf_behind_worst']:.1f} %, 전력 최악 "
             f"{100 * v['cf_behind_power']:.2f} %. 사용자 경로에서도 맞다: tz = 0 기본 광원 s = 20 "
             f"{v['cf_default'][20.0][0]:.3f} vs 이상값 {v['cf_default'][20.0][1]:.3f}, M² 레이저 s = 43 "
-            f"{v['cf_m2'][43.0][0]:.3f} vs {v['cf_m2'][43.0][1]:.3f}. 다른 렌즈는 bit 동일: "
-            f"{', '.join(v['cf_bit_lenses'])}(F38 격자, golden 4종은 기본 격자도). {_ac_line(v['ac'])} 다만 45-940은 "
-            f"CF1로 안 고쳐진다({fmt_ratio_map({s: v['rod_cf1'][s] for s in (2.7, 3.7, 20.0)})}). 경로까지 바꾼 CF2는 "
-            f"유리 안만 고친다(최악 {100 * v['rod_cf2_glass']:.1f} %). 초점 뒤는 남는다(최악 "
-            f"×{1 + v['rod_cf2_air']:.2f})."
+            f"{v['cf_m2'][43.0][0]:.3f} vs {v['cf_m2'][43.0][1]:.3f}. 실제 브리지의 무작위 포즈 {rnd['n']}개에서는 "
+            f"rel L2 최악 {rnd['cf_worst']:.1e}. 다른 렌즈는 bit 동일: {', '.join(v['cf_bit_lenses'])}(F38 격자, "
+            f"golden 4종은 기본 격자도). {_ac_line(v['ac'])} 다만 45-940은 CF1로 안 "
+            f"고쳐진다({fmt_ratio_map({s: v['rod_cf1'][s] for s in (2.7, 3.7, 20.0)})}). 경로까지 바꾼 CF2는 유리 "
+            f"안만 고친다(최악 {100 * v['rod_cf2_glass']:.1f} %). 초점 뒤는 남는다(최악 ×{1 + v['rod_cf2_air']:.2f})."
         ),
         (
             "[AC 영향] 물리 AC와 허용치는 어느 선택에서도 바꾸지 않는다. 이 결함이 AC를 실패시키지 않는 이유는 "
@@ -2020,21 +2105,20 @@ def notes_ko(v: dict[str, Any]) -> list[str]:
             f"파이썬 파일이 {len(cov['py_files_reading_anamorphic_cases'])}개다. 그 허용치 "
             f"{cov['tol_rms_waves_anamorphic']} 파장을 실제 cyl45에 적용하면 v1.1은 {v['axis_rms']:.2f} 파장으로 "
             "불합격이다. 단위 시험은 두 축 모두 근접장 밖인 합성 빔을 plane 입력으로 쓴다. AC-50a(상태 A = v1.1 bit "
-            "동일)는 golden 시험으로 지키며, CF1 아래 결과는 위와 같다. AC-50b와 B′는 고치지 않으면 cyl45 유리 안 "
-            "평면이 뒤바뀜으로 1e-6을 넘으므로, 계획대로 기록과 함께 제외해야 한다. check_wave_diff.py는 "
-            "src/optray/wave 변경에 사유 파일을 요구한다."
+            f"동일)는 golden 시험으로 지키며, golden 시험은 위 스위트에 들어 있어 CF1 아래서도 통과한다. {ac50} "
+            "check_wave_diff.py는 src/optray/wave 변경에 사유 파일을 요구한다."
         ),
         (
             "[사용자 결정 Q12] 선택지는 셋이다. A(권장): 근본 결함만 고친다. _out_reference 함수 하나와 재현 "
             "시험이다. 위 CF1 수치가 기대값이고, 원통 렌즈 단면과 뒤따르는 소자가 맞아지며, 다른 렌즈는 측정상 bit가 "
             "안 바뀐다. 45-940류의 강한 축은 틀린 채 남으므로 알려진 제한으로 적는다. B: A에 더해 강한 원통 렌즈 "
             "경로까지 고친다. pop4 경로 결정을 바꿔야 하고, 유리 안은 CF2로 맞는 것을 확인했지만 초점 뒤는 아직 "
-            "해법이 없어 추가 설계와 측정이 필요하다. C: 고치지 않는다. 계획의 기본 처리대로 해당 평면을 AC-50 "
-            "동등성에서 기록과 함께 제외하고 README에 제한으로 적는다. 원통 렌즈 값은 계속 틀리고(공기 쪽 몇 배, 뒤 "
-            "소자의 전력 보존 깨짐) 경고는 지금 그대로다. 어느 쪽이든 다른 P0 실험 수치에는 영향이 없다. 벤치 장면 "
-            f"파일에 원통이 없고(검사 결과 원통 있음 {_yes(cov['bench_scenes_name_a_cylinder'])}), 장면의 ZMX는 "
-            f"{cov['bench_scene_zmx_files']}뿐이며, 빔 반경은 한 값({cov['bench_scene_beam_radius_type']})이라 타원 "
-            "빔도 없다. 계획에서 원통이 나오는 곳은 E5 sag 한 줄이고 파동을 돌리지 않는다."
+            f"해법이 없어 추가 설계와 측정이 필요하다. C: 고치지 않는다. {option_c} 원통 렌즈 값은 계속 틀리고(공기 "
+            "쪽 몇 배, 뒤 소자의 전력 보존 깨짐) 경고는 지금 그대로다. 어느 쪽이든 다른 P0 실험 수치에는 영향이 "
+            f"없다. 벤치 장면 파일에 원통이 없고(검사 결과 원통 있음 {_yes(cov['bench_scenes_name_a_cylinder'])}), "
+            f"장면의 ZMX는 {cov['bench_scene_zmx_files']}뿐이며, 빔 반경은 한 "
+            f"값({cov['bench_scene_beam_radius_type']})이라 타원 빔도 없다. 계획에서 원통이 나오는 곳은 E5 sag 한 "
+            "줄이고 파동을 돌리지 않는다."
         ),
         (
             f"[별개 관찰, F38과 다른 원인] (a) 회전한 원통의 먼 평면에서 파동은 맞지만(s = {far[0]:g}: 파동 "
@@ -2093,7 +2177,7 @@ def main() -> None:
             ("impact", section_impact),
             ("counterfactual", section_counterfactual),
         ):
-            key = {"section": name, "rev": REV}
+            key = {"section": name, "rev": SECTION_REV.get(name, REV)}
             value = ckpt.get(key)
             if value is None:
                 start = time.monotonic()
