@@ -10,7 +10,7 @@ STATUS: **보류**. 사용자가 구현을 잠시 보류하고 plan 저장을 �
 | `.omc/plans/open-questions.md` | Q1~Q13 |
 | `.omc/research/optical-bench/` | 측정·검증 스크립트. `bench3d/`(GPU, pygfx, CPU 측정, plan P0의 시작점), `verify_a~c/`(표본 규칙, 장면 기하, 파동 엔진 검증), `arch/`(Architect 실험), `lanes.py`, `refs.py`, `bench_reqs.in`, `req_all.in` |
 
-`.omc/`는 `.gitignore` 대상이다. plan, 사양, 질문, 이 문서의 사본은 `docs/plans/`에 커밋되어 있다(2026-11-04). **원본은 `.omc/`이고, 재개 뒤 plan을 고치면 `docs/plans/` 사본도 함께 갱신한다.** 스크립트(`.omc/research/optical-bench/`)는 git에 없다.
+`.omc/`는 `.gitignore` 대상이다. plan, 사양, 질문, 이 문서의 사본은 `docs/plans/`에 커밋되어 있다(2026-11-04). **원본은 `.omc/`이고, 재개 뒤 plan을 고치면 `docs/plans/` 사본도 함께 갱신한다.** 스크립트(`.omc/research/optical-bench/`)는 `docs/plans/research/optical-bench-scripts.zip`으로 커밋되어 있다. 폴더가 없으면 이 zip을 풀어 복원한다. 원격: 비공개 https://github.com/Myungsam/3D_Optics.
 
 ### 재개 절차
 1. `git diff --stat 08b0f6a main -- src tests scripts pyproject.toml uv.lock`로 코드가 기준 커밋 그대로인지 확인한다. 바뀌었으면 plan의 기준 커밋과 §0의 인용을 먼저 다시 확인한다.
@@ -23,4 +23,4 @@ STATUS: **보류**. 사용자가 구현을 잠시 보류하고 plan 저장을 �
 ### 재개 전에 알아 둘 것
 - P0 예상 12~16시간, 수정이 필요하면 1~2일(추정, 측정 아님). 가장 긴 것은 E2 정확도 계산 약 8시간(추정). 시간 측정 구간은 PC 단독 사용.
 - 최종본 전체를 다시 독립 검토하지는 않았다. Critic의 마지막 판정은 "남은 두 수정을 반영하면 승인"이었고, 반영 여부는 lead가 해당 줄로 확인했다.
-- `docs/zmx_cad_render_handoff/`는 git에 추적되지 않은 채 남아 있고, lead가 만든 것이 아니다(Q6).
+- `docs/zmx_cad_render_handoff/`는 **커밋하지 않는다**(사용자 결정 2026-11-04, Q6). 추적되지 않은 채 남아 있으므로 `git add`는 경로를 지정해서 쓰고 `git add -A`·`git add docs`를 쓰지 않는다.
