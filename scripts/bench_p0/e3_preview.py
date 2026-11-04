@@ -19,6 +19,15 @@ and end in a ready display map:
   plane) gives ``Refused``, and the job shows T1. The badge "대략" goes up for an oblique ideal lens (plan line 201) and
   for ``λL/(πw²) > GEOMETRIC_LIMIT``, where rays stop describing the beam (``check_geometric_limit``).
 
+An oblique ideal lens (the chief meets it off its vertex or at an angle: a dragged lens) is rejected by the bridge's
+default options. Both tiers then take ``allow_oblique_paraxial=True``, and T1 builds that scene under
+``proto.paraxial_patch`` (M1's ``paraxial-offaxis``, E1g), entered before its arm threads start. On-axis scenes stay out
+of the patch: it would give the same bits (E1g), but its per-surface parabasal blocks are a prototype cost M1's
+threshold check does not have. T0 on such a scene does not read a neighbour ray's OPL, which plan line 201 forbids: that
+OPL leaves the stigmatic model at tilt, and fringes made from it drift off the ray directions, where T1 stays
+(``check_oblique``). T0's map there is fitted to the rays' directions on the detector plane, Malus's ``∇OPL = n·d``, and
+anchored on the chief's OPL (``wavefront_from_directions``).
+
 Both then share ``_finish``: the temporal term of the sampling rules (``fit_opl``: Chebyshev ``OPL_a(σ)``, an arm with
 no dispersion takes one trace; per-frame ``D_max``; ``compose.CarrierFreeLUT``; the coherence window) and the spatial
 term (``spatial_contrast``). The spatial term comes from Hamilton's point characteristic: ``∂OPL_a/∂x_e = −n0·L_a(P)``,
@@ -29,7 +38,9 @@ What is measured
     Timing: 20 cold runs per case and tier through ``common.timed_section``, round robin, ``rec.sample()`` clearing the
     FFT layer's caches first. One warm-up per process comes first and is kept apart (``first_ms``): its imports happen
     once per GUI session. Limit: p95 ≤ 200 ms (plan row, spec R10), per case. Provisional runs hold ``cpu_slots(1)``, so
-    the arms run one after the other on one thread among the other lanes: an upper bound, not the answer.
+    the arms run one after the other on one thread among the other lanes: an upper bound, not the answer. Beside the
+    plan's scenes: S-LI, T1 alone (``T1_ONLY_CASES``), because T0 has no answer on its image plane, and oblique lenses,
+    collimator and single arm. ``T0 채택`` covers neither S-LI nor what its "대략" leaves open: ``main`` names them.
     ``budget_probe`` is a run under 20 s with the real budget of 4 threads (2 per arm), no slot held, to see the
     parallel path go: 3 runs per case, provisional all the same.
 
@@ -42,8 +53,8 @@ What is measured
     S-D V against a dense Sellmeier sum over frames at L = 1, 2, 5, 10; S-TS against the §6.4b integral; fringe spacing
     against §6.1; S-T pixel V against the dense FT, window-straddling frame included; S-L and S-L-B against ray
     references; T0 against T1 on every case; ``thin`` vs ``ray``, bilinear vs cubic; u(P) that varies across the beam
-    against a dense ray emitter sum (``check_pixel_contrast``); Chebyshev K over 2 to 100 nm (``check_chebyshev``); the
-    limits named below.
+    against a dense ray emitter sum (``check_pixel_contrast``); Chebyshev K over 2 to 100 nm (``check_chebyshev``); T0
+    against T1 under the patch over the lens's tilt and decentre (``check_oblique``); the limits named below.
 
 Limits found and not hidden: the sinc only sees the slope of the OPD in ``x_e``. An even OPD (S-EV′) has slope 0, so the
 preview says V ≈ 1 against 0.68 finished; ``check_even_opd`` measures that and a second-order candidate, not in the
@@ -52,12 +63,13 @@ timed path. Centre-emitter intensity has no beam walk, so a scene with S/w ≫ 1
 against a dense ray spectrum.
 
 Not checked: two detectors at once (each costs its own two arms), GUI repaint time, three or more arms, an excluded arm
-(a rejected arm gives ``Refused`` here; the job's handling is M1), ``paraxial_patch`` (T1 refuses an oblique ideal lens
-until it merges), a real drag sequence: "cold" is the FFT layer cleared, the ZMX and glass tables stay loaded.
+(a rejected arm gives ``Refused`` here; the job's handling is M1), the T1 operator of M1 itself (the patch stands in for
+it), a real drag sequence: "cold" is the FFT layer cleared, the ZMX and glass tables stay loaded.
 """
 
 from __future__ import annotations
 
+import contextlib
 import math
 import time
 from collections.abc import Callable, Sequence
@@ -71,6 +83,7 @@ from numpy.polynomial import chebyshev
 from numpy.typing import NDArray
 from proto import compose as cp
 from proto import metrics as mt
+from proto import paraxial_patch
 from proto import sampling as sp
 from proto.bridge import (
     BenchOptions,
@@ -106,6 +119,7 @@ from tests.data.bench_scenes import (
     beam_shift_mm,
     d_for_u_um,
     delta_t_for_opd_mm,
+    e1g_pair,
     field_half_window_mm,
     input_tilt_phase,
     s_d,
@@ -132,6 +146,7 @@ V_TOL = 0.05  # plan line 291
 S_D_TOL_REL = 0.02  # §6.5
 FRINGE_TOL_REL = 0.01  # AC-31
 T1_GRID = GridSpec()  # the product's preview tier: 256², capped at grid.n
+OBLIQUE_OK = BenchOptions(allow_oblique_paraxial=True)
 T0_RAYS = 64  # per axis, plan line 291
 SLOPE_RAYS = 17  # T1's fan for the emitter slope map
 LAUNCH_WIDTHS = 3.0  # a laser's fan reaches this many w; an LED's the pattern's 3θ
@@ -141,7 +156,7 @@ Q_RMS_CELLS = 0.5  # a launch-map fit further off than this many fan cells means
 COARSE_N = 129  # smooth maps (amplitude, spatial contrast) are made here, then upsampled
 LIT_REL = 1e-3  # both arms above this × their peak: the pixels that bound the LUT (plan line 268)
 GEOMETRIC_LIMIT = 0.25  # λL/(πw²) above this: rays stop describing the beam, 3 % of intensity (T0's badge "대략")
-DENSE_REV = 1  # checkpoint key: raise when the code behind a dense sum changes
+DENSE_REV = 2  # checkpoint key: raise when the code behind a dense sum changes (2: the bridge's fixes of E1h)
 RUNS = 20  # plan line 417
 
 
@@ -177,6 +192,21 @@ def bridged(
         return path
     wanted = cone_na(path.system, scene_led(scene, path))
     return path if wanted == path.source.na else replace(path, source=replace(path.source, na=wanted))
+
+
+def bridged_arms(scene: Scene, arms: Sequence[Arm], tier: str) -> tuple[list[PathSystem], bool] | Refused:
+    """Both arms through the bridge, and whether a chief meets an ideal lens obliquely (module docstring). An arm the
+    default options reject that way goes through once more with ``OBLIQUE_OK``, so that case's clock holds two
+    bridges."""
+    paths, oblique = [], False
+    for arm in arms:
+        path = bridged(scene, arm)
+        if isinstance(path, BridgeRejected) and path.code == "paraxial_oblique":
+            path, oblique = bridged(scene, arm, OBLIQUE_OK), True
+        if isinstance(path, BridgeRejected):
+            return Refused(tier, path.code, path.reason)
+        paths.append(path)
+    return paths, oblique
 
 
 def _parallel(fn: Callable[[Any], Any], items: Sequence[Any]) -> list[Any]:
@@ -298,6 +328,60 @@ def arm_gouy_rad(path: PathSystem, chief: TraceResult, theta_rad: float | None) 
     return psi
 
 
+def _trace_fan(
+    scene: Scene, path: PathSystem, n: int, emitter_xy: tuple[float, float] = (0.0, 0.0)
+) -> tuple[F64, F64, NDArray[np.bool_], float, TraceResult]:
+    """One arm's fan through its path: launch coordinates of the kept cells, the circle, ``q_half``, the trace."""
+    qx_grid, qy_grid, keep, q_half = _fan(scene, n)
+    qx, qy = qx_grid[keep], qy_grid[keep]
+    s0 = source_plane_s(path.system, path.source)
+    if scene.source.kind == "laser":
+        pos = np.stack([qx, qy, np.full(qx.shape, s0)], axis=1)
+        dirs = np.tile((0.0, 0.0, 1.0), (qx.size, 1))
+    else:
+        norm = np.sqrt(1.0 + qx * qx + qy * qy)
+        pos = np.tile((emitter_xy[0], emitter_xy[1], s0), (qx.size, 1))
+        dirs = np.stack([qx / norm, qy / norm, 1.0 / norm], axis=1)
+    return qx, qy, keep, q_half, trace(path.system, RayBundle(pos, dirs, float(path.source.wl_um)), path.glass)
+
+
+def wavefront_from_directions(
+    x: F64,
+    y: F64,
+    slope_x: F64,
+    slope_y: F64,
+    weight: F64,
+    half: tuple[float, float],
+    anchor: tuple[float, float],
+    wl_um: float,
+    degrees: Sequence[int] = FIT_DEGREES,
+) -> tuple[F64, float]:
+    """The polynomial ``G`` with ``∇G = (slope_x, slope_y)`` and ``G(anchor) = 0``, in the unit coordinates ``x, y``
+    (``half`` their half widths in mm): a wavefront from ray directions alone (Malus, module docstring). Returns its
+    Chebyshev table and the weighted slope residual as waves over the larger half width, for the first degree that holds
+    ``FIT_RMS_WAVES``."""
+    rhs = np.concatenate([slope_x, slope_y])
+    total = float(weight.sum())
+    table, rms = np.zeros((1, 1)), math.inf
+    for degree in degrees:
+        tx, ty = chebyshev.chebvander(x, degree), chebyshev.chebvander(y, degree)
+        derivative = chebyshev.chebder(np.eye(degree + 1))  # column i holds T_i′ in the T_k basis
+        dtx, dty = tx[:, :degree] @ derivative / half[0], ty[:, :degree] @ derivative / half[1]
+        mask = _total_degree(degree)
+        mask[0, 0] = False  # a gradient does not see the constant
+        i, j = np.nonzero(mask)
+        a = np.concatenate([dtx[:, i] * ty[:, j], tx[:, i] * dty[:, j]])
+        coef = np.linalg.lstsq(a, rhs, rcond=None)[0]
+        resid = (a @ coef - rhs).reshape(2, -1)
+        rms = math.sqrt(float(weight @ (resid[0] ** 2 + resid[1] ** 2)) / total) * max(half) / (wl_um * 1e-3)
+        table = np.zeros(mask.shape)
+        table[i, j] = coef
+        if rms <= FIT_RMS_WAVES:
+            break
+    table[0, 0] = -float(chebyshev.chebval2d(anchor[0], anchor[1], table))
+    return table, rms
+
+
 def arm_maps(
     scene: Scene,
     path: PathSystem,
@@ -307,21 +391,14 @@ def arm_maps(
     want_opl: bool = True,
     degrees: Sequence[int] = FIT_DEGREES,
     emitter_xy: tuple[float, float] = (0.0, 0.0),
+    from_directions: bool = False,
 ) -> ArmMaps | Refused:
     """Trace one arm's fan in the path frame and fit its maps on the detector plane. ``emitter_xy`` moves an LED's fan
-    off the axis, for ``second_order_factor`` only."""
-    qx_grid, qy_grid, keep, q_half = _fan(scene, n)
-    qx, qy = qx_grid[keep], qy_grid[keep]
+    off the axis, for ``second_order_factor`` only. ``from_directions``: the OPL map comes from the rays' directions and
+    the chief's OPL (module docstring, an oblique ideal lens), not from their OPLs."""
+    qx, qy, keep, q_half, rays = _trace_fan(scene, path, n, emitter_xy)
     s0 = source_plane_s(path.system, path.source)
     wl = float(path.source.wl_um)
-    if scene.source.kind == "laser":
-        pos = np.stack([qx, qy, np.full(qx.shape, s0)], axis=1)
-        dirs = np.tile((0.0, 0.0, 1.0), (qx.size, 1))
-    else:
-        norm = np.sqrt(1.0 + qx * qx + qy * qy)
-        pos = np.tile((emitter_xy[0], emitter_xy[1], s0), (qx.size, 1))
-        dirs = np.stack([qx / norm, qy / norm, 1.0 / norm], axis=1)
-    rays = trace(path.system, RayBundle(pos, dirs, wl), path.glass)
     ok = rays.valid
     if int(ok.sum()) < 16:
         return Refused("T0", "no_rays", f"{int(ok.sum())}개 광선만 검출면에 닿는다")
@@ -356,7 +433,8 @@ def arm_maps(
     geometric = (wl * 1e-3) * abs(opl_chief) / (math.pi * max(w2, 1e-12))
 
     columns = [q_ok_x / q_half, q_ok_y / q_half]
-    if want_opl:
+    opl_rays = want_opl and not from_directions
+    if opl_rays:
         columns.append((rays.opl[-1, ok] + opl_ref - opl_chief) / n_det)
     rhs = np.stack(columns, axis=1)
     cell = 2.0 / n
@@ -366,7 +444,7 @@ def arm_maps(
         coef = np.linalg.lstsq(v, rhs, rcond=None)[0]
         resid = v @ coef - rhs
         q_rms = float(np.sqrt(weight @ (resid[:, 0] ** 2 + resid[:, 1] ** 2) / total)) / cell
-        fit_rms = float(np.sqrt(weight @ resid[:, 2] ** 2 / total)) * n_det / (wl * 1e-3) if want_opl else 0.0
+        fit_rms = float(np.sqrt(weight @ resid[:, 2] ** 2 / total)) * n_det / (wl * 1e-3) if opl_rays else 0.0
         if fit_rms <= FIT_RMS_WAVES:
             break
     if q_rms > Q_RMS_CELLS:
@@ -379,11 +457,27 @@ def arm_maps(
         tables.append(table)
     valid = np.zeros(keep.shape, dtype=bool)
     valid[keep] = ok
+    g_table = tables[2] if opl_rays else None
+    if want_opl and from_directions:
+        out = rays.dir[-1, ok] @ t[:3, :3].T
+        hit = chief.pos[-1, 0] @ t[:3, :3].T + t[:3, 3] - m[:3, 3]
+        g_table, fit_rms = wavefront_from_directions(
+            x,
+            y,
+            out @ m[:3, 0],
+            out @ m[:3, 1],
+            weight,
+            (x_half, y_half),
+            (float(_unit(hit @ m[:3, 0], x_mid, x_half)), float(_unit(hit @ m[:3, 1], y_mid, y_half))),
+            wl,
+            degrees,
+        )
+        degree = max(degree, g_table.shape[0] - 1)
     return ArmMaps(
         (x_mid, x_half, y_mid, y_half),
         tables[0],
         tables[1],
-        tables[2] if want_opl else None,
+        g_table,
         n_det,
         opl_chief,
         q_half,
@@ -577,6 +671,8 @@ class Defects:
     d_max_um: float | None = None
     fit_degrees: Sequence[int] = FIT_DEGREES
     no_gouy: bool = False
+    no_patch: bool = False
+    neighbour_opl: bool = False
 
 
 NO_DEFECT = Defects()
@@ -659,11 +755,11 @@ def preview_t1(
     arms = scene.arms_at(scene.detector.id)
     if len(arms) != 2:
         return Refused("T1", "arm_count", f"이 시제품은 두 팔만 합한다: {len(arms)}개")
-    paths = [bridged(scene, arm) for arm in arms]
+    through = bridged_arms(scene, arms, "T1")
+    if isinstance(through, Refused):
+        return through
+    paths, oblique = through
     t_bridge = time.perf_counter()
-    for p in paths:
-        if isinstance(p, BridgeRejected):
-            return Refused("T1", p.code, p.reason)
 
     def build(path: PathSystem) -> Any:
         surface_model = arm_surface_model(path) if model is None else model
@@ -674,7 +770,8 @@ def preview_t1(
             given = emitter_input(path, plane, led, scene.source.wl_um, (0.0, 0.0), na=path.source.na)
         return run_arm(path, T1_GRID, surface_model, preview=True, input_field=given)
 
-    built = _parallel(build, paths)
+    with paraxial_patch.patched() if oblique and not defects.no_patch else contextlib.nullcontext():
+        built = _parallel(build, paths)
     t_build = time.perf_counter()
     for arm in built:
         if isinstance(arm, BridgeRejected):
@@ -715,18 +812,17 @@ def preview_t0(scene: Scene, *, rays: int = T0_RAYS, defects: Defects = NO_DEFEC
     if len(arms) != 2:
         return Refused("T0", "arm_count", f"이 시제품은 두 팔만 합한다: {len(arms)}개")
     badges = ["미리보기(광선 OPD)"]
-    paths = []
-    for arm in arms:
-        path = bridged(scene, arm)
-        if isinstance(path, BridgeRejected) and path.code == "paraxial_oblique":
-            path = bridged(scene, arm, BenchOptions(allow_oblique_paraxial=True))
-            if "대략" not in badges:
-                badges.append("대략")
-        if isinstance(path, BridgeRejected):
-            return Refused("T0", path.code, path.reason)
-        paths.append(path)
+    through = bridged_arms(scene, arms, "T0")
+    if isinstance(through, Refused):
+        return through
+    paths, oblique = through
+    if oblique:
+        badges.append("대략")
     t_bridge = time.perf_counter()
-    maps = _parallel(lambda p: arm_maps(scene, p, det, rays, degrees=defects.fit_degrees), paths)
+    from_directions = oblique and not defects.neighbour_opl
+    maps = _parallel(
+        lambda p: arm_maps(scene, p, det, rays, degrees=defects.fit_degrees, from_directions=from_directions), paths
+    )
     t_trace = time.perf_counter()
     for m in maps:
         if isinstance(m, Refused):
@@ -840,6 +936,28 @@ def phase_compare(a: Preview, b: Preview) -> dict[str, float]:
 
 # --- the cases ------------------------------------------------------------------------------------------------------
 
+
+def _part_changed(scene: Scene, part_id: str, **changes: Any) -> Scene:
+    return replace(scene, parts=tuple(replace(p, **changes) if p.id == part_id else p for p in scene.parts))
+
+
+def tilted_collimator(theta_deg: float = 5.0) -> Scene:
+    """S-T α=2 with its collimator turned about x: the oblique lens is common to both arms."""
+    theta = math.radians(theta_deg)
+    return _part_changed(s_t(2.0), "COL", normal=(0.0, math.sin(theta), math.cos(theta)))
+
+
+def decentred_collimator(h_mm: float = 0.5) -> Scene:
+    """S-T α=2 with its collimator moved off the axis: the chief leaves it at h/f, in both arms."""
+    return _part_changed(s_t(2.0), "COL", position=(h_mm, 0.0, -50.0))
+
+
+def tilted_pair(theta_deg: float = 5.0) -> Scene:
+    """``e1g_pair`` (AC-62's weak lens on one arm, f = 1000), its lens turned in the MZ plane instead of decentred."""
+    theta = math.radians(theta_deg)
+    return _part_changed(e1g_pair(0.0), "L", normal=(math.sin(theta), math.cos(theta), 0.0))
+
+
 TIMED_CASES: tuple[tuple[str, Callable[[], Scene]], ...] = (
     ("S-Mich-L α=1", lambda: s_mich_l(1.0)),
     ("S-T α=0", lambda: s_t(0.0)),
@@ -857,8 +975,14 @@ TIMED_CASES: tuple[tuple[str, Callable[[], Scene]], ...] = (
     ("S-L-AL", s_l_al),
     ("S-ML", s_ml),
     ("S-L-B", s_l_b),
+    ("시준기 5° 기움", tilted_collimator),
+    ("시준기 0.5 mm 어긋남", decentred_collimator),
+    ("한 팔 렌즈 5 mm 어긋남", lambda: e1g_pair(5.0)),
+    ("한 팔 렌즈 5° 기움", tilted_pair),
 )
-QUICK_CASES = ("S-T α=2", "S-S u=0.5", "S-D L=10", "S-L")
+OBLIQUE_LABELS = ("시준기 5° 기움", "시준기 0.5 mm 어긋남", "한 팔 렌즈 5 mm 어긋남", "한 팔 렌즈 5° 기움")
+T1_ONLY_CASES: tuple[tuple[str, Callable[[], Scene]], ...] = (("S-LI 결상면", s_li),)  # T0 refuses: no ray map
+QUICK_CASES = ("S-T α=2", "S-S u=0.5", "S-D L=10", "S-L", "시준기 5° 기움")
 
 S_S_NEAR = (0.0, 0.5, 1.5, 5.5)  # plan line 662, a = 0.2 mm
 S_S_FAR = (2.5, 5.5, 10.5, 30.5, 41.5)  # a = 1 mm
@@ -1088,25 +1212,16 @@ def check_tiers(cases: Sequence[tuple[str, Callable[[], Scene]]]) -> list[dict[s
                 "t1_warnings": t1.warnings,
                 "t0_badges": t0.badges,
                 "t1_badges": t1.badges,
-                "models": [arm_surface_model(bridged(scene, a)) for a in scene.arms_at(scene.detector.id)],
+                "models": [arm_surface_model(bridged(scene, a, OBLIQUE_OK)) for a in scene.arms_at(scene.detector.id)],
             }
         )
     return rows
 
 
 def check_extra_scenes() -> list[dict[str, Any]]:
-    """Scenes off the timed list where a ray map could fail: a mirror at a focus, a hard clip, an oblique ideal lens."""
-    base = s_t(2.0)
-    clipped = replace(base, parts=tuple(replace(p, radius_mm=3.0) if p.id == "M2" else p for p in base.parts))
-    tilted = replace(
-        base, parts=tuple(replace(p, normal=(0.0, 0.0872, 0.9962)) if p.id == "COL" else p for p in base.parts)
-    )
-    decentred = replace(
-        base, parts=tuple(replace(p, position=(0.5, 0.0, -50.0)) if p.id == "COL" else p for p in base.parts)
-    )
+    """Scenes where a ray map could fail: a mirror at a focus, a strong lens pair, a hard clip."""
     rows = []
-    cases = [("S-ML", s_ml()), ("S-L-AL", s_l_al()), ("S-T 거울 반경 3", clipped)]
-    cases += [("S-T 시준기 5° 기움", tilted), ("S-T 시준기 0.5 mm 어긋남", decentred)]
+    cases = [("S-ML", s_ml()), ("S-L-AL", s_l_al()), ("S-T 거울 반경 3", _part_changed(s_t(2.0), "M2", radius_mm=3.0))]
     for label, scene0 in cases[: 1 if common.quick() else None]:
         scene = resolved(scene0)
         t0, t1 = preview_t0(scene), preview_t1(scene)
@@ -1227,10 +1342,78 @@ def e3_glass_arm(scene: Scene) -> PathSystem:
     return bridged(scene, next(arm for arm in scene.arms_at(scene.detector.id) if "P:P" in arm.path))
 
 
+def fringe_per_mm(preview: Preview, det: cp.Detector) -> float | None:
+    """Fringes per mm by §6.1's estimator; ``None`` where a map has too few for it to answer."""
+    try:
+        return 1e3 / mt.fringe_period(preview.intensity, det.dx, det.dy, sum(preview.arm_intensity)).period_um
+    except mt.FringeNotFound:
+        return None
+
+
+def ray_fringe_per_mm(scene: Scene, det: cp.Detector, radius_mm: float = 1.0) -> float:
+    """The fringe frequency the rays themselves give: |d_a − d_b|/λ from each arm's mean direction within ``radius_mm``
+    of the detector's centre. No OPL enters, so it is the referee between T0's and T1's fringes on a uniform frame."""
+    means = []
+    m = np.asarray(det.frame.matrix, dtype=np.float64)
+    for arm in scene.arms_at(scene.detector.id):
+        path = bridged(scene, arm, OBLIQUE_OK)
+        rays = _trace_fan(scene, path, T0_RAYS)[-1]
+        t = path.T_path
+        rel = rays.pos[-1, rays.valid] @ t[:3, :3].T + t[:3, 3] - m[:3, 3]
+        near = np.hypot(rel @ m[:3, 0], rel @ m[:3, 1]) < radius_mm
+        out = rays.dir[-1, rays.valid] @ t[:3, :3].T
+        means.append((float(np.mean((out @ m[:3, 0])[near])), float(np.mean((out @ m[:3, 1])[near]))))
+    return math.hypot(means[0][0] - means[1][0], means[0][1] - means[1][1]) / (scene.source.wl_um * 1e-3)
+
+
+def check_oblique() -> list[dict[str, Any]]:
+    """T0 (rays, "대략") against T1 (the operator patch) over small, mid and large tilt and decentre, on a lens both
+    arms share and on a lens in one arm. Plan line 201 says a neighbour ray's OPL leaves the stigmatic model at tilt;
+    this is how far, in the fringes."""
+    cases = [
+        *((f"시준기 기움 {t}°", tilted_collimator(t)) for t in (2.0, 5.0, 10.0)),
+        *((f"시준기 어긋남 {h} mm", decentred_collimator(h)) for h in (0.1, 0.5, 1.0)),
+        *((f"한 팔 렌즈 어긋남 {h} mm", e1g_pair(h)) for h in (0.1, 1.0, 5.0)),
+        *((f"한 팔 렌즈 기움 {t}°", tilted_pair(t)) for t in (2.0, 5.0, 10.0)),
+    ]
+    rows = []
+    for label, scene0 in cases[:: 3 if common.quick() else 1]:
+        scene = resolved(scene0)
+        t0, t1 = preview_t0(scene), preview_t1(scene)
+        row: dict[str, Any] = {"case": label}
+        for tier, result in (("T0", t0), ("T1", t1)):
+            if isinstance(result, Refused):
+                row[tier] = result.code
+            else:
+                ia, ib = result.arm_intensity
+                weight = ia + ib
+                row[tier] = {
+                    "v_weighted": float(np.sum(mt.v_map_from_mutual(result.mutual, ia, ib) * weight) / np.sum(weight)),
+                    "badges": result.badges,
+                    "warnings": result.warnings,
+                }
+        if not isinstance(t0, Refused) and not isinstance(t1, Refused):
+            row.update(phase_compare(t0, t1))
+            row["fit_rms_waves"] = t0.fit_rms_waves
+            row["degree"] = t0.degree
+            planted = preview_t0(scene, defects=Defects(neighbour_opl=True))
+            det = scene_detector(scene)
+            row["neighbour_opl_phase_rms_waves"] = phase_compare(planted, t1)["phase_rms_waves"]
+            row["fringes_per_mm"] = {
+                "T1": fringe_per_mm(t1, det),
+                "T0": fringe_per_mm(t0, det),
+                "T0_neighbour_opl": fringe_per_mm(planted, det),
+                "rays": ray_fringe_per_mm(scene, det) if label.startswith("시준기") else None,
+            }
+        rows.append(row)
+    return rows
+
+
 def check_t1_shortcuts() -> list[dict[str, Any]]:
     """What T1's two shortcuts cost: ``thin`` against ``ray`` where it applies, bilinear against cubic."""
     s_ts_frame = s_ts(133.0, delta_t_for_opd_mm(4.0, 133.0))
     cases = [("S-T α=2", s_t(2.0)), ("S-D L=10", s_d(10.0)), ("S-TS", s_ts_frame), ("S-L", s_l())]
+    cases += [("시준기 5° 기움", tilted_collimator()), ("한 팔 렌즈 5 mm 어긋남", e1g_pair(5.0))]
     if common.quick():
         cases = cases[:1]
     rows = []
@@ -1242,7 +1425,7 @@ def check_t1_shortcuts() -> list[dict[str, Any]]:
         rows.append(
             {
                 "case": label,
-                "models": [arm_surface_model(bridged(scene, a)) for a in scene.arms_at(scene.detector.id)],
+                "models": [arm_surface_model(bridged(scene, a, OBLIQUE_OK)) for a in scene.arms_at(scene.detector.id)],
                 "mutual_rel_l2_vs_ray": mt.rel_l2(base.mutual, ray.mutual),
                 "intensity_rel_l2_vs_ray": mt.rel_l2(base.intensity, ray.intensity),
                 "mutual_rel_l2_vs_cubic": mt.rel_l2(base.mutual, cubic.mutual),
@@ -1490,6 +1673,55 @@ def measure_negative_controls(rows_s_s: Sequence[dict[str, Any]]) -> list[dict[s
         }
     )
 
+    scene = resolved(e1g_pair(5.0))
+    old_operator = preview_t1(scene, defects=Defects(no_patch=True))
+    controls.append(
+        {
+            "name": "T1 패치 없이 빗나간 이상 렌즈 빌드, 한 팔 렌즈 5 mm 어긋남: v1.1 연산자가 드러나는가",
+            "expected": "빌드가 거부되거나(field z ≠ 주광선) T0와 어긋남",
+            "observed": old_operator.code if isinstance(old_operator, Refused) else "답함",
+            "ok": isinstance(old_operator, Refused),
+        }
+    )
+
+    scene = resolved(tilted_collimator())
+    det = scene_detector(scene)
+    t1, t0 = preview_t1(scene), preview_t0(scene)
+    planted = preview_t0(scene, defects=Defects(neighbour_opl=True))
+    controls.append(
+        {
+            "name": "T0가 기운 렌즈 너머 이웃 광선 OPL을 읽게 심기, 시준기 5° 기움 (plan 201행)",
+            "expected": "T1 대비 위상 rms > λ/31, 방향 맞춤은 ≤ λ/31",
+            "observed": {
+                "planted_waves": phase_compare(planted, t1)["phase_rms_waves"],
+                "real_waves": phase_compare(t0, t1)["phase_rms_waves"],
+                "fringes_per_mm": {
+                    "planted": fringe_per_mm(planted, det),
+                    "real": fringe_per_mm(t0, det),
+                    "T1": fringe_per_mm(t1, det),
+                    "rays": ray_fringe_per_mm(scene, det),
+                },
+            },
+            "ok": phase_compare(planted, t1)["phase_rms_waves"]
+            > 1.0 / 31.0
+            >= phase_compare(t0, t1)["phase_rms_waves"],
+        }
+    )
+
+    scene = resolved(s_li())
+    t0, t1 = preview_t0(scene), preview_t1(scene)
+    controls.append(
+        {
+            "name": "S-LI 결상면: T0 거부가 실제로 걸리는가",
+            "expected": "T0 near_caustic, T1은 답함",
+            "observed": {
+                "t0": t0.code if isinstance(t0, Refused) else "답함",
+                "t1": t1.tier if isinstance(t1, Preview) else t1.code,
+            },
+            "ok": isinstance(t0, Refused) and t0.code == "near_caustic" and isinstance(t1, Preview),
+        }
+    )
+
     good, flipped = sign_test(), sign_test(flip=True)
     controls.append(
         {
@@ -1552,33 +1784,36 @@ def _run_case(tier: str, fn: Callable[[Scene], Preview | Refused], scene: Scene,
 
 
 def run_timing(
-    cases: Sequence[tuple[str, Callable[[], Scene]]], runs: int
+    cases: Sequence[tuple[str, Callable[[], Scene]]],
+    runs: int,
+    t1_only: Sequence[tuple[str, Callable[[], Scene]]] = T1_ONLY_CASES,
 ) -> tuple[dict[str, Any], common.TimedRecord]:
-    """Round robin over cases and tiers: ``runs`` cold samples of each, the tier order swapped each round."""
-    prepared = [(label, resolved(factory())) for label, factory in cases]
+    """Round robin over cases and tiers: ``runs`` cold samples of each, the tier order swapped each round. ``t1_only``:
+    scenes T0 refuses; a refusal by a tier that should answer raises."""
+    prepared = [(label, resolved(factory()), TIERS) for label, factory in cases]
+    prepared += [(label, resolved(factory()), TIERS[:1]) for label, factory in t1_only]
     table: dict[str, dict[str, Any]] = {
-        label: {tier: {"samples_ms": [], "splits": []} for tier, _ in TIERS} for label, _ in prepared
+        label: {tier: {"samples_ms": [], "splits": []} for tier, _ in tiers} for label, _, tiers in prepared
     }
     with common.timed_section() as rec:
         with common.cpu_slots(1):
             load_before = None if rec.official else common.other_cpu()
             calibration = [calibration_ms()]
-            for label, scene in prepared:
-                for tier, fn in TIERS:
+            for label, scene, tiers in prepared:
+                for tier, fn in tiers:
                     wfft.clear_caches()
                     start = time.perf_counter()
                     _run_case(tier, fn, scene, label)
                     table[label][tier]["first_ms"] = 1e3 * (time.perf_counter() - start)
             for k in range(runs):
-                order = TIERS if k % 2 == 0 else TIERS[::-1]
-                for label, scene in prepared:
-                    for tier, fn in order:
+                for label, scene, tiers in prepared:
+                    for tier, fn in tiers if k % 2 == 0 else tiers[::-1]:
                         with rec.sample():
                             preview = _run_case(tier, fn, scene, label)
                         row = table[label][tier]
                         row["samples_ms"].append(rec.samples_ms[-1])
                         row["splits"].append(preview.splits_ms)
-            warm_label, warm_scene = prepared[0]
+            warm_label, warm_scene, _ = prepared[0]
             warm_ms = []
             for _ in range(3):  # no clear: what the FFT layer's caches are worth, against the cold samples above
                 start = time.perf_counter()
@@ -1605,16 +1840,20 @@ def run_timing(
     }, rec
 
 
-def budget_probe(cases: Sequence[tuple[str, Callable[[], Scene]]], runs: int = 3) -> dict[str, Any]:
+def budget_probe(
+    cases: Sequence[tuple[str, Callable[[], Scene]]],
+    runs: int = 3,
+    t1_only: Sequence[tuple[str, Callable[[], Scene]]] = T1_ONLY_CASES,
+) -> dict[str, Any]:
     """A run under 20 s with the real budget of 4 threads (2 per arm), no slot held; provisional like the rest."""
     if common.official() or common.quick():
         return {"skipped": "공식·quick 실행에서는 돌지 않는다"}
     locks.wait_while_perf_pending()
     out: dict[str, Any] = {"budget_threads": wfft.fft_threads(), "calibration_ms": calibration_ms()}
-    for label, factory in cases:
+    for label, factory, tiers in [*((*c, TIERS) for c in cases), *((*c, TIERS[:1]) for c in t1_only)]:
         scene = resolved(factory())
         out[label] = {}
-        for tier, fn in TIERS:
+        for tier, fn in tiers:
             samples = []
             for _ in range(runs):
                 wfft.clear_caches()
@@ -1641,6 +1880,7 @@ def run_accuracy() -> dict[str, Any]:
             "extra_scenes": check_extra_scenes(),
             "pixel_contrast": check_pixel_contrast(),
             "chebyshev": check_chebyshev(),
+            "oblique": check_oblique(),
             "t1_shortcuts": check_t1_shortcuts(),
             "even_opd": check_even_opd(),
             "beam_walk": check_beam_walk(),
@@ -1688,6 +1928,12 @@ def _accuracy_criteria(accuracy: dict[str, Any]) -> list[common.Criterion]:
     return out
 
 
+def _timing_note(label: str) -> str:
+    if any(label == other for other, _ in T1_ONLY_CASES):
+        return "; T0는 거부(near_caustic), 계획 행 밖 장면"
+    return "; 계획 행 밖 장면, T1은 paraxial_patch" if label in OBLIQUE_LABELS else ""
+
+
 def _timing_criteria(table: dict[str, Any]) -> list[common.Criterion]:
     out = []
     for label, rows in table.items():
@@ -1700,7 +1946,7 @@ def _timing_criteria(table: dict[str, Any]) -> list[common.Criterion]:
                     "<=",
                     case=f"{tier} {label}",
                     unit="ms",
-                    note=f"중앙값 {row['median_ms']:.0f}, 첫 실행 {row['first_ms']:.0f}",
+                    note=f"중앙값 {row['median_ms']:.0f}, 첫 실행 {row['first_ms']:.0f}" + _timing_note(label),
                 )
             )
     return out
@@ -1725,7 +1971,7 @@ def main() -> None:
     accuracy = kept if kept else run_accuracy()
     cases = _selected_cases()
     timing, rec = run_timing(cases, 2 if common.quick() else RUNS)
-    probe = budget_probe([c for c in cases if c[0] in ("S-T α=2", "S-D L=10", "S-L")])
+    probe = budget_probe([c for c in cases if c[0] in ("S-T α=2", "S-D L=10", "S-L", "시준기 5° 기움")])
     table = timing["table"]
 
     accuracy_criteria = _accuracy_criteria(accuracy)
@@ -1736,7 +1982,9 @@ def main() -> None:
     verdict, recovery = decide(accuracy_ok, t1_ok, t0_ok, official=rec.official)
 
     p95 = {
-        tier: max(((row[tier]["p95_ms"], label) for label, row in table.items()), key=lambda item: item[0])
+        tier: max(
+            ((row[tier]["p95_ms"], label) for label, row in table.items() if tier in row), key=lambda item: item[0]
+        )
         for tier in ("T1", "T0")
     }
     worst_s_s = max(abs(row[f"v_{tier}"] - row["v_finished"]) for row in accuracy["s_s"] for tier in ("T1", "T0"))
@@ -1764,6 +2012,23 @@ def main() -> None:
             if label in probe
         }
         notes.append(f"4 스레드 예산 임시 3회 중앙값(ms, 슬롯 없음, 다른 lane 부하 그대로): {medians}")
+    for label, _ in T1_ONLY_CASES:
+        budget = f", 4 스레드 임시 중앙값 {float(np.median(probe[label]['T1'])):.0f} ms" if label in probe else ""
+        notes.append(
+            f"T0 채택이 덮지 않는 장면: {label}. 검출면에서 광선이 모여 T0는 near_caustic으로 거부하고 T1만 답한다. "
+            f"T1 p95 {table[label]['T1']['p95_ms']:.0f} ms{budget}, 한도 200 ms."
+        )
+    oblique_rows = [row for row in accuracy["checks"]["oblique"] if "phase_rms_waves" in row]
+    if oblique_rows:
+        timed = {k: {t: round(v["p95_ms"]) for t, v in table[k].items()} for k in OBLIQUE_LABELS if k in table}
+        worst = max(oblique_rows, key=lambda row: row["phase_rms_waves"])
+        planted = max(row["neighbour_opl_phase_rms_waves"] for row in oblique_rows)
+        notes.append(
+            f"이상 렌즈가 기운·어긋난 장면: T1은 proto/paraxial_patch(M1 paraxial-offaxis 전까지), T0는 배지 '대략'"
+            f"(plan 201행)이고 이웃 광선 OPL 대신 광선 방향에 맞춘 파면을 쓴다. p95(ms) {timed}. T0-T1 위상 rms 최악 "
+            f"{worst['phase_rms_waves']:.4f} 파장({worst['case']}), 이웃 광선 OPL을 읽으면 {planted:.3f} 파장."
+        )
+    notes.append("S-LI, S-EV′, S-W′와 T0의 '대략' 규칙은 사용자에게 G0 보고로 올린다 (lead 결정 2026-11-04).")
     if kept:
         notes.append(f"정확도 부분은 이전 E3.json(커밋 {previous['env']['git_commit']})을 그대로 둔다.")
     common.write_detail(
@@ -1791,7 +2056,13 @@ def main() -> None:
             "s_ts_d_um": [0.0, 1391.0],
             "alpha_mrad": [0.0, 2.0],
             "w0_mm_geometric": [0.2, 2.0],
-            "not_checked": "두 검출면 동시, 세 팔 이상, 제외된 팔, paraxial_patch, GUI 다시 그리기, 실제 끌기 연속",
+            "oblique_lens": {
+                "tilt_deg": [2.0, 10.0],
+                "decentre_mm_collimator": [0.1, 1.0],
+                "decentre_mm_one_arm": [0.1, 5.0],
+            },
+            "not_checked": "두 검출면 동시, 세 팔 이상, 제외된 팔, M1의 실제 연산자(패치가 대신함), "
+            "GUI 다시 그리기, 실제 끌기 연속",
         },
         timing=rec.timing(
             samples_ms=table[p95[adopted][1]][adopted]["samples_ms"],

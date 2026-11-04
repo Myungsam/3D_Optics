@@ -12,16 +12,19 @@ from dataclasses import replace
 import e3_preview as e3
 import numpy as np
 import pytest
+from numpy.polynomial import chebyshev
 from proto import compose as cp
 from proto import metrics as mt
+from proto import paraxial_patch
 from proto import sampling as sp
-from proto.bridge import chief_opl_mm
+from proto.bridge import BridgeRejected, chief_opl_mm
 from proto.scene_path import arm_path, resolved
 
 from optray.wave import fft as wfft
 from tests.data.bench_scenes import (
     d_for_u_um,
     delta_t_for_opd_mm,
+    e1g_pair,
     s_d,
     s_ev_lowtilt,
     s_l,
@@ -336,16 +339,99 @@ def test_t0_marks_a_beam_past_its_rayleigh_range():
         assert ("대략" in e3.preview_t0(scene).badges) is rough
 
 
-def test_t0_marks_an_oblique_ideal_lens_and_t1_refuses_it():
-    base = s_t(2.0)
-    moved = replace(
-        base, parts=tuple(replace(p, position=(0.5, 0.0, -50.0)) if p.id == "COL" else p for p in base.parts)
+@pytest.mark.parametrize(
+    "factory",
+    [e3.tilted_collimator, e3.decentred_collimator, lambda: e1g_pair(5.0), e3.tilted_pair],
+    ids=["tilted collimator", "decentred collimator", "decentred one arm", "tilted one arm"],
+)
+def test_an_oblique_ideal_lens_runs_t1_under_the_patch_and_marks_t0(factory):
+    """The default bridge options reject it; both tiers answer, T0 with its badge (plan line 201), and they agree on the
+    fringes to far below λ/31 once T0 reads the rays' directions instead of a neighbour ray's OPL."""
+    scene = resolved(factory())
+    assert isinstance(e3.bridged(scene, _arms(scene)[0]), BridgeRejected) or isinstance(
+        e3.bridged(scene, _arms(scene)[1]), BridgeRejected
     )
-    scene = resolved(moved)
     t1, t0 = e3.preview_t1(scene), e3.preview_t0(scene)
-    assert isinstance(t1, e3.Refused)
-    assert t1.code == "paraxial_oblique"
+    assert isinstance(t1, e3.Preview)
     assert "대략" in t0.badges
+    assert "대략" not in t1.badges
+    assert e3.phase_compare(t0, t1)["phase_rms_waves"] <= 0.01
+
+
+def test_t1_enters_the_patch_only_for_an_oblique_scene_and_leaves_it_as_found():
+    was = paraxial_patch.is_installed()
+    seen = []
+    real = e3.run_arm
+
+    def spy(*args, **kwargs):
+        seen.append(paraxial_patch.is_installed())
+        return real(*args, **kwargs)
+
+    e3.run_arm = spy
+    try:
+        with wfft.fft_threads_scope(1):
+            e3.preview_t1(resolved(s_t(2.0)))
+            assert seen == [was, was]
+            seen.clear()
+            e3.preview_t1(resolved(e3.decentred_collimator()))
+            assert seen == [True, True]
+    finally:
+        e3.run_arm = real
+    assert paraxial_patch.is_installed() is was
+
+
+def test_negative_control_the_old_operator_on_an_oblique_lens_is_seen():
+    """Without the patch T1's build stops: v1.1's operator leaves the field off the chief, and the next surface says
+    so."""
+    result = e3.preview_t1(resolved(e1g_pair(5.0)), defects=e3.Defects(no_patch=True))
+    assert isinstance(result, e3.Refused)
+    assert result.code == "pipeline"
+
+
+@pytest.mark.parametrize("theta", [5.0, 10.0])
+def test_t0_on_a_tilted_lens_follows_the_ray_directions_and_the_planted_opl_does_not(theta):
+    """Plan line 201. The rays' own frequency is the referee, no OPL in it: T1 and the real T0 sit on it, and T0 made to
+    read a neighbour ray's OPL through the tilted lens does not."""
+    scene = resolved(e3.tilted_collimator(theta))
+    det = e3.scene_detector(scene)
+    t1, t0 = e3.preview_t1(scene), e3.preview_t0(scene)
+    planted = e3.preview_t0(scene, defects=e3.Defects(neighbour_opl=True))
+    rays = e3.ray_fringe_per_mm(scene, det)
+    assert e3.fringe_per_mm(t1, det) == pytest.approx(rays, rel=1e-3)
+    assert e3.fringe_per_mm(t0, det) == pytest.approx(rays, rel=1e-3)
+    assert abs(e3.fringe_per_mm(planted, det) / rays - 1.0) > 0.01
+    assert e3.phase_compare(planted, t1)["phase_rms_waves"] > 1.0 / 31.0
+
+
+def test_on_axis_t0_keeps_the_rays_opl():
+    """The direction fit is for oblique scenes: the same wave on axis, and that scene's clock stays what it was."""
+    scene = resolved(s_t(2.0))
+    det = e3.scene_detector(scene)
+    arm = _arms(scene)[0]
+    path = e3.bridged(scene, arm)
+    opl, directions = (e3.arm_maps(scene, path, det, e3.T0_RAYS, from_directions=f) for f in (False, True))
+    up = e3.Upsample(det)
+    g_opl = e3.t0_arm_at(opl, det, up, scene.source.wl_um, 1.0).g_mm
+    g_dir = e3.t0_arm_at(directions, det, up, scene.source.wl_um, 1.0).g_mm
+    lit = e3.t0_arm_at(opl, det, up, scene.source.wl_um, 1.0).intensity() > 0.1
+    assert float(np.abs(g_opl - g_dir)[lit].max()) / (scene.source.wl_um * 1e-3) < 0.01
+
+
+def test_wavefront_from_directions_recovers_a_known_surface():
+    rng = np.random.default_rng(3)
+    x, y = rng.uniform(-1.0, 1.0, 2000), rng.uniform(-1.0, 1.0, 2000)
+    half = (2.0, 3.0)
+    known = np.zeros((5, 5))
+    known[1, 0], known[0, 1], known[2, 0], known[1, 1], known[0, 3], known[2, 2] = 3e-3, -2e-3, 1e-3, 4e-4, 2e-4, -1e-4
+    slope_x = chebyshev.chebval2d(x, y, chebyshev.chebder(known, axis=0)) / half[0]
+    slope_y = chebyshev.chebval2d(x, y, chebyshev.chebder(known, axis=1)) / half[1]
+    anchor = (0.2, -0.3)
+    table, rms = e3.wavefront_from_directions(x, y, slope_x, slope_y, np.ones(x.size), half, anchor, 0.53)
+    assert rms < 1e-9
+    assert chebyshev.chebval2d(anchor[0], anchor[1], table) == pytest.approx(0.0, abs=1e-15)
+    px, py = rng.uniform(-1.0, 1.0, 200), rng.uniform(-1.0, 1.0, 200)
+    expected = chebyshev.chebval2d(px, py, known) - chebyshev.chebval2d(anchor[0], anchor[1], known)
+    assert np.allclose(chebyshev.chebval2d(px, py, table), expected, atol=1e-12, rtol=0.0)
 
 
 def test_t0_clip_follows_the_wave():
@@ -419,6 +505,27 @@ def test_even_opd_scene_is_what_the_check_says():
     scene = resolved(s_ev_lowtilt())
     assert scene.source.emitter_mm == (1.0, 0.01)
     assert scene.targets["v_area_phase_only"] == pytest.approx(0.6854, abs=1e-4)
+
+
+# --- what the drain times --------------------------------------------------------------------------------------------
+
+
+def test_s_li_and_the_oblique_lens_are_on_the_timed_list():
+    labels = dict(e3.TIMED_CASES)
+    assert all(label in labels for label in e3.OBLIQUE_LABELS)
+    assert [label for label, _ in e3.T1_ONLY_CASES] == ["S-LI 결상면"]
+
+
+def test_timing_runs_t1_alone_on_a_scene_t0_refuses():
+    cases = [c for c in e3.TIMED_CASES if c[0] == "S-S u=0.5"]
+    timing, rec = e3.run_timing(cases, 1)
+    assert set(timing["table"]["S-S u=0.5"]) == {"T1", "T0"}
+    assert set(timing["table"]["S-LI 결상면"]) == {"T1"}
+    assert len(timing["table"]["S-LI 결상면"]["T1"]["samples_ms"]) == 1
+    assert rec.official is False
+    rows = e3._timing_criteria(timing["table"])
+    assert [c.case for c in rows if "S-LI" in c.case] == ["T1 S-LI 결상면"]
+    assert "T0는 거부" in next(c.note for c in rows if "S-LI" in c.case)
 
 
 # --- verdict ----------------------------------------------------------------------------------------------------------
