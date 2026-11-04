@@ -5,14 +5,15 @@ The kernel below shares no code with ``optray`` or ``bench_scenes``: plain 3-D r
 the conic/asphere read directly from the ZMX text, and the plan's ideal-lens rule ``t′ = t − h/f``.
 
 Each relation lives in a ``check_*`` function so that the positive test and its planted defect run the same code
-(preamble rule 5). A plan number that violates a rule stays in the data and is pinned here with its gap ID from
-``PLAN_GAPS``, so correcting the plan fails the pin instead of passing silently.
+(preamble rule 5). A scene number that breaks a rule is pinned here with its gap ID from ``PLAN_GAPS``, so changing it
+fails the pin instead of passing silently. The numbers in ``PLAN_GAPS`` and ``RESOLVED_GAPS`` are all asserted here.
 
-Re-run: ``uv run pytest tests/unit/infra/test_bench_scenes.py -n 1``. The numbers in ``PLAN_GAPS`` are all asserted here.
+Re-run: ``uv run pytest tests/unit/infra/test_bench_scenes.py -n 1``.
 
 Checked range: all ``SCAN_CASES`` (α 0.1 to 2 mrad, d 0 to 2.2 mm, Δ_t −0.008 to 2.933 mm, L 1 to 10 mm, h 0.1 to 5 mm).
-Not checked: diffraction (rays only, a Gaussian beam is a 5 w ray ring; ``mutual_v_estimate`` is a size estimate for
-the gap report), and the emitter's short axis in the 1-D visibility integrals (plan §6.4 writes them in 1-D).
+Not checked: diffraction. Rays only: a Gaussian beam is a 5 w ray ring, ``mutual_v_estimate`` and
+``gaussian_beam_visibilities`` are ray and Gaussian models, and the visibility integrals skip the emitter's short axis
+(plan §6.4 writes them in 1-D).
 """
 
 from __future__ import annotations
@@ -32,21 +33,27 @@ from tests.data.bench_scenes import (
     AL100200G,
     E1G_IDEAL_LENS,
     HENE_UM,
+    INPUT_TILT_LIMIT,
     LA1131,
     LED_UM,
     NG_BK7_530,
     PLAN_GAPS,
+    RESOLVED_GAPS,
     SCAN_CASES,
     LensValues,
     Scene,
     all_cases,
+    beam_shift_mm,
     d_for_u_um,
     delta_t_for_opd_mm,
     e1b_parity,
     e1g_pair,
+    field_half_window_mm,
+    input_tilt_phase,
     resolve,
     s_d,
     s_ev,
+    s_ev_lowtilt,
     s_l,
     s_l_al,
     s_l_b,
@@ -58,6 +65,7 @@ from tests.data.bench_scenes import (
     s_t,
     s_ts,
     s_w,
+    s_w_lowtilt,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -457,8 +465,8 @@ def opd_polynomial(scene: Scene, arm_a, arm_b, a_mm: float, nodes: int = 7, degr
 def mutual_v_estimate(scene: Scene) -> float:
     """Ray estimate of `mutual` V at D for the lens arm (``arms[0]``) against an undisturbed Gaussian arm.
 
-    I_a maps along the rays by energy conservation; the phase is the OPL at the hit point. Rotationally symmetric
-    lens arm only. A ray-level size estimate for the gap report, never an AC reference.
+    I_a maps along the rays by energy conservation; the phase is the OPL at the hit point. Rotationally symmetric lens
+    arm only. This is the independent V reference of the lens arms (``targets["v_ray"]``, RESOLVED_GAPS["G05b"]).
     """
     arm = scene.arms[0]
     w, det = scene.source.w_mm, scene.detector
@@ -476,18 +484,32 @@ def mutual_v_estimate(scene: Scene) -> float:
     return float(abs(np.sum(np.sqrt(i_a * i_b) * np.exp(1j * phase) * area)) / (0.5 * np.sum((i_a + i_b) * area)))
 
 
-def flats_facing(scene: Scene) -> Scene:
-    """The opposite lens orientation (convex outward, curved face first for the collimated input), still afocal."""
-    efl, bfl, tc = paraxial_lens(scene.rule.zmx, scene.rule.wl_um)
-    mid = scene.rule.params["mid"]
-    spots = {
-        "L1": ((mid[0], mid[1] - bfl - tc, mid[2]), (0.0, 1.0, 0.0)),
-        "L2": ((mid[0], mid[1] + bfl + tc, mid[2]), (0.0, -1.0, 0.0)),
-    }
-    parts = tuple(
-        replace(p, position=spots[p.id][0], normal=spots[p.id][1]) if p.id in spots else p for p in scene.parts
-    )
-    return replace(scene, parts=parts, rule=None)
+def gaussian_beam_visibilities(scene: Scene, n_e: int = 2001, n_px: int = 1025) -> tuple[float, float, float]:
+    """Area V, centre-pixel V, intensity-weighted pixel V of a two-arm LED Michelson with Gaussian beams (F41 model).
+
+    1-D along the emitter's long axis. Each arm has its own beam centre from the kernel's chief rays and its own w at
+    the detector, w·√(1 + (L/zR)²) from the waist on the collimator. The phase is the chief OPD; the arms' curvature
+    difference is left out (under 0.02 rad at r = w in S-EV′).
+    """
+    arm_a, arm_b = scene.arms
+    a_mm, w, det = scene.source.emitter_mm[0], scene.source.w_mm, scene.detector
+    wl_mm = scene.source.wl_um * 1e-3
+    z_r = math.pi * w**2 / wl_mm
+    xs = (np.arange(n_e) + 0.5) / n_e * a_mm - a_mm / 2.0
+    phases = np.exp(2j * np.pi * np.polyval(opd_polynomial(scene, arm_a, arm_b, a_mm), xs) / wl_mm)
+    nodes = np.linspace(-a_mm / 2.0, a_mm / 2.0, 5)
+    pixels = np.linspace(-1.5 * det.half_width_mm, 1.5 * det.half_width_mm, n_px)
+    beams = []
+    for arm in (arm_a, arm_b):
+        offsets = [_dot(_sub(chief_leaf(scene, arm, xe=float(x)).q, det.position), scene.source.x_axis) for x in nodes]
+        centres = np.polyval(np.polyfit(nodes, offsets, 2), xs)
+        length = chief_leaf(scene, arm).opl - scene.part("COL").params["f_mm"]
+        local_w = w * math.sqrt(1.0 + (length / z_r) ** 2)
+        beams.append(np.exp(-((pixels[:, None] - centres[None, :]) ** 2) / local_w**2))
+    product = beams[0] * beams[1] * phases[None, :]
+    mean = 0.5 * (beams[0] ** 2 + beams[1] ** 2).sum(axis=1)
+    v_map = np.abs(product.sum(axis=1)) / mean
+    return float(abs(product.sum()) / mean.sum()), float(v_map[n_px // 2]), float((mean * v_map).sum() / mean.sum())
 
 
 def discs_intersect(a, b) -> bool:
@@ -620,26 +642,13 @@ CASES = list(all_cases())
 CASE_IDS = [label for label, _ in CASES]
 RESOLVED_CASES = [(label, resolved(scene)) for label, scene in CASES]
 
-# Plan numbers that break the 5 w containment rule: label -> (gap ID, r/w where the 5 w ring first clips).
+# Accepted scene numbers that break the 5 w containment rule: label -> (gap ID, r/w where the 5 w ring first clips).
 KNOWN_RIM_SHORTFALL = {
-    "S-L-AL": ("G05", 4.683),
     "S-EV": ("G09", 4.994),
-    "S-LI": ("G10", 2.353),
+    "S-LI": ("G11", 4.982),
 }
-
-
-def _s_s_far_label(u: float) -> str:
-    return f"S-S d_um={d_for_u_um(u, 1.0):g},far=1"
-
-
-# Plan detectors smaller than §6.4's area-V cover S/2 + 3w + |d|: label -> (gap ID, needed half width).
-KNOWN_AREA_COVER_SHORTFALL = {
-    _s_s_far_label(30.5): ("G03", 8.6165),
-    _s_s_far_label(41.5): ("G03", 9.1995),
-    "S-TS d_um=0": ("G08", 6.26),
-    f"S-TS d_um=133,delta_t_mm={delta_t_for_opd_mm(4.0, 133.0):g}": ("G08", 6.393),
-    f"S-TS d_um=1391,delta_t_mm={delta_t_for_opd_mm(0.0, 1391.0):g}": ("G08", 7.652),
-}
+# Field grids that break the §6.4 input-tilt rule on the window holding the walked beam: label -> k·α_max·dx (G22).
+KNOWN_INPUT_TILT_BREAK = {"S-EV": 2.321, "S-W": 2.315}
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -672,6 +681,8 @@ def test_every_scene_of_the_plan_is_present():
         "S-TS",
         "S-EV",
         "S-W",
+        "S-EV-lowtilt",
+        "S-W-lowtilt",
         "S-LI",
         "E1b",
         "E1g-pair",
@@ -695,7 +706,7 @@ def test_scene_shape(label, scene):
     src = scene.source
     assert src.kind in ("laser", "led")
     assert abs(_dot(src.x_axis, src.direction)) < 1e-12
-    assert scene.field_n in (256, 512)
+    assert scene.field_n in (256, 512, 2048)
     assert scene.v_kind
     for arm in scene.arms:
         assert arm.signature == tuple(t for t in arm.path if not t.endswith(":P"))
@@ -708,9 +719,10 @@ def test_scenes_are_plain_data():
 
 
 def test_open_items_are_documented_and_used():
-    used = {item for _, scene in CASES for item in scene.open_items} | set(E1G_IDEAL_LENS["open_items"])
+    used = {item for _, scene in CASES for item in scene.open_items}
     assert used == set(PLAN_GAPS)
-    assert all(len(text) > 40 for text in PLAN_GAPS.values())
+    assert not used & set(RESOLVED_GAPS)
+    assert all(len(text) > 40 for text in (*PLAN_GAPS.values(), *RESOLVED_GAPS.values()))
 
 
 def test_rules_leave_positions_open_until_resolved():
@@ -722,6 +734,9 @@ def test_rules_leave_positions_open_until_resolved():
     assert pair.rule is None
     assert pair.part("L1").position == (250.0, 75.0, 0.0)
     assert pair.part("L2").position == (250.0, 175.0, 0.0)
+    flats = resolve(s_l_al(), LensValues(efl, bfl, tc))
+    assert flats.part("L1").position == (500.0, 198.5, 0.0)
+    assert flats.part("L2").position == (500.0, 301.5, 0.0)
     assert resolve(s_ml(), LensValues(efl, bfl, tc)).part("M1").position == (0.0, 101.5, 0.0)
 
 
@@ -809,7 +824,7 @@ PLAN_ROWS = [
         256,
         ("area", "pixel", "intensity"),
     ),
-    (s_s(far=True), 0.53, 0.0, 2.0, {"BS1": 19, "M_A": 19, "COL": 19}, 8, 256, 512, ("area", "pixel", "intensity")),
+    (s_s(far=True), 0.53, 0.0, 2.0, {"BS1": 19, "M_A": 19, "COL": 19}, 9.5, 256, 512, ("area", "pixel", "intensity")),
     (
         s_d(2.0),
         0.53,
@@ -851,14 +866,27 @@ PLAN_ROWS = [
         0.03,
         2.0,
         {"M_A": 17, "M_B": 17, "BS1": 17, "BS2": 17, "Ta2": 17, "Tb4": 17, "COL": 17},
-        6,
+        8,
         256,
         256,
         ("mutual_area", "four_step"),
     ),
-    (s_ev(), 0.53, 0.0, 2.0, {"BS": 18, "M1": 12, "M2": 12, "COL": 12}, 13, 256, 256, ("area", "pixel", "intensity")),
-    (s_w(), 0.53, 0.0, 2.0, {"BS": 18, "M1": 12, "M2": 12, "COL": 12}, 13, 256, 256, ("intensity",)),
-    (s_li(), 0.53, 0.0, 4.0, {"BS": 12, "M1": 15, "M2": 15, "L": 20}, 0.15, 256, 256, ("intensity",)),
+    (s_ev(), 0.53, 0.0, 2.0, {"BS": 18, "M1": 12, "M2": 12, "COL": 12}, 13, 256, 2048, ("area", "pixel", "intensity")),
+    (s_w(), 0.53, 0.0, 2.0, {"BS": 18, "M1": 12, "M2": 12, "COL": 12}, 13, 256, 2048, ("intensity",)),
+    (
+        s_ev_lowtilt(),
+        0.53,
+        0.0,
+        0.4,
+        {"BS": 4, "M1": 3, "M2": 3, "COL": 3},
+        2.5,
+        256,
+        256,
+        ("area", "pixel", "intensity"),
+    ),
+    (s_w_lowtilt(), 0.53, 0.0, 0.4, {"BS": 4, "M1": 3, "M2": 3, "COL": 3}, 2.5, 256, 256, ("intensity",)),
+    (s_li(), 0.53, 0.0, 4.0, {"BS": 27, "M1": 15, "M2": 15, "L": 20}, 0.15, 256, 256, ("intensity",)),
+    (e1g_pair(5.0), 0.6328, 0.0, 1.0, {"BS1": 8, "M_A": 8, "L": 12.7}, 3, 512, 256, ("demod",)),
 ]
 
 
@@ -917,6 +945,12 @@ def test_collimator_coordinates():
     assert ev.source.position == (0.0, 0.0, -100.0)
     assert ev.part("COL").position == (0.0, 0.0, -50.0)
     assert ev.part("COL").params["f_mm"] == 50.0
+    for low in (s_ev_lowtilt(), s_w_lowtilt()):
+        assert low.source.position == (0.0, 0.0, -150.0)
+        assert low.part("COL").position == (0.0, 0.0, -50.0)
+        assert low.part("COL").params["f_mm"] == 100.0
+        assert low.source.emitter_mm == (1.0, 0.01)
+        assert low.source.theta_rad == pytest.approx(low.source.w_mm / 100.0)
 
 
 def test_trombone_coordinates_as_stated():
@@ -964,8 +998,12 @@ def test_s_ml_lens_placement():
 def test_lens_parts_match_their_zmx():
     assert read_singlet(LA1131).semi_diameter_mm == s_l().part("L1").radius_mm
     assert read_singlet(AL100200G).semi_diameter_mm == s_l_al().part("L1").radius_mm
-    assert s_l().part("L1").normal == (0.0, -1.0, 0.0)  # convex (SURF 1) faces L2
-    assert s_l().part("L2").normal == (0.0, 1.0, 0.0)  # convex (SURF 1) faces L1
+    for convex_facing_scene in (s_l(), s_l_al(convex_facing=True)):
+        assert convex_facing_scene.part("L1").normal == (0.0, -1.0, 0.0)  # convex (SURF 1) faces L2
+        assert convex_facing_scene.part("L2").normal == (0.0, 1.0, 0.0)  # convex (SURF 1) faces L1
+    for flats_facing_scene in (s_l_al(), s_l(convex_facing=False)):
+        assert flats_facing_scene.part("L1").normal == (0.0, 1.0, 0.0)  # convex (SURF 1) toward the collimated input
+        assert flats_facing_scene.part("L2").normal == (0.0, -1.0, 0.0)  # convex (SURF 1) toward the collimated output
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1025,7 +1063,14 @@ def test_mz_ac32_powers():
 
 @pytest.mark.parametrize(
     ("factory", "total_mm"),
-    [(lambda: s_mich_l(0.1), 300.0), (lambda: s_mz_l(0.1), 300.0), (s_ts, 460.0), (s_t, 400.0), (s_w, 350.0)],
+    [
+        (lambda: s_mich_l(0.1), 300.0),
+        (lambda: s_mz_l(0.1), 300.0),
+        (s_ts, 460.0),
+        (s_t, 400.0),
+        (s_w, 350.0),
+        (s_w_lowtilt, 400.0),
+    ],
 )
 def test_arm_lengths(factory, total_mm):
     scene = factory()
@@ -1137,12 +1182,31 @@ def test_s_l_lens_arm_is_afocal_and_inverting():
     assert chief_leaf(scene, a).opl == pytest.approx(600.0 + 2.0 * (n - 1.0) * tc, abs=1e-9)
 
 
-def test_s_l_al_lens_arm_is_afocal_and_inverting():
-    scene = resolved(s_l_al())
+@pytest.mark.parametrize("convex_facing", [False, True])
+def test_s_l_al_lens_arm_is_afocal_and_inverting(convex_facing):
+    scene = resolved(s_l_al(convex_facing=convex_facing))
     check_afocal(scene, r_mm=0.01)
     a, b = scene.arms_at("D1")
     n, tc = n_bk7(HENE_UM), read_singlet(AL100200G).thickness_mm
     check_opd(scene, a, b, 2.0 * (n - 1.0) * tc, tol_mm=1e-9)
+
+
+def test_s_l_flats_facing_variant_is_afocal_and_inverting():
+    scene = resolved(s_l(convex_facing=False))
+    check_afocal(scene)
+    check_signatures(scene)
+    assert colliding_parts(scene) == []
+    check_contains_5w(scene)
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [s_l, lambda: s_l(convex_facing=False), s_l_al, lambda: s_l_al(convex_facing=True), s_ml],
+    ids=["S-L", "S-L-flats", "S-L-AL", "S-L-AL-convex", "S-ML"],
+)
+def test_v_reference_of_a_lens_arm_is_the_ray_estimate(factory):
+    scene = factory()
+    assert mutual_v_estimate(resolved(scene)) == pytest.approx(scene.targets["v_ray"], abs=1e-3)
 
 
 def test_s_ml_mirror_at_focus_returns_collimated():
@@ -1178,20 +1242,13 @@ def test_s_ev_is_opd_1p2_mm_without_shear_and_gives_the_quoted_visibilities():
     poly = opd_polynomial(scene, a, b, a_mm)
     v_area = visibility_1d(poly, a_mm, np.array([LED_UM]), np.array([1.0]))
     assert v_area == pytest.approx(scene.targets["v_area"], abs=1e-3)
-    # Pixel V with the real beam centres (F41): c_e from the kernel's own chief rays at the balanced arm.
-    q_plus = chief_leaf(scene, b, xe=a_mm / 2.0).q
-    q_minus = chief_leaf(scene, b, xe=-a_mm / 2.0).q
-    shift = _dist(q_plus, q_minus)
+    shift = _dist(chief_leaf(scene, b, xe=a_mm / 2.0).q, chief_leaf(scene, b, xe=-a_mm / 2.0).q)
     assert shift == pytest.approx(scene.targets["beam_shift_S_mm"], abs=1e-9)
-    xs = (np.arange(2001) + 0.5) / 2001 * a_mm - a_mm / 2.0
-    centres = -xs * shift / a_mm
-    phases = np.exp(2j * np.pi * np.polyval(poly, xs) / (LED_UM * 1e-3))
-    pixels = np.linspace(-13.0, 13.0, 1025)
-    weights = np.exp(-2.0 * (pixels[:, None] - centres[None, :]) ** 2 / scene.source.w_mm**2)
-    intensity = weights.sum(axis=1)
-    v_map = np.abs((weights * phases[None, :]).sum(axis=1)) / intensity
-    assert v_map[512] == pytest.approx(scene.targets["v_pixel_center"], abs=1e-3)
-    assert np.sum(intensity * v_map) / np.sum(intensity) == pytest.approx(scene.targets["v_pixel_weighted"], abs=1e-3)
+    # Pixel V with the real beam centres (F41), each arm's from the kernel's own chief rays.
+    area, centre, weighted = gaussian_beam_visibilities(scene)
+    assert area == pytest.approx(scene.targets["v_area"], abs=1e-3)
+    assert centre == pytest.approx(scene.targets["v_pixel_center"], abs=1e-3)
+    assert weighted == pytest.approx(scene.targets["v_pixel_weighted"], abs=1e-3)
 
 
 def test_s_w_is_balanced_with_the_same_beam_shift():
@@ -1200,6 +1257,53 @@ def test_s_w_is_balanced_with_the_same_beam_shift():
     check_opd(scene, a, b, 0.0)
     q = [chief_leaf(scene, a, xe=x).q for x in (1.0, -1.0)]
     assert _dist(*q) / scene.source.w_mm == pytest.approx(5.0, abs=1e-9)
+
+
+def test_s_ev_lowtilt_keeps_the_s_ev_phase_and_beam_shift():
+    scene, stock = s_ev_lowtilt(), s_ev()
+    a, b = scene.arms
+    check_opd(scene, a, b, 19.2)
+    check_shear(scene, a, b, (0.0, 0.0, 0.0))
+    check_same_direction(scene, a, b)
+    assert scene.part("M1").position == (0.0, 109.6, 0.0)
+
+    def edge_phase(sc: Scene) -> float:
+        """k·OPD·α²/2 from the kernel: α_max is the edge emitter's chief slope after the collimator."""
+        half = sc.source.emitter_mm[0] / 2.0
+        leaf = chief_leaf(sc, sc.arms[1], xe=half)
+        slope = math.sqrt(1.0 - _dot(leaf.d, sc.detector.normal) ** 2)
+        return 2.0 * math.pi / (sc.source.wl_um * 1e-3) * opd_mm(sc, *sc.arms) * slope**2 / 2.0
+
+    assert edge_phase(scene) == pytest.approx(2.8452, abs=1e-3)
+    assert edge_phase(scene) == pytest.approx(edge_phase(stock), abs=2e-3)  # the rest is S-EV's sin²α against α²
+    poly = opd_polynomial(scene, a, b, 1.0)
+    assert visibility_1d(poly, 1.0, np.array([LED_UM]), np.array([1.0]), n_xe=4001) == pytest.approx(
+        scene.targets["v_area"], abs=1e-3
+    )
+    shift = _dist(chief_leaf(scene, b, xe=0.5).q, chief_leaf(scene, b, xe=-0.5).q)
+    assert shift == pytest.approx(scene.targets["beam_shift_S_mm"], abs=1e-9)
+    assert shift / scene.source.w_mm == pytest.approx(5.0, abs=1e-9)
+    assert chief_leaf(scene, b).opl == pytest.approx(100.0 + 300.0, abs=1e-9)  # L = 300 from the collimator
+
+
+def test_s_w_lowtilt_is_balanced_with_the_same_beam_shift():
+    scene = s_w_lowtilt()
+    a, b = scene.arms
+    check_opd(scene, a, b, 0.0)
+    shift = _dist(chief_leaf(scene, a, xe=0.5).q, chief_leaf(scene, a, xe=-0.5).q)
+    assert shift == pytest.approx(scene.targets["beam_shift_S_mm"], abs=1e-9)
+    assert shift / scene.source.w_mm == pytest.approx(5.0, abs=1e-9)
+    assert visibility_1d(opd_polynomial(scene, a, b, 1.0), 1.0, np.array([LED_UM]), np.array([1.0])) == pytest.approx(
+        1.0
+    )
+
+
+def test_low_tilt_radii_sit_above_what_the_5w_ring_needs():
+    scene = s_ev_lowtilt()
+    assert required_radius(scene, "COL", 2.0, 6.0) == pytest.approx(2.5, abs=0.01)
+    assert required_radius(scene, "M1", 2.0, 6.0) == pytest.approx(2.3, abs=0.01)
+    assert required_radius(scene, "M2", 2.0, 6.0) == pytest.approx(2.25, abs=0.01)
+    assert required_radius(scene, "BS", 2.0, 8.0) == pytest.approx(3.09, abs=0.01)
 
 
 @pytest.mark.parametrize(
@@ -1314,7 +1418,7 @@ def test_s_li_quoted_sizes():
     assert scene.source.emitter_mm[0] / 2.0 + 3.0 * w_local <= scene.detector.half_width_mm
 
 
-@pytest.mark.parametrize("factory", [s_t, s_s, s_ts, lambda: resolved(s_l_b())])
+@pytest.mark.parametrize("factory", [s_t, s_s, s_ts, s_ev, s_ev_lowtilt, lambda: resolved(s_l_b())])
 def test_collimator_output_is_parallel_and_wanders_by_the_stated_rule(factory):
     scene = factory()
     f_mm = scene.part("COL").params["f_mm"]
@@ -1375,12 +1479,10 @@ def _focus_along_chief(f_mm: float, h_mm: float, slope: float) -> float:
     return f_mm / d0[2]
 
 
-@pytest.mark.parametrize(
-    ("h_mm", "theta_deg", "sign"), [(0.0, 5.0, 1.0), (0.0, 10.0, 1.0), (0.0, 20.0, 1.0), (5.0, 10.0, -1.0)]
-)
-def test_e1g_focus_references(h_mm, theta_deg, sign):
-    """Focus at f/cos θ′ (F22, plan §3.2). The (5, 10°) reference needs a chief heading toward the axis (G19)."""
-    got = _focus_along_chief(E1G_IDEAL_LENS["f_mm"], h_mm, sign * math.tan(math.radians(theta_deg)))
+@pytest.mark.parametrize(("h_mm", "theta_deg"), list(E1G_IDEAL_LENS["focus_ref_mm"]))
+def test_e1g_focus_references(h_mm, theta_deg):
+    """Focus at f/cos θ′ (F22, plan §3.2). θ is signed: the (5, −10°) reference is a chief heading toward the axis."""
+    got = _focus_along_chief(E1G_IDEAL_LENS["f_mm"], h_mm, math.tan(math.radians(theta_deg)))
     assert got == pytest.approx(E1G_IDEAL_LENS["focus_ref_mm"][(h_mm, theta_deg)], abs=0.01)
 
 
@@ -1388,8 +1490,43 @@ def test_e1g_cases_match_the_plan_row():
     cases = E1G_IDEAL_LENS["cases"]
     assert cases["i"] == ((0.1, 0.0), (1.0, 0.0), (5.0, 0.0))
     assert cases["ii"] == ((0.0, 5.0), (0.0, 10.0), (0.0, 20.0))
-    assert cases["iii"] == ((1.0, 10.0), (5.0, 10.0))
+    assert cases["iii"] == ((1.0, -10.0), (5.0, -10.0))
     assert E1G_IDEAL_LENS["w_mm"] == (1.0, 2.0)
+    assert E1G_IDEAL_LENS["wl_um"] == 0.6328
+
+
+def test_e1g_iv_mirror_tilt_gives_the_stated_incidence():
+    """A mirror tilted by θ/2 turns the chief by θ, 20 mm before the unmoved lens: h = D·tan θ with the slope's sign."""
+    table = E1G_IDEAL_LENS["iv"]
+    distance = table["mirror_to_lens_mm"]
+    limit = E1G_IDEAL_LENS["wl_um"] * 1e-3 / 31.0
+    rows = zip(table["mirror_tilt_deg"], table["theta_deg"], table["h_mm"], table["focus_ref_mm"], strict=True)
+    for tilt, theta, h_stated, focus in rows:
+        half = math.radians(tilt)
+        normal = (0.0, -math.cos(math.radians(45.0) - half), math.sin(math.radians(45.0) - half))
+        out = _reflect((0.0, 0.0, 1.0), normal)
+        assert math.degrees(math.atan2(out[2], out[1])) == pytest.approx(theta, abs=1e-9)
+        h_mm = distance * out[2] / out[1]
+        assert h_mm == pytest.approx(h_stated, abs=1e-3)
+        assert _focus_along_chief(E1G_IDEAL_LENS["f_mm"], h_mm, out[2] / out[1]) == pytest.approx(focus, abs=1e-3)
+        assert h_mm**4 / (8.0 * E1G_IDEAL_LENS["f_mm"] ** 3) < limit  # §3.2 limit (iii), paraxial_large_h
+
+
+def test_e1g_v_aperture_keeps_the_stated_power():
+    """Radius 2 w about the vertex, beam at h: ∫₀ᵃ (4r/w²)·exp(−2(r² + h²)/w²)·I₀(4rh/w²) dr."""
+
+    def kept(w_mm: float, h_mm: float) -> float:
+        a = E1G_IDEAL_LENS["v"]["aperture_radius_over_w"] * w_mm
+        r = np.linspace(0.0, a, 40001)
+        arg = 4.0 * r * h_mm / w_mm**2
+        y = 4.0 * r / w_mm**2 * np.exp(-2.0 * (r**2 + h_mm**2) / w_mm**2) * np.i0(arg)
+        return float(np.sum(0.5 * (y[1:] + y[:-1])) * (r[1] - r[0]))
+
+    table = E1G_IDEAL_LENS["v"]
+    for (w_mm, h_mm), stated in zip(table["cases"], table["kept_power"], strict=True):
+        assert kept(w_mm, h_mm) == pytest.approx(stated, abs=1e-4)
+    assert kept(1.0, 5.0) < 1e-9  # why (w, h) = (1, 5) is not a case
+    assert kept(1.0, 0.0) == pytest.approx(1.0 - math.exp(-8.0), abs=1e-6)  # the integral itself, on axis
 
 
 @pytest.mark.parametrize("h_mm", [0.1, 1.0, 5.0])
@@ -1425,17 +1562,20 @@ def test_pinned_rim_shortfall(label, gap, clip):
     assert clip < 5.0
 
 
-def test_s_li_bs_radius_needed_for_the_rule():
-    scene = with_radius(s_li(), L=25.0)
-    assert required_radius(scene, "BS", 12.0, 40.0) == pytest.approx(26.1, abs=0.1)
-    assert required_radius(with_radius(s_li(), BS=40.0), "L", 15.0, 25.0) == pytest.approx(20.07, abs=2e-2)
+def test_g10_s_li_bs_radius_27_holds_the_return_pass():
+    scene = s_li()
+    assert scene.part("BS").radius_mm == 27.0
+    assert required_radius(with_radius(scene, L=25.0), "BS", 12.0, 40.0) == pytest.approx(26.1, abs=0.1)
+    assert required_radius(with_radius(scene, BS=40.0), "L", 15.0, 25.0) == pytest.approx(20.07, abs=2e-2)
+    # The plan's 12 clips on the return pass; this planted value must stay caught.
+    assert clip_radius(with_radius(scene, BS=12.0)) == pytest.approx(2.353, abs=2e-3)
     # Bridge rule 6, (R − |h|)·cos θ < 5·w, with w = θ·path to the BS: first pass 150 mm, return pass 350 mm.
-    theta = s_li().source.theta_rad
-    reach = s_li().part("BS").radius_mm * abs(s_li().part("BS").normal[1])
-    assert reach == pytest.approx(8.49, abs=0.01)
-    assert reach >= 5.0 * theta * 150.0
-    assert 5.0 * theta * 350.0 == pytest.approx(17.5)
-    assert reach < 17.5
+    cos_45 = abs(scene.part("BS").normal[1])
+    return_w = scene.source.theta_rad * 350.0
+    assert 5.0 * return_w == pytest.approx(17.5)
+    assert 12.0 * cos_45 == pytest.approx(8.49, abs=0.01)
+    assert 12.0 * cos_45 < 5.0 * return_w  # was an iris
+    assert 27.0 * cos_45 >= 5.0 * return_w  # no iris now
 
 
 def test_s_ev_m1_radius_needed_for_the_rule():
@@ -1453,33 +1593,96 @@ def test_detector_covers_three_w_and_catches_the_chief(label, scene):
     check_detector_covers(scene)
 
 
-def area_v_cover_mm(scene: Scene) -> float:
-    """§6.4: S/2 + 3w + |d|, S from the kernel's chief rays at the emitter's in-plane edges."""
+def kernel_beam_shift_mm(scene: Scene) -> float:
+    """Full beam-centre travel over the emitter's long axis at the detector, longest arm, from the chief rays."""
     half = scene.source.emitter_mm[0] / 2.0
-    arm = scene.arms_at(scene.detector.id)[-1]  # the undisplaced arm
-    shift = _dist(chief_leaf(scene, arm, xe=half).q, chief_leaf(scene, arm, xe=-half).q)
-    return shift / 2.0 + 3.0 * scene.source.w_mm + abs(scene.scan.get("d_um", 0.0)) * 1e-3
+    return max(_dist(chief_leaf(scene, arm, xe=half).q, chief_leaf(scene, arm, xe=-half).q) for arm in scene.arms)
+
+
+def area_v_cover_mm(scene: Scene) -> float:
+    """§6.4: S/2 + 3w + |d|, S from the kernel's chief rays."""
+    return kernel_beam_shift_mm(scene) / 2.0 + 3.0 * scene.source.w_mm + abs(scene.scan.get("d_um", 0.0)) * 1e-3
+
+
+AREA_V_NAMES = ("S-S", "S-TS", "S-EV", "S-W", "S-EV-lowtilt", "S-W-lowtilt")
+AREA_V_CASES = [c for c in RESOLVED_CASES if c[1].name in AREA_V_NAMES]
+FINITE_EMITTER_CASES = [c for c in RESOLVED_CASES if c[1].source.emitter_mm and max(c[1].source.emitter_mm) > 0.0]
+
+
+@pytest.mark.parametrize(("label", "scene"), AREA_V_CASES, ids=[c[0] for c in AREA_V_CASES])
+def test_area_visibility_detector_cover(label, scene):
+    assert area_v_cover_mm(scene) <= scene.detector.half_width_mm, label
 
 
 @pytest.mark.parametrize(
-    ("label", "scene"),
-    [c for c in RESOLVED_CASES if c[1].name in ("S-S", "S-TS", "S-EV", "S-W")],
-    ids=[c[0] for c in RESOLVED_CASES if c[1].name in ("S-S", "S-TS", "S-EV", "S-W")],
+    ("factory", "stated", "need"),
+    [
+        (lambda: s_s(d_for_u_um(30.5, 1.0), far=True), 8.0, 8.625),
+        (lambda: s_s(d_for_u_um(41.5, 1.0), far=True), 8.0, 9.210),
+        (s_ts, 6.0, 6.26),
+        (lambda: s_ts(133.0, delta_t_for_opd_mm(4.0, 133.0)), 6.0, 6.393),
+        (lambda: s_ts(1391.0, delta_t_for_opd_mm(0.0, 1391.0)), 6.0, 7.652),
+    ],
+    ids=["S-S-u30.5", "S-S-u41.5", "S-TS-d0", "S-TS-d133", "S-TS-d1391"],
 )
-def test_area_visibility_detector_cover(label, scene):
-    need = area_v_cover_mm(scene)
-    if label in KNOWN_AREA_COVER_SHORTFALL:
-        gap, pinned = KNOWN_AREA_COVER_SHORTFALL[label]
-        assert gap in scene.open_items
-        assert need == pytest.approx(pinned, abs=1e-3)
-        assert need > scene.detector.half_width_mm
-    else:
-        assert need <= scene.detector.half_width_mm
+def test_g03_g08_the_plan_detectors_were_short(factory, stated, need):
+    scene = factory()
+    assert area_v_cover_mm(scene) == pytest.approx(need, abs=1e-3)
+    assert stated < need <= scene.detector.half_width_mm
 
 
-def test_every_pinned_cover_shortfall_is_a_real_case():
-    assert set(KNOWN_AREA_COVER_SHORTFALL) <= set(CASE_IDS)
+def test_every_pinned_shortfall_is_a_real_case():
     assert set(KNOWN_RIM_SHORTFALL) <= set(CASE_IDS)
+    assert set(KNOWN_INPUT_TILT_BREAK) <= set(CASE_IDS)
+
+
+@pytest.mark.parametrize(("label", "scene"), FINITE_EMITTER_CASES, ids=[c[0] for c in FINITE_EMITTER_CASES])
+def test_beam_shift_helper_agrees_with_the_kernel(label, scene):
+    assert beam_shift_mm(scene) == pytest.approx(kernel_beam_shift_mm(scene), abs=1e-3), label
+
+
+@pytest.mark.parametrize(("label", "scene"), CASES, ids=CASE_IDS)
+def test_field_grid_holds_the_input_tilt_rule(label, scene):
+    if label in KNOWN_INPUT_TILT_BREAK:
+        assert input_tilt_phase(scene) == pytest.approx(KNOWN_INPUT_TILT_BREAK[label], abs=1e-3)  # G22
+        assert input_tilt_phase(scene) > INPUT_TILT_LIMIT
+    else:
+        assert input_tilt_phase(scene) <= INPUT_TILT_LIMIT
+
+
+@pytest.mark.parametrize(
+    ("factory", "half_a_over_path", "dx_mm"),
+    [
+        (s_s, 1e-3, 12.0 / 256.0),
+        (lambda: s_s(far=True), 5e-3, 12.0 / 512.0),
+        (s_ts, 1e-3, 12.0 / 256.0),
+        (s_ev, 0.02, 12.0 / 2048.0),
+        (s_ev_lowtilt, 5e-3, 2.4 / 256.0),
+        (s_li, 0.05 / 400.0, 24.0 / 256.0),
+    ],
+    ids=["S-S", "S-S-far", "S-TS", "S-EV", "S-EV-lowtilt", "S-LI"],
+)
+def test_input_tilt_helper_with_a_job_pitch(factory, half_a_over_path, dx_mm):
+    expected = 2.0 * math.pi / (LED_UM * 1e-3) * half_a_over_path * dx_mm
+    assert input_tilt_phase(factory(), dx_mm) == pytest.approx(expected, rel=1e-9)
+
+
+def test_input_tilt_helper_on_lasers_and_point_emitters_is_zero():
+    assert input_tilt_phase(s_mich_l(0.5)) == 0.0
+    assert input_tilt_phase(s_t()) == 0.0
+    assert input_tilt_phase(s_l_b()) == 0.0  # also works before the lens rule is resolved
+    assert field_half_window_mm(s_t()) == 2.5 * s_t().source.w_mm
+
+
+def test_field_window_reproduces_the_plan_example():
+    """S/2 + 2.5 w is §6.4's ±6 mm for S-S far (a = 1 mm), the window its dx ≤ 26 µm, 512² example uses."""
+    scene = s_s(far=True)
+    assert field_half_window_mm(scene) == pytest.approx(6.0, abs=1e-9)
+    assert 2.0 * field_half_window_mm(scene) / scene.field_n * 1e3 <= 26.0
+
+
+def test_negative_wrong_field_grid_fails_the_input_tilt_rule():
+    assert input_tilt_phase(replace(s_s(far=True), field_n=256)) > INPUT_TILT_LIMIT
 
 
 @pytest.mark.parametrize(("label", "scene"), RESOLVED_CASES, ids=CASE_IDS)
@@ -1526,14 +1729,25 @@ def test_g04_s_l_4f_planes_fall_inside_the_section():
     assert scene.part("L1").position[1] + scene.part("L2").position[1] == pytest.approx(250.0)
 
 
-def test_g05_s_l_al_orientation_cost():
-    """Plan orientation (convex facing): collimated light enters the AL100200G plano side."""
-    scene = resolved(s_l_al())
-    assert mutual_v_estimate(scene) == pytest.approx(0.811, abs=2e-3)
-    assert mutual_v_estimate(flats_facing(s_l_al())) == pytest.approx(1.0, abs=1e-3)
-    assert clip_radius(flats_facing(s_l_al())) >= 5.0
-    assert mutual_v_estimate(resolved(s_l())) == pytest.approx(0.985, abs=2e-3)
-    assert mutual_v_estimate(flats_facing(s_l())) == pytest.approx(0.999, abs=2e-3)
+def test_g05_s_l_al_section_holds_only_the_lens_pair():
+    efl, _, _ = paraxial_lens(AL100200G, HENE_UM)
+    assert 4.0 * efl == pytest.approx(806.8, abs=0.1)
+    lens_ys = [resolved(s_l_al()).part(p).position[1] for p in ("L1", "L2")]
+    assert 0.0 < lens_ys[0] < lens_ys[1] < 500.0
+    front = lens_ys[0] - efl  # the 4f object plane, one EFL ahead of the first lens
+    assert front < 0.0  # off the +y section
+
+
+def test_g05b_s_l_al_stress_case_cost():
+    """convex_facing=True is non-gating: collimated light enters the AL100200G plano side, against its design."""
+    design = resolved(s_l_al())
+    assert design.part("L1").normal == (0.0, 1.0, 0.0)
+    check_contains_5w(design)
+    assert clip_radius(design) == pytest.approx(5.091, abs=2e-3)
+    scene = resolved(s_l_al(convex_facing=True))
+    assert clip_radius(scene) == pytest.approx(4.683, abs=2e-3)
+    with pytest.raises(AssertionError):
+        check_contains_5w(scene)
     # Rim of the wave: 3 w of input height, against the undisturbed plane wave of the B arm.
     arm = scene.arms[0]
     surfs = build_surfaces(scene, unbounded_detector=True)
@@ -1545,10 +1759,6 @@ def test_g05_s_l_al_orientation_cost():
     assert slope == pytest.approx(2.8e-3, abs=1e-5)
     px_mm = 2.0 * scene.detector.half_width_mm / scene.detector.n_px
     assert wave_mm / slope / px_mm == pytest.approx(1.93, abs=0.01)
-    # 4f = 807 mm against a 500 mm +y section: only the lens gap fits there.
-    efl, _, _ = paraxial_lens(AL100200G, HENE_UM)
-    assert 4.0 * efl == pytest.approx(806.8, abs=0.1)
-    assert 2.0 * efl == pytest.approx(403.4, abs=0.1)
 
 
 def test_g06_s_ml_bfl_is_a_587_nm_number():
@@ -1585,10 +1795,6 @@ def test_g07_trombone_placement_alternatives_fail():
     assert colliding_parts(resolved(s_l_b())) == []
 
 
-def test_g11_s_li_lens_radius_with_the_bs_out_of_the_way():
-    assert clip_radius(with_radius(s_li(), BS=40.0)) == pytest.approx(4.982, abs=2e-3)
-
-
 def test_g12_plate_axial_place_has_no_opd_effect():
     scene = s_d(2.0)
     a, b = scene.arms
@@ -1618,8 +1824,8 @@ def test_g16_tilted_arm_chief_lands_off_centre(factory):
     assert _dist(chief_leaf(scene, arm).q, scene.detector.position) == pytest.approx(0.6, abs=1e-3)
 
 
-def test_g18_ac62_edge_fringe_ignores_the_chief_tilt():
-    """AC-62's 190 µm (8 px) holds near h = 0; at h = 5 the 5 mrad chief tilt gives 71 µm (3 px) at the far edge."""
+def test_g18_ac62_edge_fringe_needs_the_512_detector():
+    """AC-62's 190 µm (8 px at 256²) holds near h = 0; at h = 5 the 5 mrad chief tilt gives 71 µm at the far edge."""
 
     def edge_period_um(h_mm: float, edge_mm: float) -> float:
         scene = e1g_pair(h_mm)
@@ -1637,11 +1843,14 @@ def test_g18_ac62_edge_fringe_ignores_the_chief_tilt():
         tilt = math.sqrt(1.0 - leaf.d[0] ** 2)
         return HENE_UM / tilt
 
-    px_um = 2.0 * 3.0 / 256 * 1e3
+    detector = e1g_pair(5.0).detector
+    px_um = 2.0 * detector.half_width_mm / detector.n_px * 1e3
+    assert detector.n_px == 512
     assert edge_period_um(0.1, 3.0) == pytest.approx(190.0, rel=0.05)
     worst = min(edge_period_um(5.0, 3.0), edge_period_um(5.0, -3.0))
     assert worst == pytest.approx(71.0, abs=1.0)
-    assert worst / px_um == pytest.approx(3.0, abs=0.1)
+    assert worst / px_um == pytest.approx(6.1, abs=0.1)
+    assert worst / (2.0 * px_um) < 4.0  # 256² would fall below §6.1's 4 px per fringe
 
 
 def test_g19_e1g_reference_sign():
@@ -1651,50 +1860,78 @@ def test_g19_e1g_reference_sign():
     assert _focus_along_chief(100.0, 5.0, slope) == pytest.approx(100.794, abs=1e-3)
 
 
-def input_tilt_phase_per_px(scene: Scene, field_n: int | None = None) -> float:
-    """§6.4 grid rule k·α_max·dx at the emitter's edge, for a field window of ±3 w (the beam must fit)."""
-    alpha_max = scene.source.emitter_mm[0] / 2.0 / scene.part("COL").params["f_mm"]
-    dx_mm = 6.0 * scene.source.w_mm / (scene.field_n if field_n is None else field_n)
-    return 2.0 * math.pi / (scene.source.wl_um * 1e-3) * alpha_max * dx_mm
+def test_g20_2048_on_a_3w_window():
+    """The numbers behind the decision: on ±3 w, 256² gives 11.1 rad, 1024² fails and 2048² holds the rule."""
+    for scene in (s_ev(), s_w()):
+        assert scene.field_n == 2048
+        three_w = 6.0 * scene.source.w_mm
+        assert input_tilt_phase(scene, three_w / 256) == pytest.approx(11.114, abs=1e-3)
+        assert input_tilt_phase(scene, three_w / 1024) > INPUT_TILT_LIMIT
+        assert input_tilt_phase(scene, three_w / 2048) == pytest.approx(1.389, abs=1e-3)
+        assert input_tilt_phase(scene, three_w / 2048) < INPUT_TILT_LIMIT
+        assert 256 * input_tilt_phase(scene, three_w / 256) / INPUT_TILT_LIMIT == pytest.approx(1811.0, abs=1.0)
+    for fine, value in ((s_s(), 0.556), (s_ts(), 0.556), (s_s(far=True), 1.389)):
+        assert input_tilt_phase(fine, 6.0 * fine.source.w_mm / fine.field_n) == pytest.approx(value, abs=1e-3)
 
 
-@pytest.mark.parametrize(
-    ("factory", "value"), [(s_s, 0.556), (s_ts, 0.556), (lambda: s_s(far=True), 1.389), (s_ev, 11.114), (s_w, 11.114)]
-)
-def test_g20_input_tilt_rule_by_scene(factory, value):
-    assert input_tilt_phase_per_px(factory()) == pytest.approx(value, abs=1e-3)
+def oblique_mm(scene: Scene) -> float:
+    """§3.2 limit (ii), ρ²θ²/(2f) to hold under λ/31, at ρ = 3 w and θ at the emitter's edge."""
+    f_mm = scene.part("COL").params["f_mm"]
+    return (3.0 * scene.source.w_mm * scene.source.emitter_mm[0] / 2.0 / f_mm) ** 2 / (2.0 * f_mm)
 
 
-def test_g20_s_ev_field_grid_breaks_the_input_tilt_rule():
-    limit = math.pi / 2.0  # plan §6.4, NYQUIST_GRADIENT_LIMIT in the wave contract
-    scene = s_ev()
-    assert "G20" in scene.open_items
-    assert "G20" in s_w().open_items
-    assert input_tilt_phase_per_px(scene) > limit
-    assert input_tilt_phase_per_px(scene, field_n=1024) > limit
-    assert input_tilt_phase_per_px(scene, field_n=2048) < limit
-    assert 256 * input_tilt_phase_per_px(scene) / limit == pytest.approx(1811.0, abs=1.0)  # N where the rule just holds
-    for fine in (s_s(), s_ts(), s_s(far=True)):
-        assert input_tilt_phase_per_px(fine) < limit
+def test_g21_low_tilt_walk_off_and_beam_growth():
+    scene = s_ev_lowtilt()
+    a, b = scene.arms
+    walk = _dist(chief_leaf(scene, a, xe=0.5).q, chief_leaf(scene, b, xe=0.5).q)
+    assert walk == pytest.approx(0.096, abs=1e-6)
+    assert walk / scene.source.w_mm == pytest.approx(0.24, abs=1e-6)
+    z_r = math.pi * scene.source.w_mm**2 / (LED_UM * 1e-3)
+    assert z_r == pytest.approx(948.0, abs=1.0)
+    assert scene.source.w_mm * math.sqrt(1.0 + (319.2 / z_r) ** 2) == pytest.approx(0.42, abs=5e-3)
+    area, centre, weighted = gaussian_beam_visibilities(scene)
+    assert area == pytest.approx(scene.targets["v_area_gaussian"], abs=5e-4)
+    assert centre == pytest.approx(scene.targets["v_pixel_center_gaussian"], abs=5e-4)
+    assert weighted == pytest.approx(scene.targets["v_pixel_weighted_gaussian"], abs=5e-4)
+    assert (scene.targets["v_area"] - area) / (0.02 * scene.targets["v_area"]) == pytest.approx(0.31, abs=0.02)
+    # Stock S-EV: the same model stays on the phase-only value, its walk is 0.012 w.
+    stock = s_ev()
+    stock_walk = _dist(chief_leaf(stock, stock.arms[0], xe=1.0).q, chief_leaf(stock, stock.arms[1], xe=1.0).q)
+    assert stock_walk / stock.source.w_mm == pytest.approx(0.012, abs=1e-6)
+    # The lead's 19.19 mm rounds u to 1.81; 19.2 mm is exact.
+    k = 2.0 * math.pi / (LED_UM * 1e-3)
+    assert k * 19.2 * 0.005**2 / 2.0 == pytest.approx(k * 1.2 * 0.02**2 / 2.0)
+    assert k * 19.2 * 0.005**2 / 2.0 == pytest.approx(2.8452, abs=1e-4)
+    assert k * 19.19 * 0.005**2 / 2.0 == pytest.approx(2.8437, abs=1e-4)
 
-    # §3.2 limit (ii), ρ²θ²/(2f) against λ/31, at ρ = 3 w
-    def oblique_mm(sc: Scene) -> float:
-        theta = sc.source.emitter_mm[0] / 2.0 / sc.part("COL").params["f_mm"]
-        return (3.0 * sc.source.w_mm * theta) ** 2 / (2.0 * sc.part("COL").params["f_mm"])
 
-    assert oblique_mm(scene) == pytest.approx(1.44e-4, rel=1e-6)
-    assert LED_UM * 1e-3 / 31.0 == pytest.approx(1.71e-5, abs=1e-7)
+def test_g22_s_ev_at_2048_on_the_walked_window():
+    ev = s_ev()
+    half = field_half_window_mm(ev)
+    assert half == pytest.approx(10.024, abs=1e-3)
+    k_alpha = 2.0 * math.pi / (LED_UM * 1e-3) * 0.02
+    assert math.ceil(2.0 * half / (INPUT_TILT_LIMIT / k_alpha)) == 3027
+    assert 3027 > 2048  # GRID_N_MAX in the wave contract
+    assert (3.0 * ev.source.w_mm - beam_shift_mm(ev) / 2.0) / ev.source.w_mm == pytest.approx(0.488, abs=1e-3)
+    limit = LED_UM * 1e-3 / 31.0
+    assert limit == pytest.approx(1.71e-5, abs=1e-7)
+    assert oblique_mm(ev) == pytest.approx(1.44e-4, rel=1e-6)
+    assert oblique_mm(ev) > limit
     assert oblique_mm(s_s(far=True)) == pytest.approx(4.5e-6, rel=1e-6)  # the plan's own S-S number
+    assert oblique_mm(s_ev_lowtilt()) == pytest.approx(1.8e-7, rel=1e-6)
+    assert input_tilt_phase(s_ev_lowtilt()) == pytest.approx(0.971, abs=1e-3)
+    assert input_tilt_phase(s_w_lowtilt()) == pytest.approx(0.926, abs=1e-3)
 
 
 def test_quoted_emitter_point_counts_follow_the_m_rules():
     """M = ⌈18√u⌉ with u from the edge slope (F30), M = ⌈3S/w⌉ for beam shift (F31)."""
-    ev = s_ev()
-    alpha_max = ev.source.emitter_mm[0] / 2.0 / ev.part("COL").params["f_mm"]
-    u_slope = 1.2 * alpha_max * ev.source.emitter_mm[0] / (LED_UM * 1e-3 * ev.part("COL").params["f_mm"])
-    assert u_slope == pytest.approx(1.81, abs=5e-3)
-    assert math.ceil(18.0 * math.sqrt(u_slope)) == ev.targets["m"]
-    assert math.ceil(3.0 * s_w().targets["beam_shift_S_mm"] / s_w().source.w_mm) == s_w().targets["m"]
+    for scene, opd in ((s_ev(), 1.2), (s_ev_lowtilt(), 19.2)):
+        a_mm, f_mm = scene.source.emitter_mm[0], scene.part("COL").params["f_mm"]
+        u_slope = opd * (a_mm / 2.0 / f_mm) * a_mm / (LED_UM * 1e-3 * f_mm)
+        assert u_slope == pytest.approx(1.81, abs=5e-3)
+        assert math.ceil(18.0 * math.sqrt(u_slope)) == scene.targets["m"]
+    for scene in (s_w(), s_w_lowtilt()):
+        assert math.ceil(3.0 * scene.targets["beam_shift_S_mm"] / scene.source.w_mm) == scene.targets["m"]
     li = s_li()
     w_local_mm = LED_UM * 1e-3 * 400.0 / (math.pi * li.source.w_mm)
     assert math.ceil(3.0 * li.source.emitter_mm[0] / w_local_mm) == li.targets["m"][0]

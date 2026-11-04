@@ -19,10 +19,13 @@ Each scene function takes its scan parameters and returns a ``Scene``:
 - ``arms``: ``Arm(detector, signature, path)``. ``signature`` is the AC-24 form (mirror and splitter events plus
   the detector). ``path`` also lists transmissive parts crossed, as ``"<id>:P"``, for the bridge.
 - ``v_kind``: V measurement words (``demod``, ``per_pixel``, ``area``, ``pixel``, ``intensity``, ``mutual``,
-  ``mutual_area``, ``four_step``). ``targets``: reference numbers the plan quotes, never measured results.
+  ``mutual_area``, ``four_step``). ``targets``: reference numbers the plan quotes, plus reference values computed
+  by the test's ray kernel and pinned there (``v_ray``, the mutual V from ray OPDs at zero M_B tilt, is the V
+  reference of the lens arms; ``*_gaussian`` is the Gaussian beam model with each arm's walk and width). Never
+  measured wave results.
 - ``open_items``: IDs in ``PLAN_GAPS`` that this scene depends on. **Read them**: each one is a value the plan
-  does not state or states inconsistently. A gap the plan leaves open is filled with a visible assumption;
-  a contradicting plan number is kept as the plan wrote it.
+  does not state, filled with a visible assumption. ``RESOLVED_GAPS`` records the lead's decisions on plan numbers
+  that were wrong; the data follows those decisions, not the plan's earlier number.
 
 Values needing lens data are not numbers here. Such parts have ``position=None`` and ``scene.rule`` names the
 rule; the caller computes ``LensValues`` from the ZMX at ``rule.wl_um`` and calls ``resolve(scene, values)``::
@@ -31,8 +34,11 @@ rule; the caller computes ``LensValues`` from the ZMX at ``rule.wl_um`` and call
     scene = resolve(scene, LensValues(efl_mm=efl, bfl_mm=bfl, thickness_mm=tc))
 
 Rules: ``GAP_2EFL`` puts the two facing convex vertices ±EFL about ``params["mid"]`` (a plano-convex lens has its
-principal plane at the convex vertex, so this is the plan's "간격 2·EFL 보정"). ``MIRROR_AT_BFL`` puts the mirror at
+principal plane at the convex vertex, so this is the plan's "간격 2·EFL 보정"). ``GAP_2BFL`` puts the two facing flats
+±BFL about it, so the convex vertices sit at ±(BFL + thickness). ``MIRROR_AT_BFL`` puts the mirror at
 ``anchor + (thickness + BFL)·axis``.
+
+A job checks its own field grid with ``input_tilt_phase(scene, dx_mm)`` against ``INPUT_TILT_LIMIT`` (plan §6.4).
 
 ``SCAN_CASES`` lists the scan points the plan names; ``all_cases()`` builds them (rules still unresolved).
 
@@ -57,7 +63,13 @@ LA1131 = "LA1131.zmx"
 AL100200G = "AL100200G.zmx"
 
 GAP_2EFL = "gap_2efl"
+GAP_2BFL = "gap_2bfl"
 MIRROR_AT_BFL = "mirror_at_bfl"
+
+INPUT_TILT_LIMIT = math.pi / 2.0  # plan §6.4; NYQUIST_GRADIENT_LIMIT in the wave contract
+# Margin of a frozen field window around the walked beam, in w: F36's smallest checked r/w. S/2 + 2.5 w is the plan's
+# own ±6 mm for S-S far (S = 2, w = 2).
+FIELD_WINDOW_W = 2.5
 
 X: Vec3 = (1.0, 0.0, 0.0)
 Y: Vec3 = (0.0, 1.0, 0.0)
@@ -183,6 +195,12 @@ def resolve(scene: Scene, lens: LensValues) -> Scene:
             rule.params["first"]: _along(mid, axis, -lens.efl_mm),
             rule.params["second"]: _along(mid, axis, lens.efl_mm),
         }
+    elif rule.name == GAP_2BFL:
+        mid, axis = rule.params["mid"], rule.params["axis"]
+        moved = {
+            rule.params["first"]: _along(mid, axis, -lens.bfl_mm - lens.thickness_mm),
+            rule.params["second"]: _along(mid, axis, lens.bfl_mm + lens.thickness_mm),
+        }
     elif rule.name == MIRROR_AT_BFL:
         anchor, axis = rule.params["anchor"], rule.params["axis"]
         moved = {rule.params["mirror"]: _along(anchor, axis, lens.thickness_mm + lens.bfl_mm)}
@@ -199,6 +217,54 @@ def d_for_u_um(u: float, a_mm: float, wl_um: float = LED_UM, f_mm: float = COLLI
 def delta_t_for_opd_mm(opd_um: float, d_um: float) -> float:
     """Trombone travel giving OPD ``opd_um`` at shear ``d_um``: Δ = d − 2Δ_t (plan §6.4b)."""
     return (d_um - opd_um) * 1e-3 / 2.0
+
+
+def _emitter_long_mm(scene: Scene) -> float:
+    return max(scene.source.emitter_mm or (0.0, 0.0))
+
+
+def _arm_legs(scene: Scene, arm: Arm) -> tuple[float, float, float]:
+    """Emitter to the arm's first ideal lens, that lens to the detector, its focal length, along part centres."""
+    here = scene.source.position
+    before, after, f_mm = 0.0, 0.0, None
+    for token in arm.path[:-1]:
+        part = scene.part(token.split(":")[0])
+        step = math.dist(here, part.position)
+        if f_mm is None:
+            before += step
+            f_mm = part.params["f_mm"] if part.kind == "lens_ideal" else None
+        else:
+            after += step
+        here = part.position
+    return before, after + math.dist(here, next(d.position for d in scene.detectors if d.id == arm.detector)), f_mm
+
+
+def beam_shift_mm(scene: Scene) -> float:
+    """Full beam-centre travel S = a·|1 − L/f| over the emitter's long axis at the detector, longest arm (F41)."""
+    a_mm = _emitter_long_mm(scene)
+    if a_mm == 0.0:
+        return 0.0
+    return max(a_mm * abs(1.0 - after / f_mm) for _, after, f_mm in (_arm_legs(scene, arm) for arm in scene.arms))
+
+
+def field_half_window_mm(scene: Scene) -> float:
+    """Half width a frozen field window needs: the walked beam plus ``FIELD_WINDOW_W``·w. Each arm's frame follows its
+    chief, so the shear d does not count."""
+    return beam_shift_mm(scene) / 2.0 + FIELD_WINDOW_W * scene.source.w_mm
+
+
+def input_tilt_phase(scene: Scene, dx_mm: float | None = None) -> float:
+    """§6.4 grid rule k·α_max·dx in rad/px, to hold under ``INPUT_TILT_LIMIT``; 0 for a laser or a point emitter.
+
+    α_max is the emitter's long half size over its path to the first ideal lens. ``dx_mm`` is the job's own pitch;
+    by default the window ``field_half_window_mm`` over ``scene.field_n``.
+    """
+    a_mm = _emitter_long_mm(scene)
+    if a_mm == 0.0:
+        return 0.0
+    alpha_max = max(a_mm / 2.0 / _arm_legs(scene, arm)[0] for arm in scene.arms)
+    pitch = 2.0 * field_half_window_mm(scene) / scene.field_n if dx_mm is None else dx_mm
+    return 2.0 * math.pi / (scene.source.wl_um * 1e-3) * alpha_max * pitch
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -372,23 +438,23 @@ def s_t(alpha_mrad: float = 0.0, m1_offset_um: float = 0.0) -> Scene:
         256,
         _mich_arms(head=("COL:P",)),
         ("demod", "per_pixel"),
-        open_items=("G01", "G14", "G15", "G16"),
+        open_items=("G01", "G14", "G16"),
     )
 
 
 def s_s(d_um: float = 0.0, far: bool = False) -> Scene:
-    """S-S: spatial coherence. M_A moved along +x by d. ``far`` selects the 1 × 1 mm emitter with field 512²."""
+    """S-S: spatial coherence. M_A moved along +x by d. ``far``: the 1 × 1 mm emitter, detector ±9.5, field 512²."""
     a_mm = 1.0 if far else 0.2
     return Scene(
         "S-S",
         {"d_um": d_um, "far": far},
         (_mz_collimator(19.0), *_mz_parts(100.0, 19.0, 19.0, d_mm=d_um * 1e-3)),
         _mz_led((a_mm, a_mm), 0.0, 2.0),
-        _mz_detectors(100.0, 8.0, 256),
+        _mz_detectors(100.0, 9.5 if far else 8.0, 256),
         512 if far else 256,
         _mz_arms(head=("COL:P",)),
         ("area", "pixel", "intensity"),
-        open_items=("G03", "G13", "G14", "G16"),
+        open_items=("G13", "G14", "G16"),
     )
 
 
@@ -410,29 +476,35 @@ def s_d(L_mm: float, alpha_mrad: float = 0.0, opd_offset_um: float = 0.0) -> Sce
         _mich_arms(head=("COL:P",), m2_arm=("P:P",)),
         ("demod", "per_pixel"),
         targets={"delta_peak_um": delta_peak_um},
-        open_items=("G01", "G12", "G14", "G15", "G16"),
+        open_items=("G01", "G12", "G14", "G16"),
     )
 
 
 def _lens_pair(
-    zmx: str, radius_mm: float, mid_y_mm: float, length_mm: float, wl_um: float
+    zmx: str, radius_mm: float, mid_y_mm: float, length_mm: float, wl_um: float, convex_facing: bool = True
 ) -> tuple[list[Part], LensRule]:
-    """Two lenses with convex faces toward each other on the A arm's +y section (plan 757)."""
+    """Two lenses on the A arm's +y section (plan 757). ``convex_facing``: convex faces toward each other, collimated
+    light enters the flats; otherwise flats facing, collimated light enters the convex faces."""
+    sign = -1.0 if convex_facing else 1.0
     parts = [
-        Part("L1", "lens_zmx", None, (0.0, -1.0, 0.0), radius_mm, {"zmx": zmx}),
-        Part("L2", "lens_zmx", None, Y, radius_mm, {"zmx": zmx}),
+        Part("L1", "lens_zmx", None, (0.0, sign, 0.0), radius_mm, {"zmx": zmx}),
+        Part("L2", "lens_zmx", None, (0.0, -sign, 0.0), radius_mm, {"zmx": zmx}),
     ]
-    rule = LensRule(GAP_2EFL, zmx, wl_um, {"mid": (length_mm, mid_y_mm, 0.0), "axis": Y, "first": "L1", "second": "L2"})
+    name = GAP_2EFL if convex_facing else GAP_2BFL
+    rule = LensRule(name, zmx, wl_um, {"mid": (length_mm, mid_y_mm, 0.0), "axis": Y, "first": "L1", "second": "L2"})
     return parts, rule
 
 
-def s_l(m_b_tilt_mrad: float = 0.0, lens_mid_y_mm: float = 125.0) -> Scene:
-    """S-L: S-MZ L = 250 with two LA1131 in 4f on the A arm. ``scene.rule`` carries the lens gap."""
+def s_l(m_b_tilt_mrad: float = 0.0, lens_mid_y_mm: float = 125.0, convex_facing: bool = True) -> Scene:
+    """S-L: S-MZ L = 250 with two LA1131 in 4f on the A arm. ``scene.rule`` carries the lens gap.
+
+    Convex-facing as the plan writes it; ``convex_facing=False`` is the flats-facing variant.
+    """
     length = 250.0
-    lenses, rule = _lens_pair(LA1131, 12.7, lens_mid_y_mm, length, HENE_UM)
+    lenses, rule = _lens_pair(LA1131, 12.7, lens_mid_y_mm, length, HENE_UM, convex_facing)
     return Scene(
         "S-L",
-        {"m_b_tilt_mrad": m_b_tilt_mrad, "lens_mid_y_mm": lens_mid_y_mm},
+        {"m_b_tilt_mrad": m_b_tilt_mrad, "lens_mid_y_mm": lens_mid_y_mm, "convex_facing": convex_facing},
         (*_mz_parts(length, 8.0, 8.0, alpha_mrad=m_b_tilt_mrad), *lenses),
         _mz_laser(HENE_UM, 1.0),
         _mz_detectors(length, 3.0, 256),
@@ -440,17 +512,21 @@ def s_l(m_b_tilt_mrad: float = 0.0, lens_mid_y_mm: float = 125.0) -> Scene:
         _mz_arms(a_mid=("L1:P", "L2:P")),
         ("mutual",),
         rule=rule,
+        targets={"v_ray": 0.9845 if convex_facing else 0.9988} if m_b_tilt_mrad == 0.0 else {},
         open_items=("G04", "G14", "G16"),
     )
 
 
-def s_l_al(m_b_tilt_mrad: float = 0.0, lens_mid_y_mm: float = 250.0) -> Scene:
-    """S-L-AL: S-L with L = 500, two AL100200G in 4f, w0 = 5 mm. Lens radius = the file's fixed DIAM."""
+def s_l_al(m_b_tilt_mrad: float = 0.0, lens_mid_y_mm: float = 250.0, convex_facing: bool = False) -> Scene:
+    """S-L-AL: S-L with L = 500, two AL100200G in 4f, w0 = 5 mm. Lens radius = the file's fixed DIAM.
+
+    Flats facing, the lens's design orientation; ``convex_facing=True`` is a non-gating stress case.
+    """
     length = 500.0
-    lenses, rule = _lens_pair(AL100200G, 50.0, lens_mid_y_mm, length, HENE_UM)
+    lenses, rule = _lens_pair(AL100200G, 50.0, lens_mid_y_mm, length, HENE_UM, convex_facing)
     return Scene(
         "S-L-AL",
-        {"m_b_tilt_mrad": m_b_tilt_mrad, "lens_mid_y_mm": lens_mid_y_mm},
+        {"m_b_tilt_mrad": m_b_tilt_mrad, "lens_mid_y_mm": lens_mid_y_mm, "convex_facing": convex_facing},
         (*_mz_parts(length, 36.0, 36.0, alpha_mrad=m_b_tilt_mrad), *lenses),
         _mz_laser(HENE_UM, 5.0),
         _mz_detectors(length, 15.0, 256),
@@ -458,6 +534,7 @@ def s_l_al(m_b_tilt_mrad: float = 0.0, lens_mid_y_mm: float = 250.0) -> Scene:
         _mz_arms(a_mid=("L1:P", "L2:P")),
         ("mutual",),
         rule=rule,
+        targets={"v_ray": 0.8108 if convex_facing else 1.0} if m_b_tilt_mrad == 0.0 else {},
         open_items=("G04", "G05", "G14", "G16"),
     )
 
@@ -478,8 +555,8 @@ def s_ml() -> Scene:
         _mich_arms(m1_arm=("LA:P",)),
         ("mutual",),
         rule=rule,
-        targets={"bfl_stated_mm": 46.3},
-        open_items=("G06", "G14", "G16"),
+        targets={"bfl_stated_mm": 46.3, "v_ray": 0.9988},
+        open_items=("G14", "G16"),
     )
 
 
@@ -528,11 +605,11 @@ def s_ts(d_um: float = 0.0, delta_t_mm: float = 0.0) -> Scene:
             *_trombone("Tb", (0.0, length, 0.0), X, 35.0, 17.0, delta_t_mm),
         ),
         _mz_led((0.2, 0.2), LED_FWHM_UM, 2.0),
-        _mz_detectors(length, 6.0, 256),
+        _mz_detectors(length, 8.0, 256),
         256,
         _mz_arms(head=("COL:P",), a_mid=_trombone_events("Ta"), b_mid=_trombone_events("Tb")),
         ("mutual_area", "four_step"),
-        open_items=("G08", "G13", "G14", "G16"),
+        open_items=("G13", "G14", "G16"),
     )
 
 
@@ -544,7 +621,7 @@ def s_ev(m1_offset_mm: float = 0.6) -> Scene:
         (_mich_collimator(12.0, f_mm=50.0), *_mich_parts(18.0, 12.0, 0.0, m1_offset_mm)),
         _mich_led((2.0, 0.01), 0.0, 0.04, 2.0, f_mm=50.0),
         _mich_detector(13.0, 256),
-        256,
+        2048,
         _mich_arms(head=("COL:P",)),
         ("area", "pixel", "intensity"),
         targets={
@@ -554,7 +631,7 @@ def s_ev(m1_offset_mm: float = 0.6) -> Scene:
             "beam_shift_S_mm": 10.0,
             "m": 25,
         },
-        open_items=("G09", "G14", "G16", "G20"),
+        open_items=("G09", "G14", "G16", "G22"),
     )
 
 
@@ -565,7 +642,44 @@ def s_w() -> Scene:
         name="S-W",
         v_kind=("intensity",),
         targets={"beam_shift_S_mm": 10.0, "m": 15, "rel_l2_max": 5e-3, "neg_m3_rel_l2": 0.27},
-        open_items=("G14", "G16", "G20"),
+        open_items=("G14", "G16", "G22"),
+    )
+
+
+def s_ev_lowtilt(m1_offset_mm: float = 9.6) -> Scene:
+    """S-EV′: the S-EV phase and beam-shift numbers at a tilt a 256² field can hold (α_max = 0.005, S/w = 5).
+
+    Emitter 1 × 0.01 mm, collimator f = 100, w = 0.4 mm, M1 +y by 9.6 mm: OPD 19.2 mm = 1.2 mm × (0.02/0.005)², so
+    k·OPD·α²/2 is S-EV's 2.845 rad.
+    """
+    return Scene(
+        "S-EV-lowtilt",
+        {"m1_offset_mm": m1_offset_mm},
+        (_mich_collimator(3.0), *_mich_parts(4.0, 3.0, 0.0, m1_offset_mm)),
+        _mich_led((1.0, 0.01), 0.0, 0.004, 0.4),
+        _mich_detector(2.5, 256),
+        256,
+        _mich_arms(head=("COL:P",)),
+        ("area", "pixel", "intensity"),
+        targets={
+            "v_area": 0.6854,
+            "v_area_gaussian": 0.6812,
+            "v_pixel_center_gaussian": 0.9846,
+            "v_pixel_weighted_gaussian": 0.8803,
+            "beam_shift_S_mm": 2.0,
+            "m": 25,
+        },
+        open_items=("G14", "G16", "G21"),
+    )
+
+
+def s_w_lowtilt() -> Scene:
+    """S-W′: S-EV′ with M1 offset 0 (OPD 0, u = 0): only the beam-shift rule sets M."""
+    return replace(
+        s_ev_lowtilt(0.0),
+        name="S-W-lowtilt",
+        v_kind=("intensity",),
+        targets={"beam_shift_S_mm": 2.0, "m": 15, "rel_l2_max": 5e-3},
     )
 
 
@@ -576,14 +690,14 @@ def s_li() -> Scene:
     return Scene(
         "S-LI",
         {},
-        (*_mich_parts(12.0, 15.0), lens),
+        (*_mich_parts(27.0, 15.0), lens),
         source,
         _mich_detector(0.15, 256, y_mm=-450.0),
         256,
         _mich_arms(tail=("L:P",)),
         ("intensity",),
         targets={"m": (18, 18), "m_brute": (36, 36), "w_local_um": 16.9, "S_over_w": 5.9},
-        open_items=("G10", "G11", "G14", "G16"),
+        open_items=("G11", "G14", "G16"),
     )
 
 
@@ -616,26 +730,43 @@ def e1g_pair(h_mm: float) -> Scene:
         {"h_mm": h_mm},
         (*_mz_parts(length, 8.0, 8.0), lens),
         _mz_laser(HENE_UM, 1.0),
-        _mz_detectors(length, 3.0, 256),
+        _mz_detectors(length, 3.0, 512),
         256,
         _mz_arms(a_mid=("L:P",)),
         ("demod",),
-        open_items=("G14", "G16", "G18"),
+        open_items=("G14", "G16"),
     )
 
 
-# E1g single-lens cases (plan 403): (h_mm, theta_deg), with f = 100 and w ∈ {1, 2} mm, scanned over f/cos θ′ ± 2 zR.
+# E1g single-lens cases (plan 403, decisions in RESOLVED_GAPS["G19"]). Each case is (h_mm, theta_deg), θ signed:
+# slope = tan θ in the plane of h, so h > 0 with θ < 0 is a chief heading toward the axis. f = 100, w ∈ {1, 2} mm,
+# scanned over f/cos θ′ ± 2 zR.
 E1G_IDEAL_LENS: dict[str, Any] = {
     "f_mm": 100.0,
+    "wl_um": HENE_UM,
     "w_mm": (1.0, 2.0),
     "scan_half_range_zR": 2.0,
     "cases": {
         "i": ((0.1, 0.0), (1.0, 0.0), (5.0, 0.0)),
         "ii": ((0.0, 5.0), (0.0, 10.0), (0.0, 20.0)),
-        "iii": ((1.0, 10.0), (5.0, 10.0)),
+        "iii": ((1.0, -10.0), (5.0, -10.0)),
     },
-    "focus_ref_mm": {(0.0, 5.0): 100.38, (0.0, 10.0): 101.54, (0.0, 20.0): 106.42, (5.0, 10.0): 102.529},
-    "open_items": ("G19",),
+    "focus_ref_mm": {(0.0, 5.0): 100.38, (0.0, 10.0): 101.54, (0.0, 20.0): 106.42, (5.0, -10.0): 102.529},
+    # A mirror before the lens, tilted by θ/2 from its nominal fold; the lens stays: h = D·tan θ, of the slope's sign.
+    "iv": {
+        "mirror_tilt_deg": (2.5, 5.0),
+        "theta_deg": (5.0, 10.0),
+        "mirror_to_lens_mm": 20.0,
+        "h_mm": (1.7498, 3.5265),
+        "focus_ref_mm": (100.245, 100.990),
+    },
+    # An aperture of radius 2 w centred on the lens vertex: (w_mm, h_mm) and the power it keeps of the unclipped beam.
+    "v": {
+        "aperture_radius_over_w": 2.0,
+        "centre": "vertex",
+        "cases": ((1.0, 1.0), (2.0, 1.0), (2.0, 5.0)),
+        "kept_power": (0.9659, 0.9971, 0.1329),
+    },
 }
 
 _U_NEAR = (0.0, 0.5, 1.5, 5.5)
@@ -680,6 +811,8 @@ SCAN_CASES: dict[str, tuple[Any, tuple[dict[str, Any], ...]]] = {
     ),
     "S-EV": (s_ev, ({},)),
     "S-W": (s_w, ({},)),
+    "S-EV-lowtilt": (s_ev_lowtilt, ({},)),
+    "S-W-lowtilt": (s_w_lowtilt, ({},)),
     "S-LI": (s_li, ({},)),
     "E1b": (e1b_parity, tuple({"n_mirrors": n} for n in (1, 2, 3))),
     "E1g-pair": (e1g_pair, tuple({"h_mm": h} for h in (0.1, 1.0, 5.0))),
@@ -699,55 +832,67 @@ PLAN_GAPS: dict[str, str] = {
     "v axis). Any axis in the mirror surface gives the same Λ; only the fringe orientation changes. M1's radius is "
     "exactly 5 w, so any tilt falls under bridge rule 6 and adds an iris at 5 w (F36: no effect at r/w ≥ 5).",
     "G02": "S-MZ-L α = 0.1, 0.25: the row gives 'BS, M: 15 (α ≥ 0.5)', ±6, 512², which cannot hold w0 = 8 or 3.2 mm. "
-    "Used by the rule (≥ 5w, 45° × √2, ±3w): BS = M = 57 and 23, detector as S-Mich-L (±24, ±10, 256²); "
-    "r/w 5.03, 5.06.",
-    "G03": "S-S far field (a = 1 mm): detector ±8 is below §6.4's area-V cover S/2 + 3w + |d| at u = 30.5 (8.62 mm) "
-    "and u = 41.5 (9.20 mm). Kept ±8 as written; those points need ±9.2 or a smaller u range.",
+    "Used by the rule (≥ 5w, 45° × √2, ±3w): BS = M = 57 and 23, detector as S-Mich-L (±24, ±10, 256²); r/w 5.03, "
+    "5.06.",
     "G04": "S-L, S-L-AL, S-L-B: the lens pair's place on the +y section is not stated. Used: centred, y = L/2 "
-    "(lens_mid_y_mm); S-L's 4f planes then fall inside the section. M_B tilt '필요 시' has no value: "
-    "m_b_tilt_mrad = 0.",
-    "G05": "S-L-AL: (a) 4f = 807 mm against L = 500: only the lens gap (403 mm) fits on the +y section, so the 4f "
-    "object and image planes fall off it; D1 is not the image plane. (b) '볼록면 마주봄', inherited from S-L, sends "
-    "collimated light into the AL100200G plano side, against its design: ray estimate of mutual V 0.811 (flats facing "
-    "1.000), −17 waves at 3 w, exit slope 2.8 mrad = 1.9 px per fringe at 3 w, and magnified rim rays miss BS2 at "
-    "r/w = 4.68. S-L pays V 0.985 (flats facing 0.999). Orientation kept as written.",
-    "G06": "S-ML: BFL 46.3 mm is the 587.6 nm nominal; at 632.8 nm the paraxial BFL is 46.467 mm. The 0.17 mm is "
-    "0.33 zR at M1 (zR 0.50 mm) and drops the ray estimate of V from 0.999 to 0.960, beyond the ±2 % AC. Rule "
-    "MIRROR_AT_BFL uses the source λ, so M1 lands at y = 101.81, not S-Mich's 100; arm OPD 9.11 mm (laser only). "
-    "(0,50,0) read as the convex vertex.",
-    "G07": "S-L-B: 'L = 250에 맞춰 좌표 이동' gives no coordinates. L/2 ± 15 puts the trombone inside the 4f; §6.4b's "
-    "y = 35, 65 makes Ta4 hit L1. Used: y = 15, 45 on both arms (trombone_y1_mm), before L1 on the A arm.",
-    "G08": "S-TS: detector ±6 is below §6.4's area-V cover, and S-TS measures area V: S/2 + 3w + |d| = 6.26 mm at "
-    "d = 0, 6.39 at d = 133 µm, 7.65 at d = 1391 µm (S = 0.52 mm, L = 360 mm). Kept ±6 as written.",
+    "(lens_mid_y_mm); S-L's 4f planes then fall inside the section. M_B tilt '필요 시' has no value: m_b_tilt_mrad = "
+    "0.",
+    "G05": "S-L-AL: 4f = 807 mm against L = 500: only the lens pair fits on the +y section, so the 4f object and "
+    "image planes fall off it and D1 is not the image plane. Accepted: the beam is collimated with zR far above the "
+    "path.",
+    "G07": "S-L-B: 'L = 250에 맞춰 좌표 이동' gives no coordinates. L/2 ± 15 puts the trombone inside the 4f; "
+    "§6.4b's y = 35, 65 makes Ta4 hit L1. Used: y = 15, 45 on both arms (trombone_y1_mm), before L1 on the A arm.",
     "G09": "S-EV: M1 radius 12 with the 0.6 mm offset: the 5 w ring needs 12.01 mm, r/w = 4.994. Negligible power. "
     "Kept.",
-    "G10": "S-LI: BS 12 breaks the 5 w rule on the return pass (w = 3.5 mm at 350 mm from the emitter): the ring "
-    "clips at r/w = 2.35; the first pass is fine. The rule needs BS ≥ 26.1 mm. Bridge rule 6 makes it an iris on the "
-    "return pass (8.49 mm < 5 w = 17.5 mm). Kept 12 as written.",
     "G11": "S-LI: lens 20 = 5 w on axis, but the emitter corners need 20.07 mm (r/w 4.98). Negligible power. Kept.",
     "G12": "S-D: (0,0,50) read as the plate's first face; its axial place has no OPD effect in the collimated beam.",
     "G13": "S-S, S-TS, S-L-B: θ is not stated. Used θ = w/f (0.02, 0.02, 0.01 rad), as S-T's 'θ = 0.02 rad (w 2 mm)' "
     "shows.",
     "G14": "Every scene crossing a transmissive part: AC-24 defines signatures without lenses or plates. signature "
     "leaves them out; path lists them as '<id>:P'. If PathSignature must list them, only Arm.signature changes.",
-    "G15": "S-T, S-D: the AC-33 row says '기울인 검출면' while §6.3 and the S-T row tilt M1 ('검출면을 기울이는 것이 "
-    "아니다'). Used M1. The mirror of AC-33's OPD scan is not stated: M1 along +y.",
     "G16": "All scenes, conventions the plan leaves open and the physics does not depend on: detector u_axis, source "
     "x_axis, splitters R = 0.5 (AC-32 overrides), S-MZ collimator at (−50,0,0) with emitter (−150,0,0) by analogy "
-    "with S-Mich ('소스 앞 50 mm' read as the laser waist position). ±3 w is about the detector centre: at "
-    "α = 2 mrad the tilted arm's chief lands 0.6 mm off centre.",
+    "with S-Mich ('소스 앞 50 mm' read as the laser waist position). ±3 w is about the detector centre: at α = 2 "
+    "mrad the tilted arm's chief lands 0.6 mm off centre.",
     "G17": "E1b: wavelength, waist distance, fold direction and detector N are not stated, and '≤ 0.1 px' needs N. "
     "Used 0.6328 µm, waist 50 mm before M1, staircase +z → +y → +z → +y, 256², field 256².",
-    "G18": "E1g pair (AC-62): radii, decentre direction and λ are not stated. Used S-MZ L = 100, M = BS = 8, lens "
-    "12.7, decentre +x at (100 + h, 50, 0), so 100 mm to D1, 0.6328 µm (AC-62's 190 µm needs it). The '190 µm, 8 px' "
-    "edge fringe holds near h = 0; at h = 5 the 5 mrad chief tilt gives 71 µm = 3.0 px at the far edge, below §6.1's "
-    "4 px.",
-    "G19": "E1g single lens: (iii) f/cos θ′ = 102.529 needs the chief heading toward the axis (h, slope of opposite "
-    "sign); the same sign gives 100.794. (iv) tilt angle, (v) aperture radius and the wavelength are not stated, so "
-    "the table holds (i) to (iii) only.",
-    "G20": "S-EV, S-W: field 256² breaks §6.4's input-tilt rule k·α_max·dx ≤ π/2: 11.1 rad at α_max = 0.02 rad on a "
-    "±3 w window (dx 46.9 µm). It needs dx ≤ 6.6 µm, N ≥ 1811, so 2048² = GRID_N_MAX; replay emits nyquist instead "
-    "of adapting. §3.2 limit (ii) also trips at ρ = 3 w: 1.44e-4 mm against λ/31 = 1.71e-5 mm. S-S (0.56), S-TS "
-    "(0.56) and S-S far (1.39 at 512²) pass. Kept 256² as written; F41 only ever checked these two with a Gaussian "
-    "model.",
+    "G21": "S-EV′, S-W′: radii are not given. Used COL 3, M 3, BS 4 (the 5 w ring needs 2.5, 2.3, 3.09). OPD is "
+    "exactly 19.2 mm = 1.2 × (0.02/0.005)², M1 +9.6, so the phase is S-EV's 2.8452 rad; 19.19 mm, from u rounded to "
+    "1.81, gives 2.8437 rad. M1's 9.6 mm walks that arm's beam by x_e·OPD/f, up to 0.096 mm = 0.24 w, and zR = 948 "
+    "mm grows w to 0.42 mm at D. So the phase-only V is 0.6854 as in S-EV, but the Gaussian beam model gives area V "
+    "0.681, pixel V 0.985 at the centre and 0.880 weighted (S-EV: 0.686, 0.988, 0.888). targets holds both; the area "
+    "V sits a third of §6.4's ±0.0137 from 0.6854.",
+    "G22": "S-EV, S-W at field 2048² still break k·α_max·dx ≤ π/2 on a window that holds the walked beam: 2.32 rad "
+    "at ±10.02 mm (S/2 + 2.5 w), which needs N ≥ 3027, so 4096² > GRID_N_MAX. The 1.39 rad behind the 2048² decision "
+    "is a ±3 w window, where an edge emitter's beam keeps only 0.49 w inside at D. §3.2 limit (ii) trips at any N: "
+    "ρ²θ²/(2f) = 1.44e-4 mm against λ/31 = 1.71e-5 mm at ρ = 3 w. S-EV′ and S-W′ pass both (0.97, 0.93 rad; 1.8e-7 "
+    "mm).",
+}
+
+# Decisions by the lead (2026-11-04) on plan numbers that were wrong or unstated. The data above follows them.
+RESOLVED_GAPS: dict[str, str] = {
+    "G03": "S-S far detector ±9.5 (plan ±8): §6.4's cover S/2 + 3w + |d| needs 8.62 mm at u = 30.5, 9.21 at u = 41.5.",
+    "G05b": "S-L-AL default is its design orientation: each lens's convex side toward the collimated beam, flats "
+    "facing (GAP_2BFL). convex_facing=True is a non-gating stress case: ray V 0.811, −17 waves at 3 w, exit slope "
+    "2.8 mrad = 1.9 px per fringe at 3 w, magnified rim rays miss BS2 at r/w = 4.68. S-L stays convex-facing as "
+    "written, same parameter. In both the V reference is targets['v_ray'], the independent ray-OPD estimate, not 1: "
+    "S-L 0.985 (flats 0.999), S-L-AL 1.000.",
+    "G06": "S-ML keeps MIRROR_AT_BFL at the source λ: BFL 46.467 mm at 632.8 nm, not the 587.6 nm nominal 46.3. The "
+    "0.17 mm is 0.33 zR at M1 (zR 0.50 mm) and would drop the ray V from 0.999 to 0.960. M1 lands at y = 101.81, not "
+    "S-Mich's 100; arm OPD 9.11 mm (laser only). (0,50,0) read as the convex vertex.",
+    "G08": "S-TS detector ±8 (plan ±6): the cover needs 6.26 mm at d = 0, 6.39 at d = 133 µm, 7.65 at d = 1391 µm.",
+    "G10": "S-LI BS radius 27 (plan 12): 12 clips the 5 w ring at r/w = 2.35 on the return pass (w = 3.5 mm at 350 "
+    "mm from the emitter), where bridge rule 6 would make it an iris. The rule needs 26.1 mm.",
+    "G15": "AC-33's '기울인 검출면' is a typo; §6.3 stands ('검출면을 기울이는 것이 아니다'): M1 is tilted. The "
+    "mirror of AC-33's OPD scan is not stated either: M1 along +y.",
+    "G18": "AC-62 detector 512² (row 256²): the '190 µm, 8 px' edge fringe holds near h = 0; at h = 5 the 5 mrad "
+    "chief tilt gives 71 µm at the far edge, 6.1 px at 512². Radii, decentre direction and λ are assumed: S-MZ L = "
+    "100, M = BS = 8, lens 12.7, decentre +x at (100 + h, 50, 0), so 100 mm to D1, 0.6328 µm (the 190 µm needs it).",
+    "G19": "E1g single lens: (iii) keeps h and slope of opposite sign, which f/cos θ′ = 102.529 needs (same sign: "
+    "100.794). Chosen: 0.6328 µm; (iv) mirror tilt θ/2 so θ ∈ {5, 10}°; (v) aperture radius 2 w centred on the "
+    "vertex. My choices on top, not in the decision: (iv) mirror 20 mm before the lens, unmoved lens, so h = 1.75, "
+    "3.53 mm of the slope's sign (focus 100.245, 100.990; h⁴/8f³ stays under λ/31); (v) cases (w, h) = (1, 1), (2, "
+    "1), (2, 5), since (1, 5) keeps 6e-10 of the power.",
+    "G20": "S-EV, S-W field 2048² (plan 256²): at 256² k·α_max·dx is 11.1 rad on a ±3 w window against π/2. Low-tilt "
+    "equivalents S-EV′ and S-W′ added at 256². Which one serves AC-34 is decided after p0-e2-extra. See G21, G22.",
 }
