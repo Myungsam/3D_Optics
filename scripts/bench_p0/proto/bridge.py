@@ -66,13 +66,19 @@ Rules (plan §3.2, numbered as there)
        surface. A point source's pilot in the pipeline is its whole cone (w = a, 3θ·r for an LED), which would put an
        aperture on every part sized at 5 physical w, so with ``emission_half_angle_rad`` the rule starts from
        w = r·tan θ (F36's w is the 1/e² radius). A ZMX surface with an explicit aperture already clips and gets none.
-       R of a ZMX surface is its non-auto ``semi_diameter``, else the value of the same glass run. **No known extent
-       (the "3w" fallback of plan §3.1's non-sequential table) adds no aperture here:** 3 w is not a physical edge
-       (lead decision 2026-11-04). The image surface and transmissive air planes are excluded.
+       On a stop with no aperture of its own, a decentred extent goes behind a wide centred aperture that clips nothing,
+       because aiming reads the stop's first aperture: without it the chief moved to the extent's centre, 0.50 mm off a
+       direct Session (E1h). R of a ZMX surface is its non-auto ``semi_diameter``, else the value of the same glass run.
+       **No known extent (the "3w" fallback of plan §3.1's non-sequential table) adds no aperture here:** 3 w is not a
+       physical edge (lead decision 2026-11-04). The image surface and transmissive air planes are excluded.
        ``extent_apertures=False`` is for E1a, B′ and AC-50.
     7. The first ``is_stop`` on the path stays the stop, others are cleared; without one the anchor is the stop and
-       ``enpd_mm`` carries the beam size. ``chief_ray(path, wl_um=None)`` is the one chief definition: the axis ray for
-       a laser or plane wave, ``aim_chief_ray`` with the pipeline's arguments for a point source, as the build does.
+       ``enpd_mm`` carries the beam size: 2·w0, the plane wave's diameter, or for a point source the diameter on the
+       first element's plane, ``2·r·tan θ`` with ``emission_half_angle_rad`` and the cone otherwise. A file with no STOP
+       as the path's first element keeps SURF 1 as its stop: that is its ``stop_index``, and a direct Session aims there
+       (an anchor on the source axis landed 1.76 mm away when SURF 1 decentres, E1h). ``chief_ray(path, wl_um=None)`` is
+       the one chief definition: the axis ray for a laser or plane wave, ``aim_chief_ray`` with the pipeline's arguments
+       for a point source, as the build does.
        One addition to the plan's rule: an on-axis emitter whose axis ray already passes through the centre of a stop
        along a folded path takes the anchor as its stop. It is the same ray, without aiming's 1e-9 mm residual, which
        on S-L-B came to h = 9.6e-10 mm at the collimator and tripped the ideal lens threshold below.
@@ -615,6 +621,7 @@ def _assemble(
     template: LensSystem | None,
     gcat: tuple[str, ...],
     source: BridgeSource,
+    beam_mm: float,
     name: str,
     force_anchor: bool,
 ) -> _Assembled:
@@ -656,7 +663,6 @@ def _assemble(
         surfaces.append(replace(s, index=len(surfaces)))
         origin.append(SurfaceOrigin(raw.role, raw.part, raw.file_index, raw.element))
         targets.append(frame)
-    beam = _beam_diameter(source)
     try:
         system = build_system(
             surfaces,
@@ -664,7 +670,7 @@ def _assemble(
             note="bridge",
             wavelengths_um=template.wavelengths_um if template is not None else (_wavelength(source),),
             primary_wl_index=template.primary_wl_index if template is not None else 0,
-            enpd_mm=template.enpd_mm if template is not None else beam,
+            enpd_mm=template.enpd_mm if template is not None and template.enpd_mm else beam_mm,
             gcat=gcat,
             vers=template.vers if template is not None else None,
             source_path=template.source_path if template is not None else Path("<bridge>"),
@@ -686,12 +692,15 @@ def _wavelength(source: BridgeSource) -> float:
     return float(source.wl_um)
 
 
-def _beam_diameter(source: BridgeSource) -> float | None:
+def _beam_diameter(source: BridgeSource, emission_half_angle_rad: float | None) -> float:
+    """Rule 7's beam size at SURF 1, in ``enpd_mm`` (the side view's fan radius); see the module docstring."""
     if isinstance(source, LaserSource):
         return 2.0 * max(source.w0_mm)
     if isinstance(source, PlaneWaveSource):
         return source.diameter_mm
-    return None
+    half_angle = emission_half_angle_rad
+    cone = math.asin(min(source.na, POINT_MAX_NA)) if half_angle is None else half_angle
+    return 2.0 * source.distance_mm * math.tan(cone)
 
 
 # --- chief ray and pilot -------------------------------------------------------------------------------------------
@@ -894,7 +903,12 @@ def _rule6(
         )
         if add:
             ap = Aperture("circ", 0.0, r_mm, r_mm, cx, cy, False)
-            raw = replace(raw, surface=replace(raw.surface, apertures=(*raw.surface.apertures, ap)))
+            apertures = (*raw.surface.apertures, ap)
+            if j == system.stop_index and not raw.surface.apertures and (cx != 0.0 or cy != 0.0):
+                # aiming reads the stop's first aperture (pipeline.py:1431): one that clips nothing keeps the vertex
+                wide = 2.0 * (r_mm + math.hypot(cx, cy))
+                apertures = (Aperture("circ", 0.0, wide, wide, 0.0, 0.0, False), ap)
+            raw = replace(raw, surface=replace(raw.surface, apertures=apertures))
         out.append(raw)
     return out, rows
 
@@ -952,9 +966,13 @@ def _build(
     template = first.system if isinstance(first, ZmxSpan) and first.first == 1 and not first.reverse else None
     surf0 = template.surfaces[0] if template is not None else make_surface(0, thickness=math.inf)
     gcat = tuple(dict.fromkeys(g for span in spans for g in span.system.gcat))
+    if template is not None and not any(r.surface.is_stop for r in raws):
+        raws[0] = replace(raws[0], surface=replace(raws[0].surface, is_stop=True))  # the file's own stop_index = 1
+
+    beam_mm = _beam_diameter(path_source, source.emission_half_angle_rad)
 
     def assemble(subset: Sequence[_Raw], force_anchor: bool = False) -> _Assembled:
-        return _assemble(subset, t_inv, surf0, template, gcat, path_source, options.name, force_anchor)
+        return _assemble(subset, t_inv, surf0, template, gcat, path_source, beam_mm, options.name, force_anchor)
 
     # every raw in: chief, and rule 6 on the surfaces rule 5 may remove (their chief hit needs a row)
     everything = assemble(raws)

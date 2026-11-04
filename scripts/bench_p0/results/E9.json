@@ -1,0 +1,1655 @@
+{
+ "exp": "E9",
+ "verdict": "복구",
+ "summary_ko": "f64 위치 최대 1.83e-10 mm, OPL 최대 8.90e-11 mm(≤ 1e-9); 속도 최소 2.4배(잠정, ≥ 3); 장치 공유 가능, 단 required_features는 거부되어 preferred_features; 접선 근처 51개는 1e-9 초과(게이트 밖), CPU 자기 자신도 571개 초과",
+ "criteria": [
+  {
+   "name": "사전 검사: adapter 약속 ≠ 실제 f64 장치인 adapter",
+   "case": "4개 전부 일치",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "개",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "장치 공유: f32 결과 비트 동일 (shader-f64 켬/끔, f64 실행 후)",
+   "case": "",
+   "value": true,
+   "limit": true,
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "장치 공유: 렌더 장치에서 f64 위치",
+   "case": "광선 20000",
+   "value": 2.0390357323561454e-10,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "장치 공유: f64 실행 후에도 그려짐",
+   "case": "",
+   "value": true,
+   "limit": true,
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "sag z (균일 표본)",
+   "case": "STANDARD LA1131 S1",
+   "value": 2.6645352591003757e-15,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "교점 위치 (접선 0.001 밖, 30°·60°, 전 층)",
+   "case": "STANDARD LA1131 S1 +500 tilted rim 60deg",
+   "value": 9.792019505161937e-12,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "광선 22400000개, CPU 자신과의 차 최대 1.6e-11 mm"
+  },
+  {
+   "name": "한쪽만 맞힌 광선 (접선 0.001 밖)",
+   "case": "STANDARD LA1131 S1",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "개",
+   "passed": true,
+   "note": "접선 근처 포함 0개, CPU 자신 0개"
+  },
+  {
+   "name": "Newton sag 평가 최대",
+   "case": "STANDARD LA1131 S1",
+   "value": 1,
+   "limit": 8,
+   "op": "<=",
+   "unit": "회",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "sag z (균일 표본)",
+   "case": "EVENASPH AL100200G S1",
+   "value": 8.881784197001252e-15,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "교점 위치 (접선 0.001 밖, 30°·60°, 전 층)",
+   "case": "EVENASPH AL100200G S1 +500 tilted rim 60deg",
+   "value": 2.1026062916536038e-12,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "광선 22400000개, CPU 자신과의 차 최대 5.5e-12 mm"
+  },
+  {
+   "name": "한쪽만 맞힌 광선 (접선 0.001 밖)",
+   "case": "EVENASPH AL100200G S1",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "개",
+   "passed": true,
+   "note": "접선 근처 포함 0개, CPU 자신 0개"
+  },
+  {
+   "name": "Newton sag 평가 최대",
+   "case": "EVENASPH AL100200G S1",
+   "value": 6,
+   "limit": 8,
+   "op": "<=",
+   "unit": "회",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "sag z (균일 표본)",
+   "case": "ODDASPHE AX2510-A S2",
+   "value": 1.3322676295501878e-15,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "교점 위치 (접선 0.001 밖, 30°·60°, 전 층)",
+   "case": "ODDASPHE AX2510-A S2 -500 tilted rim 60deg",
+   "value": 5.341593921789718e-13,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "광선 22400000개, CPU 자신과의 차 최대 1.3e-12 mm"
+  },
+  {
+   "name": "한쪽만 맞힌 광선 (접선 0.001 밖)",
+   "case": "ODDASPHE AX2510-A S2",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "개",
+   "passed": true,
+   "note": "접선 근처 포함 0개, CPU 자신 0개"
+  },
+  {
+   "name": "Newton sag 평가 최대",
+   "case": "ODDASPHE AX2510-A S2",
+   "value": 5,
+   "limit": 8,
+   "op": "<=",
+   "unit": "회",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "sag z (균일 표본)",
+   "case": "TOROIDAL 45-940 S1",
+   "value": 1.7918999617450027e-13,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "교점 위치 (접선 0.001 밖, 30°·60°, 전 층)",
+   "case": "TOROIDAL 45-940 S1 -500 tilted uniform 60deg",
+   "value": 9.895684301057057e-11,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "광선 22400000개, CPU 자신과의 차 최대 2.1e-10 mm"
+  },
+  {
+   "name": "한쪽만 맞힌 광선 (접선 0.001 밖)",
+   "case": "TOROIDAL 45-940 S1",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "개",
+   "passed": true,
+   "note": "접선 근처 포함 0개, CPU 자신 0개"
+  },
+  {
+   "name": "Newton sag 평가 최대",
+   "case": "TOROIDAL 45-940 S1",
+   "value": 1,
+   "limit": 8,
+   "op": "<=",
+   "unit": "회",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "sag z (균일 표본)",
+   "case": "TOROIDAL 45-940 S2",
+   "value": 4.565237077258644e-13,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "교점 위치 (접선 0.001 밖, 30°·60°, 전 층)",
+   "case": "TOROIDAL 45-940 S2 +500 tilted uniform 60deg",
+   "value": 9.619613507123522e-11,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "광선 22400000개, CPU 자신과의 차 최대 2.6e-10 mm"
+  },
+  {
+   "name": "한쪽만 맞힌 광선 (접선 0.001 밖)",
+   "case": "TOROIDAL 45-940 S2",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "개",
+   "passed": true,
+   "note": "접선 근처 포함 0개, CPU 자신 0개"
+  },
+  {
+   "name": "Newton sag 평가 최대",
+   "case": "TOROIDAL 45-940 S2",
+   "value": 1,
+   "limit": 8,
+   "op": "<=",
+   "unit": "회",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "sag z (합성 면, WGSL 항 전부)",
+   "case": "TOROIDAL R=-40 c<0 @ +500 tilted",
+   "value": 1.4210854715202004e-14,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "교점 위치 (합성 면, 접선 0.001 밖)",
+   "case": "STANDARD c<0 @ +500 tilted",
+   "value": 6.378008938115897e-13,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "기준 장면: 위치 (물리 사건 전부)",
+   "case": "S-L-AL",
+   "value": 5.62721137876771e-13,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "18경우, 광선 1800000개, 같은 경우 CPU 자신과의 차 1.0e-12 mm"
+  },
+  {
+   "name": "기준 장면: OPL 절대값",
+   "case": "S-L-AL",
+   "value": 6.821210263296962e-13,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "기준 장면: 한쪽에만 있는 사건",
+   "case": "",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "개",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "기준 장면: 다른 계수기",
+   "case": "",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "개",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "demo_scene: 위치 (물리 사건 전부)",
+   "case": "축 정렬",
+   "value": 1.8264083620732845e-10,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "3경우, 광선 2400000개, 같은 경우 CPU 자신과의 차 2.3e-10 mm"
+  },
+  {
+   "name": "demo_scene: OPL 절대값",
+   "case": "축 정렬",
+   "value": 8.901679393602535e-11,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "demo_scene: 한쪽에만 있는 사건",
+   "case": "",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "개",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "demo_scene: 다른 계수기",
+   "case": "",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "개",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "렌즈 사본: 위치 (물리 사건 전부)",
+   "case": "AL100200G.zmx",
+   "value": 2.935023183045314e-14,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "21경우, 광선 2100000개, 같은 경우 CPU 자신과의 차 7.6e-14 mm"
+  },
+  {
+   "name": "렌즈 사본: OPL 절대값",
+   "case": "AL100200G.zmx",
+   "value": 4.263256414560601e-14,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "렌즈 사본: 한쪽에만 있는 사건",
+   "case": "",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "개",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "렌즈 사본: 다른 계수기",
+   "case": "",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "개",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "렌즈 사본, 순차 trace 대비: 위치",
+   "case": "AL100200G.zmx 일반 자세",
+   "value": 5.90221124448794e-14,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "광선 3929330개"
+  },
+  {
+   "name": "렌즈 사본, 순차 trace 대비: OPL",
+   "case": "MPD124-M01.zmx 일반 자세",
+   "value": 5.684341886080802e-14,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "렌즈 사본, 순차 경로 광선이 없는 경우",
+   "case": "",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "개",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "분기: 위치 (물리 사건 전부)",
+   "case": "오목 거울 반복 반사",
+   "value": 2.255664526883491e-12,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "8경우, 광선 14031개, 같은 경우 CPU 자신과의 차 1.5e-11 mm"
+  },
+  {
+   "name": "분기: OPL 절대값",
+   "case": "오목 거울 반복 반사",
+   "value": 2.255973186038318e-12,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "분기: 한쪽에만 있는 사건",
+   "case": "",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "개",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "분기: 다른 계수기",
+   "case": "",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "개",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "분기: 시험한 규칙이 실제로 발동",
+   "case": "",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "개",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "부호 시험: f = 100 mm 초점 +100 mm",
+   "case": "양방향",
+   "value": 2.789400827296861e-16,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "부호 시험: OPL = √(f²+h²) − f − h²/2f",
+   "case": "양방향",
+   "value": 1.5347749113270304e-14,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "자기 검사 통과 (1,000광선)",
+   "case": "seed 1729",
+   "value": true,
+   "limit": true,
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "자기 검사 오경보",
+   "case": "시드 300개",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "개",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "자기 검사가 놓친 심은 결함",
+   "case": "23개 전부 검출",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "개",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "컴파일 안 되는 대조군",
+   "case": "",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "개",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "장치 선택: D3D12 → CPU f64",
+   "case": "",
+   "value": "cpu",
+   "limit": "cpu",
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "장치 선택: 결함 심은 셰이더 → CPU f64",
+   "case": "",
+   "value": "cpu",
+   "limit": "cpu",
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "장치 선택: 이 PC Vulkan → GPU f64",
+   "case": "",
+   "value": "gpu-f64",
+   "limit": "gpu-f64",
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "속도: GPU f64 / CPU f64 (잠정)",
+   "case": "demo_scene, 광선 200000",
+   "value": 7.938704285348735,
+   "limit": 3.0,
+   "op": ">=",
+   "unit": "배",
+   "passed": true,
+   "note": "CPU 최소(1·4스레드 중 빠른 쪽) / GPU p95, 올리기와 읽어오기 포함"
+  },
+  {
+   "name": "속도: 새 작업, 버퍼와 파이프라인부터 (잠정)",
+   "case": "demo_scene, 광선 200000",
+   "value": 5.987987663506001,
+   "limit": 3.0,
+   "op": ">=",
+   "unit": "배",
+   "passed": true,
+   "note": "장치와 자기 검사가 끝난 앱의 첫 대량 작업에 해당"
+  },
+  {
+   "name": "속도: GPU f64 / CPU f64 (잠정)",
+   "case": "S-L-AL, 광선 200000",
+   "value": 5.666470489086895,
+   "limit": 3.0,
+   "op": ">=",
+   "unit": "배",
+   "passed": true,
+   "note": "CPU 최소(1·4스레드 중 빠른 쪽) / GPU p95, 올리기와 읽어오기 포함"
+  },
+  {
+   "name": "속도: 새 작업, 버퍼와 파이프라인부터 (잠정)",
+   "case": "S-L-AL, 광선 200000",
+   "value": 4.032964969041409,
+   "limit": 3.0,
+   "op": ">=",
+   "unit": "배",
+   "passed": true,
+   "note": "장치와 자기 검사가 끝난 앱의 첫 대량 작업에 해당"
+  },
+  {
+   "name": "속도: GPU f64 / CPU f64 (잠정)",
+   "case": "S-Mich-L a=1, 광선 200000",
+   "value": 3.7842425524387875,
+   "limit": 3.0,
+   "op": ">=",
+   "unit": "배",
+   "passed": true,
+   "note": "CPU 최소(1·4스레드 중 빠른 쪽) / GPU p95, 올리기와 읽어오기 포함"
+  },
+  {
+   "name": "속도: 새 작업, 버퍼와 파이프라인부터 (잠정)",
+   "case": "S-Mich-L a=1, 광선 200000",
+   "value": 2.3740959892767446,
+   "limit": 3.0,
+   "op": ">=",
+   "unit": "배",
+   "passed": false,
+   "note": "장치와 자기 검사가 끝난 앱의 첫 대량 작업에 해당"
+  },
+  {
+   "name": "속도: GPU f64 / CPU f64 (잠정)",
+   "case": "AL100200G, 광선 1000000",
+   "value": 5.134325911113938,
+   "limit": 3.0,
+   "op": ">=",
+   "unit": "배",
+   "passed": true,
+   "note": "CPU 최소(1·4스레드 중 빠른 쪽) / GPU p95, 올리기와 읽어오기 포함"
+  },
+  {
+   "name": "속도: 새 작업, 버퍼와 파이프라인부터 (잠정)",
+   "case": "AL100200G, 광선 1000000",
+   "value": 3.733703287018712,
+   "limit": 3.0,
+   "op": ">=",
+   "unit": "배",
+   "passed": true,
+   "note": "장치와 자기 검사가 끝난 앱의 첫 대량 작업에 해당"
+  }
+ ],
+ "recovery": [
+  "대량 광선은 CPU f64 + 표시 (계획 413, AC-29)"
+ ],
+ "proposals": {
+  "ac29.self_check_rays": 1000,
+  "ac29.self_check_seed": 1729,
+  "ac29.self_check_max_pos_mm": 1e-09,
+  "ac29.self_check_max_opl_mm": 1e-09,
+  "ac29.self_check_max_power_rel": 1e-06
+ },
+ "negative_controls": [
+  {
+   "name": "M_A를 법선으로 2e-9 mm 이동",
+   "expected": "위치 > 1e-09 mm",
+   "observed": "위치 = 4.001e-09 mm",
+   "ok": true
+  },
+  {
+   "name": "f32 추적기를 f64 기준과 비교",
+   "expected": "위치 > 1e-09 mm",
+   "observed": "위치 = 4.583e-05 mm",
+   "ok": true
+  },
+  {
+   "name": "GPU f64가 CPU의 복사본이 아님(자기 비교 방지)",
+   "expected": "오차 > 0인 사건 비율 > 0.1, 위치 <= 상한",
+   "observed": "0.815, 위치 1.206e-13 mm",
+   "ok": true
+  },
+  {
+   "name": "CPU f64 재실행 비트 동일(AC-29의 전제)",
+   "expected": "같은 비트",
+   "observed": "True",
+   "ok": true
+  },
+  {
+   "name": "LA1131 곡률 × (1 + 1e-8)",
+   "expected": "z > 1e-09 mm",
+   "observed": "z = 3.850e-08 mm",
+   "ok": true
+  },
+  {
+   "name": "AX2510-A 원뿔 계수 × (1 + 1e-7)",
+   "expected": "z > 1e-09 mm",
+   "observed": "z = 2.239e-07 mm",
+   "ok": true
+  },
+  {
+   "name": "AL100200G PARM 3 × (1 + 1e-5)",
+   "expected": "z > 1e-09 mm",
+   "observed": "z = 1.087e-07 mm",
+   "ok": true
+  },
+  {
+   "name": "45-940 곡률 × (1 + 1e-8)",
+   "expected": "z > 1e-09 mm",
+   "observed": "z = 1.286e-06 mm",
+   "ok": true
+  },
+  {
+   "name": "f32 교점 탐색을 f64 기준과 비교",
+   "expected": "교점 > 1e-09 mm",
+   "observed": "교점 = 1.578e-04 mm",
+   "ok": true
+  },
+  {
+   "name": "LA1131 굴절률 × (1 + 1e-8), 순차 trace와 비교",
+   "expected": "OPL > 1e-09 mm, 고치기 전 ≤ 상한, 비교 광선 > 0",
+   "observed": "OPL 8.095e-08 mm, 고치기 전 1.421e-14 mm, 광선 2000개",
+   "ok": true
+  },
+  {
+   "name": "재결합 판별기 (numpy로 만든 두 식)",
+   "expected": "strict, reassociated",
+   "observed": "strict, reassociated",
+   "ok": true
+  },
+  {
+   "name": "소프트웨어 adapter f32 / CPU f64 4스레드",
+   "expected": "< 3배 (속도 기준이 실패할 수 있음)",
+   "observed": "0.96배, 광선 20000",
+   "ok": true
+  },
+  {
+   "name": "shader-f64 없는 장치의 f64 셰이더",
+   "expected": "거부",
+   "observed": "GPUValidationError: Validation Error\n\nCaused by:\n  In wgpuDeviceCreateShaderModule, label = 'fast trace'\n\nShader validation error: Type [0] 'real' is invalid\n = Using `f64` values requires the `naga::",
+   "ok": true
+  },
+  {
+   "name": "같은 Vulkan adapter, 기능 없이 만든 장치의 f64 셰이더",
+   "expected": "거부",
+   "observed": "GPUValidationError: Validation Error\n\nCaused by:\n  In wgpuDeviceCreateShaderModule, label = 'fast trace'\n\nShader validation error: Type [0] 'real' is invalid\n = Using `f64` values requires the `naga::",
+   "ok": true
+  },
+  {
+   "name": "장치가 생긴 뒤 preconfigure_default_device",
+   "expected": "RuntimeError",
+   "observed": "RuntimeError: preconfigure_default_device (E9): default device cannot be configured after it is created; only call this at import-time.",
+   "ok": true
+  },
+  {
+   "name": "다른 장치의 선분 버퍼로 추적기 생성",
+   "expected": "거부",
+   "observed": "GPUValidationError: Validation Error\n\nCaused by:\n  In wgpuDeviceCreateBindGroup\n    Device with '' label of Buffer with 'fast segments' label doesn't match Device with '' label",
+   "ok": true
+  },
+  {
+   "name": "자기 검사 1,000광선 대 심은 결함",
+   "expected": "23개 전부 검출",
+   "observed": "23개 검출",
+   "ok": true
+  }
+ ],
+ "checked_range": {
+  "kinds": [
+   "STANDARD LA1131 S1",
+   "EVENASPH AL100200G S1",
+   "ODDASPHE AX2510-A S2",
+   "TOROIDAL 45-940 S1",
+   "TOROIDAL 45-940 S2"
+  ],
+  "placements": [
+   "origin",
+   "origin tilted",
+   "z +500",
+   "z -500",
+   "xyz +500",
+   "xyz -500",
+   "+500 tilted",
+   "-500 tilted"
+  ],
+  "sag_points": {
+   "uniform": 1000000,
+   "rim": 200000,
+   "vertex": 200000
+  },
+  "aimed_rays_deg": [
+   30,
+   60
+  ],
+  "aimed_distance_mm": [
+   1,
+   1000
+  ],
+  "scene_rays": 100000,
+  "demo_rays": 1000000,
+  "zmx_loaded": [
+   "22-155.zmx",
+   "45-089.zmx",
+   "45-940.zmx",
+   "AL100200G.zmx",
+   "AL75150G.zmx",
+   "AX2510-A.zmx",
+   "LA1116-AB.zmx",
+   "LA1131.zmx",
+   "MPD124-M01.zmx",
+   "PS810-A.zmx",
+   "cyl45.zmx",
+   "enc_ascii_crlf.zmx",
+   "enc_ascii_lf.zmx",
+   "enc_utf16le_bom.zmx",
+   "enc_utf8bom_crlf.zmx",
+   "landscape.zmx",
+   "mirror_fold.zmx",
+   "plate.zmx",
+   "plate_coordbrk20.zmx",
+   "plate_scbd20.zmx",
+   "unknown_kw_zero.zmx"
+  ],
+  "zmx_rejected": [
+   "BSF2550.zmx",
+   "GRIN2306A.zmx",
+   "RC04SMA-P01.zmx",
+   "reject_empty.zmx",
+   "reject_scbd_f0.zmx",
+   "reject_scbd_f2.zmx",
+   "reject_unknown_binary.zmx",
+   "reject_unknown_keyword.zmx",
+   "zip_no_zmx.zmx",
+   "zip_nsc_zmx.zmx"
+  ],
+  "branching": [
+   "공진기 R=0.5, min_power 1e-4",
+   "공진기 R=0.5, 깊이 한도 12",
+   "분할기 격자 4×4 R=0.3",
+   "오목 거울 반복 반사",
+   "LA1131 유리 안: 전반사, 림",
+   "LA1131 유리 쪽 공기 광선: 매질 불일치",
+   "landscape: 공기 조리개",
+   "이상 렌즈 f=100 양방향"
+  ],
+  "depth_limit": 32,
+  "not_checked": [
+   "NVIDIA·AMD (이 PC에 없음, 검증 스크립트로 확인할 항목)",
+   "장치 소실(TDR): 일부러 일으키지 않았다. 사용자 화면까지 깜빡인다",
+   "실제 창: 장치 공유는 오프스크린으로만 쟀다. 프레임 기준은 E4가 판정한다",
+   "double-root 현과 부품 내 두께 0 면 순서: FastRays에 없음(fast_gpu 문서)"
+  ]
+ },
+ "timing": {
+  "official": false,
+  "samples_ms": [
+   396.93799999076873,
+   396.8996999319643,
+   401.6493000090122,
+   393.3969000354409,
+   408.6663000052795,
+   391.65510004386306,
+   398.60810001846403,
+   399.78410000912845,
+   419.3605000618845,
+   419.4090999662876
+  ],
+  "p95_ms": 419.3872300093062,
+  "max_ms": 419.4090999662876,
+  "median_ms": 399.19610001379624,
+  "gpu": true,
+  "power": {
+   "source": "AC",
+   "battery_percent": 77
+  },
+  "lock_wait_s": 0.0,
+  "cpu_other_before": null,
+  "cpu_other_after": null,
+  "cases": {
+   "demo_scene": {
+    "n_roots": 200000,
+    "n_events": 4210087,
+    "gpu_f64_ms": [
+     404.24319996964186,
+     396.93799999076873,
+     396.8996999319643,
+     401.6493000090122,
+     393.3969000354409,
+     408.6663000052795,
+     391.65510004386306,
+     398.60810001846403,
+     399.78410000912845,
+     419.3605000618845,
+     419.4090999662876
+    ],
+    "gpu_f64_build_ms": 92.58920000866055,
+    "gpu_f64_median_ms": 399.19610001379624,
+    "gpu_f64_p95_ms": 419.3872300093062,
+    "gpu_new_job_ms": [
+     556.0116999549791,
+     491.83630000334233,
+     481.02920001838356,
+     500.4116001073271,
+     503.5097000654787
+    ],
+    "gpu_f32_ms": [
+     174.15119998622686,
+     161.46109998226166,
+     154.34410003945231,
+     138.1173999980092,
+     150.61410004273057
+    ],
+    "f64_over_f32": 2.5864033669687188,
+    "cpu_budget_ms": [
+     3329.391200095415,
+     3418.5795999364927,
+     3532.998300041072,
+     3441.9559999369085,
+     3560.6415000511333
+    ],
+    "cpu_one_ms": [
+     12765.101499971934,
+     13051.594199961983
+    ],
+    "sequential_one_ms": [],
+    "cold_gpu": [
+     {
+      "ms": 1687.8245000261813,
+      "build_ms": 1231.819000095129,
+      "events": 4210087
+     },
+     {
+      "ms": 1686.4996999502182,
+      "build_ms": 1218.598400009796,
+      "events": 4210087
+     },
+     {
+      "ms": 1690.0678999954835,
+      "build_ms": 1222.7116000140086,
+      "events": 4210087
+     }
+    ],
+    "cold_cpu": [
+     {
+      "ms": 4068.26169998385,
+      "events": 4210087
+     },
+     {
+      "ms": 3940.3760000132024,
+      "events": 4210087
+     },
+     {
+      "ms": 4041.352799977176,
+      "events": 4210087
+     }
+    ],
+    "ratio_warm": 7.938704285348735,
+    "ratio_new_job": 5.987987663506001,
+    "ratio_warm_median": 8.622218503181655,
+    "ratio_one": 30.437506405926275,
+    "ratio_process": 2.331489758502444
+   },
+   "S-L-AL": {
+    "n_roots": 200000,
+    "n_events": 3200000,
+    "gpu_f64_ms": [
+     341.84360003564507,
+     304.4068000745028,
+     317.7946999203414,
+     318.42700007837266,
+     313.0276999436319,
+     319.09969996195287,
+     317.6238000160083,
+     327.3397999582812,
+     333.5400000214577,
+     351.8269000342116,
+     349.1793000139296
+    ],
+    "gpu_f64_build_ms": 129.69760003034025,
+    "gpu_f64_median_ms": 318.76335002016276,
+    "gpu_f64_p95_ms": 350.6354800250847,
+    "gpu_new_job_ms": [
+     492.65630007721484,
+     428.47389995586127,
+     418.36029989644885,
+     420.7547000842169,
+     415.8602000679821
+    ],
+    "gpu_f32_ms": [
+     150.19780001603067,
+     125.82059996202588,
+     175.89319997932762,
+     135.84500004071742,
+     127.81979993451387
+    ],
+    "f64_over_f32": 2.3465225067144053,
+    "cpu_budget_ms": [
+     1986.8655999889597,
+     2022.045599995181,
+     2135.5186000000685,
+     2115.7952999928966,
+     2084.056599996984
+    ],
+    "cpu_one_ms": [
+     9145.790399983525,
+     9150.049300049432
+    ],
+    "sequential_one_ms": [],
+    "cold_gpu": [
+     {
+      "ms": 1676.702400087379,
+      "build_ms": 1298.9934000652283,
+      "events": 3200000
+     },
+     {
+      "ms": 1608.9311999967322,
+      "build_ms": 1244.4599999580532,
+      "events": 3200000
+     },
+     {
+      "ms": 1809.6236999845132,
+      "build_ms": 1411.3234000978991,
+      "events": 3200000
+     }
+    ],
+    "cold_cpu": [
+     {
+      "ms": 2718.46220002044,
+      "events": 3200000
+     },
+     {
+      "ms": 2755.885299993679,
+      "events": 3200000
+     },
+     {
+      "ms": 2737.346800044179,
+      "events": 3200000
+     }
+    ],
+    "ratio_warm": 5.666470489086895,
+    "ratio_new_job": 4.032964969041409,
+    "ratio_warm_median": 6.537942959456164,
+    "ratio_one": 26.083471071807192,
+    "ratio_process": 1.5022251311384265
+   },
+   "S-Mich-L a=1": {
+    "n_roots": 200000,
+    "n_events": 2400000,
+    "gpu_f64_ms": [
+     251.7317000310868,
+     209.2484999448061,
+     224.22560001723468,
+     203.064400004223,
+     208.58139998745173,
+     193.78089997917414,
+     191.62619998678565,
+     195.3310000244528,
+     206.20529993902892,
+     210.2034999988973,
+     216.39620000496507
+    ],
+    "gpu_f64_build_ms": 126.13140000030398,
+    "gpu_f64_median_ms": 207.39334996324033,
+    "gpu_f64_p95_ms": 220.70237001171336,
+    "gpu_new_job_ms": [
+     351.7934000119567,
+     326.98250003159046,
+     317.7551000844687,
+     306.5841000061482,
+     332.19710004050285
+    ],
+    "gpu_f32_ms": [
+     112.42939997464418,
+     111.92219995427877,
+     108.0470000160858,
+     100.26920004747808,
+     99.67129991855472
+    ],
+    "f64_over_f32": 1.9194734692528628,
+    "cpu_budget_ms": [
+     835.1913000224158,
+     883.974099997431,
+     885.962599888444,
+     843.8816000707448,
+     864.4708999199793
+    ],
+    "cpu_one_ms": [
+     3280.2768000401556,
+     3186.0429000807926
+    ],
+    "sequential_one_ms": [],
+    "cold_gpu": [
+     {
+      "ms": 1671.100000035949,
+      "build_ms": 1351.5608001034707,
+      "events": 2400000
+     },
+     {
+      "ms": 2205.606500036083,
+      "build_ms": 1696.466900059022,
+      "events": 2400000
+     },
+     {
+      "ms": 1754.1805000510067,
+      "build_ms": 1420.3799000242725,
+      "events": 2400000
+     }
+    ],
+    "cold_cpu": [
+     {
+      "ms": 1437.8299999516457,
+      "events": 2400000
+     },
+     {
+      "ms": 1784.0771999908611,
+      "events": 2400000
+     },
+     {
+      "ms": 1443.285800050944,
+      "events": 2400000
+     }
+    ],
+    "ratio_warm": 3.7842425524387875,
+    "ratio_new_job": 2.3740959892767446,
+    "ratio_warm_median": 4.1682672085349095,
+    "ratio_one": 14.435925177929441,
+    "ratio_process": 0.6518977886255428
+   },
+   "AL100200G": {
+    "n_roots": 1000000,
+    "n_events": 2891618,
+    "gpu_f64_ms": [
+     412.8353000851348,
+     376.66429998353124,
+     403.81889999844134,
+     423.2068998971954,
+     412.39429998677224,
+     408.37660001125187,
+     410.5154999997467,
+     396.8096999451518,
+     420.03360006492585,
+     422.1333999885246,
+     451.15450001321733
+    ],
+    "gpu_f64_build_ms": 85.77540004625916,
+    "gpu_f64_median_ms": 411.45489999325946,
+    "gpu_f64_p95_ms": 438.5780799610074,
+    "gpu_new_job_ms": [
+     549.3557999143377,
+     511.30629994440824,
+     521.0019999649376,
+     533.0284000374377,
+     603.101700078696
+    ],
+    "gpu_f32_ms": [
+     199.6758000459522,
+     166.29729990381747,
+     173.71110001113266,
+     188.42150003183633,
+     178.47309994976968
+    ],
+    "f64_over_f32": 2.30541689537001,
+    "cpu_budget_ms": [
+     2383.944100001827,
+     2251.8027999904007,
+     2285.4150000493973,
+     2266.2679000059143,
+     2314.2779999179766
+    ],
+    "cpu_one_ms": [
+     6420.732700033113,
+     6599.230400053784
+    ],
+    "sequential_one_ms": [
+     3182.11039993912,
+     3156.9519999902695
+    ],
+    "cold_gpu": [
+     {
+      "ms": 1934.0146000031382,
+      "build_ms": 1425.5409999750555,
+      "events": 2891618
+     },
+     {
+      "ms": 1592.5355999497697,
+      "build_ms": 1160.3153999894857,
+      "events": 2891618
+     },
+     {
+      "ms": 1500.3925000783056,
+      "build_ms": 1076.8347000703216,
+      "events": 2891618
+     }
+    ],
+    "cold_cpu": [
+     {
+      "ms": 2879.7947000712156,
+      "events": 2891618
+     },
+     {
+      "ms": 2711.422400083393,
+      "events": 2891618
+     },
+     {
+      "ms": 2769.8142000008374,
+      "events": 2891618
+     }
+    ],
+    "ratio_warm": 5.134325911113938,
+    "ratio_new_job": 3.733703287018712,
+    "ratio_warm_median": 5.554472677532428,
+    "ratio_one": 14.639885104617997,
+    "ratio_process": 1.4019658383545777,
+    "ratio_sequential": 7.198152721793448
+   },
+   "sweep": [
+    {
+     "n_roots": 100,
+     "gpu_median_ms": 4.634850018192083,
+     "cpu_one_median_ms": 18.043700023554265,
+     "ratio_one": 3.893049387300903
+    },
+    {
+     "n_roots": 1000,
+     "gpu_median_ms": 6.598150008358061,
+     "cpu_one_median_ms": 39.43950007669628,
+     "ratio_one": 5.977357293595501
+    },
+    {
+     "n_roots": 10000,
+     "gpu_median_ms": 26.37624996714294,
+     "cpu_one_median_ms": 296.4118999661878,
+     "ratio_one": 11.237833290760815
+    },
+    {
+     "n_roots": 100000,
+     "gpu_median_ms": 177.26719996426255,
+     "cpu_one_median_ms": 6487.929200055078,
+     "ratio_one": 36.59971614242826
+    }
+   ],
+   "software_control": {
+    "adapter": "Microsoft Basic Render Driver",
+    "n": 20000,
+    "gpu_ms": 759.5366999739781,
+    "cpu_ms": 732.9396000131965,
+    "ratio": 0.9649824689686584
+   }
+  }
+ },
+ "params": {
+  "sizes": {
+   "arith": 1048576,
+   "scene_rays": 100000,
+   "demo_chunk": 200000,
+   "demo_chunks": 5,
+   "sag_uniform": 1000000,
+   "sag_stress": 200000,
+   "hit_rays": 1000000,
+   "zmx_rays": 100000,
+   "branch_rays": 2000,
+   "stress_rays": 200000,
+   "false_alarm_seeds": 300,
+   "view_roots": 200000,
+   "view_frames": 40,
+   "speed_roots": 200000,
+   "speed_single": 1000000,
+   "speed_samples": 5,
+   "cold_samples": 3
+  },
+  "limit_mm": 1e-09,
+  "speed_min": 3.0,
+  "summary_head": "f64 위치 최대 1.83e-10 mm, OPL 최대 8.90e-11 mm(≤ 1e-9)",
+  "summary_tail": "장치 공유 가능, 단 required_features는 거부되어 preferred_features; 접선 근처 51개는 1e-9 초과(게이트 밖), CPU 자기 자신도 571개 초과",
+  "decision": {
+   "shared_device": "공유",
+   "request": "wgpu.preconfigure_default_device(caller, adapter=adapter, preferred_features={'shader-f64'}, required_limits=...)",
+   "required_features_refused_by_wgpu": true,
+   "adapter_passed_explicitly": true
+  },
+  "kinds": {
+   "STANDARD LA1131 S1": {
+    "sag_z_uniform_max_mm": 2.6645352591003757e-15,
+    "sag_z_any_stratum_max_mm": 2.6645352591003757e-15,
+    "sag_grad_max": 3.3306690738754696e-16,
+    "sag_domain_mismatch": 0,
+    "hit_pos_max_mm": 9.792019505161937e-12,
+    "hit_worst_case": "+500 tilted rim 60deg",
+    "hit_noise_pos_max_mm": 1.6361422615980156e-11,
+    "hit_n_rays": 22400000,
+    "hit_n_over": 0,
+    "hit_only_one_side": 0,
+    "hit_only_one_side_clear": 0,
+    "noise_only_one_side": 0,
+    "newton_max": 1,
+    "tangent_n": 0,
+    "tangent_pos_max_mm": 0.0,
+    "tangent_case": "origin uniform 30deg",
+    "tangent_n_over": 0,
+    "tangent_noise_pos_max_mm": 0.0,
+    "tangent_noise_n_over": 0
+   },
+   "EVENASPH AL100200G S1": {
+    "sag_z_uniform_max_mm": 8.881784197001252e-15,
+    "sag_z_any_stratum_max_mm": 8.881784197001252e-15,
+    "sag_grad_max": 2.220446049250313e-16,
+    "sag_domain_mismatch": 0,
+    "hit_pos_max_mm": 2.1026062916536038e-12,
+    "hit_worst_case": "+500 tilted rim 60deg",
+    "hit_noise_pos_max_mm": 5.54027444546044e-12,
+    "hit_n_rays": 22400000,
+    "hit_n_over": 0,
+    "hit_only_one_side": 0,
+    "hit_only_one_side_clear": 0,
+    "noise_only_one_side": 0,
+    "newton_max": 6,
+    "tangent_n": 0,
+    "tangent_pos_max_mm": 0.0,
+    "tangent_case": "origin uniform 30deg",
+    "tangent_n_over": 0,
+    "tangent_noise_pos_max_mm": 0.0,
+    "tangent_noise_n_over": 0
+   },
+   "ODDASPHE AX2510-A S2": {
+    "sag_z_uniform_max_mm": 1.3322676295501878e-15,
+    "sag_z_any_stratum_max_mm": 1.3322676295501878e-15,
+    "sag_grad_max": 8.326672684688674e-17,
+    "sag_domain_mismatch": 0,
+    "hit_pos_max_mm": 5.341593921789718e-13,
+    "hit_worst_case": "-500 tilted rim 60deg",
+    "hit_noise_pos_max_mm": 1.258856856196583e-12,
+    "hit_n_rays": 22400000,
+    "hit_n_over": 0,
+    "hit_only_one_side": 0,
+    "hit_only_one_side_clear": 0,
+    "noise_only_one_side": 0,
+    "newton_max": 5,
+    "tangent_n": 0,
+    "tangent_pos_max_mm": 0.0,
+    "tangent_case": "origin uniform 30deg",
+    "tangent_n_over": 0,
+    "tangent_noise_pos_max_mm": 0.0,
+    "tangent_noise_n_over": 0
+   },
+   "TOROIDAL 45-940 S1": {
+    "sag_z_uniform_max_mm": 1.7918999617450027e-13,
+    "sag_z_any_stratum_max_mm": 3.4572344986827375e-13,
+    "sag_grad_max": 7.902999641373754e-07,
+    "sag_domain_mismatch": 0,
+    "hit_pos_max_mm": 9.895684301057057e-11,
+    "hit_worst_case": "-500 tilted uniform 60deg",
+    "hit_noise_pos_max_mm": 2.1255168060551877e-10,
+    "hit_n_rays": 22400000,
+    "hit_n_over": 0,
+    "hit_only_one_side": 0,
+    "hit_only_one_side_clear": 0,
+    "noise_only_one_side": 0,
+    "newton_max": 1,
+    "tangent_n": 9696,
+    "tangent_pos_max_mm": 1.178414330154271e-08,
+    "tangent_case": "+500 tilted uniform 60deg",
+    "tangent_n_over": 24,
+    "tangent_noise_pos_max_mm": 2.124348827463776e-07,
+    "tangent_noise_n_over": 323
+   },
+   "TOROIDAL 45-940 S2": {
+    "sag_z_uniform_max_mm": 4.565237077258644e-13,
+    "sag_z_any_stratum_max_mm": 4.942712905631197e-13,
+    "sag_grad_max": 3.0733867788512725e-06,
+    "sag_domain_mismatch": 0,
+    "hit_pos_max_mm": 9.619613507123522e-11,
+    "hit_worst_case": "+500 tilted uniform 60deg",
+    "hit_noise_pos_max_mm": 2.6456563209985007e-10,
+    "hit_n_rays": 22400000,
+    "hit_n_over": 0,
+    "hit_only_one_side": 0,
+    "hit_only_one_side_clear": 0,
+    "noise_only_one_side": 0,
+    "newton_max": 1,
+    "tangent_n": 9496,
+    "tangent_pos_max_mm": 9.253029425971158e-09,
+    "tangent_case": "-500 tilted uniform 60deg",
+    "tangent_n_over": 27,
+    "tangent_noise_pos_max_mm": 4.164985221092911e-08,
+    "tangent_noise_n_over": 248
+   }
+  },
+  "demo": {
+   "축 정렬": {
+    "n_events": 21051263,
+    "n_unmatched": 0,
+    "terminal_agreement": 1.0,
+    "pos_max_mm": 1.8264083620732845e-10,
+    "pos_p99_mm": 1.4104167483385212e-12,
+    "opl_max_mm": 8.901679393602535e-11,
+    "dir_max": 1.6329738321011362e-12,
+    "escape_pos_max_mm": 1.6329399626144598e-09,
+    "power_rel_max": 0.0,
+    "n_pos_over": 0,
+    "n_opl_over": 0,
+    "n_escape_over": 1,
+    "nonzero_pos_fraction": 0.9384482888434288,
+    "worst_surface": "D1",
+    "n_roots": 1000000,
+    "counters_diff": {},
+    "noise_pos_max_mm": 2.326465295390952e-10,
+    "noise_opl_max_mm": 7.207745511550456e-11,
+    "noise_dir_max": 5.618504192783491e-11,
+    "noise_escape_pos_max_mm": 5.618578201632679e-08,
+    "noise_n_pos_over": 0,
+    "noise_n_unmatched": 0
+   },
+   "일반 자세": {
+    "n_events": 21051263,
+    "n_unmatched": 0,
+    "terminal_agreement": 1.0,
+    "pos_max_mm": 1.1155312402928382e-10,
+    "pos_p99_mm": 6.361639545275293e-13,
+    "opl_max_mm": 5.763922672485933e-11,
+    "dir_max": 1.3556244601544296e-11,
+    "escape_pos_max_mm": 1.3556240824323598e-08,
+    "power_rel_max": 0.0,
+    "n_pos_over": 0,
+    "n_opl_over": 0,
+    "n_escape_over": 97,
+    "nonzero_pos_fraction": 0.9766913419793121,
+    "worst_surface": "D1",
+    "n_roots": 1000000,
+    "counters_diff": {},
+    "noise_pos_max_mm": 5.590307585918171e-10,
+    "noise_opl_max_mm": 2.6193447411060333e-10,
+    "noise_dir_max": 1.3498177239389686e-11,
+    "noise_escape_pos_max_mm": 1.3498505337488593e-08,
+    "noise_n_pos_over": 0,
+    "noise_n_unmatched": 0
+   },
+   "일반 자세, 넓은 빔": {
+    "n_events": 4687462,
+    "n_unmatched": 0,
+    "terminal_agreement": 1.0,
+    "pos_max_mm": 2.674565916367314e-11,
+    "pos_p99_mm": 2.9673135796061134e-13,
+    "opl_max_mm": 1.1368683772161603e-11,
+    "dir_max": 1.6257564479681965e-12,
+    "escape_pos_max_mm": 1.6258501578322514e-09,
+    "power_rel_max": 0.0,
+    "n_pos_over": 0,
+    "n_opl_over": 0,
+    "n_escape_over": 2,
+    "nonzero_pos_fraction": 0.961466772025252,
+    "worst_surface": "D1",
+    "n_roots": 400000,
+    "counters_diff": {},
+    "noise_pos_max_mm": 1.6077316691443104e-10,
+    "noise_opl_max_mm": 7.048583938740194e-11,
+    "noise_dir_max": 2.8237745911948094e-12,
+    "noise_escape_pos_max_mm": 2.8241170421512433e-09,
+    "noise_n_pos_over": 0,
+    "noise_n_unmatched": 0
+   }
+  },
+  "worst_scene": "S-L-AL",
+  "arith_f64": {
+   "add": {
+    "exact_fraction": 1.0,
+    "ulp_max": 0.0
+   },
+   "sub": {
+    "exact_fraction": 1.0,
+    "ulp_max": 0.0
+   },
+   "mul": {
+    "exact_fraction": 1.0,
+    "ulp_max": 0.0
+   },
+   "div": {
+    "exact_fraction": 1.0,
+    "ulp_max": 0.0
+   },
+   "sqrt": {
+    "exact_fraction": 0.9999990463256836,
+    "ulp_max": 1.0
+   },
+   "reassociation": {
+    "differ_fraction": 1.0,
+    "equal_strict_fraction": 0.0,
+    "equal_moved_fraction": 1.0,
+    "written_form_equal_moved_fraction": 1.0,
+    "behaviour": "reassociated"
+   },
+   "two_sum": {
+    "true_error_nonzero_fraction": 0.9999961853027344,
+    "sum_exact_fraction": 1.0,
+    "error_exact_fraction": 3.814697265625e-06,
+    "error_zero_fraction": 1.0,
+    "fast_exact_fraction": 3.814697265625e-06,
+    "fast_zero_fraction": 1.0
+   },
+   "contraction": {
+    "true_error_nonzero_fraction": 1.0,
+    "zero_fraction": 0.0,
+    "equal_exact_error_fraction": 1.0
+   },
+   "denormal": {
+    "add_kept_fraction": 0.0,
+    "mul_kept_fraction": 0.0
+   }
+  },
+  "self_check": {
+   "seeds": 300,
+   "worst_pos_mm": 1.4675636564051964e-10,
+   "worst_opl_mm": 6.320988177321851e-11,
+   "chosen_min_apex_r_mm": 0.251421844829204,
+   "chosen_n_rod_events": 32
+  },
+  "speed": {
+   "demo_scene": {
+    "n_roots": 200000,
+    "gpu_f64_median_ms": 399.19610001379624,
+    "gpu_f64_build_ms": 92.58920000866055,
+    "f64_over_f32": 2.5864033669687188,
+    "ratio_warm": 7.938704285348735,
+    "ratio_new_job": 5.987987663506001,
+    "ratio_warm_median": 8.622218503181655,
+    "ratio_one": 30.437506405926275,
+    "ratio_process": 2.331489758502444
+   },
+   "S-L-AL": {
+    "n_roots": 200000,
+    "gpu_f64_median_ms": 318.76335002016276,
+    "gpu_f64_build_ms": 129.69760003034025,
+    "f64_over_f32": 2.3465225067144053,
+    "ratio_warm": 5.666470489086895,
+    "ratio_new_job": 4.032964969041409,
+    "ratio_warm_median": 6.537942959456164,
+    "ratio_one": 26.083471071807192,
+    "ratio_process": 1.5022251311384265
+   },
+   "S-Mich-L a=1": {
+    "n_roots": 200000,
+    "gpu_f64_median_ms": 207.39334996324033,
+    "gpu_f64_build_ms": 126.13140000030398,
+    "f64_over_f32": 1.9194734692528628,
+    "ratio_warm": 3.7842425524387875,
+    "ratio_new_job": 2.3740959892767446,
+    "ratio_warm_median": 4.1682672085349095,
+    "ratio_one": 14.435925177929441,
+    "ratio_process": 0.6518977886255428
+   },
+   "AL100200G": {
+    "n_roots": 1000000,
+    "gpu_f64_median_ms": 411.45489999325946,
+    "gpu_f64_build_ms": 85.77540004625916,
+    "f64_over_f32": 2.30541689537001,
+    "ratio_warm": 5.134325911113938,
+    "ratio_new_job": 3.733703287018712,
+    "ratio_warm_median": 5.554472677532428,
+    "ratio_one": 14.639885104617997,
+    "ratio_process": 1.4019658383545777
+   }
+  },
+  "sweep": [
+   {
+    "n_roots": 100,
+    "gpu_median_ms": 4.634850018192083,
+    "cpu_one_median_ms": 18.043700023554265,
+    "ratio_one": 3.893049387300903
+   },
+   {
+    "n_roots": 1000,
+    "gpu_median_ms": 6.598150008358061,
+    "cpu_one_median_ms": 39.43950007669628,
+    "ratio_one": 5.977357293595501
+   },
+   {
+    "n_roots": 10000,
+    "gpu_median_ms": 26.37624996714294,
+    "cpu_one_median_ms": 296.4118999661878,
+    "ratio_one": 11.237833290760815
+   },
+   {
+    "n_roots": 100000,
+    "gpu_median_ms": 177.26719996426255,
+    "cpu_one_median_ms": 6487.929200055078,
+    "ratio_one": 36.59971614242826
+   }
+  ]
+ },
+ "notes_ko": [
+  "산술(입력 1048576개, numpy 엄격 IEEE와 비트 비교). Vulkan f64: 덧셈 1.000000, 뺄셈 1.000000, 곱셈 1.000000, 나눗셈 1.000000 일치, sqrt 최대 1 ulp, normalize 최대 3 ulp. (a−b)−c: reassociated(재결합 식과 일치 1.000), TwoSum 오차항이 0인 비율 1.000(참값이 0이 아닌 비율 1.000), a·b−c가 FMA 값인 비율 1.000, 비정규수 유지 0.000. Vulkan f32: 나눗셈 최대 2 ulp, (a−b)−c: reassociated(재결합 식과 일치 1.000), TwoSum 오차항이 0인 비율 1.000(참값이 0이 아닌 비율 1.000), a·b−c가 FMA 값인 비율 1.000, 비정규수 유지 0.000. D3D12 f32: (a−b)−c: reassociated(재결합 식과 일치 1.000), TwoSum 오차항이 0인 비율 1.000(참값이 0이 아닌 비율 1.000), a·b−c가 FMA 값인 비율 1.000, 비정규수 유지 0.000. 소프트웨어 f32: (a−b)−c: strict(재결합 식과 일치 0.000), TwoSum 오차항이 0인 비율 1.000(참값이 0이 아닌 비율 1.000), a·b−c가 FMA 값인 비율 0.000, 비정규수 유지 0.000.",
+  "p0-wgsl의 발견을 f64에서 다시 쟀다: 드라이버가 뺄셈을 재결합하고 곱셈-뺄셈을 FMA로 합친다. TwoSum, Dekker 같은 오차 없는 변환은 살아남지 못하므로 쓰지 않는다. 재결합과 FMA는 CPU와 비트 차이를 만들지만 연산 하나당 ulp 수준이라 1e-9 mm 판정에는 드러나지 않는다.",
+  "adapter 사전 검사: shader-f64 있음 ['Vulkan(IntegratedGPU)'], 없음 ['D3D12(IntegratedGPU)', 'D3D12(CPU)', 'OpenGL(IntegratedGPU)']. adapter.features의 약속과 실제 장치가 모두 일치했다. 새 프로세스에서 request_adapter 367~391 ms, features 확인 0.002 ms, enumerate 89~91 ms.",
+  "계획 174의 표기는 그대로 쓸 수 없다: wgpu.preconfigure_default_device(required_features={'shader-f64'})는 ValueError다(발생 True, pygfx enable_wgpu_features도 True). shader-f64는 wgpu.FeatureName에 없는 네이티브 기능이고(enum 포함 False) 이 인자는 enum만 받는다. 기본 장치에는 preferred_features={'shader-f64'}와 adapter=를 함께 넘긴다. preferred는 없는 기능을 조용히 버리므로(D3D12: 렌더러 생성 예외 False, 장치 f64 False, f64 셰이더 수락 False) 사전 검사 결과나 device.features로 분기해야 한다. adapter.request_device_sync(required_features=[...])는 동작한다.",
+  "장치 공유(오프스크린, 잠정): f32 추적 + 렌더 프레임 중앙값 기능 끔 10.16 ms, 켬 10.28 ms, f32 결과 해시 065c701672d4c580 / 065c701672d4c580 / f64 실행 후 065c701672d4c580. 대량 f64를 다른 스레드에서 돌리는 동안, 같은 장치: 20000광선: 프레임 중앙 19.2, p95 30.7, 최대 98.4 ms, 대량 작업 1회 45 ms; 200000광선: 프레임 중앙 14.0, p95 230.1, 최대 242.7 ms, 대량 작업 1회 418 ms. 별도 장치: 20000광선: 프레임 중앙 23.0, p95 29.7, 최대 34.5 ms, 대량 작업 1회 46 ms; 200000광선: 프레임 중앙 11.4, p95 39.5, 최대 132.9 ms, 대량 작업 1회 493 ms. 별도 장치 생성 104 ms. 별도 장치는 렌더 장치의 버퍼를 쓸 수 없다(대조군). 아무 설정 없는 기본 장치: Intel(R) Arc(TM) 140V GPU (16GB) (IntegratedGPU) via Vulkan, f64 False, 바인딩 한도 1024 MiB(adapter 최대 1024 MiB).",
+  "기준 장면 최악 S-L-AL: 위치 5.63e-13 mm(CPU 자신과의 차 1.01e-12). demo_scene: 축 정렬 광선 1000000개 위치 1.83e-10, OPL 8.90e-11 mm, 최악 면 D1, CPU 자신 2.33e-10; 일반 자세 광선 1000000개 위치 1.12e-10, OPL 5.76e-11 mm, 최악 면 D1, CPU 자신 5.59e-10; 일반 자세, 넓은 빔 광선 400000개 위치 2.67e-11, OPL 1.14e-11 mm, 최악 면 D1, CPU 자신 1.61e-10. 로드 안 되어 빠진 사본: ['BSF2550.zmx', 'GRIN2306A.zmx', 'RC04SMA-P01.zmx', 'reject_empty.zmx', 'reject_scbd_f0.zmx', 'reject_scbd_f2.zmx', 'reject_unknown_binary.zmx', 'reject_unknown_keyword.zmx', 'zip_no_zmx.zmx', 'zip_nsc_zmx.zmx'].",
+  "렌즈 사본은 shader와 함께 쓰인 cpu_trace뿐 아니라 프로젝트의 순차 trace와도 직접 비교했다(같은 코드를 나누지 않는 기준): 광선 3929330개, 위치 최대 5.90e-14 mm, OPL 최대 5.68e-14 mm, 방향 최대 3.08e-14.",
+  "장면을 떠나는 광선의 끝점(그리기용 1000 mm 뒤, 물리 사건 아님, 게이트 밖)은 최대 1.36e-08 mm, 1e-9 초과 97개, 방향 최대 1.36e-11. CPU 자신과의 차는 끝점 1.35e-08 mm, 방향 1.35e-11. 물리 면이 그만큼 멀면 같은 초과가 게이트에 나타난다.",
+  "접선 근처(|cos i| < 0.001, 게이트 밖으로 뺐다): 근은 (반올림)/cos i만큼 움직이고 Newton의 반올림 하한도 같은 크기다. TOROIDAL 45-940 S1 9696개 중 초과 24개, 최대 1.18e-08 mm(CPU 자신 초과 323개, 최대 2.12e-07 mm); TOROIDAL 45-940 S2 9496개 중 초과 27개, 최대 9.25e-09 mm(CPU 자신 초과 248개, 최대 4.16e-08 mm). 같은 CPU 코드도 강체 이동한 벤치에서 같은 크기로 어긋나므로 어떤 f64 구현도 이 근을 1e-9 mm로 재현하지 못한다. 다만 게이트에서 뺀 것은 이 lane의 판단이므로 lead가 확인해야 한다.",
+  "조건수 스트레스(+500 mm 기울임, 게이트 밖, GPU 대 CPU와 CPU 자신 대 CPU). 원뿔 꼭짓점 거리별 300 mm 뒤 위치: 1e-06~1e-05 mm: GPU 1.9e-06, CPU 4.7e-06, 1e-05~1e-04 mm: GPU 1.9e-07, CPU 4.1e-07, 1e-04~1e-03 mm: GPU 1.9e-08, CPU 4.7e-08, 1e-03~1e-02 mm: GPU 1.9e-09, CPU 5.8e-09, 1e-02~1e-01 mm: GPU 1.9e-10, CPU 5.6e-10, 1e-01~1e+00 mm: GPU 1.9e-11, CPU 5.5e-11. 막대 렌즈 림 거리별 위치: 1e-09~1e-08 mm: GPU 3.1e-09, CPU 1.1e-07, 1e-08~1e-07 mm: GPU 1.2e-09, CPU 3.2e-07, 1e-07~1e-06 mm: GPU 1.2e-09, CPU 3.2e-07, 1e-06~1e-05 mm: GPU 3.9e-12, CPU 5.8e-10, 1e-05~1e-04 mm: GPU 3.3e-13, CPU 4.6e-11, 1e-04~1e-03 mm: GPU 2.4e-13, CPU 1.2e-11, 1e-03~1e-02 mm: GPU 2.1e-13, CPU 3.5e-12. 임계각 차이별 방향: 1e-10~1e-09 rad: GPU 2.5e-11, CPU 3.1e-11, 1e-09~1e-08 rad: GPU 8.1e-12, CPU 9.2e-12, 1e-08~1e-07 rad: GPU 2.7e-12, CPU 3.3e-12, 1e-07~1e-06 rad: GPU 9.4e-13, CPU 8.8e-13, 1e-06~1e-05 rad: GPU 2.9e-13, CPU 3.6e-13, 1e-05~1e-04 rad: GPU 9.7e-14, CPU 1.4e-13, 1e-04~1e-03 rad: GPU 2.8e-14, CPU 2.6e-14, 1e-03~1e-02 rad: GPU 8.7e-15, CPU 9.1e-15.",
+  "세기는 f64 경로에서도 f32다(types.wgsl). 상대 오차 최대 3.14e-07. 조도 합산에는 충분하지만 f64 정밀도는 아니다. f64가 필요하면 광선 구조체에 넣어야 한다.",
+  "자기 검사(광선 1000, 일반 자세 demo_scene, seed 1729): 위치 1.50e-11, OPL 7.39e-12 mm. 시드 300개 최악 위치 1.47e-10, OPL 6.32e-11 mm, 오경보 0회. 고른 광선의 꼭짓점 최소 거리 0.251 mm, 막대 렌즈 사건 32개. 심은 결함 23/23 검출. 새 프로세스 비용(캐시에 없는 셰이더 포함) 1191~1413 ms.",
+  "속도(잠정, 공식은 drain): demo_scene 광선 200000: GPU f64 399 ms, CPU 4스레드 3329 ms, 1스레드 12765 ms, f64/f32 2.6배, 새 프로세스 첫 작업 비 2.3배(게이트 밖); S-L-AL 광선 200000: GPU f64 319 ms, CPU 4스레드 1987 ms, 1스레드 9146 ms, f64/f32 2.3배, 새 프로세스 첫 작업 비 1.5배(게이트 밖); S-Mich-L a=1 광선 200000: GPU f64 207 ms, CPU 4스레드 835 ms, 1스레드 3186 ms, f64/f32 1.9배, 새 프로세스 첫 작업 비 0.7배(게이트 밖); AL100200G 광선 1000000: GPU f64 411 ms, CPU 4스레드 2252 ms, 1스레드 6421 ms, f64/f32 2.3배, 새 프로세스 첫 작업 비 1.4배(게이트 밖), 순차 trace 대비 7.2배. 크기별(demo, 1스레드 대비): 100광선 3.9배, 1000광선 6.0배, 10000광선 11.2배, 100000광선 36.6배. 비교 대상은 numpy 추적기 cpu_trace(같은 알고리즘, 사건 전부 기록)와 단일 렌즈의 순차 trace다. PreciseRays(p0-nonseq)는 포함하지 않았다. 새 프로세스 첫 작업에는 어댑터, 장치, 캐시에 없는 셰이더 컴파일이 들어간다. 앱에서는 뷰와 자기 검사가 먼저 치르는 비용이라 게이트는 그 뒤의 첫 작업(새 버퍼, 새 파이프라인)으로 잡았고, 이것도 이 lane의 판단이다."
+ ],
+ "env": {
+  "git_commit": "16415c89bca94cca35236f19726697fa1d7edf49",
+  "git_dirty": false,
+  "python": "3.12.10",
+  "numpy": "2.5.4",
+  "scipy": "1.18.1",
+  "pygfx": "0.17.0",
+  "wgpu": "0.32.0",
+  "rendercanvas": "2.7.2",
+  "cadquery_ocp": "8.0.1.1.0",
+  "optray_file": "C:\\Users\\watqd\\AppData\\Local\\optray\\worktrees\\p0-f64\\src\\optray\\__init__.py",
+  "optray_in_repo": true,
+  "cpu": "Intel(R) Core(TM) Ultra 7 258V",
+  "cpu_logical": 8,
+  "cpu_physical": 8,
+  "ram_total_gb": 31.51043701171875,
+  "ram_available_gb": 11.0416259765625,
+  "power": {
+   "source": "AC",
+   "battery_percent": 77
+  },
+  "cpu_other": {
+   "others_pct": 70.40488243125148,
+   "window_s": 0.5,
+   "n_processes": 789,
+   "n_denied": 0,
+   "top": [
+    {
+     "pid": 34164,
+     "name": "python.exe",
+     "pct": 15.269102889185785
+    },
+    {
+     "pid": 20180,
+     "name": "python.exe",
+     "pct": 12.077367857618764
+    },
+    {
+     "pid": 36020,
+     "name": "python.exe",
+     "pct": 11.969289264498997
+    },
+    {
+     "pid": 53716,
+     "name": "python.exe",
+     "pct": 11.953022223263956
+    },
+    {
+     "pid": 4,
+     "name": "System",
+     "pct": 8.73442282086744
+    }
+   ]
+  },
+  "quick": false,
+  "official": false,
+  "time_utc": "2026-11-04T12:54:59+00:00",
+  "checkpoints": {
+   "E9.jsonl": {
+    "entries": 121,
+    "hits": 40,
+    "puts": 118,
+    "hit_commits": [
+     "16415c89bca94cca35236f19726697fa1d7edf49"
+    ]
+   }
+  }
+ }
+}

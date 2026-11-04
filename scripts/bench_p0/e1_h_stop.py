@@ -167,6 +167,13 @@ def whole(
     return build_path_system([whole_file(system, pose)], source, options)
 
 
+def with_anchor(system: LensSystem, source: BenchSource, options: BenchOptions = OFF) -> PathSystem | BridgeRejected:
+    """The file behind a removed ``Pass``, so rule 7's anchor is the stop. Clearing the flag no longer plants that: a
+    file with no STOP as the path's first element keeps SURF 1, its stop_index, as a direct Session does."""
+    plane = Pass((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), None, "P")
+    return build_path_system([plane, whole_file(stop_on(system, None))], source, options)
+
+
 def _checked(path: PathSystem | BridgeRejected) -> PathSystem:
     """The path of a case that must build; a rejection there is a defect of this script's scene."""
     if isinstance(path, BridgeRejected):
@@ -1001,7 +1008,6 @@ def negative_controls(session: Session, system: LensSystem) -> list[dict[str, An
     lens_axis = encodings(hx, hy)["lens_axis"][0]
     emitter_axis = encodings(hx, hy)["emitter_axis"][0]
     d = OBJECT_TO_STOP_MM
-    no_stop = stop_on(system, None)
     controls = []
 
     controls.append(
@@ -1011,17 +1017,17 @@ def negative_controls(session: Session, system: LensSystem) -> list[dict[str, An
     )
 
     near = read_direct(session, system, session_source(0.0, 2.0))
-    path = whole(no_stop, encodings(0.0, 2.0)["emitter_axis"][0])
+    path = with_anchor(system, encodings(0.0, 2.0)["emitter_axis"][0])
     controls.append(_caught("stop 플래그 제거: anchor가 stop이 됨 (발광점 축, h = 2 mm)", chief_error(path, near)))
 
-    path = whole(no_stop, emitter_axis)
+    path = with_anchor(system, emitter_axis)
     code = path.code if isinstance(path, BridgeRejected) else "거부 안 됨"
     name = "stop 플래그 제거: anchor 주광선이 파일의 구경에 막힘 (발광점 축, h = 10 mm)"
     controls.append(_control(name, "path_no_chief", code, code == "path_no_chief"))
 
     decentred = with_stop_aperture(system, *DECENTRE)
     target = read_direct(session, decentred, session_source(hx, hy))
-    path = whole(stop_on(decentred, None), lens_axis)
+    path = with_anchor(decentred, lens_axis)
     controls.append(_caught("편심 구경 파일에서 stop 플래그 제거 (렌즈 축, 행의 인코딩)", chief_error(path, target)))
 
     controls.append(_caught("stop을 렌즈 앞면으로 옮김", chief_error(whole(stop_on(system, 2), lens_axis), direct)))
@@ -1093,7 +1099,7 @@ def finding_blind_spot(session: Session, system: LensSystem) -> dict[str, Any]:
     """The row cannot tell a kept stop from rule 7's dummy: same point, same chief."""
     hx, hy = ROW
     direct = read_direct(session, system, session_source(hx, hy))
-    path = _checked(whole(stop_on(system, None), encodings(hx, hy)["lens_axis"][0]))
+    path = _checked(with_anchor(system, encodings(hx, hy)["lens_axis"][0]))
     return {"roles": _roles(path), "error_mm": chief_error(path, direct)}
 
 
