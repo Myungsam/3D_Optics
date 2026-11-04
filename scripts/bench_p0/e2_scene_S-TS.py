@@ -25,6 +25,13 @@ Stages
                 frame differs from its reference's by a shear or an OPD the tolerance must not pass.
     ``l1``      Plain L1 (τ left out) on each driver case at its final combination: whether L1′, the recovery the
                 verdict names, was needed there. The driver's own control has it only at d = 3000 µm.
+    ``four``    The 4-step of plan line 645 two ways. The driver's first frames, Δ − kλ/4 (usage 1.87, 1.35 against
+                ``mutual`` at Δ), sit on the envelope's slope with their mean at Δ − 3λ/8, so the report can show that
+                bias; the dense integral gets the same number with no job. Centred frames, Δ ∓ λ/8, ∓ 3λ/8, are what is
+                judged. The control: a phase step of π/4 instead of π/2.
+    ``bits``    sha256 of the three maps at each driver case's final combination, under the code of this commit. Run it
+                on two commits and the note says whether a bit moved (``--label`` names a checkout with no git). The
+                control: one more emitter along x must change the hash.
 
 Limits are the driver's and plan §6, unchanged. Nothing here is timed.
 """
@@ -32,8 +39,10 @@ Limits are the driver's and plan §6, unchanged. Nothing here is timed.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
+import subprocess
 import sys
 from dataclasses import replace
 from typing import Any
@@ -63,6 +72,12 @@ BAND = Band(CENTER_UM, FWHM_UM)
 QUICK_REF_N = 32  # a smoke test's reference grid
 FIXED_N = 21  # F17a's fixed N_σ
 U_EQUALS_M = 5.0
+FOUR_FRAMES = ((133.0, 4.0), (400.0, 4.0))  # the driver's two 4-step frames
+FOUR_N = 256  # the driver's 4-step grids
+QUICK_FOUR_N = 128
+DRIVER_STEPS = (0.0, 1.0, 2.0, 3.0)
+CENTRED_STEPS = (-1.5, -0.5, 0.5, 1.5)
+DENSE_EMITTERS = 2001
 
 # Plan §6.4b, for the report only: V(Δ, d), Δ = 0, 2, 4, 8, 16 µm.
 TABLE_OPD_UM = (0.0, 2.0, 4.0, 8.0, 16.0)
@@ -278,6 +293,93 @@ def l1_stage(ckpt: common.Checkpoint) -> list[dict[str, Any]]:
     return rows
 
 
+def _dense_gamma(d_um: float, opd_um: float) -> complex:
+    """§6.4b's integral before its magnitude, on the plan's own quadrature density (``references.v_shear``)."""
+    alpha = emitter_points(A_MM / F_MM, DENSE_EMITTERS)
+    path = opd_um * np.cos(alpha) + d_um * np.sin(alpha)
+    sigma, weight = rf.dense_spectrum(CENTER_UM, FWHM_UM)
+    total = 0.0 + 0.0j
+    for start in range(0, DENSE_EMITTERS, 512):
+        total += complex(np.sum(np.exp(2j * np.pi * np.outer(path[start : start + 512], sigma)) @ weight))
+    return total / DENSE_EMITTERS
+
+
+def four_row(d_um: float, opd_um: float, title: str, steps: tuple[float, ...], step_um: float) -> dict[str, Any]:
+    """Four frames at ``Δ_t + k·step_um`` over the whole map, as ``e2_samples.scans_of`` sums them, and the same four by
+    the dense integral: the OPD moves by ``−2·k·step_um``, the map holds the beams' overlap."""
+    size = QUICK_FOUR_N if common.quick() else FOUR_N
+    config = replace(e2.scan_config(bs.s_ts(d_um)), field_n=size, det_n=size)
+    base = delta_t_for_opd_mm(opd_um, d_um)
+    centre = e2.Maps.of(run_scene(frame(d_um, opd_um), config))
+    value = mt.v_mutual(centre.mutual, centre.ia, centre.ib)
+    images = [
+        float(np.sum(e2.Maps.of(run_scene(bs.s_ts(d_um, base + k * step_um * 1e-3), config)).intensity)) for k in steps
+    ]
+    four = float(mt.four_step(*images).v)
+    w_mm = bs.s_ts(d_um).source.w_mm
+    overlap = math.exp(-((d_um * 1e-3) ** 2) / (2.0 * w_mm * w_mm))
+    dense = [1.0 + overlap * _dense_gamma(d_um, opd_um - 2.0 * k * step_um).real for k in steps]
+    return {
+        "frames": title,
+        "d_um": d_um,
+        "opd_um": opd_um,
+        "steps": list(steps),
+        "step_um": step_um,
+        "v_four_step": four,
+        "v_mutual": value,
+        "usage": abs(four - value) / float(mt.v_tolerance(value)),
+        "v_four_dense": float(mt.four_step(*dense).v),
+        "v_mutual_dense": overlap * abs(_dense_gamma(d_um, opd_um)),
+    }
+
+
+def four_stage(ckpt: common.Checkpoint) -> dict[str, Any]:
+    step = CENTER_UM / 8.0  # Δ_t moves λ/8: OPD and arm phase step π/2
+    rows = []
+    for d_um, opd_um in FOUR_FRAMES[: 1 if common.quick() else None]:
+        for title, steps in (("driver", DRIVER_STEPS), ("centred", CENTRED_STEPS)):
+            key = {"rev": REV, "driver": e2.REV, "stage": "four", "d": d_um, "opd": opd_um, "frames": title}
+            found = ckpt.get(key)
+            if found is None:
+                found = ckpt.put(key, four_row(d_um, opd_um, title, steps, step))
+            print(f"  four {found}", flush=True)
+            rows.append(found)
+    d_um, opd_um = FOUR_FRAMES[0]
+    key = {"rev": REV, "driver": e2.REV, "stage": "four-control", "d": d_um, "opd": opd_um}
+    control = ckpt.get(key)
+    if control is None:
+        control = ckpt.put(key, four_row(d_um, opd_um, "control", CENTRED_STEPS, step / 2.0))
+    print(f"  four control {control}", flush=True)
+    return {"rows": rows, "control": control}
+
+
+def _map_hash(config: JobConfig, scene: Scene) -> str:
+    maps = e2.Maps.of(run_scene(scene, config))
+    digest = hashlib.sha256()
+    for part in (maps.ia, maps.ib, maps.mutual):
+        digest.update(np.asarray(part).tobytes())
+    return digest.hexdigest()
+
+
+def bits_stage(previous: dict[str, Any], label: str | None) -> dict[str, Any]:
+    if label is None:
+        label = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"], cwd=common.REPO, capture_output=True, text=True, check=True
+        ).stdout.strip()
+    detail = {c["label"]: c for c in e2.load_detail(SCENE)["cases"] if "final" in c}
+    hashes: dict[str, str] = {}
+    for case in e2.scene_cases(SCENE)[: 1 if common.quick() else None]:
+        entry = detail.get(case.label)
+        final = e2.config_from(entry["final"]) if entry else e2.quick_config(case.scene)
+        hashes[case.label] = _map_hash(final, case.scene)
+        print(f"  bits {label} {case.label}: {hashes[case.label][:16]}", flush=True)
+        if "control" not in previous:
+            m = run_scene(case.scene, final).m
+            moved = _map_hash(replace(final, m=(m[0] + 1, m[1])), case.scene)
+            previous = {**previous, "control": {"case": case.label, "differs": moved != hashes[case.label]}}
+    return {**previous, label: hashes}
+
+
 def _caught(row: dict[str, Any]) -> bool:
     return (
         row["v_area_usage"] > 1.0
@@ -308,7 +410,25 @@ def criteria_of(extra: dict[str, Any]) -> list[common.Criterion]:
             worst(rows, "v_area_usage_1d", 1.0, f"{title} 면적 V 사용률 (§6.4b 1-D 적분)")
             worst(rows, "v_pixel_usage", 1.0, f"{title} 픽셀 V 사용률")
             worst(rows, "i_rel_l2_ref", e2.LIMIT_I, f"{title} 세기 rel L2")
+    four = extra.get("four")
+    if four:
+        centred = [r for r in four["rows"] if r["frames"] == "centred"]
+        row = max(centred, key=lambda r: r["usage"])
+        case = f"d={row['d_um']:g},opd={row['opd_um']:g}"
+        out.append(common.Criterion(PREFIX + "4-step V 사용률 (중심 프레임)", row["usage"], 1.0, "<=", case=case))
+    differ = _bits_differ(extra)
+    if differ is not None:
+        out.append(common.Criterion(PREFIX + "커밋 간 최종 조합 지도 비트 차이 (사례 수)", differ, 0, "=="))
     return out
+
+
+def _bits_differ(extra: dict[str, Any]) -> int | None:
+    """Driver cases whose maps differ between the commits measured; None until two commits are there."""
+    runs = {k: v for k, v in (extra.get("bits") or {}).items() if k != "control"}
+    if len(runs) < 2:
+        return None
+    labels = {case for hashes in runs.values() for case in hashes}
+    return sum(1 for case in labels if len({hashes.get(case) for hashes in runs.values()}) > 1)
 
 
 def controls_of(extra: dict[str, Any]) -> list[dict[str, Any]]:
@@ -327,11 +447,50 @@ def controls_of(extra: dict[str, Any]) -> list[dict[str, Any]]:
                 "ok": _caught(row),
             }
         )
+    four = extra.get("four")
+    if four:
+        row = four["control"]
+        out.append(
+            {
+                "name": f"{PREFIX}4-step 위상 단계 π/4",
+                "expected": "π/2 공식이 V를 틀리게 읽어 허용치를 넘는다",
+                "observed": f"V {row['v_four_step']:.4f} vs mutual {row['v_mutual']:.4f}, 사용률 {row['usage']:.2f}",
+                "ok": row["usage"] > 1.0,
+            }
+        )
+    control = (extra.get("bits") or {}).get("control")
+    if control:
+        out.append(
+            {
+                "name": f"{PREFIX}지도 해시, M_x + 1",
+                "expected": "해시가 달라진다",
+                "observed": f"{control['case']}: {'달라짐' if control['differs'] else '같음'}",
+                "ok": bool(control["differs"]),
+            }
+        )
     return out
 
 
 def notes_of(extra: dict[str, Any]) -> list[str]:
     notes = []
+    four = extra.get("four")
+    for row in four["rows"] if four else []:
+        name = "드라이버 첫 프레임 Δ − kλ/4" if row["frames"] == "driver" else "중심 프레임 Δ ∓ λ/8, ∓ 3λ/8"
+        notes.append(
+            f"{NOTE_PREFIX}4-step (d, Δ) = ({row['d_um']:g}, {row['opd_um']:g}), {name}: V {row['v_four_step']:.5f}, "
+            f"mutual {row['v_mutual']:.5f}, 사용률 {row['usage']:.2f}; 잡 없이 조밀 적분만으로 V "
+            f"{row['v_four_dense']:.5f}, mutual {row['v_mutual_dense']:.5f}."
+        )
+    if four:
+        notes.append(
+            f"{NOTE_PREFIX}4-step 원인: 드라이버 첫 프레임은 평균 OPD가 Δ − 3λ/8이라 포락선 기울기만큼 V가 치우친다. "
+            "조밀 적분이 같은 값을 내므로 잡의 결함이 아니라 프레임 위치의 문제다."
+        )
+    runs = {k: v for k, v in (extra.get("bits") or {}).items() if k != "control"}
+    if runs:
+        differ = _bits_differ(extra)
+        state = "비교할 커밋이 아직 하나" if differ is None else f"차이 나는 사례 {differ}개"
+        notes.append(f"{NOTE_PREFIX}최종 조합 지도 비트 비교, 커밋 {sorted(runs)}: {state}.")
     for row in extra.get("rule", []):
         notes.append(
             f"{NOTE_PREFIX}plan 685 (d, Δ) = ({row['d_um']:g}, {row['opd_um']:g}): M 계획 {row['m_plan']}, "
@@ -396,18 +555,29 @@ def write(extra: dict[str, Any]) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--stage", choices=("rule", "table", "window", "plant", "l1"))
+    parser.add_argument("--stage", choices=("rule", "table", "window", "plant", "l1", "four", "bits"))
+    parser.add_argument("--label", help="--stage bits: the name of this code, when the checkout has no git")
     args = parser.parse_args(argv)
     path = common.results_dir() / f"{EXTRA}.detail.json"
     extra: dict[str, Any] = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     ckpt = common.checkpoint(EXTRA)
-    stages = {"rule": rule_stage, "table": table_stage, "window": window_stage, "plant": plant_stage, "l1": l1_stage}
+    stages = {
+        "rule": rule_stage,
+        "table": table_stage,
+        "window": window_stage,
+        "plant": plant_stage,
+        "l1": l1_stage,
+        "four": four_stage,
+    }
     with common.cpu_slots(1):
         for name, stage in stages.items():
             if args.stage in (None, name):
                 print(f"[{name}]", flush=True)
                 extra[name] = stage(ckpt)
                 common.write_detail(EXTRA, extra)
+        if args.stage in (None, "bits"):
+            print("[bits]", flush=True)
+            extra["bits"] = bits_stage(extra.get("bits") or {}, args.label)
     write(extra)
     return 0
 
