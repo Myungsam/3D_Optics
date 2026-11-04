@@ -1,0 +1,924 @@
+{
+ "exp": "E2x.S-EV-lowtilt",
+ "verdict": "미완료",
+ "summary_ko": "S-EV-lowtilt: 최종 조합 시간 측정 (잠정), 최악 11.1 s",
+ "criteria": [
+  {
+   "name": "픽셀 V 허용치 사용률 (세기 ≥ 10 %)",
+   "case": "base",
+   "value": 0.26500276561922564,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "면적 V 허용치 사용률",
+   "case": "base",
+   "value": 0.08921957264551048,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "세기 rel L2 (조밀 기준)",
+   "case": "base",
+   "value": 0.0017158696586788318,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "최종 vs 기준점 |I| rel L2",
+   "case": "base",
+   "value": 0.0008501741085818994,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "최종 vs 브루트포스 |I| rel L2",
+   "case": "base",
+   "value": 2.9759858894492685e-07,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "표 격자 한 번 시간",
+   "case": "",
+   "value": 5.1391425000038,
+   "limit": 60.0,
+   "op": "<=",
+   "unit": "s",
+   "passed": true,
+   "note": "단일 스레드, 잠정"
+  },
+  {
+   "name": "면적 V vs 계획 값",
+   "case": "v_area",
+   "value": 0.0704314691404335,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": "V 0.6822, 계획 0.6812"
+  },
+  {
+   "name": "면적 V vs 위상만 값",
+   "case": "v_area_phase_only",
+   "value": 0.23639055036699122,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": "V 0.6822, 계획 0.6854"
+  },
+  {
+   "name": "중심 픽셀 V vs 계획 값",
+   "case": "v_pixel_center",
+   "value": 0.17736207726565978,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": "V 0.9881, 계획 0.9846"
+  },
+  {
+   "name": "세기 가중 V vs 계획 값",
+   "case": "v_pixel_weighted",
+   "value": 0.7334631037479233,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": "V 0.8932, 계획 0.8803"
+  },
+  {
+   "name": "중심 V vs 조밀 기준",
+   "case": "",
+   "value": 7.773715154268507e-06,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": "V 0.9881, 기준 0.9881"
+  },
+  {
+   "name": "세기 가중 V vs 조밀 기준",
+   "case": "",
+   "value": 0.03326045619111744,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": "V 0.8932, 기준 0.8926"
+  },
+  {
+   "name": "면적 V vs 조밀 기준",
+   "case": "",
+   "value": 0.08921957264551048,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": "V_area 0.6822, 기준 0.6809"
+  },
+  {
+   "name": "기준 자체 수렴, V",
+   "case": "",
+   "value": 0.00011985034177197651,
+   "limit": 0.002,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": "발광점 321 × 3 대비"
+  },
+  {
+   "name": "표 격자 픽셀 V 사용률",
+   "case": "",
+   "value": 0.26500276561922564,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "표 격자 세기 rel L2",
+   "case": "",
+   "value": 0.0017158696586788318,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "입력 기울기 규칙",
+   "case": "",
+   "value": 0.9841109623960964,
+   "limit": 1.5707963267948966,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": "k·α_max·dx = 0.984 rad"
+  },
+  {
+   "name": "작업 결함 수",
+   "case": "",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "완성 시간",
+   "case": "base",
+   "value": 11.101302499999292,
+   "limit": 60.0,
+   "op": "<=",
+   "unit": "s",
+   "passed": true,
+   "note": "5회 최대값, 잠정 단일 스레드"
+  }
+ ],
+ "recovery": [],
+ "proposals": {
+  "ac38.S-EV-lowtilt.base.field_n": 256,
+  "ac38.S-EV-lowtilt.base.det_n": 256,
+  "ac38.S-EV-lowtilt.base.n_env": 1,
+  "ac38.S-EV-lowtilt.base.n_sigma": 1,
+  "ac38.S-EV-lowtilt.base.m": [
+   25,
+   3
+  ],
+  "ac38.S-EV-lowtilt.base.levels": [
+   "L2",
+   "L4"
+  ]
+ },
+ "negative_controls": [
+  {
+   "name": "M = 3",
+   "expected": "픽셀 V 또는 세기에서 탈락 (F41)",
+   "observed": "픽셀 V 사용률 10.85 (문턱 1e-3에서 10.85), 최대 오차 0.178, 세기 rel L2 0.352, 면적 V 0.8226 (사용률 10.40, 면적 V도 탈락)",
+   "ok": true
+  },
+  {
+   "name": "빔 이동 끔",
+   "expected": "픽셀 V 또는 세기에서 탈락 (F41)",
+   "observed": "픽셀 V 사용률 15.25 (문턱 1e-3에서 15.29), 최대 오차 0.301, 세기 rel L2 4.82, 면적 V 0.6867 (사용률 0.42, 면적 V만 보면 통과)",
+   "ok": true
+  }
+ ],
+ "checked_range": {
+  "m": [
+   [
+    25,
+    3
+   ],
+   [
+    3,
+    3
+   ],
+   [
+    25,
+    3
+   ]
+  ],
+  "field_n": [
+   256
+  ],
+  "det_n": [
+   256
+  ],
+  "rebuild_n": [
+   64,
+   128,
+   256
+  ],
+  "not_checked": "광대역 없음(단색 장면). 2축 격자는 규칙 M만, 발광면 y 범위 0.01 mm(S-EV 계열)라 y축 효과는 사실상 없음. "
+ },
+ "timing": {
+  "official": false,
+  "samples_ms": [
+   6738.798899925314,
+   7293.942700023763,
+   7937.469199998304,
+   7248.636599979363,
+   11101.302499999292
+  ],
+  "p95_ms": 10468.535839999095,
+  "max_ms": 11101.302499999292,
+  "median_ms": 7293.942700023763,
+  "gpu": false,
+  "power": {
+   "source": "AC",
+   "battery_percent": 77
+  },
+  "lock_wait_s": 0.0,
+  "cpu_other_before": null,
+  "cpu_other_after": null,
+  "per_case": [
+   {
+    "label": "base",
+    "samples_ms": [
+     6738.798899925314,
+     7293.942700023763,
+     7937.469199998304,
+     7248.636599979363,
+     11101.302499999292
+    ],
+    "max_ms": 11101.302499999292,
+    "seconds": {
+     "plan_paths": 0.14607040002010763,
+     "build": 0.16951889998745173,
+     "trace": 0.23571599985007197,
+     "nyquist": 0.36422420002054423,
+     "lut": 5.200039595365524e-06,
+     "input": 0.37094869988504797,
+     "replay": 5.459089699550532,
+     "compose": 4.071434399113059,
+     "total": 11.100297900033183
+    },
+    "m": [
+     25,
+     3
+    ],
+    "n_sigma": 1,
+    "n_nodes": 1,
+    "n_replays": 148,
+    "workers": 1
+   }
+  ]
+ },
+ "params": {
+  "cases": [
+   {
+    "label": "base",
+    "final": {
+     "field_n": 256,
+     "det_n": 256,
+     "levels": [
+      "L2",
+      "L4"
+     ],
+     "delta_sigma_div": 1.0,
+     "n_sigma": null,
+     "n_env": null,
+     "m": null,
+     "surface_model": "straight",
+     "promote": true,
+     "order": 3,
+     "defect": null,
+     "allow_tilt_violation": false,
+     "lut_per_fwhm": 64
+    },
+    "chosen": {
+     "field_n": 256,
+     "det_n": 256,
+     "m_scale": 1.0
+    },
+    "n_nodes": 1,
+    "n_sigma": 1,
+    "m": [
+     25,
+     3
+    ],
+    "wall_s": 2.6074613999808207,
+    "score": {
+     "i_rel_l2_ref": 0.0017158696586788318,
+     "v_pixel_usage": 0.26500276561922564,
+     "v_pixel_max_err": 0.004600984541648256,
+     "v_pixel_n": 315,
+     "v_pixel_usage_dim": 0.26500276561922564,
+     "v_pixel_lit_max": 0.9881711659946394,
+     "v_pixel_lit_max_ref": 0.9881709271911254,
+     "v_area": 0.6821595583355693,
+     "v_area_ref": 0.6809444868133931,
+     "v_area_ref_1d": 0.6853920943161054,
+     "v_area_usage": 0.08921957264551048
+    },
+    "change": {
+     "i_rel_l2": 0.0008501741085818994,
+     "v_usage": 0.10168616134555004,
+     "v_max_err": 0.0017796195018806582
+    },
+    "seconds": {
+     "plan_paths": 0.045164500013925135,
+     "build": 0.0544307999080047,
+     "trace": 0.06678869994357228,
+     "nyquist": 0.10621360002551228,
+     "lut": 1.00000761449337e-06,
+     "input": 0.12094419985078275,
+     "replay": 1.007284800405614,
+     "compose": 1.0998270988930017,
+     "total": 2.6074613999808207
+    }
+   }
+  ],
+  "rev": "e2-2",
+  "extra": {
+   "table": {
+    "m": [
+     25,
+     3
+    ],
+    "wall_s": 5.1391425000038,
+    "vis": {
+     "v_area": 0.6821595583355693,
+     "v_center": 0.9880926140255154,
+     "v_weighted": 0.8932133514045859
+    },
+    "score": {
+     "i_rel_l2_ref": 0.0017158696586788318,
+     "v_pixel_usage": 0.26500276561922564,
+     "v_pixel_max_err": 0.004600984541648256,
+     "v_pixel_n": 315,
+     "v_pixel_usage_dim": 0.26500276561922564,
+     "v_pixel_lit_max": 0.9881711659946394,
+     "v_pixel_lit_max_ref": 0.9881709271911254,
+     "v_area": 0.6821595583355693,
+     "v_area_ref": 0.6809444868133931,
+     "v_area_ref_1d": 0.6853920943161054,
+     "v_area_usage": 0.08921957264551048
+    },
+    "power": [
+     164.70969183367708,
+     164.70969535363128
+    ],
+    "warnings": {},
+    "defects": [],
+    "field_tilt_rad": 0.9841109623960964,
+    "field_dx_mm": 0.01660236916692368,
+    "n_replays": 148,
+    "peak_rss_gb": 0.11924362182617188,
+    "seconds": {
+     "plan_paths": 0.10948470002040267,
+     "build": 0.09563900006469339,
+     "trace": 0.13631580059882253,
+     "nyquist": 0.19805360003374517,
+     "lut": 2.300017513334751e-06,
+     "input": 0.2317862001946196,
+     "replay": 2.2840370000340044,
+     "compose": 1.9377777999034151,
+     "total": 5.1391425000038
+    }
+   },
+   "m3": {
+    "m": [
+     3,
+     3
+    ],
+    "wall_s": 0.7683863999554887,
+    "vis": {
+     "v_area": 0.8225554485381197,
+     "v_center": 0.9950729691764046,
+     "v_weighted": 0.9609894722188999
+    },
+    "score": {
+     "i_rel_l2_ref": 0.3523113708519122,
+     "v_pixel_usage": 10.854696072849023,
+     "v_pixel_max_err": 0.17795725098725812,
+     "v_pixel_n": 315,
+     "v_pixel_usage_dim": 10.854696072849023,
+     "v_pixel_lit_max": 0.9976819572016709,
+     "v_pixel_lit_max_ref": 0.9881709271911254,
+     "v_area": 0.8225554485381198,
+     "v_area_ref": 0.6809444868133931,
+     "v_area_ref_1d": 0.6853920943161054,
+     "v_area_usage": 10.398128222421006
+    },
+    "power": [
+     164.70969975316672,
+     164.70969999711707
+    ],
+    "warnings": {},
+    "defects": [],
+    "field_tilt_rad": 0.9841109623960964,
+    "field_dx_mm": 0.01660236916692368,
+    "n_replays": 16,
+    "peak_rss_gb": 0.12102890014648438,
+    "seconds": {
+     "plan_paths": 0.05768200010061264,
+     "build": 0.10210230003576726,
+     "trace": 0.031455099931918085,
+     "nyquist": 0.15856640005949885,
+     "lut": 2.500019036233425e-06,
+     "input": 0.015826700371690094,
+     "replay": 0.19649069977458566,
+     "compose": 0.15945520030800253,
+     "total": 0.7683863999554887
+    }
+   },
+   "no_beam_shift": {
+    "m": [
+     25,
+     3
+    ],
+    "wall_s": 2.4374869000166655,
+    "vis": {
+     "v_area": 0.6867215838952877,
+     "v_center": 0.686744523820675,
+     "v_weighted": 0.6867445227875237
+    },
+    "score": {
+     "i_rel_l2_ref": 4.81780884058893,
+     "v_pixel_usage": 15.251439272351867,
+     "v_pixel_max_err": 0.3014205777351513,
+     "v_pixel_n": 315,
+     "v_pixel_usage_dim": 15.288158346734008,
+     "v_pixel_lit_max": 0.6867566401569084,
+     "v_pixel_lit_max_ref": 0.9881709271911254,
+     "v_area": 0.6867215838952877,
+     "v_area_ref": 0.6809444868133931,
+     "v_area_ref_1d": 0.6853920943161054,
+     "v_area_usage": 0.4241973607077399
+    },
+    "power": [
+     164.70968563754454,
+     164.70968739461517
+    ],
+    "warnings": {},
+    "defects": [],
+    "field_tilt_rad": 0.9841109623960964,
+    "field_dx_mm": 0.01660236916692368,
+    "n_replays": 0,
+    "peak_rss_gb": 0.12343215942382812,
+    "seconds": {
+     "plan_paths": 0.060234200092963874,
+     "build": 0.088619300047867,
+     "trace": 0.1372609002282843,
+     "nyquist": 0.16254519997164607,
+     "lut": 2.00001522898674e-06,
+     "compose": 1.5395867988700047,
+     "total": 2.4374869000166655
+    }
+   },
+   "reference": {
+    "v_area": 0.6809444868133931,
+    "v_center": 0.9880924604025287,
+    "v_weighted": 0.8926195727207097,
+    "counts": [
+     81,
+     81
+    ],
+    "finer": {
+     "v_area": 0.6808246364716212,
+     "v_center": 0.9880926698236532,
+     "v_weighted": 0.8925614207887708
+    },
+    "finer_counts": [
+     321,
+     3
+    ],
+    "finer_change_max": 0.00011985034177197651,
+    "i_rel_l2_finer": 0.0002046440839676089
+   },
+   "walk_model": {
+    "real_beams": {
+     "v_area": 0.6812276813860965,
+     "v_center": 0.9845936565124068,
+     "v_weighted": 0.8802974129842783
+    },
+    "complex_beams": {
+     "v_area": 0.6808347168416667,
+     "v_center": 0.9882337217106674,
+     "v_weighted": 0.8925663860177849
+    }
+   },
+   "same_m": {
+    "rebuild_n": 128,
+    "rebuild_s": 21.117549399961717,
+    "rebuild_vs_replay_i": 2.9657673309777688e-05,
+    "rebuild_vs_replay_mutual": 3.671174698361303e-05,
+    "replay": {
+     "m": [
+      25,
+      3
+     ],
+     "i_rel_l2": 2.4816123828666312e-05,
+     "v_usage": 0.00047504310685984614,
+     "v_max_err": 7.874933278695373e-06,
+     "vis": {
+      "v_area": 0.6821595640405894,
+      "v_center": 0.9880926140255154,
+      "v_weighted": 0.8932133523037135
+     },
+     "vis_ref": {
+      "v_area": 0.6821703192345699,
+      "v_center": 0.9880924742980207,
+      "v_weighted": 0.8932152183757214
+     }
+    },
+    "rebuild": {
+     "m": [
+      25,
+      3
+     ],
+     "i_rel_l2": 2.0864204011571765e-05,
+     "v_usage": 0.0015305599501894518,
+     "v_max_err": 2.5105712692430338e-05,
+     "vis": {
+      "v_area": 0.6821512349561102,
+      "v_center": 0.9880928627556063,
+      "v_weighted": 0.8932059185287914
+     },
+     "vis_ref": {
+      "v_area": 0.6821703192345699,
+      "v_center": 0.9880924742980207,
+      "v_weighted": 0.8932152183757214
+     }
+    }
+   },
+   "rebuild": {
+    "rule_m": [
+     25,
+     3
+    ],
+    "rows": [
+     {
+      "control": null,
+      "n": 64,
+      "half_mm": 1.8119949170098675,
+      "pitch_mm": 0.05662484115655836,
+      "det_n": 256,
+      "n_emitters": 75,
+      "patch": true,
+      "freeze_opl": false,
+      "seconds": {
+       "build": 5.3720776999834925,
+       "compose": 2.4565298992674798,
+       "total": 7.878024799982086
+      },
+      "per_emitter_s": 0.10504033066642782,
+      "warnings": {},
+      "peak_rss_gb": 0.4068641662597656,
+      "m": [
+       25,
+       3
+      ],
+      "vis": {
+       "v_area": 0.6821512985811353,
+       "v_center": 0.9880928134520204,
+       "v_weighted": 0.8932049620478449
+      },
+      "power": [
+       164.70850740145647,
+       164.70851111455602
+      ],
+      "score": {
+       "i_rel_l2_ref": 0.0017372249153321043,
+       "v_pixel_usage": 0.2648825876612757,
+       "v_pixel_max_err": 0.0045988980089832765,
+       "v_pixel_n": 315,
+       "v_pixel_usage_dim": 0.2648825876612757,
+       "v_pixel_lit_max": 0.9881715231418882,
+       "v_pixel_lit_max_ref": 0.9881709271911254,
+       "v_area": 0.6821512985811353,
+       "v_area_ref": 0.6809444868133931,
+       "v_area_ref_1d": 0.6853920943161054,
+       "v_area_usage": 0.08861308014913803
+      }
+     },
+     {
+      "control": null,
+      "n": 128,
+      "half_mm": 1.8119949170098675,
+      "pitch_mm": 0.02831242057827918,
+      "det_n": 256,
+      "n_emitters": 75,
+      "patch": true,
+      "freeze_opl": false,
+      "seconds": {
+       "build": 8.132501501007937,
+       "compose": 3.2790239001624286,
+       "total": 11.468641599989496
+      },
+      "per_emitter_s": 0.15291522133319327,
+      "warnings": {},
+      "peak_rss_gb": 0.4068641662597656,
+      "m": [
+       25,
+       3
+      ],
+      "vis": {
+       "v_area": 0.6821512398781207,
+       "v_center": 0.9880928627556063,
+       "v_weighted": 0.8932059303358753
+      },
+      "power": [
+       164.7095678920042,
+       164.7095712970432
+      ],
+      "score": {
+       "i_rel_l2_ref": 0.0017395705969626783,
+       "v_pixel_usage": 0.26495098538120165,
+       "v_pixel_max_err": 0.004600085531880738,
+       "v_pixel_n": 315,
+       "v_pixel_usage_dim": 0.26495098538120165,
+       "v_pixel_lit_max": 0.9881715583347719,
+       "v_pixel_lit_max_ref": 0.9881709271911254,
+       "v_area": 0.6821512398781203,
+       "v_area_ref": 0.6809444868133931,
+       "v_area_ref_1d": 0.6853920943161054,
+       "v_area_usage": 0.08860876973792674
+      }
+     },
+     {
+      "control": null,
+      "n": 256,
+      "half_mm": 1.8119949170098675,
+      "pitch_mm": 0.01415621028913959,
+      "det_n": 256,
+      "n_emitters": 75,
+      "patch": true,
+      "freeze_opl": false,
+      "seconds": {
+       "build": 17.53438629989978,
+       "compose": 2.424876799690537,
+       "total": 20.007167999981903
+      },
+      "per_emitter_s": 0.2667622399997587,
+      "warnings": {},
+      "peak_rss_gb": 0.4068641662597656,
+      "m": [
+       25,
+       3
+      ],
+      "vis": {
+       "v_area": 0.6821512340704183,
+       "v_center": 0.9880928769129061,
+       "v_weighted": 0.8932059878373905
+      },
+      "power": [
+       164.70963260238346,
+       164.709635171885
+      ],
+      "score": {
+       "i_rel_l2_ref": 0.0017396929561764862,
+       "v_pixel_usage": 0.26495101902074536,
+       "v_pixel_max_err": 0.004600086115931323,
+       "v_pixel_n": 315,
+       "v_pixel_usage_dim": 0.26495101902074536,
+       "v_pixel_lit_max": 0.9881715707491614,
+       "v_pixel_lit_max_ref": 0.9881709271911254,
+       "v_area": 0.6821512340704184,
+       "v_area_ref": 0.6809444868133931,
+       "v_area_ref_1d": 0.6853920943161054,
+       "v_area_usage": 0.08860834329333489
+      }
+     },
+     {
+      "control": "M = 3",
+      "n": 256,
+      "half_mm": 1.8119949170098675,
+      "pitch_mm": 0.01415621028913959,
+      "det_n": 256,
+      "n_emitters": 9,
+      "patch": true,
+      "freeze_opl": false,
+      "seconds": {
+       "build": 2.1856206000084057,
+       "compose": 0.30224179988726974,
+       "total": 2.524584099999629
+      },
+      "per_emitter_s": 0.28050934444440323,
+      "warnings": {},
+      "peak_rss_gb": 0.4068641662597656,
+      "m": [
+       3,
+       3
+      ],
+      "vis": {
+       "v_area": 0.8225506452112251,
+       "v_center": 0.9950753105369853,
+       "v_weighted": 0.9609883067644899
+      },
+      "power": [
+       164.7096259031357,
+       164.70962902989203
+      ],
+      "score": {
+       "i_rel_l2_ref": 0.3523420550747576,
+       "v_pixel_usage": 10.854649612424568,
+       "v_pixel_max_err": 0.17795648929209973,
+       "v_pixel_n": 315,
+       "v_pixel_usage_dim": 10.854649612424568,
+       "v_pixel_lit_max": 0.9976811955065004,
+       "v_pixel_lit_max_ref": 0.9881709271911254,
+       "v_area": 0.8225506452112249,
+       "v_area_ref": 0.6809444868133931,
+       "v_area_ref_1d": 0.6853920943161054,
+       "v_area_usage": 10.397775526497336
+      }
+     },
+     {
+      "control": "축 위 OPL 고정",
+      "n": 256,
+      "half_mm": 1.8119949170098675,
+      "pitch_mm": 0.01415621028913959,
+      "det_n": 256,
+      "n_emitters": 75,
+      "patch": true,
+      "freeze_opl": true,
+      "seconds": {
+       "build": 17.256084298947826,
+       "compose": 2.762233599438332,
+       "total": 20.056891400017776
+      },
+      "per_emitter_s": 0.26742521866690366,
+      "warnings": {},
+      "peak_rss_gb": 0.4068641662597656,
+      "m": [
+       25,
+       3
+      ],
+      "vis": {
+       "v_area": 0.2852027866395847,
+       "v_center": 0.9573140902337818,
+       "v_weighted": 0.6539942741709747
+      },
+      "power": [
+       164.70963260238346,
+       164.709635171885
+      ],
+      "score": {
+       "i_rel_l2_ref": 0.3720197076921177,
+       "v_pixel_usage": 25.37975060186679,
+       "v_pixel_max_err": 0.41608817211820637,
+       "v_pixel_n": 315,
+       "v_pixel_usage_dim": 25.37975060186679,
+       "v_pixel_lit_max": 0.9573912401815006,
+       "v_pixel_lit_max_ref": 0.9881709271911254,
+       "v_area": 0.28520278663958476,
+       "v_area_ref": 0.6809444868133931,
+       "v_area_ref_1d": 0.6853920943161054,
+       "v_area_usage": 29.058293872511953
+      }
+     },
+     {
+      "control": "v1.1 렌즈",
+      "n": 256,
+      "half_mm": 1.8119949170098675,
+      "pitch_mm": 0.01415621028913959,
+      "det_n": 256,
+      "n_emitters": 75,
+      "patch": false,
+      "freeze_opl": false,
+      "seconds": {
+       "build": 18.657434399356134,
+       "compose": 2.6894393996335566,
+       "total": 21.401245600078255
+      },
+      "per_emitter_s": 0.28534994133437674,
+      "warnings": {},
+      "peak_rss_gb": 0.4068641662597656,
+      "m": [
+       25,
+       3
+      ],
+      "vis": {
+       "v_area": 0.682140443084418,
+       "v_center": 0.9880932185574864,
+       "v_weighted": 0.8932041846483048
+      },
+      "power": [
+       164.7096321808064,
+       164.70963440075883
+      ],
+      "score": {
+       "i_rel_l2_ref": 0.0017340820121271993,
+       "v_pixel_usage": 0.2647867584013762,
+       "v_pixel_max_err": 0.004597234219013369,
+       "v_pixel_n": 315,
+       "v_pixel_usage_dim": 0.2647867584013762,
+       "v_pixel_lit_max": 0.9881719531956555,
+       "v_pixel_lit_max_ref": 0.9881709271911254,
+       "v_area": 0.682140443084418,
+       "v_area_ref": 0.6809444868133931,
+       "v_area_ref_1d": 0.6853920943161054,
+       "v_area_usage": 0.0878159889818308
+      }
+     }
+    ]
+   }
+  }
+ },
+ "notes_ko": [
+  "시간은 lead drain 전까지 잠정(단일 스레드).",
+  "기준점과 최종 조합은 펼친 거울 경로(accel.straight_path, 계획 표에 없는 속도 조치)를 쓴다. --brute가 surface_op.ray 대비를 닫는다.",
+  "비차단. 세 질문의 답은 E2x.answers."
+ ],
+ "env": {
+  "git_commit": "c00b35dcce8954195dee05aef115872cdd1d2585",
+  "git_dirty": false,
+  "python": "3.12.10",
+  "numpy": "2.5.4",
+  "scipy": "1.18.1",
+  "pygfx": "0.17.0",
+  "wgpu": "0.32.0",
+  "rendercanvas": "2.7.2",
+  "cadquery_ocp": "8.0.1.1.0",
+  "optray_file": "C:\\Users\\watqd\\AppData\\Local\\optray\\worktrees\\p0-e2-extra\\src\\optray\\__init__.py",
+  "optray_in_repo": true,
+  "cpu": "Intel(R) Core(TM) Ultra 7 258V",
+  "cpu_logical": 8,
+  "cpu_physical": 8,
+  "ram_total_gb": 31.51043701171875,
+  "ram_available_gb": 8.904579162597656,
+  "power": {
+   "source": "AC",
+   "battery_percent": 77
+  },
+  "cpu_other": {
+   "others_pct": 68.39308880780938,
+   "window_s": 0.5,
+   "n_processes": 891,
+   "n_denied": 28,
+   "top": [
+    {
+     "pid": 33952,
+     "name": "python.exe",
+     "pct": 7.537919796479575
+    },
+    {
+     "pid": 25200,
+     "name": "python.exe",
+     "pct": 7.504440721480606
+    },
+    {
+     "pid": 34988,
+     "name": "python.exe",
+     "pct": 7.478891311807162
+    },
+    {
+     "pid": 18328,
+     "name": "python.exe",
+     "pct": 7.219816190737503
+    },
+    {
+     "pid": 61260,
+     "name": "WmiPrvSE.exe",
+     "pct": 6.938222100261415
+    }
+   ]
+  },
+  "quick": false,
+  "official": false,
+  "time_utc": "2026-11-04T20:08:04+00:00",
+  "checkpoints": {}
+ }
+}
