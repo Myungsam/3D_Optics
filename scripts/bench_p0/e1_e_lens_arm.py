@@ -1365,6 +1365,8 @@ def range_cases() -> list[Case]:
     cases += [
         Case("S-L 필드 1536²", s_l, field_n=1536),
         Case("S-L 필드 2048², n_max 4096", s_l, field_n=2048, n_max=4096),
+        Case("S-L 필드 2048², n_rays 256", s_l, field_n=2048, n_rays=256),
+        Case("S-L 필드 2048², n_rays 512", s_l, field_n=2048, n_rays=512),
         Case("S-L 평면 마주봄 필드 2048²", lambda: s_l(convex_facing=False), field_n=2048),
         Case("S-L-AL 볼록 w0 3 필드 2048²", lambda: with_beam(s_l_al(convex_facing=True), 3.0), field_n=2048),
     ]
@@ -1788,11 +1790,20 @@ def _notes(
         others = ["S-L 평면 마주봄 필드 2048²", "S-L-AL 필드 2048²", "S-L-AL 볼록 w0 3 필드 2048²"]
         cells = "; ".join(f"{name} {by_case[name]['r2_rms_rad']:.5f}" for name in grown)
         rest = "; ".join(f"{name} {by_case[name]['r2_rms_rad']:.5f}" for name in others)
+        at_256 = by_case["S-L 필드 2048², n_rays 256"]["r2_rms_rad"]
+        at_512 = by_case["S-L 필드 2048², n_rays 512"]["r2_rms_rad"]
+        before, after = walks["S-L 필드 2048²"][3]["r2_rms_rad"], walks["S-L 필드 2048²"][4]["r2_rms_rad"]
+        cause = (
+            "a2 광선 격자가 원인이다: n_rays는 128로 고정인데 창은 N에 비례해 넓어져 노드 간격이 빔에 비해 성겨진다"
+            if at_512 <= 1.5 * sl["case"]["r2"]["rms_rad"]
+            else "광선 격자만으로 설명되지 않아 원인은 미확인이다"
+        )
         notes.append(
             f"필드 격자를 키우면 S-L의 R2 잔차가 줄지 않고 오히려 커진다 (장면 격자 512²는 "
-            f"{sl['case']['r2']['rms_rad']:.5f} rad): {cells}. n_max를 올려도 줄지 않으니 캡 때문은 아니다. 같은 "
-            f"격자의 다른 사례: {rest}. 원인은 찾지 않았다 (위치는 plane_walk의 'S-L 필드 2048²'). λ/31에 비하면 "
-            "작지만 2048²를 기준 삼는 비교에서는 이 값을 알아야 한다."
+            f"{sl['case']['r2']['rms_rad']:.5f} rad): {cells}. n_max를 올려도 줄지 않으니 캡 때문은 아니다. 2048²의 "
+            f"plane walk에서 L2 앞 {before:.5f}, L2 뒤 {after:.5f} rad로 L2의 a2 연산자에서 생기고, 2048²에서 n_rays를 "
+            f"늘리면 256에서 {at_256:.5f}, 512에서 {at_512:.5f} rad다: {cause}. 같은 격자의 다른 사례: {rest}. λ/31에 "
+            "비하면 작지만 2048²를 기준 삼는 비교에서는 이 값을 알아야 한다."
         )
         thin, thin_sl = by_case["S-L-AL thin"], by_case["S-L thin"]
         notes.append(
