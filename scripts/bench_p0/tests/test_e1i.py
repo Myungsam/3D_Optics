@@ -130,8 +130,11 @@ def test_counterfactual_cures_the_width_and_the_flip_and_leaves_nothing_behind()
 
 
 def test_real_bridge_is_innocent_where_v11_has_no_boundary_and_cured_where_it_has_one():
-    """The bench's own bridge: tz = 0 equals the file in every pose under v1.1, tz = 45 does under the counterfactual."""
-    worst = lambda rows: max(p["rel_raw"] for r in rows for p in r["planes"])  # noqa: E731
+    """The bench's own bridge: tz = 0 equals the file in every pose under v1.1, tz = 45 under the counterfactual."""
+
+    def worst(rows: list[dict]) -> float:
+        return max(p["rel_raw"] for r in rows for p in r["planes"])
+
     assert worst(e1i.bridge_table(0.0)) <= 1e-6
     with e1i.counterfactual():
         assert worst(e1i.bridge_table(45.0)) <= 1e-6
