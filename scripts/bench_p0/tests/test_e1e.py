@@ -487,6 +487,28 @@ def test_plane_walk_reads_each_plane(small_bundle) -> None:
     assert rows[0]["r2_rms_rad"] <= rows[-1]["r2_rms_rad"]  # before anything can go wrong
 
 
+def test_route_summary_takes_the_first_leg_past_the_asm_and_leaves_the_oracle_out() -> None:
+    def row(case: str, routes: list[str], rms: float, abs_rms: float) -> dict:
+        return {"case": case, "routes_a": routes, "r2_rms_rad": rms, "r2_abs_rms_rad": abs_rms}
+
+    table = [
+        row("a", ["asm", "asm", "debye", "asm", "concentric"], 1e-3, 2e-3),
+        row("b", ["asm", "debye", "asm"], 3e-3, 1e-3),
+        row("c", ["asm", "concentric", "debye"], 5e-3, 6e-3),
+        row("S-L thin", ["asm", "fresnel2"], 0.4, 0.5),
+        {"case": "failed", "error": "no chief"},
+    ]
+    out = e1e.route_summary(table)
+    assert sorted(out) == ["concentric", "debye"]
+    assert out["debye"] == {"cases": 2, "worst_case": "b", "r2_rms_rad": 3e-3, "r2_abs_rms_rad": 2e-3}
+    assert out["concentric"]["worst_case"] == "c"
+
+
+def test_field_grid_keeps_the_contract_cap_unless_asked() -> None:
+    assert e1e.field_grid(512).n_max == 2048
+    assert e1e.field_grid(2048, 4096).n_max == 4096
+
+
 # ---- the result ------------------------------------------------------------------------------------------------------
 
 

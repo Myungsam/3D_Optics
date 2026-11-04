@@ -600,8 +600,9 @@ def _require(thing: Any) -> Any:
     return thing
 
 
-def field_grid(n: int) -> GridSpec:
-    return GridSpec(n=n)
+def field_grid(n: int, n_max: int | None = None) -> GridSpec:
+    """The scene's field grid. ``n_max`` above the contract's ``GRID_N_MAX`` only asks whether that cap binds."""
+    return GridSpec(n=n) if n_max is None else GridSpec(n=n, n_max=n_max)
 
 
 def run_arms(
@@ -639,6 +640,7 @@ def measure_pair(
     det_n: int | None,
     surface_model: SurfaceModel = "ray",
     n_rays: int | None = None,
+    n_max: int | None = None,
     wave_scene: Scene | None = None,
     keep: bool = False,
 ) -> dict[str, Any]:
@@ -648,7 +650,8 @@ def measure_pair(
     spec = next(d for d in scene.detectors if d.id == arm_a.detector)
     det = compose_detector(spec, det_n)
     wave = scene if wave_scene is None else wave_scene
-    fields = run_arms(wave, (wave.arms[pair[0]], wave.arms[pair[1]]), field_grid(field_n), surface_model, n_rays)
+    grid = field_grid(field_n, n_max)
+    fields = run_arms(wave, (wave.arms[pair[0]], wave.arms[pair[1]]), grid, surface_model, n_rays)
     at_a = at_detector(scene, arm_a, fields[0], det)
     at_b = at_detector(scene, arm_b, fields[1], det)
     ref = reference(scene, arm_a, arm_b, spec, det_n)
@@ -1336,6 +1339,7 @@ class Case:
     surface_model: SurfaceModel = "ray"
     n_rays: int | None = None
     fringes: bool = False
+    n_max: int | None = None
 
 
 def _decentred(base: Scene, part_id: str, delta: tuple[float, float, float]) -> Callable[[], Scene]:
@@ -1356,6 +1360,14 @@ def range_cases() -> list[Case]:
         cases.append(Case(f"{name} D2", factory, pair=(2, 3)))
         cases.append(Case(f"{name} 0.532 µm", lambda f=factory: at_wavelength(f(), 0.532)))
     cases.append(Case("S-L 평면 마주봄", lambda: s_l(convex_facing=False)))
+    # S-L's residual grows with the field grid (range table), so: between 1024² and 2048², with room above the cap, and
+    # with less aberration or another lens on the same Debye route
+    cases += [
+        Case("S-L 필드 1536²", s_l, field_n=1536),
+        Case("S-L 필드 2048², n_max 4096", s_l, field_n=2048, n_max=4096),
+        Case("S-L 평면 마주봄 필드 2048²", lambda: s_l(convex_facing=False), field_n=2048),
+        Case("S-L-AL 볼록 w0 3 필드 2048²", lambda: with_beam(s_l_al(convex_facing=True), 3.0), field_n=2048),
+    ]
     cases += [Case(f"S-L w0 {w:g}", lambda w=w: with_beam(s_l(), w)) for w in (0.25, 0.5, 0.75, 1.5, 2.0, 2.5)]
     cases += [
         Case(f"S-L-AL 볼록 w0 {w:g}", lambda w=w: with_beam(s_l_al(convex_facing=True), w))
@@ -1398,6 +1410,7 @@ def run_case(ckpt: common.Checkpoint, case: Case) -> dict[str, Any]:
                 det_n=case.det_n,
                 surface_model=case.surface_model,
                 n_rays=case.n_rays,
+                n_max=case.n_max,
             )
         except (RuntimeError, ValueError) as ex:
             return {"error": str(ex)}
@@ -1685,6 +1698,23 @@ def _walk_text(rows: list[dict[str, Any]]) -> str:
     return ", ".join(f"{row['plane']} {row['r2_rms_rad']:.5f}" for row in rows)
 
 
+def route_summary(table: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """RK1's table: the worst R2 residual per way of crossing the focus (arm A's first leg that is not an ASM), the main
+    path only, because the ``thin`` oracle is not one."""
+    out: dict[str, dict[str, Any]] = {}
+    for row in table:
+        if "error" in row or row["case"].endswith("thin"):
+            continue
+        focus = next((leg for leg in row["routes_a"] if leg != "asm"), "asm")
+        entry = out.setdefault(focus, {"cases": 0, "worst_case": "", "r2_rms_rad": 0.0, "r2_abs_rms_rad": 0.0})
+        entry["cases"] += 1
+        if row["r2_rms_rad"] >= entry["r2_rms_rad"]:
+            entry["worst_case"] = row["case"]
+            entry["r2_rms_rad"] = row["r2_rms_rad"]
+        entry["r2_abs_rms_rad"] = max(entry["r2_abs_rms_rad"], row["r2_abs_rms_rad"])
+    return out
+
+
 def _notes(
     gating: dict[str, dict[str, Any]],
     stress: dict[str, dict[str, Any]],
@@ -1731,15 +1761,44 @@ def _notes(
         )
     for name, rows in walks.items():
         notes.append(f"R2 잔차가 생기는 곳 ({name}, 단일 팔, rad): {_walk_text(rows)}.")
+    routes_worst = route_summary(table)
+    if routes_worst:
+        cells = [
+            f"{name} {e['cases']}건, RMS {e['r2_rms_rad']:.5f}, piston 포함 {e['r2_abs_rms_rad']:.5f} "
+            f"({e['worst_case']})"
+            for name, e in sorted(routes_worst.items(), key=lambda kv: kv[1]["r2_rms_rad"])
+        ]
+        notes.append("RK1, 초점을 지나는 방식별 파동의 R2 잔차 최대 (rad): " + "; ".join(cells) + ".")
     if fresnel:
         cells = [f"w {r['w_mm']:g} mm: {r['rms_rad']:.1e} (신호 {r['signal_rms_rad']:.2f})" for r in fresnel]
-        measured = [row["r2_rms_rad"] for row in table if "r2_rms_rad" in row]
-        worst = f"범위 표에서 파동의 R2 잔차 최대 {max(measured):.3f} rad" if measured else "범위 표 없음"
+        floor = (
+            f"S-L의 R2 잔차 {sl['case']['r2']['rms_rad']:.5f} rad는 이 바닥({fresnel[0]['rms_rad']:.5f} rad)과 같은 "
+            "크기다"
+        )
         notes.append(
             "광선·파이프라인 없이 얇은 렌즈와 Fresnel 적분만으로 계산한 파동은 초점 뒤에서 R2와 rad 단위로 "
             + "; ".join(cells)
-            + f" 차이다. {worst}. 그 차이는 회절로 설명되지 않으므로 초점 영역을 지나는 route의 수치 오차로 본다 "
-            "(원인 후보: pop4._caustic_coupling이 설명하는 동심 구간의 기울기 이동, 미검증)."
+            + f" 차이다. {floor}. 수차가 커지면 파동의 R2 잔차만 늘어나므로 (위 표) 그 증가는 회절이 아니라 초점 "
+            "영역을 지나는 route의 수치 오차로 본다 (L2 앞에서 이미 대부분 생김, 원인 후보: pop4._caustic_coupling이 "
+            "설명하는 동심 구간의 기울기 이동, 미검증)."
+        )
+    by_case = {row["case"]: row for row in table}
+    if "S-L 필드 2048²" in by_case:
+        grown = ["S-L 필드 256²", "S-L 필드 1024²", "S-L 필드 1536²", "S-L 필드 2048²", "S-L 필드 2048², n_max 4096"]
+        others = ["S-L 평면 마주봄 필드 2048²", "S-L-AL 필드 2048²", "S-L-AL 볼록 w0 3 필드 2048²"]
+        cells = "; ".join(f"{name} {by_case[name]['r2_rms_rad']:.5f}" for name in grown)
+        rest = "; ".join(f"{name} {by_case[name]['r2_rms_rad']:.5f}" for name in others)
+        notes.append(
+            f"필드 격자를 키우면 S-L의 R2 잔차가 줄지 않고 오히려 커진다 (장면 격자 512²는 "
+            f"{sl['case']['r2']['rms_rad']:.5f} rad): {cells}. n_max를 올려도 줄지 않으니 캡 때문은 아니다. 같은 "
+            f"격자의 다른 사례: {rest}. 원인은 찾지 않았다 (위치는 plane_walk의 'S-L 필드 2048²'). λ/31에 비하면 "
+            "작지만 2048²를 기준 삼는 비교에서는 이 값을 알아야 한다."
+        )
+        thin, thin_sl = by_case["S-L-AL thin"], by_case["S-L thin"]
+        notes.append(
+            f"a1 오라클 thin (주 경로 아님, 게이트 아님)은 S-L-AL에서 V 편차 {thin['v_dev_rel_r1']:.3f}, RMS "
+            f"{thin['r1_rms_rad']:.3f} rad로 한도 밖이고, S-L에서는 V 편차 {thin_sl['v_dev_rel_r1']:.4f}, RMS "
+            f"{thin_sl['r1_rms_rad']:.3f} rad로 한도 안이다."
         )
     outside_r1 = [row["case"] for row in table if row.get("within_limits_r1") is False]
     outside_r2 = [row["case"] for row in table if row.get("within_limits_r2") is False]
@@ -1820,12 +1879,15 @@ def main(argv: Sequence[str] | None = None) -> None:
                 )
             }
             walks = {
-                name: _cached(ckpt, _key(kind="walk", name=name), lambda b=base: {"rows": plane_walk(b)})["rows"]
-                for name, base in (
-                    ("S-L", s_l()),
-                    ("S-L w0 2", with_beam(s_l(), 2.0)),
-                    ("S-L-AL", s_l_al()),
-                    ("S-L-AL 볼록", convex),
+                name: _cached(ckpt, _key(kind="walk", name=name), lambda b=base, n=n: {"rows": plane_walk(b, n)})[
+                    "rows"
+                ]
+                for name, base, n in (
+                    ("S-L", s_l(), GRID_SCENE),
+                    ("S-L w0 2", with_beam(s_l(), 2.0), GRID_SCENE),
+                    ("S-L-AL", s_l_al(), GRID_SCENE),
+                    ("S-L-AL 볼록", convex, GRID_SCENE),
+                    ("S-L 필드 2048²", s_l(), 2048),
                 )
             }
         fresnel = _cached(ckpt, _key(kind="fresnel"), fresnel_rows)
@@ -1852,7 +1914,8 @@ def main(argv: Sequence[str] | None = None) -> None:
         negative_controls=controls,
         checked_range={
             "gating_grid": {"field_n": GRID_SCENE, "detector_n": DET_SCENE},
-            "field_n": [256, 512, 1024, 2048],
+            "field_n": [256, 512, 1024, 1536, 2048],
+            "n_max": [2048, 4096],
             "detector_n": [128, 256, 512, 1024],
             "n_rays": [64, 128, 256],
             "surface_model": ["ray", "hybrid", "thin"],
@@ -1892,6 +1955,7 @@ def main(argv: Sequence[str] | None = None) -> None:
             "asymmetric_beam": asym,
             "sign": sign,
             "range": table,
+            "route_summary": route_summary(table),
             "plane_walk": walks,
             "fresnel_model": fresnel["rows"],
         },
