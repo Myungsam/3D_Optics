@@ -5,7 +5,7 @@ Plan lines 55 (F38), 405 (E1i), 913 (Q12). From the worktree root, one or more s
     uv run python -u scripts/bench_p0/verify/p0-v-cyl_e1i.py <section> [<section> ...]
 
 Sections: refcheck flat ghost strong chain axis default jump flip pose behind reach elliptic cf bits rod rodfine
-catalogue rotated phase. Each prints its table; the run takes one CPU slot. ``src/`` is never changed; CF1 and CF2 are
+filedefault catalogue rotated phase. Each prints its table; the run takes one CPU slot. ``src/`` is never changed; CF1 and CF2 are
 the lane's own ``e1_i_cyl45.counterfactual``, imported as the thing under test. ``p0-v-cyl.md`` cites the section behind
 each number.
 """
@@ -836,6 +836,35 @@ def sec_rodfine() -> None:
             session.close()
 
 
+def sec_filedefault() -> None:
+    """The everyday path: open the real cylinder file, change nothing. ``Session``'s default laser (w0 = ENPD / 2, waist on
+    the first vertex, the file's primary wavelength), the user grid, against the exact rod."""
+    system = load_zmx(common.zmx_path("45-940.zmx")).system
+    session, cache = open_session(system)
+    src = session.source
+    n = float(pl._resolve("default_glass_provider")().indices(system, src.wl_um)[1])
+    w0, waist = src.w0_mm[0], src.waist_s_mm
+    lo, hi = session.s_range()
+    print(f"45-940 as opened: wl {src.wl_um} w0 {src.w0_mm} waist {waist} n {n:.5f} s range ({lo:.2f}, {hi:.2f})")
+    print(f"  file warnings at load: {codes(cache.warnings)}")
+    debye = R.RodDebye(src.wl_um, w0, waist, 1.5, n, fresnel=False)
+    print("s rep N dy | y: 2 sigma, ISO, ideal, truth (Debye), x(truth) | x: 2 sigma, ideal | P/P(in) | warnings")
+    p_in = power(cache.at(-5.0))
+    for s in (1.5, 2.7, 3.2, 3.7, 4.2, 5.0, 8.0, 20.0):
+        f = cache.at(s)
+        sec = session.section_at(s)
+        half, dy = rod_grid(s, w0)
+        half = max(half, 1.2 * w0 * (1.0 + abs(s - 3.7) / 1.2)) if s > 3.0 else half
+        y, flux = rod_truth(debye, s, half, dy)
+        truth = R.moments(y, flux)[1]
+        wx, wy = widths(f)
+        grid = f"{f.representation:12s} {f.u.shape[1]}x{f.u.shape[0]} {f.dy:.5f}"
+        strong = f"{wy:8.4f} {sec.radius_wave_mm[1]:8.4f} {sec.radius_ideal_mm[1]:8.4f} {truth:8.4f} x{wy / truth:6.2f}"
+        print(f" {s:5.1f} {grid} | {strong} | {wx:7.3f} {sec.radius_ideal_mm[0]:7.3f}", end="")
+        print(f" | {power(f) / p_in:6.3f} | {codes(sec.warnings)}", flush=True)
+    session.close()
+
+
 # ---------------------------------------------------------------------------------------------- ordinary cylinders
 
 
@@ -935,7 +964,7 @@ def rotated_cylinder(radius: float, t: float, tz: float, *, half: float, tail: f
         make_surface(4, "COORDBRK", parm=(*breaks, (5, -tz), (6, 1.0)), thickness=tail),
         make_surface(5, "STANDARD", thickness=0.0),
     )
-    return build_system(surfaces, wavelengths_um=(WL,), stop_index=2, enpd_mm=None)
+    return build_system(surfaces, wavelengths_um=(WL,), stop_index=None, enpd_mm=None)
 
 
 def along_axes(f, tz: float) -> tuple[float, float]:
@@ -1062,6 +1091,7 @@ SECTIONS = {
     "bits": sec_bits,
     "rod": sec_rod,
     "rodfine": sec_rodfine,
+    "filedefault": sec_filedefault,
     "catalogue": sec_catalogue,
     "rotated": sec_rotated,
     "phase": sec_phase,
