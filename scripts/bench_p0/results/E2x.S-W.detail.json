@@ -143,6 +143,7 @@
  "scans": [],
  "brute": [],
  "direct": [],
+ "l5": {},
  "extra": {
   "table": {
    "config": {

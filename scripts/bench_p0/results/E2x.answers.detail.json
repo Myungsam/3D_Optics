@@ -135,7 +135,8 @@
       "v_weighted": 0.8891790583758877
      }
     }
-   }
+   },
+   "rebuild_vis_area": 0.6858687151503953
   },
   "S-W": {
    "scene": "S-W",
@@ -272,7 +273,8 @@
       "v_weighted": 1.0
      }
     }
-   }
+   },
+   "rebuild_vis_area": 0.9999999999986792
   },
   "S-EV-lowtilt": {
    "scene": "S-EV-lowtilt",
@@ -403,7 +405,8 @@
       "v_weighted": 0.8932152183757214
      }
     }
-   }
+   },
+   "rebuild_vis_area": 0.6821512985811353
   },
   "S-W-lowtilt": {
    "scene": "S-W-lowtilt",
@@ -534,7 +537,8 @@
       "v_weighted": 1.0
      }
     }
-   }
+   },
+   "rebuild_vis_area": 0.9999999999987543
   },
   "S-LI": {
    "scene": "S-LI",
@@ -549,9 +553,9 @@
    "w_d_mm": 0.016872252898039078,
    "s_over_w": 5.926890771748882,
    "u": 2.4090084454245154e-09,
-   "replay_wall_s": 19.821255399961956,
-   "replay_per_emitter_s": 0.05586310771738041,
-   "peak_rss_gb": 0.12134552001953125,
+   "replay_wall_s": 30.963020600029267,
+   "replay_per_emitter_s": 0.08859218794667093,
+   "peak_rss_gb": 0.1396331787109375,
    "defects": [],
    "warnings": {},
    "vis": {
@@ -585,10 +589,11 @@
    "walk_model": null,
    "same_m": {
     "rebuild_n": 128,
-    "rebuild_s": 159.24142510001548,
-    "rebuild_vs_replay_i": 0.00018533761727141545,
-    "rebuild_vs_replay_mutual": 0.0281371052611389
-   }
+    "rebuild_s": 90.07197549997363,
+    "rebuild_vs_replay_i": 0.00018533761727141683,
+    "rebuild_vs_replay_mutual": 0.028137105261138842
+   },
+   "rebuild_vis_area": 0.9998608068363625
   }
  },
  "window": {

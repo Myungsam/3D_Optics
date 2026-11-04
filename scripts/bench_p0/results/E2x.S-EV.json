@@ -1576,7 +1576,7 @@
   "비차단. 세 질문의 답은 E2x.answers."
  ],
  "env": {
-  "git_commit": "c00b35dcce8954195dee05aef115872cdd1d2585",
+  "git_commit": "c4d80d6d02fbb423a62082457b72cccc16a5644f",
   "git_dirty": false,
   "python": "3.12.10",
   "numpy": "2.5.4",
@@ -1591,47 +1591,47 @@
   "cpu_logical": 8,
   "cpu_physical": 8,
   "ram_total_gb": 31.51043701171875,
-  "ram_available_gb": 9.599063873291016,
+  "ram_available_gb": 8.952285766601562,
   "power": {
    "source": "AC",
    "battery_percent": 77
   },
   "cpu_other": {
-   "others_pct": 81.32572152042364,
+   "others_pct": 68.75074584648245,
    "window_s": 0.5,
-   "n_processes": 919,
-   "n_denied": 2,
+   "n_processes": 961,
+   "n_denied": 10,
    "top": [
     {
-     "pid": 54544,
+     "pid": 47400,
      "name": "python.exe",
-     "pct": 10.251632214391371
+     "pct": 16.2790773707671
     },
     {
-     "pid": 25200,
+     "pid": 46196,
      "name": "python.exe",
-     "pct": 8.764847263188745
-    },
-    {
-     "pid": 18980,
-     "name": "svchost.exe",
-     "pct": 8.720948005184967
+     "pct": 6.769907421902543
     },
     {
      "pid": 34988,
      "name": "python.exe",
-     "pct": 8.212557706068829
+     "pct": 6.691462469103837
     },
     {
-     "pid": 22688,
+     "pid": 61388,
      "name": "python.exe",
-     "pct": 8.192902886991064
+     "pct": 6.667555648249493
+    },
+    {
+     "pid": 40224,
+     "name": "python.exe",
+     "pct": 6.568568764406015
     }
    ]
   },
   "quick": false,
   "official": false,
-  "time_utc": "2026-11-04T20:05:22+00:00",
+  "time_utc": "2026-11-04T21:09:04+00:00",
   "checkpoints": {}
  }
 }

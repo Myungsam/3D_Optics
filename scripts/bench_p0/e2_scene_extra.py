@@ -1190,7 +1190,7 @@ def run_answers() -> None:
     common.write_result(
         "E2x.answers",
         "사용자 보고",
-        "AC-34는 S-EV′, S-W′ 권장. 재구축은 S-EV, S-W에서만 이김. S-EV′ 픽셀 값 수정 권장. S-LI 결함 2건 수정됨 (비차단)",
+        "AC-34는 S-EV′, S-W′ 권장. 재구축은 S-EV, S-W에서만 이김. S-EV′ 픽셀 값 수정 권장. S-LI 결함 수정됨 (비차단)",
         criteria,
         proposals={
             "ac34.even_opd_scene": "S-EV-lowtilt",
