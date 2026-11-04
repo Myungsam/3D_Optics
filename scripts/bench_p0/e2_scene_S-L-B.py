@@ -74,7 +74,6 @@ F26_LIMIT_RAD = 0.05  # plan line 284
 F26_POINTS = 29  # σ across the band where the excursion is read
 F26_ENVS = (1, 2, 3, 5, 9, 13, 17, 21)  # and N_σ/2, the rule's own end
 L3_ENVS = (2, 3, 5, 9, 13, 17, 21)  # and N_σ/2
-DET_CHECK = (512, 256, 128, 64)
 NOT_6 = "§6 아님"
 BRUTE_TITLE = "브루트포스"  # the two titles of the driver's --scans on this scene
 RULE_TITLE = "규칙"
@@ -722,17 +721,8 @@ def run_f26() -> None:
         base = _base_maps(case)
         rows = l3_on_off(config, base, ckpt)
         rule_job = l3_rule_job(config, ckpt)
-    full = mt.v_mutual(base.mutual, base.ia, base.ib)
-    grids = []
-    for n in DET_CHECK:
-        if base.n % n == 0:
-            coarse = base.at(n)
-            grids.append(
-                {"det_n": n, "v_area_dev": abs(mt.v_mutual(coarse.mutual, coarse.ia, coarse.ib) - full) / full}
-            )
-    half_mm = bs.s_l_b().detector.half_width_mm
-    versus = against_reference(base, RayReference(), half_mm)
-    _store(f26=table, l3=rows, l3_rule_job=rule_job, base_vs_ray=versus, det_area=grids)
+    versus = against_reference(base, RayReference(), bs.s_l_b().detector.half_width_mm)
+    _store(f26=table, l3=rows, l3_rule_job=rule_job, base_vs_ray=versus)
 
 
 def run_envelope() -> None:
@@ -880,7 +870,6 @@ def run_merge() -> None:
             "rev": REV,
             "reference": detail.get("reference", {}),
             "base_vs_ray": detail.get("base_vs_ray", {}),
-            "det_area": detail.get("det_area", []),
             "f26_rows": detail.get("f26", {}).get("rows", []),
             "l3_rule_job": detail.get("l3_rule_job", {}),
             "l3_rows": [
@@ -931,12 +920,17 @@ def notes_of(case: dict[str, Any]) -> list[str]:
             "L1, L3를 쓰지 않으므로 계획 284의 L3 규칙은 이 조합에 영향이 없다. 시험값과 L3 켬·끔 비교는 "
             "E2.S-L-B.envelope.json에 있다."
         )
-    out.append(
-        "검출 격자 사다리의 변화가 정확히 0인 것은 같은 픽셀을 다시 읽기 때문이다. 이 사다리는 |I|와 V로는 실패할 수 "
-        f"없고, {case['final_row']['det_n']}²의 근거는 "
-        f"Nyquist({case['rule']['nyquist_px_per_fringe']:.1f} px/무늬, 하한 4)와 "
-        "면적 V 합의 수렴(E2.S-L-B.envelope.json의 params.det_area)이다."
-    )
+    det_rows = [row for row in case["table"] if row["factor"] == "det_n" and row.get("no_job")]
+    if det_rows:
+        worded = ", ".join(
+            f"{row['value']}²: dI {row['change']['i_rel_l2']:.1e}, V 사용률 {row['change']['v_usage']:.1e}, "
+            f"면적 V {row['change']['area_usage']:.1e}"
+            for row in det_rows
+        )
+        out.append(
+            f"검출 격자 행은 기준 맵에서 잡 없이 판정한다(391fc95): {worded}. 사다리가 {det_rows[-1]['value']}²에서 "
+            f"끝나므로 그 아래 여유는 재지 않았다. Nyquist {case['rule']['nyquist_px_per_fringe']:.1f} px/무늬(하한 4)."
+        )
     rule_job = _load().get("l3_rule_job")
     if rule_job and rule_job.get("lut_rule"):
         rule = rule_job["lut_rule"]
