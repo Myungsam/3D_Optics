@@ -207,12 +207,12 @@ def sec_lens() -> None:
     print(f"AL100200G, lambda {wl}, rim on the flat back {a:.4f}, focus {f_b} behind it; source a plane-wave disc D 85")
     print("delta | rep N dx | I rel L2, phase RMS rad, piston rad, power scale | warnings")
     session, cache = open_session(system, PlaneWaveSource(wl, 85.0))
-    for delta in (-100.0, -20.0, -5.0, -1.0, -0.2, 0.0, 0.2, 1.0, 5.0, 20.0):
+    for delta in (-1.0, -0.3, -0.1, -0.05, 0.0, 0.05, 0.1, 0.3, 1.0):
         s = 19.0 + f_b + delta
         if s > session.s_range()[1]:
             continue
         field = cache.at(s)
-        i_err, rms, scale, piston, n_pts = compare(field, plane, s - 19.0, beam_reach(a, f_b, delta, wl))
+        i_err, rms, scale, piston, n_pts = compare(field, plane, s - 19.0, beam_reach(a, f_b, delta, wl), n_points=60)
         warn = sorted({w[0] for w in session.section_at(s).warnings})
         print(f" {delta:7.2f} | {row_cells(field, i_err, rms, piston, scale, n_pts)} | {warn}", flush=True)
     session.close()
