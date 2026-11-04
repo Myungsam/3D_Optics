@@ -5,8 +5,8 @@ Plan lines 55 (F38), 405 (E1i), 913 (Q12). From the worktree root, one or more s
     uv run python -u scripts/bench_p0/verify/p0-v-cyl_e1i.py <section> [<section> ...]
 
 Sections: refcheck flat ghost strong chain axis default jump flip pose behind reach elliptic cf bits rod rodfine
-filedefault catalogue rotated phase. Each prints its table; the run takes one CPU slot. ``src/`` is never changed; CF1 and CF2 are
-the lane's own ``e1_i_cyl45.counterfactual``, imported as the thing under test. ``p0-v-cyl.md`` cites the section behind
+filedefault catalogue rotated phase. Each prints its table; the run takes one CPU slot. ``src/`` is never changed; CF1
+and CF2 are the lane's own ``e1_i_cyl45.counterfactual``, imported as the thing under test. ``p0-v-cyl.md`` cites the section behind
 each number.
 """
 
@@ -837,8 +837,8 @@ def sec_rodfine() -> None:
 
 
 def sec_filedefault() -> None:
-    """The everyday path: open the real cylinder file, change nothing. ``Session``'s default laser (w0 = ENPD / 2, waist on
-    the first vertex, the file's primary wavelength), the user grid, against the exact rod."""
+    """The everyday path: open the real cylinder file, change nothing. ``Session``'s default laser (w0 = ENPD / 2, waist
+    on the first vertex, the file's primary wavelength), the user grid, against the exact rod."""
     system = load_zmx(common.zmx_path("45-940.zmx")).system
     session, cache = open_session(system)
     src = session.source
