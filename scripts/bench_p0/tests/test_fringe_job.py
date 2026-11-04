@@ -345,6 +345,48 @@ def test_four_step_row_through_the_job(d_um: float) -> None:
     assert row["v_four_step_off_centre"] == pytest.approx(row["v_four_step_dense_off_centre"], abs=2e-3)
 
 
+def _synthetic_maps(n: int, half_mm: float, w_mm: float, period_mm: float | None) -> e2.Maps:
+    """Two Gaussian arms, equal, with fringes along x when ``period_mm`` is given."""
+    pitch = 2.0 * half_mm / n
+    axis = (np.arange(n) - n // 2) * pitch
+    x, y = np.meshgrid(axis, axis)
+    arm = np.exp(-2.0 * (x * x + y * y) / (w_mm * w_mm))
+    phase = np.zeros_like(x) if period_mm is None else 2.0 * np.pi * x / period_mm
+    return e2.Maps(arm, arm, arm * np.exp(1j * phase), n)
+
+
+def test_a_detector_row_judges_the_image_and_can_fail() -> None:
+    """A fringe-free beam on ±8 mm passes 256² and fails 16². Fringes of 150 µm, as S-T at α = 2 mrad, pass at 8 px per
+    fringe and fail below, at 4 px and under 2 px: the same samples, read through the row's cubic spline."""
+    smooth = _synthetic_maps(1024, 8.0, 2.0, None)
+    assert e2.passes_quarter(e2.detector_row(smooth, 256)["change"])
+    low = e2.detector_row(smooth, 16)
+    assert not e2.passes_quarter(low["change"])
+    assert low["no_job"]
+    assert low["kernel"] == e2.DET_KERNEL
+    assert low["other_kernels"]["i_rel_l2_fourier"] < low["change"]["i_rel_l2"]  # why Fourier cannot be the kernel
+
+    fringes = _synthetic_maps(1024, 6.0, 2.0, 0.15)
+    pitch_ok = e2.detector_row(fringes, 512)  # 6.4 px per fringe
+    coarse = e2.detector_row(fringes, 256)  # 3.2 px
+    aliased = e2.detector_row(fringes, 64)  # 0.8 px
+    assert pitch_ok["change"]["i_rel_l2"] < coarse["change"]["i_rel_l2"] < aliased["change"]["i_rel_l2"]
+    assert not e2.passes_quarter(coarse["change"])
+    assert not e2.passes_quarter(aliased["change"])
+
+
+def test_detector_controls_include_the_fringes_nyquist() -> None:
+    """On a frame with fringes a second control sits below 2 px per fringe; a frame without has only 16²."""
+    fringes = _synthetic_maps(1024, 6.0, 2.0, 0.15)
+    rows = e2.det_controls(fringes, {"nyquist_px_per_fringe": 6.4, "det_n": 512})
+    assert [r["det_n"] for r in rows] == [16, 128]
+    assert all(r["failed"] for r in rows)
+    smooth = _synthetic_maps(1024, 8.0, 2.0, None)
+    only = e2.det_controls(smooth, {"nyquist_px_per_fringe": 1e9, "det_n": 256})
+    assert [r["det_n"] for r in only] == [16]
+    assert only[0]["failed"]
+
+
 def test_half_integer_u_against_the_sinc() -> None:
     """§6.4: S-S at u = 1.5 with the rule's M, against the area integral, with the shear overlap removed."""
     d_um = bs.d_for_u_um(1.5, 0.2)
