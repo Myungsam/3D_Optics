@@ -39,6 +39,7 @@ from proto.bridge import (
     Detector,
     IdealLens,
     Mirror,
+    Pass,
     PathSystem,
     ZmxSpan,
     build_path_system,
@@ -62,6 +63,7 @@ from optray.contracts.source_imaging_types import LaserSource, PointSource
 from optray.contracts.wave_types import Field, GridSpec, pilot_from_waist
 from optray.contracts.zmx_types import Aperture, Decenter, LensSystem, build_system, make_surface
 from optray.geometry.frames import decenter_transform, surface_frames
+from optray.gui.adapters.side_view_real import build_side_view
 from optray.sources.gsm_pipeline import _gauss_mode
 from optray.trace.tracer import trace
 from optray.zmx.load import load_zmx
@@ -624,6 +626,79 @@ def scenes_against_kernel() -> dict[str, Any]:
     }
 
 
+# ---- the three bridge findings of E1h, measured again -------------------------------------------------------------
+
+
+def e1h_findings() -> dict[str, Any]:
+    """Against a direct pipeline on the same file, with the fix and with what the fix replaced."""
+    glass = default_glass()
+
+    def direct_chief(system: LensSystem, source: PointSource) -> Any:
+        built = pl._Build(pl.WavePipeline(system, glass, source, GRIDS["256"]), None, False)
+        built._prepare()
+        return built.chief
+
+    # rule 6 on a stop with no aperture, a decentred aperture on the other face of its glass
+    la = load("LA1131")
+    decentred = Aperture("circ", 0.0, 5.0, 5.0, 0.5, 0.0, False)
+    surfaces = list(la.surfaces)
+    surfaces[1] = replace(surfaces[1], apertures=(), semi_diameter_auto=True)
+    surfaces[2] = replace(surfaces[2], apertures=(decentred,), semi_diameter_auto=True)
+    system = replace(la, surfaces=tuple(surfaces))
+    source = PointSource(WL, (0.0, 1.0), 100.0, 0.05)
+    bench = BenchSource(replace(source, distance_mm=1.0), frame_at((0, 0, -100.0), x=(1, 0, 0)))
+    direct = direct_chief(system, source)
+    path = build_path_system([whole_file(system)], bench, BenchOptions())
+    stop = path.system.surfaces[path.system.stop_index]
+    wrong = tuple(replace(s, apertures=(decentred,)) if s.index == stop.index else s for s in path.system.surfaces)
+    aim_target_mm = float(np.nanmax(np.abs(chief_ray(path).pos[1:] - direct.pos[1:])))
+    aperture_first = chief_ray(replace(path, system=replace(path.system, surfaces=wrong)))
+    aperture_first_mm = float(np.nanmax(np.abs(aperture_first.pos[1:] - direct.pos[1:])))
+
+    # an anchor stop and a point source: the side view's fan
+    point = BenchSource(PointSource(WL, (0.0, 1.0), 1.0, 0.05), frame_at((0, 0, -50.0), x=(1, 0, 0)))
+    folded = build_path_system(
+        [Mirror((0.0, 0.0, 0.0), (0.0, 1.0, -1.0), None, "M"), Detector((0.0, 50.0, 0.0), (0.0, -1.0, 0.0))], point, OFF
+    )
+    fan = build_side_view(folded.system, folded.glass, WL, 3, source=folded.source).ray_paths
+    bare = replace(folded, system=replace(folded.system, enpd_mm=None))
+    bare_fan = build_side_view(bare.system, bare.glass, WL, 3, source=bare.source).ray_paths
+
+    # no STOP keyword, SURF 1 decentres: its stop_index is 1
+    lens = load("landscape").surfaces[2]
+    decentre = ((1, 1.5), (2, -0.7), (3, 0.0), (4, 0.0), (5, 0.0), (6, 0.0))
+    no_stop = build_system(
+        [
+            make_surface(0, thickness=80.0),
+            make_surface(1, "COORDBRK", parm=decentre, thickness=5.0),
+            make_surface(2, curv=lens.curv, thickness=lens.thickness, glass_name=lens.glass_name),
+            make_surface(3, thickness=90.0),
+            make_surface(4),
+        ],
+        enpd_mm=6.0,
+        wavelengths_um=(WL,),
+    )
+    source = PointSource(WL, (0.0, 10.0), 80.0, 0.02)
+    bench = BenchSource(replace(source, distance_mm=1.0), frame_at((0, 0, -80.0), x=(1, 0, 0)))
+    direct = direct_chief(no_stop, source)
+    kept = build_path_system([whole_file(no_stop)], bench, OFF)
+    anchored = build_path_system([Pass((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), None, "P"), whole_file(no_stop)], bench, OFF)
+    anchored_chief = chief_ray(anchored)
+    return {
+        "rule6_aim_target_mm": aim_target_mm,
+        "rule6_aperture_first_mm": aperture_first_mm,
+        "anchor_enpd_mm": folded.system.enpd_mm,
+        "anchor_fan_spread_mm": float(np.max(np.ptp(fan[:, -1], axis=0))),
+        "anchor_fan_spread_without_enpd_mm": float(np.max(np.ptp(bare_fan[:, -1], axis=0))),
+        "no_stop_file_mm": float(np.nanmax(np.abs(chief_ray(kept).pos[1:] - direct.pos[1:]))),
+        "no_stop_file_stop": kept.origin[kept.system.stop_index].role,
+        "no_stop_file_with_anchor_mm": max(
+            float(np.linalg.norm(anchored_chief.pos[anchored.surface_index("", k), 0] - direct.pos[k, 0]))
+            for k in range(1, 5)
+        ),
+    }
+
+
 # ---- negative controls ---------------------------------------------------------------------------------------------
 
 
@@ -931,6 +1006,7 @@ def main() -> None:
         print("ac50 done", flush=True)
         scene_rows = cached("scenes", {}, scenes_against_kernel)
         print("scenes done", flush=True)
+        e1h_rows = cached("e1h", {}, e1h_findings)
         negative = controls()
 
     rejected = [r for r in copy_rows if "rejected" in r]
@@ -1058,6 +1134,12 @@ def main() -> None:
         "계획 문구와 다르므로 lead 확인 필요.",
         "규칙 6 해석: LED의 w는 파이프라인 pilot(원뿔 전체, 3θ·r)이 아니라 1/e² 반경 r·tan θ다. "
         "그래야 5w로 만든 부품에 구경이 안 붙는다(lead 결정, 2026-11-04).",
+        "E1h가 찾은 브리지 결함 3건을 고쳤다(params.e1h_findings, 고치기 전 값을 함께 잰다): "
+        f"규칙 6이 옮기던 조준점 {e1h_rows['rule6_aperture_first_mm']:.3f} → {e1h_rows['rule6_aim_target_mm']:.1e} mm, "
+        f"앵커 stop의 팬 폭 {e1h_rows['anchor_fan_spread_without_enpd_mm']:g} → "
+        f"{e1h_rows['anchor_fan_spread_mm']:.2f} mm, "
+        f"STOP 없는 파일 {e1h_rows['no_stop_file_with_anchor_mm']:.3f} → {e1h_rows['no_stop_file_mm']:.1e} mm. "
+        "E1h 스크립트의 'stop 플래그 제거' 대조 3개는 이 규칙에서 앵커를 만들지 않으므로 다시 심어야 한다.",
         f"장면 {scene_rows['arms']}개 팔의 주광선은 장면 시험의 독립 광선 코드와 일치한다: "
         f"위치 {scene_rows['q_mm']:.1e} mm, 방향 {scene_rows['d']:.1e}, OPL {scene_rows['opl_mm']:.1e} mm. "
         f"장면당 한 점은 run_arm까지 돌렸다({scene_rows['runs']}개 팔).",
@@ -1108,6 +1190,7 @@ def main() -> None:
         "ac50": ac50_rows,
         "ac50_review": review_rows,
         "scenes_vs_kernel": scene_rows,
+        "e1h_findings": e1h_rows,
     }
     common.write_result(
         "E1a",
@@ -1131,6 +1214,7 @@ def main() -> None:
     print("f36", f36_rows)
     print("ac50 worst", measured, "proposal", proposed, "without the hard clip", unclipped)
     print("scenes", scene_rows)
+    print("e1h findings", e1h_rows)
 
 
 if __name__ == "__main__":

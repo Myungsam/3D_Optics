@@ -23,6 +23,7 @@ from proto.bridge import (
     IdealLens,
     Mirror,
     Pass,
+    PathSystem,
     ZmxSpan,
     build_path_system,
     chief_opl_mm,
@@ -46,7 +47,9 @@ from optray.contracts.optics_types import Frame, RayBundle
 from optray.contracts.source_imaging_types import LaserSource, PlaneWaveSource, PointSource
 from optray.contracts.wave_types import Field, GridSpec
 from optray.contracts.zmx_types import Aperture, Decenter, build_system, make_surface
+from optray.geometry.apertures import aperture_pass
 from optray.geometry.frames import _rotation, decenter_transform, surface_frames
+from optray.gui.adapters.side_view_real import FAN_FILL, build_side_view
 from optray.trace.tracer import trace
 from optray.zmx.load import load_zmx
 from tests.data.bench_scenes import (
@@ -560,7 +563,7 @@ def test_rule6_zmx_extents_follow_the_physical_part() -> None:
     )
     assert not isinstance(path, BridgeRejected)
     assert [(r.r_mm, r.added) for r in path.extents] == [(4.0, True), (4.0, True)]
-    assert all(s.apertures for s in path.system.surfaces[2:4])
+    assert all(path.system.surfaces[path.surface_index("", k)].apertures for k in (1, 2))
     # an explicit aperture stays alone and first (pipeline.py:1431 reads the stop's first aperture): none is added
     la = load("LA1131")
     explicit = build_path_system([whole_file(la)], BenchSource(laser(5.0), waist_frame()))
@@ -1007,3 +1010,142 @@ def test_chief_gap_sees_an_oblique_ideal_lens_without_the_patch() -> None:
     arm = run_arm(path, GRID)
     assert not isinstance(arm, BridgeRejected)
     assert arm.chief_gap_mm > 0.1  # f = 100, h = 1, 100 mm after the lens: the chief crosses the axis at 1 mm off
+
+
+# ---- the three bridge findings of E1h (scripts/bench_p0/results/E1h.json) -----------------------------------------
+
+
+def _direct_chief(system, source):
+    """The chief a direct Session's pipeline takes on the file itself."""
+    built = pl._Build(pl.WavePipeline(system, default_glass(), source, GRID), None, False)
+    built._prepare()
+    return built.chief
+
+
+def _stop_with_a_decentred_glass_run():
+    """LA1131 with no aperture on its stop S1 and a decentred one on S2, the other face of the same glass."""
+    la = load("LA1131")
+    decentred = Aperture("circ", 0.0, 5.0, 5.0, 0.5, 0.0, False)
+    surfaces = list(la.surfaces)
+    surfaces[1] = replace(surfaces[1], apertures=(), semi_diameter_auto=True)
+    surfaces[2] = replace(surfaces[2], apertures=(decentred,), semi_diameter_auto=True)
+    source = PointSource(WL, (0.0, 1.0), 100.0, 0.05)
+    bench = BenchSource(replace(source, distance_mm=1.0), frame_at((0, 0, -100.0), x=(1, 0, 0)))
+    return replace(la, surfaces=tuple(surfaces)), source, bench, decentred
+
+
+def test_rule6_on_a_stop_without_an_aperture_leaves_the_aim_target_alone() -> None:
+    """E1h: rule 6's decentred aperture became the stop's first, so the chief moved 0.50 mm off a direct Session's."""
+    system, source, bench, decentred = _stop_with_a_decentred_glass_run()
+    direct = _direct_chief(system, source)
+    assert np.abs(direct.pos[1, 0][:2]).max() <= 1e-9  # a Session aims at the vertex
+    path = build_path_system([whole_file(system)], bench, BenchOptions())
+    assert not isinstance(path, BridgeRejected)
+    stop = path.system.surfaces[path.system.stop_index]
+    assert stop.apertures, "rule 6 must still clip this stop"
+    assert np.nanmax(np.abs(chief_ray(path).pos[1:] - direct.pos[1:])) <= 1e-9
+    # the physical extent still clips where it is: centred on x = 0.5, radius 5
+    passed = aperture_pass(stop, np.array([5.4, -4.4, -4.6, 5.6]), np.zeros(4))
+    assert passed.tolist() == [True, True, False, False]
+    # negative control: that aperture first is the defect, and the comparison sees it
+    wrong = replace(stop, apertures=(decentred,))
+    surfaces = tuple(wrong if s.index == stop.index else s for s in path.system.surfaces)
+    moved = chief_ray(replace(path, system=replace(path.system, surfaces=surfaces)))
+    assert np.abs(moved.pos[1, 0] - direct.pos[1, 0]).max() == pytest.approx(0.5, abs=1e-6)
+
+
+def test_rule6_keeps_a_stop_with_its_own_aperture_as_the_file_wrote_it() -> None:
+    """No placeholder where none is needed: a centred extent, or an aperture the file already has."""
+    plain = build_path_system([whole_file(load("plate_coordbrk20"))], BenchSource(laser(9.0), waist_frame()))
+    assert not isinstance(plain, BridgeRejected)
+    assert [len(s.apertures) for s in plain.system.surfaces if s.is_stop] == [1]
+    la = load("LA1131")
+    own = build_path_system([whole_file(la)], BenchSource(laser(5.0), waist_frame()))
+    assert not isinstance(own, BridgeRejected)
+    assert own.system.surfaces[1].apertures == la.surfaces[1].apertures
+
+
+def _fan_spread(path: PathSystem, wl_um: float) -> float:
+    fan = build_side_view(path.system, path.glass, wl_um, 3, source=path.source).ray_paths
+    return float(np.max(np.ptp(fan[:, -1], axis=0)))
+
+
+def test_an_anchor_stop_carries_a_point_sources_beam_size() -> None:
+    """E1h: enpd None and no semi-diameter gave the side view's fan a radius of 0 (rule 7's second clause)."""
+    source = BenchSource(PointSource(WL, (0.0, 1.0), 1.0, 0.05), frame_at((0, 0, -50.0), x=(1, 0, 0)))
+    elements = [Mirror((0.0, 0.0, 0.0), (0.0, 1.0, -1.0), None, "M"), Detector((0.0, 50.0, 0.0), (0.0, -1.0, 0.0))]
+    path = build_path_system(elements, source, OFF)
+    assert not isinstance(path, BridgeRejected)
+    assert path.origin[path.system.stop_index].role == "anchor"
+    assert path.system.surfaces[path.system.stop_index].semi_diameter == 0.0
+    diameter = 2.0 * 50.0 * math.tan(math.asin(0.05))
+    assert path.system.enpd_mm == pytest.approx(diameter)
+    # the fan leaves the emitter and is ±FAN_FILL·a at the anchor, 50 mm on: twice that at the detector, 100 mm on.
+    # The emitter sits 1 mm off the axis, so the fan is not quite symmetric about it (rel 2e-4)
+    assert _fan_spread(path, WL) == pytest.approx(2.0 * FAN_FILL * diameter, rel=1e-3)
+
+
+def test_the_s_l_b_arm_with_the_anchor_stop_has_its_beam_size_too() -> None:
+    """The arm E1h named. With the LED's 1/e² half angle known, the beam is that one, as in rule 6."""
+    scene = resolved(s_l_b())
+    path = arm_path(scene, 0)
+    assert not isinstance(path, BridgeRejected)
+    assert path.origin[path.system.stop_index].role == "anchor"
+    theta = scene.source.theta_rad
+    assert path.system.enpd_mm == pytest.approx(2.0 * 100.0 * math.tan(theta))
+    assert _fan_spread(path, scene.source.wl_um) > 0.1
+
+
+def _no_stop_file_with_a_decentred_first_surface():
+    lens = load("landscape").surfaces[2]
+    decentre = ((1, 1.5), (2, -0.7), (3, 0.0), (4, 0.0), (5, 0.0), (6, 0.0))
+    return build_system(
+        [
+            make_surface(0, thickness=80.0),
+            make_surface(1, "COORDBRK", parm=decentre, thickness=5.0),
+            make_surface(2, curv=lens.curv, thickness=lens.thickness, glass_name=lens.glass_name),
+            make_surface(3, thickness=90.0),
+            make_surface(4),
+        ],
+        enpd_mm=6.0,
+        wavelengths_um=(WL,),
+    )
+
+
+def test_a_file_without_a_stop_aims_where_a_session_aims() -> None:
+    """E1h: stop_index is 1 with no STOP keyword, so a Session aims at SURF 1's frame; an anchor on the source axis
+    landed 1.76 mm away."""
+    system = _no_stop_file_with_a_decentred_first_surface()
+    assert not any(s.is_stop for s in system.surfaces) and system.stop_index == 1
+    source = PointSource(WL, (0.0, 10.0), 80.0, 0.02)
+    direct = _direct_chief(system, source)
+    bench = BenchSource(replace(source, distance_mm=1.0), frame_at((0, 0, -80.0), x=(1, 0, 0)))
+    path = build_path_system([whole_file(system)], bench, OFF)
+    assert not isinstance(path, BridgeRejected)
+    assert [o.role for o in path.origin][:2] == ["object", "zmx"] and path.system.stop_index == 1
+    assert np.nanmax(np.abs(chief_ray(path).pos[1:] - direct.pos[1:])) <= 1e-9
+    # negative control: the anchor rule, as a file further down a path still gets it, misses by E1h's 1.76 mm
+    anchored = build_path_system([Pass((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), None, "P"), whole_file(system)], bench, OFF)
+    assert not isinstance(anchored, BridgeRejected)
+    assert anchored.origin[anchored.system.stop_index].role == "anchor"
+    chief = chief_ray(anchored)
+    misses = [np.linalg.norm(chief.pos[anchored.surface_index("", k), 0] - direct.pos[k, 0]) for k in range(1, 5)]
+    assert max(misses) == pytest.approx(1.757, abs=2e-3)
+
+
+def test_a_flagged_stop_further_down_still_wins_over_the_files_implicit_one() -> None:
+    """Rule 7's order: the implicit stop is only for a path with no ``is_stop`` at all."""
+    first = _no_stop_file_with_a_decentred_first_surface()
+    second = load("plate")
+    path = build_path_system(
+        [
+            ZmxSpan(first, rigid(), "A"),
+            ZmxSpan(second, rigid(t=(0.0, 0.0, 200.0)), "B"),
+            Detector((0, 0, 400.0), (0, 0, 1.0)),
+        ],
+        BenchSource(laser(), waist_frame()),
+        OFF,
+    )
+    assert not isinstance(path, BridgeRejected)
+    assert path.origin[path.system.stop_index].part == "B"
+    assert sum(s.is_stop for s in path.system.surfaces) == 1
