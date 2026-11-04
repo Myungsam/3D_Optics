@@ -24282,6 +24282,43 @@
      "job_vs_reference": 1.8552740521859648
     }
    ]
+  },
+  "driver_l0": [
+   {
+    "frame": "alpha=0.25,offset=0",
+    "v_demod_usage": 0.005671665304459948,
+    "v_demod_abs_usage": 1.3818490754729884,
+    "v_demod_bias_usage": 1.376085926772131
+   },
+   {
+    "frame": "alpha=0.5,offset=0",
+    "v_demod_usage": 0.005759006740111825,
+    "v_demod_abs_usage": 2.59538530651119,
+    "v_demod_bias_usage": 2.593312087542482
+   },
+   {
+    "frame": "alpha=1,offset=0",
+    "v_demod_usage": 0.019624231351833745,
+    "v_demod_abs_usage": 2.6900847511177286,
+    "v_demod_bias_usage": 2.710104718278882
+   },
+   {
+    "frame": "alpha=2,offset=0",
+    "v_demod_usage": 0.06418948099936456,
+    "v_demod_abs_usage": 2.3279302777975337,
+    "v_demod_bias_usage": 2.3751604815885132
+   },
+   {
+    "frame": "alpha=2,offset=6",
+    "v_demod_usage": 0.043352151448199885,
+    "v_demod_abs_usage": 1.1300283154792374,
+    "v_demod_bias_usage": 1.1608799921235566
+   }
+  ],
+  "driver_l0_planted": {
+   "v_demod_usage": 1.8223739207957077,
+   "v_demod_abs_usage": 1.355539306000745,
+   "v_demod_bias_usage": 1.1608799921235566
   }
  },
  "common": {
