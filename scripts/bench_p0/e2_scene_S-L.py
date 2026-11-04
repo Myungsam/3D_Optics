@@ -27,7 +27,7 @@ differs from the final combination only by how the air arm is built. So this scr
   reported here, not fixed (preamble rule 1).
 - ``grid_truth``: what each arm really ran on. ``FringeResult.warnings`` does not hold build warnings, and a laser's
   grid may be promoted (``GridSpec.n_max``), so a rung's label is not its grid.
-- ``upsampled_rel_l2``: the detector rungs. The driver's change is exactly 0 on each of them, so it cannot fail.
+- The detector rungs below the driver's: ``e2_samples.detector_row``, from the base map with no job.
 - ``model_maps``: an independent reference for the intensity, no ``optray`` in it: rays from the kernel of
   ``tests/unit/infra/test_bench_scenes.py`` (OPL, energy along rays) times the paraxial Gaussian of the ray matrix taken
   from that kernel. A cross-check, not a gate: the plan names no such reference, and p0-e1e owns the phase map.
@@ -62,7 +62,6 @@ from proto import metrics as mt
 from proto.bridge import run_arm, with_wavelength
 from proto.fringe_job import GridRuleViolation, JobConfig, plan_job, run_scene
 from proto.scene_path import resolved
-from scipy.interpolate import RectBivariateSpline
 
 from tests.data import bench_scenes as bs
 from tests.data.bench_scenes import Scene
@@ -113,21 +112,12 @@ def against(run: e2.Maps, base: e2.Maps) -> dict[str, float]:
     return out
 
 
-def upsampled_rel_l2(coarse: e2.Maps, fine: e2.Maps) -> float:
-    """Do the coarse pixels still hold the map? Their cubic spline on the fine pixels they span, against those. The
-    driver's change cannot say: it compares the pixels both grids have, and a detector grid only picks where to evaluate
-    the same field, so those are the same numbers and the change is exactly 0 on every rung."""
-    step = fine.n // coarse.n
-    index = ((np.arange(coarse.n) - coarse.n // 2) * step).astype(np.float64)
-    wanted = np.arange(int(index[0]), int(index[-1]) + 1)
-    spline = RectBivariateSpline(index, index, coarse.intensity, kx=3, ky=3)
-    inside = fine.n // 2 + wanted
-    return mt.rel_l2(
-        spline(wanted.astype(np.float64), wanted.astype(np.float64)), fine.intensity[np.ix_(inside, inside)]
-    )
-
-
 # --- ladder ---------------------------------------------------------------------------------------------------------
+
+
+def _passes_full(change: dict[str, float]) -> bool:
+    fine = change.get("area_usage", 0.0) <= 1.0 and change["v_usage"] <= 1.0
+    return fine and change["i_rel_l2"] <= e2.LIMIT_I
 
 
 def rung(scene: Scene, config: JobConfig, base: e2.Maps, label: str) -> dict[str, Any]:
@@ -138,11 +128,6 @@ def rung(scene: Scene, config: JobConfig, base: e2.Maps, label: str) -> dict[str
         return {"label": label, "field_n": config.field_n, "det_n": config.det_n, "refused": str(ex)}
     maps = e2.Maps.of(result)
     change = against(maps, base)
-    quarter, full = e2.passes_quarter(change), change["v_usage"] <= 1.0 and change["i_rel_l2"] <= e2.LIMIT_I
-    if maps.n < base.n:
-        change["i_upsampled_rel_l2"] = upsampled_rel_l2(maps, base)
-        quarter = quarter and change["i_upsampled_rel_l2"] <= e2.QUARTER["i_rel_l2"]
-        full = full and change["i_upsampled_rel_l2"] <= e2.LIMIT_I
     row: dict[str, Any] = {
         "label": label,
         "field_n": config.field_n,
@@ -152,8 +137,8 @@ def rung(scene: Scene, config: JobConfig, base: e2.Maps, label: str) -> dict[str
         "defects": list(result.defects),
         "v_mutual": v_of(maps),
         **change,
-        "passes_quarter": quarter,
-        "passes_full": full,
+        "passes_quarter": e2.passes_quarter(change),
+        "passes_full": _passes_full(change),
     }
     target = scene.targets.get("v_ray")
     if target is not None:
@@ -176,8 +161,18 @@ def ladder(tag: str, scene: Scene, base: JobConfig, final: JobConfig, ckpt: comm
         print(f"  {tag} {label}: {_line(out)}", flush=True)
         return out
 
+    def det_row(n: int) -> dict[str, Any]:
+        def make() -> dict[str, Any]:
+            out = e2.detector_row(base_maps(), n)
+            quarter, full = e2.passes_quarter(out["change"]), _passes_full(out["change"])
+            return {"label": f"det_n={n}", **out, "passes_quarter": quarter, "passes_full": full}
+
+        out = cached(ckpt, {"rev": REV, "kind": "det", "tag": tag, "n": n, "base": base.key()}, make)
+        print(f"  {tag} det_n={n}: {_line(out)}", flush=True)
+        return out
+
     rows = [row(replace(base, field_n=v), f"field_n={v}") for v in FIELD_RUNGS]
-    rows += [row(replace(base, det_n=v), f"det_n={v}") for v in DET_RUNGS]
+    rows += [det_row(v) for v in DET_RUNGS]
     above = replace(base, field_n=FIELD_ABOVE)
     finest = row(above, f"field_n={FIELD_ABOVE}")
     final_row = row(final, "final")
@@ -196,10 +191,15 @@ def ladder(tag: str, scene: Scene, base: JobConfig, final: JobConfig, ckpt: comm
 def _line(row: dict[str, Any]) -> str:
     if "refused" in row:
         return f"refused: {row['refused'][:120]}"
+    if row.get("no_job"):
+        change, other = row["change"], row["other_kernels"]
+        return (
+            f"no job: dI={change['i_rel_l2']:.2e} dV={change['v_usage']:.2e} area={change['area_usage']:.2e} "
+            f"bilinear={other['i_rel_l2_bilinear']:.2e} fourier={other['i_rel_l2_fourier']:.2e}"
+        )
     return (
         f"det={row['det_n']} wall={row['wall_s']:.2f}s dI={row['i_rel_l2']:.2e} dV={row['v_usage']:.3f} "
         f"dM={row['mutual_rel_l2']:.2e} phase={row['phase_rms_rad']:.2e} V={row['v_mutual']:.5f} "
-        f"up={row.get('i_upsampled_rel_l2', 0.0):.2e} "
         f"warn={row['warnings']} defects={row['defects']}"
     )
 
@@ -826,6 +826,16 @@ def notes_of(detail: dict[str, Any], checks: dict[str, Any]) -> list[str]:
     control = l3["control_near_focus"]
     kinds = sorted({k for b in bands for k in b["representations"]})
     decisions = sorted({b["lut_rule"]["decision"] for b in bands})
+    det_text = "; ".join(
+        f"{n}²: |I| {rows[f'det_n={n}']['change']['i_rel_l2']:.1e}, 픽셀 V 사용률 "
+        f"{rows[f'det_n={n}']['change']['v_usage']:.1e}, 면적 V 사용률 {rows[f'det_n={n}']['change']['area_usage']:.1e}"
+        for n in DET_RUNGS
+    )
+    det_control = "; ".join(
+        f"{c['title']}: |I| {c['change']['i_rel_l2']:.1e}, 픽셀 V 사용률 {c['change']['v_usage']:.2f}, "
+        f"탈락 = {c['failed']}"
+        for c in entry["det_controls"]
+    )
     drift = {row["field_n"]: row for row in checks["drift"]["rows"]}
     small = checks["drift"]["small_beams"]
     pistons = ", ".join(
@@ -871,12 +881,11 @@ def notes_of(detail: dict[str, Any], checks: dict[str, Any]) -> list[str]:
         f"드라이버의 음성 대조 '{driver_thin['name']}'은 이 장면에서 잡히지 않는다(ok = {driver_thin['ok']}): "
         f"{driver_thin['observed']}. 같은 결함을 기준점 대비 세기는 잡는다({thin['i_rel_l2']:.2e} > {i_limit:g}). "
         "이 행이 남으면 공식 --timed의 합격 쓰기를 write_result가 거부한다: lead 결정 필요.",
-        "검출 사다리는 실패할 수 없다: 검출 격자는 같은 필드를 어디서 평가할지만 고르므로 공통 픽셀의 변화가 "
-        "정확히 0이다. 그래서 3차 스플라인으로 세밀 격자에 올려 따로 쟀다"
-        f"(최저 {DET_RUNGS[-1]}²에서 {rows[f'det_n={DET_RUNGS[-1]}']['i_upsampled_rel_l2']:.2e}, "
-        f"¼ 규칙 탈락 단 {det['first_quarter_fail'] or '없음'}). "
-        "검출 256²는 계획의 가장 낮은 단이지 이 장면의 한계가 아니다. M_B 기움이 있으면 무늬가 검출 격자를 정한다"
-        "(params.scene_checks.tilt).",
+        "검출 사다리는 드라이버의 detector_row로 판정한다: 작업 없이 기준 맵에서, 표본을 3차 B-스플라인으로 "
+        "기준 격자에 "
+        f"복원한다. {det_text}. 대조 {det_control}. ¼ 규칙 탈락 단 {det['first_quarter_fail'] or '없음'}"
+        f"(시험 범위 {DET_RUNGS[-1]}²까지). 최종 {row['det_n']}²는 계획의 가장 낮은 단이지 이 장면의 한계가 아니다. "
+        "M_B 기움이 있으면 무늬가 검출 격자를 정한다(params.scene_checks.tilt).",
         "기준점이 수렴점은 아니다. 필드를 512²보다 올리면 렌즈 팔의 위상이 움직인다(v1.1 결함 후보, 고치지 않고 보고). "
         f"512² 대비 합 위상 [rad] {pistons}, N의 {checks['drift']['piston_exponent']:.1f}제곱으로 자라고 반지름 방향 "
         f"잔물결이 있다. 공기 팔은 축상 위상 오차 {air:.0e} rad 이하로 움직이지 않는다. "
@@ -953,9 +962,9 @@ def main(argv: list[str] | None = None) -> int:
         criteria,
         recovery=prior.get("recovery", []),
         proposals=prior.get("proposals", {}),
-        negative_controls=[*detail["negatives"], *controls],
+        negative_controls=list({c["name"]: c for c in (*prior.get("negative_controls", ()), *controls)}.values()),
         checked_range={
-            "cases": [c["label"] for c in detail["cases"]],
+            **prior.get("checked_range", {}),
             "field_n": sorted({*FIELD_RUNGS, *DRIFT_FIELDS}),
             "w0_mm": [1.0, *SMALL_BEAMS_MM],
             "det_n": sorted({*DET_RUNGS, 1024}),
