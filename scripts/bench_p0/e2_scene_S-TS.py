@@ -29,6 +29,10 @@ Stages
                 ``mutual`` at Δ), sit on the envelope's slope with their mean at Δ − 3λ/8, so the report can show that
                 bias; the dense integral gets the same number with no job. Centred frames, Δ ∓ λ/8, ∓ 3λ/8, are what is
                 judged. The control: a phase step of π/4 instead of π/2.
+    ``det``     What a coarser detector really loses. The driver's ``det_n`` rows read 0 by construction: they compare
+                only the coarse grid's pixels, and a pixel is computed the same on any grid. Here the base map is sampled
+                at n², brought back to the base grid by a cubic spline and compared there (I, V per pixel), with area V
+                from the coarse sum: no job. The control: n = 16 must fail.
     ``bits``    sha256 of the three maps at each driver case's final combination, under the code of this commit. Run it
                 on two commits and the note says whether a bit moved (``--label`` names a checkout with no git). The
                 control: one more emitter along x must change the hash.
@@ -54,6 +58,7 @@ from proto import metrics as mt
 from proto import references as rf
 from proto.fringe_job import JobConfig, run_scene
 from proto.sampling import Band, emitter_points, spectrum_nodes, window_half_width
+from scipy import ndimage
 
 from tests.data import bench_scenes as bs
 from tests.data.bench_scenes import Scene, delta_t_for_opd_mm
@@ -78,6 +83,8 @@ QUICK_FOUR_N = 128
 DRIVER_STEPS = (0.0, 1.0, 2.0, 3.0)
 CENTRED_STEPS = (-1.5, -0.5, 0.5, 1.5)
 DENSE_EMITTERS = 2001
+DET_CONTROL = 16  # far too coarse for a beam of w = 2 mm on ±8 mm
+DET_GRIDS = (512, 256, 128, DET_CONTROL)
 
 # Plan §6.4b, for the report only: V(Δ, d), Δ = 0, 2, 4, 8, 16 µm.
 TABLE_OPD_UM = (0.0, 2.0, 4.0, 8.0, 16.0)
@@ -353,6 +360,59 @@ def four_stage(ckpt: common.Checkpoint) -> dict[str, Any]:
     return {"rows": rows, "control": control}
 
 
+def _upsampled(maps: e2.Maps, n: int) -> e2.Maps:
+    """``maps`` on a grid of ``n``, by a cubic spline through its pixels (coarse pixel ``i`` is ``i·s`` here). The last
+    ``s − 1`` rows and columns have no coarse pixel past them: the map is dark there, the spline holds its edge."""
+    s = n // maps.n
+    axis = np.arange(n) / s
+    grid = np.meshgrid(axis, axis, indexing="ij")
+
+    def up(values: np.ndarray) -> np.ndarray:
+        return ndimage.map_coordinates(values, grid, order=3, mode="nearest")
+
+    return e2.Maps(up(maps.ia), up(maps.ib), up(maps.mutual.real) + 1j * up(maps.mutual.imag), n)
+
+
+def det_stage(ckpt: common.Checkpoint) -> list[dict[str, Any]]:
+    rows = []
+    for case in e2.scene_cases(SCENE)[: 1 if common.quick() else None]:
+        rule_m, info = e2.rule_of(case.scene)
+        base = e2.base_config(case.scene, rule_m)
+        path = e2.map_dir(SCENE) / f"{common.param_hash(e2._key(case.scene, case.label, base, 'base'))}.npz"
+        if not path.is_file():
+            print(f"  det {case.label}: no base map at {path.name}", flush=True)
+            continue
+        fine = e2.Maps.load(path)
+        model = rf.UnfoldedScene(case.scene)
+        d_mm = model.shear_opd_um()[0] * 1e-3
+        w_mm = case.scene.source.w_mm
+        v_fine = mt.v_area(fine.mutual, fine.ia, fine.ib, shear_mm=d_mm, w_mm=w_mm)
+        for n in DET_GRIDS:
+            key = {"rev": REV, "driver": e2.REV, "stage": "det", "label": case.label, "n": n, "base": fine.n}
+            found = ckpt.get(key)
+            if found is None:
+                coarse = fine.at(n)
+                back = _upsampled(coarse, fine.n)
+                compare = mt.compare_v_pixels(back.v_map, fine.v_map, fine.intensity)
+                v_coarse = mt.v_area(coarse.mutual, coarse.ia, coarse.ib, shear_mm=d_mm, w_mm=w_mm)
+                found = ckpt.put(
+                    key,
+                    {
+                        "label": case.label,
+                        "n": n,
+                        "i_rel_l2": mt.rel_l2(back.intensity, fine.intensity),
+                        "v_usage": compare.max_usage,
+                        "v_area": v_coarse,
+                        "v_area_base": v_fine,
+                        "v_area_usage": abs(v_coarse - v_fine) / float(mt.v_tolerance(v_fine)),
+                        "px_per_fringe_256": info["nyquist_px_per_fringe"],
+                    },
+                )
+            print(f"  det {found}", flush=True)
+            rows.append(found)
+    return rows
+
+
 def _map_hash(config: JobConfig, scene: Scene) -> str:
     maps = e2.Maps.of(run_scene(scene, config))
     digest = hashlib.sha256()
@@ -410,6 +470,15 @@ def criteria_of(extra: dict[str, Any]) -> list[common.Criterion]:
             worst(rows, "v_area_usage_1d", 1.0, f"{title} 면적 V 사용률 (§6.4b 1-D 적분)")
             worst(rows, "v_pixel_usage", 1.0, f"{title} 픽셀 V 사용률")
             worst(rows, "i_rel_l2_ref", e2.LIMIT_I, f"{title} 세기 rel L2")
+    det = [r for r in extra.get("det", []) if r["n"] != DET_CONTROL]
+    for key, limit, title in (
+        ("i_rel_l2", e2.QUARTER["i_rel_l2"], "검출 격자 보간 세기 rel L2 (¼ 규칙)"),
+        ("v_usage", e2.QUARTER["v_usage"], "검출 격자 보간 픽셀 V 사용률 (¼ 규칙)"),
+        ("v_area_usage", e2.QUARTER["v_usage"], "검출 격자 면적 V 사용률 (¼ 규칙)"),
+    ):
+        if det:
+            row = max(det, key=lambda r: r[key])
+            out.append(common.Criterion(PREFIX + title, row[key], limit, "<=", case=f"{row['label']}, n={row['n']}"))
     four = extra.get("four")
     if four:
         centred = [r for r in four["rows"] if r["frames"] == "centred"]
@@ -445,6 +514,19 @@ def controls_of(extra: dict[str, Any]) -> list[dict[str, Any]]:
                 "expected": "별칭이 밝은 픽셀에 온다 (F17a). 같은 프레임의 규칙 N은 통과",
                 "observed": _observed(row),
                 "ok": _caught(row),
+            }
+        )
+    planted = [r for r in extra.get("det", []) if r["n"] == DET_CONTROL]
+    if planted:
+        row = min(planted, key=lambda r: r["i_rel_l2"])
+        out.append(
+            {
+                "name": f"{PREFIX}검출 {DET_CONTROL}² (모든 사례)",
+                "expected": "보간 세기 또는 픽셀 V가 ¼ 규칙을 넘는다: 이 측정은 실패할 수 있다",
+                "observed": f"최소 {row['label']}: 세기 rel L2 {row['i_rel_l2']:.2e}, V 사용률 {row['v_usage']:.2f}",
+                "ok": all(
+                    r["i_rel_l2"] > e2.QUARTER["i_rel_l2"] or r["v_usage"] > e2.QUARTER["v_usage"] for r in planted
+                ),
             }
         )
     four = extra.get("four")
@@ -485,6 +567,11 @@ def notes_of(extra: dict[str, Any]) -> list[str]:
         notes.append(
             f"{NOTE_PREFIX}4-step 원인: 드라이버 첫 프레임은 평균 OPD가 Δ − 3λ/8이라 포락선 기울기만큼 V가 치우친다. "
             "조밀 적분이 같은 값을 내므로 잡의 결함이 아니라 프레임 위치의 문제다."
+        )
+    if extra.get("det"):
+        notes.append(
+            f"{NOTE_PREFIX}드라이버의 det_n 사다리는 dI = dV = 0이 구조상 정해져 있다(같은 픽셀만 비교). "
+            "검출 격자 판단은 det 단계의 보간 비교와 Nyquist 시험으로 한다."
         )
     runs = {k: v for k, v in (extra.get("bits") or {}).items() if k != "control"}
     if runs:
@@ -555,7 +642,7 @@ def write(extra: dict[str, Any]) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--stage", choices=("rule", "table", "window", "plant", "l1", "four", "bits"))
+    parser.add_argument("--stage", choices=("rule", "table", "window", "plant", "l1", "four", "det", "bits"))
     parser.add_argument("--label", help="--stage bits: the name of this code, when the checkout has no git")
     args = parser.parse_args(argv)
     path = common.results_dir() / f"{EXTRA}.detail.json"
@@ -568,6 +655,7 @@ def main(argv: list[str] | None = None) -> int:
         "plant": plant_stage,
         "l1": l1_stage,
         "four": four_stage,
+        "det": det_stage,
     }
     with common.cpu_slots(1):
         for name, stage in stages.items():
