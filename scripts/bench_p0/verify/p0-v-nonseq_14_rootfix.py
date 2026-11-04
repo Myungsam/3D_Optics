@@ -19,6 +19,10 @@ twice
    a Newton
    stop near a double root (its floor grows as the slope falls) can no longer crowd out the true second root.
 4. **Newton is held to its bracket.** A result outside it falls back to bisection.
+5. **A Newton result off the surface is dropped.** At an exact double root the slope is rounding: ``dt = -g/den`` can be
+   1.5 mm while the round-off floor, which divides by the same ``den``, calls it converged, and the free last step takes
+   it (``tracer.py:193-196``, copied in ``proto/roots.py``; repro in check 12). The tracer has to stay bit-identical, so
+   the helper checks the result instead. Exact quadrics get only this check.
 
 Run: uv run python scripts/bench_p0/verify/p0-v-nonseq_14_rootfix.py
 Numbers on rays: ``p0-v-nonseq_04_roots.py`` (fix columns), whole path: ``p0-v-nonseq_06_fullpath.py --fixed``.
@@ -46,6 +50,7 @@ REFINE_LEVELS = 3
 REFINE_PARTS = 8
 SAME_ROOT_MM = 1e-3
 FALLBACK_BISECTIONS = 52
+OFF_SURFACE_MM = 1e-6
 
 
 def _nodes(surface, p, d, lo, hi, parts: int):
@@ -164,12 +169,33 @@ def _bracket(surface, p, d, lo, hi, bins: int):
     )
 
 
+def _on_surface(surface, hit: np.ndarray) -> np.ndarray:
+    """False where a Newton result is not on the surface (see point 5 of the module docstring)."""
+    z = np.broadcast_to(R.T._sag_fn(surface.kind)(surface, hit[:, 0], hit[:, 1])[0], hit[:, 0].shape)
+    with np.errstate(invalid="ignore"):
+        return np.abs(hit[:, 2] - z) <= OFF_SURFACE_MM
+
+
+def _exact_quadric(surface, p, d, extent, bounds, t_min, t_max, bins, stats):
+    """The prototype, with an off-surface result removed and the columns closed up."""
+    hits = R.forward_hits(surface, p, d, extent, bounds, t_min=t_min, t_max=t_max, bins=bins, stats=stats)
+    for col in (0, 1):
+        live = np.flatnonzero(np.isfinite(hits.t[:, col]))
+        if live.size:
+            off = live[~_on_surface(surface, hits.hit[live, col])]
+            hits.t[off, col] = np.nan
+    swap = np.flatnonzero(np.isnan(hits.t[:, 0]) & np.isfinite(hits.t[:, 1]))
+    for arr in (hits.t, hits.hit, hits.grad):
+        arr[swap] = arr[swap][:, ::-1]
+    return hits
+
+
 def forward_hits_fixed(
     surface, p, d, extent=None, bounds=None, *, t_min=R.T_EPS, t_max=None, bins=None, stats=None, **_
 ):
     """``proto.roots.forward_hits`` with the changes of the module docstring. Same call, same ``Hits``."""
     if extent is None or R.T._is_exact_quadric(surface):
-        return R.forward_hits(surface, p, d, extent, bounds, t_min=t_min, t_max=t_max, bins=bins, stats=stats)
+        return _exact_quadric(surface, p, d, extent, bounds, t_min, t_max, bins, stats)
     n = p.shape[0]
     tmin = np.broadcast_to(np.asarray(t_min, dtype=np.float64), (n,))
     t0 = -np.sum(p * d, axis=1)
@@ -178,23 +204,33 @@ def forward_hits_fixed(
     gmax = math.inf if bounds is None else bounds.gmax
     mono = np.abs(d[:, 2]) > gmax * np.hypot(d[:, 0], d[:, 1])
     primary = np.where(on1, t1, np.where(on2, t2, plane))
-    ta, hit_a, grad_a = np.full(n, np.nan), np.full((n, 3), np.nan), np.full((n, 2), np.nan)
-    ok_a = np.zeros(n, dtype=bool)
-    idx = np.flatnonzero(np.isfinite(primary))
-    if idx.size:
-        ta[idx], hit_a[idx], grad_a[idx], ok_a[idx] = R._newton(surface, pr[idx], d[idx], primary[idx])
+
+    def newton(mask, seed):
+        t, hit, grad = np.full(n, np.nan), np.full((n, 3), np.nan), np.full((n, 2), np.nan)
+        ok = np.zeros(n, dtype=bool)
+        idx = np.flatnonzero(mask)
+        if idx.size:
+            t[idx], hit[idx], grad[idx], ok[idx] = R._newton(surface, pr[idx], d[idx], seed[idx])
+            ok[idx] &= _on_surface(surface, hit[idx])
+        return t, hit, grad, ok
+
+    ta, hit_a, grad_a, ok_a = newton(np.isfinite(primary), primary)
+    tb, hit_b, grad_b, ok_b = newton(on1 & on2 & ~mono, t2)
     in_a = ok_a & extent.contains(hit_a[:, 0], hit_a[:, 1])
+    in_b = ok_b & extent.contains(hit_b[:, 0], hit_b[:, 1])
     with np.errstate(invalid="ignore"):
         good_a = in_a & (t0 + ta > tmin)
+        good_b = in_b & (t0 + tb > tmin)
     need = ~mono | ~in_a
     tn = np.full((n, 2), np.nan)
     hn = np.full((n, 2, 3), np.nan)
     gn = np.full((n, 2, 2), np.nan)
-    tn[good_a, 0], hn[good_a, 0], gn[good_a, 0] = (t0 + ta)[good_a], hit_a[good_a], grad_a[good_a]
-    idx = np.flatnonzero(need)
+    settled = good_a & ~need
+    tn[settled, 0], hn[settled, 0], gn[settled, 0] = (t0 + ta)[settled], hit_a[settled], grad_a[settled]
     if stats is not None:
         stats.rays += n
-        stats.newton_rays += int(np.count_nonzero(np.isfinite(primary)))
+        stats.newton_rays += int(np.count_nonzero(np.isfinite(primary)) + np.count_nonzero(on1 & on2 & ~mono))
+    idx = np.flatnonzero(need)
     if idx.size == 0:
         return R.Hits(tn, hn, gn)
     pb, db = pr[idx], d[idx]
@@ -207,26 +243,22 @@ def forward_hits_fixed(
     live = np.flatnonzero((hi > lo) & np.isfinite(lo) & np.isfinite(hi))
     if stats is not None:
         stats.bracket_rays += live.size
-    if live.size == 0:
-        return R.Hits(tn, hn, gn)
     parts = bins or (R.BINS_ODDASPHE if surface.kind == "ODDASPHE" else R.BINS)
-    rows, t, hit, grad = _bracket(surface, pb[live], db[live], lo[live], hi[live], parts)
-    if rows.size == 0:
+    t_br, hit_br, grad_br, ray_br = np.empty(0), np.empty((0, 3)), np.empty((0, 2)), np.empty(0, dtype=np.int64)
+    if live.size:
+        rows, t, hit, grad = _bracket(surface, pb[live], db[live], lo[live], hi[live], parts)
+        target = idx[live[rows]]
+        t_abs = t0[target] + t
+        keep = extent.contains(hit[:, 0], hit[:, 1]) & (t_abs > tmin[target])
+        ray_br, t_br, hit_br, grad_br = target[keep], t_abs[keep], hit[keep], grad[keep]
+    sel_a, sel_b = np.flatnonzero(good_a & need), np.flatnonzero(good_b & need)
+    all_ray = np.concatenate([sel_a, sel_b, ray_br])
+    if all_ray.size == 0:
         return R.Hits(tn, hn, gn)
-    target = idx[live[rows]]
-    t_abs = t0[target] + t
-    keep = extent.contains(hit[:, 0], hit[:, 1]) & (t_abs > tmin[target])
-    target, t_abs, hit, grad = target[keep], t_abs[keep], hit[keep], grad[keep]
-    if target.size == 0:
-        return R.Hits(tn, hn, gn)
-    # merge: seed roots first in the sort of equal times, one value per root, nearest two kept
-    rays = np.unique(target)
-    has_seed = np.isfinite(tn[rays, 0])
-    all_ray = np.concatenate([rays[has_seed], target])
-    all_t = np.concatenate([tn[rays, 0][has_seed], t_abs])
-    all_hit = np.concatenate([hn[rays, 0][has_seed], hit])
-    all_grad = np.concatenate([gn[rays, 0][has_seed], grad])
-    is_seed = np.concatenate([np.ones(int(has_seed.sum()), bool), np.zeros(t_abs.size, bool)])
+    all_t = np.concatenate([(t0 + ta)[sel_a], (t0 + tb)[sel_b], t_br])
+    all_hit = np.concatenate([hit_a[sel_a], hit_b[sel_b], hit_br])
+    all_grad = np.concatenate([grad_a[sel_a], grad_b[sel_b], grad_br])
+    is_seed = np.concatenate([np.ones(sel_a.size + sel_b.size, bool), np.zeros(t_br.size, bool)])
     dd = d[all_ray]
     with np.errstate(invalid="ignore"):
         slope = dd[:, 2] - all_grad[:, 0] * dd[:, 0] - all_grad[:, 1] * dd[:, 1]
@@ -240,9 +272,6 @@ def forward_hits_fixed(
         slope[order],
     )
     # walk the sorted roots: a neighbour within SAME_ROOT_MM with the same slope sign is the same root
-    tn[rays] = np.nan
-    hn[rays] = np.nan
-    gn[rays] = np.nan
     i = 0
     m = all_ray.size
     while i < m:
@@ -255,11 +284,11 @@ def forward_hits_fixed(
             and all_t[j] - all_t[i] <= SAME_ROOT_MM
             and (slope[j] * slope[i] > 0.0 or all_t[j] - all_t[i] <= 1e-12)
         ):
-            if is_seed[j]:
+            if is_seed[j] and not is_seed[best]:
                 best = j
             j += 1
-        column = 0 if not np.isfinite(tn[ray, 0]) else 1
         if not np.isfinite(tn[ray, 1]):
+            column = 0 if not np.isfinite(tn[ray, 0]) else 1
             tn[ray, column], hn[ray, column], gn[ray, column] = all_t[best], all_hit[best], all_grad[best]
         i = j
     return R.Hits(tn, hn, gn)

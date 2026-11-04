@@ -198,6 +198,36 @@ def example_ax2510() -> dict:
     return {"found": False}
 
 
+def example_free_step() -> dict:
+    """v1.1 ``_intersect`` and the prototype's copy: a ray within rounding of tangent on 45-940 S1 returns ``fail =
+    0`` with a
+    hit 0.35 mm off the surface and t off by exactly 1.5 mm. Exact: a double root at 4.378."""
+    from optray.trace import tracer as T
+
+    s = ref.loadable()["45-940"].surfaces[1]
+    p = np.array([[1.1300103608584102, -1.5250416962863698, -1.639540476824879]])
+    d = np.array([[0.6941151794970548, 0.5622786121435276, 0.4494962512832779]])
+    hit, t, grad, fail = T._intersect(s, p, d)
+    c = mp.mpf(s.curv)
+    pm, dm = [mp.mpf(float(v)) for v in p[0]], [mp.mpf(float(v)) for v in d[0]]
+    a = c * (dm[1] ** 2 + dm[2] ** 2)
+    b = c * (pm[1] * dm[1] + pm[2] * dm[2]) - dm[2]
+    e = c * (pm[1] ** 2 + pm[2] ** 2) - 2 * pm[2]
+    root = mp.sqrt(b * b - a * e)
+    fixed = rootfix.forward_hits_fixed(s, p, d, Extent("rect", 5.0, 1.5), None)
+    return {
+        "case": "45-940 S1, v1.1 trace: free Newton step at an exact double root",
+        "p": p[0].tolist(),
+        "d": d[0].tolist(),
+        "exact_roots": [float((-b - root) / a), float((-b + root) / a)],
+        "intersect_t": float(t[0]),
+        "intersect_fail": int(fail[0]),
+        "intersect_hit": hit[0].tolist(),
+        "residual_mm": float(hit[0, 2] - ref.own_sag(s, np.asarray(hit[0, 0]), np.asarray(hit[0, 1]))),
+        "proposed_rule": fixed.t[0].tolist(),
+    }
+
+
 def example_tree() -> dict:
     """A lens on the gull wing: glass above the surface, flat back. First case's ray, whole tree, rule and proposal."""
     system = build_system(
@@ -247,6 +277,7 @@ def example_tree() -> dict:
 def main() -> None:
     rows = [case_row(*case) for case in CASES]
     rows.append(example_ax2510())
+    rows.append(example_free_step())
     print(json.dumps({"cases": rows, "tree": example_tree()}, indent=1, default=str))
 
 

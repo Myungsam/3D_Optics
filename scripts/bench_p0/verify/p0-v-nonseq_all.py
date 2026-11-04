@@ -36,6 +36,7 @@ CHECKS = {
     "10": (MP, "p0-v-nonseq_10_diverged.py", ["--n", "200000"]),
     "04ax": (NO_MP, "p0-v-nonseq_04_roots.py", ["--part", "real", "--only", "AX2510", "--n", "800"]),
     "13": (NO_MP, "p0-v-nonseq_13_gap_table.py", ["--part", "tjbg"]),
+    "13s": (NO_MP, "p0-v-nonseq_13_gap_table.py", ["--part", "s"]),
     "14": (NO_MP, "p0-v-nonseq_14_rootfix.py", []),
     "06fix": (NO_MP, "p0-v-nonseq_06_fullpath.py", ["--synthetic", "--fixed", "--n", "600"]),
     "04fix": (NO_MP, "p0-v-nonseq_04_roots.py", ["--part", "synthetic", "--n", "800"]),

@@ -15,7 +15,7 @@ bits with ``trace``, which is the floor an AC-25 limit has to clear in M1.
 ``gates``: each candidate gate on the fixed launch: the clean reading, the reading with jitter, what it drops, and the
 smallest planted defect that trips it (vertex shift, tilt, glass index, curvature, comparison plane shift).
 
-Run: uv run python scripts/bench_p0/verify/p0-v-nonseq_13_gap_table.py [--part tjbg] [--n 400000] [--file NAME ...]
+Run: uv run python scripts/bench_p0/verify/p0-v-nonseq_13_gap_table.py [--part tjbgs] [--n 400000] [--file NAME ...]
 """
 
 from __future__ import annotations
@@ -496,6 +496,28 @@ def part_gates() -> dict:
     return res
 
 
+def part_seeds() -> dict:
+    """The jitter floor is one draw: the gates' readings over other seeds and at two ulps, on the fixed launch."""
+    out = {}
+    real = Jitter.__init__
+
+    for seed, ulps in ((11, 1.0), (22, 1.0), (33, 1.0), (11, 2.0), (22, 2.0)):
+
+        def init(self, _seed, _ulps=1.0, seed=seed, ulps=ulps):
+            real(self, seed, ulps)
+
+        Jitter.__init__ = init
+        try:
+            c, div = fixed_compared(None, jitter=True)
+        finally:
+            Jitter.__init__ = real
+        reading = gate_reading(c)
+        out[f"seed {seed} ulps {ulps:g}"] = {"diverged": div, **reading}
+        short = {k: (float(f"{v['pos']:.2e}"), float(f"{v['dir']:.2e}")) for k, v in reading.items()}
+        print(f"seed {seed} ulps {ulps:g} diverged {div}", short, flush=True)
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--part", default="tjbg")
@@ -512,6 +534,8 @@ def main() -> None:
             res["batch"] = part_batch()
         if "g" in args.part:
             res["gates"] = part_gates()
+        if "s" in args.part:
+            res["seeds"] = part_seeds()
     OUT.with_suffix(f".{args.part}.json").write_text(json.dumps(res, indent=1, default=str), encoding="utf-8")
 
 

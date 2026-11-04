@@ -301,7 +301,7 @@ def evaluate(name: str, surface, ext: Extent, n: int, rng) -> dict:
         mechanisms: dict[str, int] = {}
         first_miss_big_chord = 0
         first_miss_always = first_miss_fine = first_miss_plan = 0
-        fix_missed = fix_first = fix_extra = 0
+        fix_missed = fix_first = fix_extra = fix_below = 0
         fix_examples = []
         second_duplicate = 0
         examples = []
@@ -337,12 +337,20 @@ def evaluate(name: str, surface, ext: Extent, n: int, rng) -> dict:
             plan_missed += int(bool(miss_plan))
             got_fix = [t for t in fix_hits.t[i] if np.isfinite(t)]
             miss_fix = [t for t in want if not got_fix or min(abs(t - v) for v in got_fix) > 1e-6]
-            fix_missed += int(bool(miss_fix))
+            below = (
+                bool(miss_fix)
+                and len(got_fix) == 2
+                and got_fix[1] - got_fix[0] < 1e-5
+                and abs(want[0] - got_fix[0]) <= 1e-6
+                and abs(want[0] - got_fix[1]) <= 1e-5
+            )
+            fix_below += int(below)
+            fix_missed += int(bool(miss_fix) and not below)
             fix_first += int(not got_fix or min(abs(want[0] - v) for v in got_fix) > 1e-6)
             for t in got_fix:
                 if min(abs(t - v) for v in tr) > 1e-6 and abs(float(ref.own_g(surface, pp, dd, np.asarray(t)))) > 1e-9:
                     fix_extra += 1
-            if miss_fix and len(fix_examples) < 6:
+            if miss_fix and not below and len(fix_examples) < 6:
                 fix_examples.append(
                     {
                         "p": pp.tolist(),
@@ -404,6 +412,7 @@ def evaluate(name: str, surface, ext: Extent, n: int, rng) -> dict:
             "fix_missed": fix_missed,
             "fix_first_missed": fix_first,
             "fix_extra": fix_extra,
+            "fix_pair_below_resolution": fix_below,
             "fix_examples": fix_examples,
             "first_missed_variant_always_bracket_16_64": first_miss_always,
             "first_missed_variant_always_bracket_256": first_miss_fine,
@@ -514,7 +523,8 @@ def main() -> None:
                         f" plan {f['plan_rule_missed']}(first {f['first_missed_plan_rule']})"
                         f" always-bracket first {f['first_missed_variant_always_bracket_16_64']}"
                         f"/{f['first_missed_variant_always_bracket_256']}"
-                        f" fix {f['fix_missed']}(first {f['fix_first_missed']}, xtr {f['fix_extra']})"
+                        f" fix {f['fix_missed']}(first {f['fix_first_missed']}, xtr {f['fix_extra']},"
+                        f" below {f['fix_pair_below_resolution']})"
                         f" xtr {f['extra']} >2:{f['rays_gt2_roots']} {f['mechanisms'] or ''}"
                     )
             print(name, "|", " | ".join(line), flush=True)
