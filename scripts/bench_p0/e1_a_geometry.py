@@ -6,9 +6,10 @@ and commit). ``OPTRAY_BENCH_QUICK=1`` is a smoke test: two files, one pose, one 
 Gating (the plan's row): ``mirror_fold``, ``MPD124-M01``, ``PS810-A``, ``plate_coordbrk20``, ``45-089``, ``AL100200G``
 rebuilt through the bridge with ``extent_apertures=False``, laser 0.6328 µm, w0 = 1 mm (MPD124 2 mm, AL100200G 5 mm),
 waist at s = −20 mm. Original and bridge are compared at the **same s**, in front of and behind every surface, at the
-surface and at the end plane: frame ≤ 1e-11 mm, chief OPL ≤ 1e-9 mm, complex ``u`` rel L2 ≤ 1e-6. Each file runs in four rigid
-poses (the part and the source moved together, plan line 313), on 256² (cap 512²) and on the default 512² (cap 2048²),
-through the analysis segment and through ``input_field``. The row names no pose or grid; these are this script's choice.
+surface and at the end plane: frame ≤ 1e-11 mm, chief OPL ≤ 1e-9 mm, complex ``u`` rel L2 ≤ 1e-6. Each file runs in four
+rigid poses (the part and the source moved together, plan line 313), on 256² (cap 512²) and on the default 512² (cap
+2048²), through the analysis segment and through ``input_field``. The row names no pose or grid; these are this
+script's choice.
 
 Not gating, same limits: rule 3 copies a forward span, which makes the row above nearly a copy test, so the recomposed
 placements are measured too. ``split``: every real surface its own element (``after`` and |ΔV| recomposed; labels
@@ -488,13 +489,60 @@ def ac50_case(name: str, w0: float, waist: float, grid_name: str) -> dict[str, A
         other_grid += not same_grid(a, b)
         values.append((intensity_rel_l2_any_grid(a, b), float(s)))
     worst, at = max(values, key=lambda x: x[0])
+    a, b = ca.at(at), cb.at(at)
     out.update(
         worst_i_rel_l2=worst,
         at_s=at,
         median_i_rel_l2=float(np.median([v for v, _ in values])),
         planes=len(values),
         other_grid_planes=other_grid,
+        pitch_rel=abs(a.dx / b.dx - 1.0),
+        interpolation_floor=interpolation_floor(a, b),
     )
+    return out
+
+
+def interpolation_floor(a: Field, b: Field) -> float:
+    """What the spline alone costs: ``a``'s own intensity taken to ``b``'s pitch and back, rel L2 against itself."""
+    ia = np.abs(a.u.astype(np.complex128)) ** 2
+    ny, nx = ia.shape
+    yy, xx = np.indices(ia.shape, dtype=np.float64)
+    forth = a.dy / b.dy, a.dx / b.dx
+    there = map_coordinates(ia, [(yy - ny // 2) / forth[0] + ny // 2, (xx - nx // 2) / forth[1] + nx // 2], order=3)
+    back = map_coordinates(there, [(yy - ny // 2) * forth[0] + ny // 2, (xx - nx // 2) * forth[1] + nx // 2], order=3)
+    return float(np.linalg.norm(ia - back) / np.linalg.norm(ia))
+
+
+def ac50_review_formula() -> list[dict[str, Any]]:
+    """The plan's AC-50b number against its source (``.omc/research/optical-bench/arch/g.py``): that script multiplies
+    the resampled intensity by ``ratio**-2``, although ``|u|²`` is already a density on either grid."""
+    glass = default_glass()
+    system = load("LA1131")
+    grid = GridSpec(n=256, preview_n=256)
+    out = []
+    for w0, waist in ((1.0, -10.0), (1.0, -100.0), (2.0, 0.0)):
+        source = laser(w0, waist)
+        pipe = pl.WavePipeline(system, glass, source, grid)
+        c0 = pipe.build_cache()
+        c1 = direct_pipeline(system, source, grid, True).build_cache()
+        for s in (25.0, c0.s_range()[1]):
+            a, b = c0.at(s), c1.at(s)
+            ia, ib = (np.abs(f.u.astype(np.complex128)) ** 2 for f in (a, b))
+            ratio = a.dx / b.dx
+            yy, xx = np.indices(ia.shape)
+            c = ia.shape[0] // 2
+            moved = map_coordinates(ib, [(yy - c) * ratio + c, (xx - c) * ratio + c], order=3)
+            out.append(
+                {
+                    "w0": w0,
+                    "waist": waist,
+                    "s": float(s),
+                    "pitch_rel": abs(ratio - 1.0),
+                    "with_ratio_factor": float(np.linalg.norm(ia - moved * ratio**-2) / np.linalg.norm(ia)),
+                    "without_factor": float(np.linalg.norm(ia - moved) / np.linalg.norm(ia)),
+                    "power_rel_diff": abs(float(ia.sum()) * a.dx * a.dy / (float(ib.sum()) * b.dx * b.dy) - 1.0),
+                }
+            )
     return out
 
 
@@ -692,6 +740,22 @@ def controls() -> list[dict[str, Any]]:
         }
     )
 
+    # F18: what the threshold protects against. Past it the v1.1 operator keeps the frame; compose's check sees it
+    tilted = build_path_system(
+        [IdealLens((1.0, 0.0, 0.0), (0, 0, 1.0), 100.0, 20.0, "L"), Detector((0, 0, 50.0), (0, 0, 1.0))],
+        laser_at,
+        BenchOptions(extent_apertures=False, allow_oblique_paraxial=True),
+    )
+    tilted_arm = run_arm(tilted, GRIDS["256"])
+    out.append(
+        {
+            "name": "F18: 1 mm 편심 이상 렌즈를 패치 없이 통과시켜 필드 frame과 주광선을 비교",
+            "expected": f"차이 > {LIMIT_CHIEF_GAP_MM} mm (compose가 잡는다, 패치 전에는 브리지가 거부)",
+            "observed": f"차이 {tilted_arm.chief_gap_mm:.3e} mm",
+            "ok": tilted_arm.chief_gap_mm > LIMIT_CHIEF_GAP_MM,
+        }
+    )
+
     # the ideal lens threshold and the extent rule
     oblique = build_path_system(
         [IdealLens((1e-6, 0.0, 0.0), (0, 0, 1.0), 100.0, 20.0, "L"), Detector((0, 0, 100.0), (0, 0, 1.0))],
@@ -793,6 +857,7 @@ def main() -> None:
         ac50_rows = [
             cached("ac50", c, lambda c=c: ac50_case(c["file"], c["w0"], c["waist"], c["grid"])) for c in ac50_cases()
         ]
+        review_rows = cached("ac50_review", {}, lambda: {"rows": ac50_review_formula()})["rows"]
         print("ac50 done", flush=True)
         negative = controls()
 
@@ -835,12 +900,33 @@ def main() -> None:
         ),
     ]
     gating_ok = all(c.passed for c in criteria)
+    # not this row's limit, plan line 311: B′ against A, intensity at the same s
+    criteria.append(
+        common.Criterion("B′ 세기 rel L2", worst(good, "i_rel_l2"), 1e-6, "<=", case="전체", note="plan 311")
+    )
+    negative.append(
+        {
+            "name": "AC-50 추정기: 세기에 격자 간격 비의 −2승을 곱함 (리뷰 스크립트의 인자, LA1131 w0 1, waist −100)",
+            "expected": "간격 차 2.03e-4의 두 배만큼 값이 커짐",
+            "observed": ", ".join(
+                f"s={r['s']:.2f}: {r['with_ratio_factor']:.3e} (없으면 {r['without_factor']:.3e})"
+                for r in review_rows
+                if r["waist"] == -100.0
+            ),
+            "ok": all(r["with_ratio_factor"] > 3.0 * r["without_factor"] for r in review_rows if r["waist"] == -100.0),
+        }
+    )
     controls_ok = all(c["ok"] for c in negative)
 
     ac50_ok = [r for r in ac50_rows if "worst_i_rel_l2" in r]
     measured = max(r["worst_i_rel_l2"] for r in ac50_ok)
     proposed = round_up(1.5 * measured)
-    proposals = {"ac50.max_rel_l2_bridge": proposed, "ac50.max_rel_l2_bridge_measured": measured}
+    unclipped = max(r["worst_i_rel_l2"] for r in ac50_ok if r["file"] != "45-089")
+    proposals = {
+        "ac50.max_rel_l2_bridge": proposed,
+        "ac50.max_rel_l2_bridge_measured": measured,
+        "ac50.max_rel_l2_bridge_without_hard_clip": round_up(1.5 * unclipped),
+    }
 
     recomposed = {"split": split_rows, "entry": entry_rows, "reverse": reverse_rows, "builtin": builtin_rows}
     recomposed_worst = {
@@ -882,6 +968,12 @@ def main() -> None:
         "분석 구간과 input_field를 모두 돌렸다.",
         "규칙 6: 알려진 범위가 없는 면(§3.1의 3w 대체값)에는 구경을 넣지 않는다. "
         "3w 위치의 hard edge는 실제 부품에 없기 때문이다. 계획과 다른 해석일 수 있어 lead 확인 필요.",
+        "계획 310의 AC-50b 수치 4.06e-4(LA1131 w0 1, waist −100)는 재현되지만 리뷰 스크립트의 ratio**-2 인자 때문이다"
+        f"(params.ac50_review). 그 인자 없이는 {max(r['without_factor'] for r in review_rows):.2e}이고, "
+        "|u|²는 이미 밀도라 "
+        "인자가 필요 없다(전력 차 ≤ 3e-7). 계획 수치를 측정값으로 고쳐야 한다.",
+        f"AC-50b 최악은 45-089({measured:.2e})이다. 1 mm 빔이 구경 r = 1.25 mm에 4.5 % 잘리는 hard edge가 격자 간격에 "
+        f"민감해서다. 이 경우를 빼면 {unclipped:.2e}. 제안은 측정 × 1.5.",
         "AC-50b 후보는 extent_apertures=False 기준이다. "
         "이 파일들과 빔 크기에서 규칙 6이 넣은 구경은 params.ac50의 rule6_added 열에 있다.",
         "격자가 다른 평면의 세기 rel L2는 3차 스플라인 보간을 거친 값이다(other_grid_planes). "
@@ -909,7 +1001,8 @@ def main() -> None:
         "not_checked": [
             "기울거나 축외인 PARAXIAL (E1g, 패치 전까지 거부)",
             "cyl45 (E1i)",
-            "주광선 조준이 접힌 경로 깊은 곳의 stop을 지나는 경우 (E1h, S-L-B)",
+            "축외 발광점의 주광선 조준이 접힌 경로 깊은 곳의 stop을 지나는 경우 "
+            "(축 위 발광점은 S-L-B로 확인, 접히지 않은 경로는 E1h)",
             "거울을 포함한 왕복 경로의 파동 대조 (E1f)",
             "0.6328 µm 밖의 파장",
             "M² ≠ 1",
@@ -930,6 +1023,7 @@ def main() -> None:
         "f35": f35_rows,
         "f36": f36_rows,
         "ac50": ac50_rows,
+        "ac50_review": review_rows,
     }
     common.write_result(
         "E1a",

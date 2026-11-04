@@ -38,6 +38,7 @@ Source
     on the axis at the laser waist, the emitter plane or a plane wave's reference plane. ``source`` is a contract
     ``LaserSource``, ``PointSource`` or ``PlaneWaveSource``; its ``waist_s_mm`` or ``distance_mm`` is ignored and
     recomputed from the geometry. ``PointSource.xy_mm`` stays: the emitter is that far off the axis in ``frame``'s x, y.
+    ``emission_half_angle_rad`` (optional) is a Gaussian emitter's 1/e² half angle θ, for rule 6 only.
 
 Result: ``PathSystem``
     ``system`` (``LensSystem``), ``source`` (with the recomputed s), ``T_path`` (4×4, path → bench),
@@ -62,13 +63,19 @@ Rules (plan §3.2, numbered as there)
     5. A ``Pass`` without an aperture is removed; with one it is the pipeline's iris operator.
     6. ``BenchOptions.extent_apertures`` (default True): an ``Aperture`` of the physical extent R goes in where
        ``(R − |h|)·cos θ < 5·w``, after any ZMX apertures; ``w`` is the larger pilot 1/e² radius arriving at the
-       surface. A ZMX surface with an explicit aperture already clips and gets none. R of a ZMX surface is its non-auto
-       ``semi_diameter``, else the value of the same glass run. **No known extent (the "3w" fallback of plan §3.1's
-       non-sequential table) adds no aperture here:** an iris at 3 w would be a hard edge no physical part has. The
-       image surface and transmissive air planes are excluded. ``extent_apertures=False`` is for E1a, B′ and AC-50.
+       surface. A point source's pilot in the pipeline is its whole cone (w = a, 3θ·r for an LED), which would put an
+       aperture on every part sized at 5 physical w, so with ``emission_half_angle_rad`` the rule starts from
+       w = r·tan θ (F36's w is the 1/e² radius). A ZMX surface with an explicit aperture already clips and gets none.
+       R of a ZMX surface is its non-auto ``semi_diameter``, else the value of the same glass run. **No known extent
+       (the "3w" fallback of plan §3.1's non-sequential table) adds no aperture here:** an iris at 3 w would be a hard
+       edge no physical part has. The image surface and transmissive air planes are excluded.
+       ``extent_apertures=False`` is for E1a, B′ and AC-50.
     7. The first ``is_stop`` on the path stays the stop, others are cleared; without one the anchor is the stop and
        ``enpd_mm`` carries the beam size. ``chief_ray(path, wl_um=None)`` is the one chief definition: the axis ray for
        a laser or plane wave, ``aim_chief_ray`` with the pipeline's arguments for a point source, as the build does.
+       One addition to the plan's rule: an on-axis emitter whose axis ray already passes through the centre of a stop
+       along a folded path takes the anchor as its stop. It is the same ray, without aiming's 1e-9 mm residual, which
+       on S-L-B came to h = 9.6e-10 mm at the collimator and tripped the ideal lens threshold below.
     8. ``BridgeRejected(code, reason, surface)`` is returned, never raised. ``path_no_chief``: the chief fails, cannot
        be aimed, is blocked by an aperture or misses a part's extent. ``negative_path``: a physical segment has t < 0
        (F10; COORDBRK and plain air planes do not count, their virtual segments are Zemax's own). ``paraxial_oblique``,
@@ -79,6 +86,7 @@ Rules (plan §3.2, numbered as there)
 
 One arm (plan §3.3)
     ``pipeline(path, grid, surface_model="ray", input_field=None, n_rays=None, s_end_mm=None)``: the ``WavePipeline``.
+    ``with_wavelength(path, wl_um)``: the same path at another wavelength, for a run per spectral sample.
     ``laser_input(path, plane)``: TEM00 on the input plane, peak amplitude 1 there, times the Gouy phase of that plane
     (``gouy_phase``), so ``input_field`` keeps Gouy where the analysis segment drops it (F5). On a waist plane it is 0.
     ``emitter_input(path, plane, led, wl_um, xy_mm, na=None)``: ``led_section.point_field`` in the path frame.
@@ -143,7 +151,7 @@ from optray.glass.catalog import default_glass_provider
 from optray.paraxial.parabasal import parabasal_matrices, propagate_Q
 from optray.sources.gsm_pipeline import _gauss_mode
 from optray.sources.led_section import point_field
-from optray.trace.aiming import aim_chief_ray
+from optray.trace.aiming import AIM_TOL_MM, aim_chief_ray
 from optray.trace.tracer import trace
 from optray.wave.pipeline import LEAD_FRACTION, LEAD_MM, POINT_MAX_NA, PipelineCache, WavePipeline
 
@@ -306,6 +314,7 @@ class BenchSource:
 
     source: BridgeSource
     frame: F64
+    emission_half_angle_rad: float | None = None
 
 
 @dataclass(frozen=True)
@@ -727,7 +736,11 @@ def chief_opl_mm(path: PathSystem, wl_um: float | None = None) -> float:
 
 
 def _pilot_w_per_surface(
-    system: LensSystem, source: BridgeSource, chief: TraceResult, glass: GlassProvider
+    system: LensSystem,
+    source: BridgeSource,
+    chief: TraceResult,
+    glass: GlassProvider,
+    emission_half_angle_rad: float | None = None,
 ) -> list[float]:
     """Larger pilot 1/e² radius arriving at each surface (index 0 unused), carried by the chief's parabasal blocks."""
     wl = _wavelength(source)
@@ -745,7 +758,8 @@ def _pilot_w_per_surface(
         q = pilot_from_waist((a, a), (s0, s0), s0, n0, wl, _as_frame(np.eye(4))).Q
     else:
         r = max(float((pos[1] - pos[0]) @ dirs[0]), GAP_ZERO_MM)
-        a = r * math.tan(math.asin(min(source.na, POINT_MAX_NA)))
+        half_angle = emission_half_angle_rad
+        a = r * math.tan(math.asin(min(source.na, POINT_MAX_NA)) if half_angle is None else half_angle)
         q = (np.eye(2) / (n0 / r - 1j * wl_mm / (math.pi * a * a))).astype(np.complex128)
         q = q - (r / n0) * np.eye(2)  # back on the point's plane: the loop below walks the first gap again
     w = [math.nan]
@@ -809,6 +823,29 @@ def _checked_chief(assembled: _Assembled, source: BridgeSource, glass: GlassProv
     return chief
 
 
+def _axis_ray_reaches_a_far_stop(system: LensSystem, source: BridgeSource, glass: GlassProvider) -> bool:
+    """True for an on-axis emitter whose axis ray already passes through the centre of a stop lying off the axis in path
+    coordinates (a stop along a folded path). That ray is the chief, and the anchor gives it exactly; ``aim_chief_ray``
+    starts from the straight line to the stop, so it could only add its 1e-9 mm residual (S-L-B: h = 9.6e-10 mm at the
+    collimator, above the ideal lens threshold) or fail to reach the stop at all."""
+    if not isinstance(source, PointSource) or source.xy_mm != (0.0, 0.0):
+        return False
+    stop = system.stop_index
+    m = np.asarray(surface_frames(system)[stop].matrix, dtype=np.float64)
+    if math.hypot(m[0, 3], m[1, 3]) <= PARAXIAL_H_MM:
+        return False  # aiming starts on the axis anyway
+    target = next(
+        ((ap.dx, ap.dy) for ap in system.surfaces[stop].apertures if not ap.obscuration and ap.a > 0.0), (0.0, 0.0)
+    )
+    s0 = source_plane_s(system, source)
+    rays = RayBundle(np.array([[0.0, 0.0, s0]]), np.array([[0.0, 0.0, 1.0]]), _wavelength(source))
+    hit = trace(_free(system), rays, glass).pos[stop, 0]
+    if not np.all(np.isfinite(hit)):
+        return False
+    local = (hit - m[:3, 3]) @ m[:3, :2] - np.asarray(target)
+    return float(np.hypot(*local)) <= AIM_TOL_MM
+
+
 def _check_paraxial(system: LensSystem, chief: TraceResult, options: BenchOptions) -> None:
     if options.allow_oblique_paraxial:
         return
@@ -824,12 +861,19 @@ def _check_paraxial(system: LensSystem, chief: TraceResult, options: BenchOption
             raise _Reject("paraxial_oblique", text, k)
 
 
-def _rule6(raws: Sequence[_Raw], assembled: _Assembled, source: BridgeSource, chief: TraceResult, glass: GlassProvider):
+def _rule6(
+    raws: Sequence[_Raw],
+    assembled: _Assembled,
+    source: BridgeSource,
+    chief: TraceResult,
+    glass: GlassProvider,
+    emission_half_angle_rad: float | None,
+):
     """Rule 6 on the system with every raw in it: the raws with the apertures they need, and the ledger rows."""
     system = assembled.system
     frames = [np.asarray(f.matrix, dtype=np.float64) for f in surface_frames(system)]
     try:
-        w = _pilot_w_per_surface(system, source, chief, glass)
+        w = _pilot_w_per_surface(system, source, chief, glass, emission_half_angle_rad)
     except ValueError as ex:
         raise _Reject("pipeline", f"pilot 계산 실패: {ex}") from ex
     out: list[_Raw] = []
@@ -914,10 +958,13 @@ def _build(
 
     # every raw in: chief, and rule 6 on the surfaces rule 5 may remove (their chief hit needs a row)
     everything = assemble(raws)
+    if _axis_ray_reaches_a_far_stop(everything.system, path_source, glass):
+        raws = [replace(r, surface=replace(r.surface, is_stop=False)) for r in raws]
+        everything = assemble(raws)
     chief = _checked_chief(everything, path_source, glass)
     rows: list[ExtentRow] = []
     if options.extent_apertures:
-        raws, rows = _rule6(raws, everything, path_source, chief, glass)
+        raws, rows = _rule6(raws, everything, path_source, chief, glass, source.emission_half_angle_rad)
     kept = [r for r in raws if r.role != "pass" or r.surface.apertures]
     assembled = assemble(kept, force_anchor=kept[0] is not raws[0]) if len(kept) != len(raws) or rows else everything
     chief = _checked_chief(assembled, path_source, glass)
@@ -952,6 +999,11 @@ def gouy_phase(source: LaserSource, s_mm: float, n: float) -> float:
     """TEM00 on-axis Gouy phase at plane ``s_mm``: ``½·Σ_axis atan((s − s_waist)/zR)``, the phase of ``q0/q`` (D18)."""
     z = s_mm - source.waist_s_mm
     return 0.5 * sum(math.atan(z / (math.pi * w * w * n / (source.wl_um * 1e-3))) for w in source.w0_mm)
+
+
+def with_wavelength(path: PathSystem, wl_um: float) -> PathSystem:
+    """The same path at another wavelength: the geometry is unchanged, the media follow ``glass.indices`` there."""
+    return replace(path, source=replace(path.source, wl_um=wl_um))
 
 
 def pipeline(
@@ -1062,4 +1114,5 @@ __all__ = [
     "run_arm",
     "source_plane_s",
     "whole_file",
+    "with_wavelength",
 ]
