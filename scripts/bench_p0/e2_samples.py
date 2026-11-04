@@ -8,6 +8,8 @@
     uv run python scripts/bench_p0/e2_samples.py --scene S-TS --negatives         # this scene's planted defects
     uv run python scripts/bench_p0/e2_samples.py --scene S-TS --scans             # envelope scans, 4-step
     uv run python scripts/bench_p0/e2_samples.py --scene S-TS --brute             # L0 + surface_op.ray, final grid
+    uv run python scripts/bench_p0/e2_samples.py --scene S-S --l5 --case 8        # measure L5 on one case
+    uv run python scripts/bench_p0/e2_samples.py --scene S-S --adopt-l5 --case 8  # its final takes L5, if it passed
     uv run python scripts/bench_p0/e2_samples.py --scene S-TS --direct            # 225×3×2, 45×21×2, time split
     uv run python scripts/bench_p0/e2_samples.py --scene S-TS --timed             # final combination, 5 cold runs
     uv run python scripts/bench_p0/e2_samples.py --scene S-TS --case 1 --one '{"field_n": 256, "n_env": 3}'
@@ -26,8 +28,15 @@ Reading a result: ``criteria`` has the worst value per kind against its limit, e
 protocol's table in ``results/E2.<scene>.detail.json``. ``proposals`` holds ``ac38.<scene>.*``, the numbers to pin.
 **Times are provisional and single-threaded until the lead's drain** (``--timed`` under ``OPTRAY_BENCH_OFFICIAL=1``); do
 not set that variable. A failure honestly reported is a result. If 60 s looks out of reach, report the table: never
-lower a limit, shrink a scan or drop a case. L5 and L6 raise until the lead adds them to ``proto/accel.py`` (your
-request goes to the lead; recovery order L1′, L5, L6).
+lower a limit, shrink a scan or drop a case. L6 raises until the lead adds it to ``proto/accel.py`` (your request goes
+to the lead; recovery order L1′, L5, L6).
+
+L5 (plan line 286, ``accel`` docstring) is optional and taken per case only after measurement. ``--l5`` runs that case's
+final grid three ways: L0, every emitter replayed (brute force); L5; L5 with a planted wrong J. It records the pair's
+``|I|`` rel L2 against brute force (limit 5e-3), V per pixel against brute force and against the dense reference (limit
+usage 1, F41: area V alone passes these defects), ``l5_validity`` over the emitter range and past it, and which wrong J
+the comparison catches. ``--adopt-l5`` then writes L5 into that case's final combination, and refuses a case that has
+not passed. A job without L5 keeps every checkpoint: nothing about L5 enters its key.
 
 The protocol (plan line 415)
     Base point: field 512², detector 1024², δσ rule ÷ 2, N_env = N_σ (L0), M = max(31, rule) × max(3, rule), each case.
@@ -38,8 +47,11 @@ The protocol (plan line 415)
     ladder (``GridRuleViolation``); a detector grid the Nyquist test promotes is recorded as promoted.
 
     The final combination takes the lowest passing field, detector and N_env, with the **rule's** M and δσ: the M and δσ
-    ladders measure the rule's margin, they do not lower it (plan line 285: 규칙 위반 불가). It runs against the base
-    and against the §6 reference (``proto/references.py``, independent of the job), which the limits below judge.
+    ladders measure the rule's margin, they do not lower it (plan line 285: 규칙 위반 불가). The N_env ladder runs with
+    L3's 0.05 rad test off to see the true error; the final combination obeys it (``JobConfig.l3_rule``), so on a lens
+    arm it can end with more nodes than the ladder chose, or L3 off (``lut_rule`` in the row says which, F26). It runs
+    against the base and against the §6 reference (``proto/references.py``, independent of the job), which the limits
+    below judge.
 
 Limits (never relaxed; plan 276, 406, §6)
     V per pixel ``usage ≤ 1`` on pixels with ``I ≥ 10 %`` of the peak; area V ``≤ 0.02·max(V_ref, 0.2)``; intensity vs
@@ -48,7 +60,8 @@ Limits (never relaxed; plan 276, 406, §6)
 
 Per scene (``scene.v_kind`` picks the metrics in ``score``)
     S-T, S-D: V per pixel, spacing and demodulated V when fringes exist; ``--scans``: the OPD scan's FWHM, far frames,
-    Δ_peak, W, V_peak. S-S, S-TS: area V with the overlap removed, V per pixel, intensity; S-TS also 4-step.
+    Δ_peak, W, V_peak. S-S, S-TS: area V with the overlap removed, V per pixel, intensity; S-TS also 4-step. S-L-B:
+    ``--scans`` holds the envelope's FWHM against brute force.
     S-L, S-L-AL, S-ML, S-L-B: ``mutual`` V against ``targets["v_ray"]`` where the scene has one. The §6 reference does
     not cover a lens arm, so intensity there is judged against the base and ``--brute``; E1e owns the phase map.
 
@@ -71,7 +84,9 @@ import common
 import numpy as np
 from proto import metrics as mt
 from proto import references as rf
-from proto.fringe_job import FringeResult, GridRuleViolation, JobConfig, plan_job, run_scene
+from proto.accel import LevelNotAvailable
+from proto.fringe_job import FringeResult, GridRuleViolation, JobConfig, l5_validity, plan_job, run_scene
+from proto.scene_path import lens_values
 
 from optray.wave import fft as wfft
 from tests.data import bench_scenes as bs
@@ -390,6 +405,7 @@ def final_config(scene: Scene, chosen: dict[str, Any]) -> JobConfig:
         n_env=n_env,
         surface_model="straight",
         allow_tilt_violation=not scene.replay_runnable,
+        l3_rule=n_env is not None and any(p.kind in ("lens_zmx", "plate") for p in scene.parts),
     )
 
 
@@ -465,6 +481,8 @@ def config_from(d: dict[str, Any]) -> JobConfig:
         defect=d["defect"],
         allow_tilt_violation=d["allow_tilt_violation"],
         lut_per_fwhm=d["lut_per_fwhm"],
+        l3_rule=d.get("l3_rule", False),
+        l5_j_scale=d.get("l5_j_scale", 1.0),
     )
 
 
@@ -487,7 +505,7 @@ def _peak_of(x: np.ndarray, y: np.ndarray) -> float:
 
 def scan_config(scene: Scene) -> JobConfig:
     """Fringe-free frames on small grids: what a scan point needs (the grids are checked by the frames themselves)."""
-    return JobConfig(field_n=128, det_n=128, levels=_levels(scene), n_env=3, surface_model="straight")
+    return JobConfig(field_n=128, det_n=128, levels=_levels(scene), n_env=3, surface_model="straight", l3_rule=True)
 
 
 def scans_of(name: str, ckpt: common.Checkpoint) -> list[dict[str, Any]]:
@@ -569,6 +587,35 @@ def scans_of(name: str, ckpt: common.Checkpoint) -> list[dict[str, Any]]:
                     "v_four_step": float(four.v),
                     "v_mutual": value,
                     "v_dev": abs(float(four.v) - value) / (0.02 * max(value, 0.2)),
+                }
+
+            rows.append(ckpt.get(key) or ckpt.put(key, run()))
+    if name == "S-L-B":
+        # AC-36's envelope: the trombone scans the OPD. FWHM against brute force (N_σ all built) at the same grids, with
+        # the plate of the same glass (F40) beside them as a cross-check that does not gate.
+        scene = bs.s_l_b()
+        glass = rf.dispersion_reference(2.0 * lens_values(scene.rule).thickness_mm, 0.53, 0.03)
+        half = 1.5 * glass.width_um
+        offsets = np.linspace(-half, half, points)
+        grids = {"field_n": 128 if common.quick() else 256, "det_n": 128, "surface_model": "straight"}
+        for title, config in (
+            ("규칙", JobConfig(levels=LEVELS_POINT, n_env=1, l3_rule=True, **grids)),
+            ("브루트포스", JobConfig(levels=BRUTE_LEVELS, **grids)),
+        ):
+            key = {"rev": REV, "scan": "S-L-B", "title": title, "config": config.key(), "points": points}
+
+            def run(config=config, title=title) -> dict[str, Any]:
+                values = np.array([_v_of(bs.s_l_b(2.933 + float(x) * 5e-4), config) for x in offsets])
+                return {
+                    "kind": "s_l_b_envelope",
+                    "title": title,
+                    "fwhm_um": mt.fwhm(offsets, values),
+                    "peak_offset_um": _peak_of(offsets, values),
+                    "v_peak": float(values.max()),
+                    "plate_fwhm_um": glass.width_um,
+                    "plate_v_peak": glass.v_peak,
+                    "opd_offset_um": offsets.tolist(),
+                    "v": values.tolist(),
                 }
 
             rows.append(ckpt.get(key) or ckpt.put(key, run()))
@@ -662,13 +709,35 @@ def negative_controls(name: str) -> list[tuple[str, str, Callable[[], tuple[bool
         raw = JobConfig(field_n=128, det_n=128, levels=LEVELS_POINT, m=(61, 3), n_env=1, **straight)
         out.append(("L1 그대로 (τ 없음)", "plan 281: 큰 전단에서 깨진다", lambda: _caught_by_reference(shear, raw)))
     if name == "S-D":
-        planted = JobConfig(field_n=128, det_n=512, levels=LEVELS_POINT, n_env=1, defect="d_max_spread_cap", **straight)
+
+        def cap(offset_um: float, *, window: bool) -> Callable[[], tuple[bool, str]]:
+            """F17, F32 at L = 10: the cap ``spread + 6Δ`` instead of ``2·spread + 6Δ``, against the dense FT. With the
+            window on the rule's N must pass; with it off its N has an alias of its own, so only the planted run is
+            judged and both are shown. −213 µm lies outside the ±150.2 µm window, where ``mutual`` is 0 at any N."""
+
+            def control() -> tuple[bool, str]:
+                scene = bs.s_d(10.0, opd_offset_um=offset_um)
+                reference = reference_maps(scene)
+                grids = {"field_n": 128, "det_n": 128, "levels": BRUTE_LEVELS, **straight}
+                extra = "" if window else "+no_window"
+                rule = run_scene(scene, JobConfig(defect="no_window" if not window else None, **grids))
+                planted = run_scene(scene, JobConfig(defect="d_max_spread_cap" + extra, **grids))
+                s_rule, s_planted = score(rule, scene, reference), score(planted, scene, reference)
+                caught = s_planted["v_pixel_usage"] > 1.0 and (not window or s_rule["v_pixel_usage"] <= 1.0)
+                v_rule, v_planted = s_rule["v_pixel_lit_max"], s_planted["v_pixel_lit_max"]
+                text = (
+                    f"규칙 N = {rule.n_sigma}: V {v_rule:.2e}, 사용률 {s_rule['v_pixel_usage']:.2f}; "
+                    f"상한 N = {planted.n_sigma}: V {v_planted:.2e}, 사용률 {s_planted['v_pixel_usage']:.2f}"
+                )
+                return caught, text
+
+            return control
+
         out.append(
-            (
-                "D_max 상한을 spread + 6Δ로",
-                "L = 10, −213 µm에서 잡힌다 (F17, F32)",
-                lambda: _caught_by_reference(bs.s_d(10.0, opd_offset_um=-213.0), planted),
-            )
+            ("D_max 상한 spread + 6Δ, −145 µm", "창 안에서 픽셀 V가 잡는다 (F17, F32)", cap(-145.0, window=True))
+        )
+        out.append(
+            ("D_max 상한 spread + 6Δ, −213 µm, 창 끔", "plan 698의 프레임, 픽셀 V가 잡는다", cap(-213.0, window=False))
         )
     if name in ("S-L", "S-ML", "S-L-AL"):
 
@@ -753,6 +822,19 @@ def criteria_of(detail: dict[str, Any]) -> list[common.Criterion]:
         elif kind == "cross_2d":
             out.append(common.Criterion("2축 교차 |I| rel L2", row["i_rel_l2"], LIMIT_I / 4.0, "<="))
             out.append(common.Criterion("2축 교차 V 사용률", row["v_usage"], 0.25, "<="))
+    for label, entry in detail["l5"].items():
+        if "refused" in entry:
+            continue
+        out.append(common.Criterion("L5 vs 브루트포스 |I| rel L2", entry["i_rel_l2"], LIMIT_I, "<=", case=label))
+        out.append(common.Criterion("L5 vs 브루트포스 V 사용률", entry["v_usage"], 1.0, "<=", case=label))
+        if "v_pixel_usage" in entry["l5_row"]["score"]:
+            usage = entry["l5_row"]["score"]["v_pixel_usage"]
+            out.append(common.Criterion("L5 픽셀 V 사용률 (조밀 기준)", usage, 1.0, "<=", case=label))
+    envelopes = {row["title"]: row for row in detail["scans"] if row["kind"] == "s_l_b_envelope"}
+    if len(envelopes) == 2:
+        brute = envelopes["브루트포스"]["fwhm_um"]
+        value = abs(envelopes["규칙"]["fwhm_um"] - brute) / brute
+        out.append(common.Criterion("포락선 FWHM 편차 (브루트포스 기준)", value, 0.02, "<="))
     return out
 
 
@@ -771,15 +853,18 @@ def proposals_of(name: str, cases: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def load_detail(name: str) -> dict[str, Any]:
+    empty = {"cases": [], "negatives": [], "scans": [], "brute": [], "direct": [], "l5": {}}
     path = common.results_dir() / f"{exp_name(name)}.detail.json"
     if not path.is_file():
-        return {"cases": [], "negatives": [], "scans": [], "brute": [], "direct": []}
+        return empty
     with path.open(encoding="utf-8") as stream:
-        return json.load(stream)
+        return {**empty, **json.load(stream)}
 
 
-def _uses_l1_prime(detail: dict[str, Any]) -> bool:
-    return any("L1p" in (c.get("final") or {}).get("levels", ()) for c in detail["cases"])
+def _recovery(detail: dict[str, Any]) -> list[str]:
+    """Plan row E2's listed recovery actions in the final combinations."""
+    levels = {level for c in detail["cases"] for level in (c.get("final") or {}).get("levels", ())}
+    return [text for key, text in (("L1p", "L1′ 적용"), ("L5", "L5 적용, 브루트포스 대비 측정 후")) if key in levels]
 
 
 def write_scene_result(name: str, detail: dict[str, Any]) -> None:
@@ -811,10 +896,10 @@ def write_scene_result(name: str, detail: dict[str, Any]) -> None:
         "미완료",
         f"{name}: 프레임 {len(cases)}개, 음성 대조 {len(detail['negatives'])}개. 시간은 잠정, 판정은 공식 측정 뒤",
         criteria_of(detail),
-        recovery=["L1′ 적용"] if _uses_l1_prime(detail) else [],
+        recovery=_recovery(detail),
         proposals=proposals_of(name, cases),
-        negative_controls=detail["negatives"],
-        checked_range={"cases": [c["label"] for c in cases]},
+        negative_controls=[*detail["negatives"], *_l5_negatives(detail)],
+        checked_range={"cases": [c["label"] for c in cases], "l5_cases": sorted(detail["l5"])},
         timing=timing,
         params={"cases": summary, "rev": REV},
         notes_ko=[
@@ -912,6 +997,123 @@ def direct_rows(case: Case, ckpt: common.Checkpoint, grids: list[tuple[int, int]
     return rows
 
 
+L5_WRONG_J = (0.0, 0.5, 0.9, 1.1, -1.0)  # planted: 0 is no beam shift, −1 a shift the wrong way
+L5_MUST_CATCH = (0.0, 0.5)
+L5_FRACTIONS = (0.25, 0.5, 1.0)
+L5_FRACTIONS_OUTSIDE = (1.5, 2.0, 3.0, 4.0)  # on twice the field grid, so that the replay against it stays under π/2
+
+
+def _l5_negatives(detail: dict[str, Any]) -> list[dict[str, Any]]:
+    """The wrong J that must be caught (plan line 286's control); the rest of the sensitivity stays in the detail."""
+    rows = []
+    for label, entry in detail["l5"].items():
+        for row in entry.get("wrong_j", ()):
+            if row["j_scale"] in L5_MUST_CATCH:
+                observed = f"|I| rel L2 {row['i_rel_l2']:.2e}, V 사용률 {row['v_usage']:.2f}"
+                rows.append(
+                    {
+                        "name": f"L5 J×{row['j_scale']:g}, {label}",
+                        "expected": "브루트포스 비교가 잡는다",
+                        "observed": observed,
+                        "ok": row["caught"],
+                    }
+                )
+    return rows
+
+
+def l5_case(name: str, case: Case, entry: dict[str, Any] | None, ckpt: common.Checkpoint) -> dict[str, Any]:
+    """One case's measurement (module docstring): at its final grid, or the scene's own before ``--accuracy``."""
+    scene = case.scene
+    if entry is not None and "final" in entry:
+        grid = config_from(entry["final"])
+    else:
+        grid = JobConfig(surface_model="straight", allow_tilt_violation=not scene.replay_runnable)
+    brute = replace(grid, levels=BRUTE_LEVELS, n_env=None, l3_rule=False)
+    base_levels = _levels(scene) if scene.source.fwhm_um > 0.0 and grid.n_env is not None else BRUTE_LEVELS
+    with_l5 = replace(grid, levels=base_levels | {"L5"})
+    key = {"rev": REV, "l5": case.label, "scene": scene.name, "brute": brute.key(), "l5_config": with_l5.key()}
+    found = ckpt.get(key)
+    if found is not None:
+        return found
+    reference = reference_maps(scene)
+    try:
+        run_l5 = run_case(case, with_l5, reference, keep_maps=True)
+    except LevelNotAvailable as ex:
+        return ckpt.put(key, {"label": case.label, "refused": str(ex)})
+    print(f"  {case.label} L5: {_row_line(run_l5.row)}", flush=True)
+    run_brute_case = run_case(case, brute, reference, keep_maps=True)
+    print(f"  {case.label} L0: {_row_line(run_brute_case.row)}", flush=True)
+    change = change_from(run_l5.maps, run_brute_case.maps)
+    wrong = []
+    for scale in L5_WRONG_J:
+        run_w = run_case(case, replace(with_l5, l5_j_scale=scale), reference, keep_maps=True)
+        moved = change_from(run_w.maps, run_brute_case.maps)
+        caught = moved["i_rel_l2"] > LIMIT_I or moved["v_usage"] > 1.0
+        wrong.append({"j_scale": scale, "caught": caught, "score": run_w.row["score"], **moved})
+        print(
+            f"  {case.label} J×{scale:g}: dI={moved['i_rel_l2']:.2e} dV={moved['v_usage']:.3f} caught={caught}",
+            flush=True,
+        )
+    inside = l5_validity(plan_job(scene, with_l5), L5_FRACTIONS)
+    outside = []
+    finer = replace(with_l5, field_n=2 * (grid.field_n or scene.field_n))
+    if (finer.field_n or 0) <= 1024:
+        outside = l5_validity(plan_job(scene, finer), L5_FRACTIONS_OUTSIDE)
+    worst = max(r["rel_l2"] for r in inside)
+    plan = plan_job(scene, with_l5)
+    return ckpt.put(
+        key,
+        {
+            "label": case.label,
+            **change,
+            "passed": change["i_rel_l2"] <= LIMIT_I and change["v_usage"] <= 1.0,
+            "per_emitter_worst_rel_l2": worst,
+            "config": with_l5.key(),
+            "l5_row": run_l5.row,
+            "brute_row": run_brute_case.row,
+            "wrong_j": wrong,
+            "validity": inside,
+            "validity_outside": outside,
+            "j": [arm.l5.j.tolist() for arm in plan.arms],
+            "j_rays": [arm.l5.j_rays.tolist() for arm in plan.arms],
+        },
+    )
+
+
+def run_l5_measure(name: str, only: int | None) -> None:
+    detail = load_detail(name)
+    ckpt = common.checkpoint(exp_name(name))
+    entries = {c["label"]: c for c in detail["cases"]}
+    with common.cpu_slots(1):
+        for case in scene_cases(name):
+            if only is not None and case.index != only:
+                continue
+            detail["l5"][case.label] = l5_case(name, case, entries.get(case.label), ckpt)
+    write_scene_result(name, detail)
+
+
+def adopt_l5(name: str, only: int | None) -> None:
+    """A case's final combination takes L5, only when ``--l5`` measured it there and it passed."""
+    detail = load_detail(name)
+    for entry in detail["cases"]:
+        index = next(c.index for c in scene_cases(name) if c.label == entry["label"])
+        if only is not None and index != only:
+            continue
+        measured = detail["l5"].get(entry["label"])
+        if measured is None or not measured.get("passed") or not bool(entry.get("final")):
+            raise SystemExit(f"{name} {entry['label']}: L5 has not passed on this case: run --l5 and read the result")
+        if measured["config"]["field_n"] != entry["final"]["field_n"]:
+            raise SystemExit(f"{name} {entry['label']}: --l5 ran on another grid than the final one: run it again")
+        entry["final"] = measured["config"]
+        entry["final_row"] = {
+            **measured["l5_row"],
+            "change": {k: measured[k] for k in ("i_rel_l2", "v_usage", "v_max_err")},
+        }
+        entry.setdefault("chosen", {})["l5"] = True
+        print(f"  {entry['label']}: final takes L5", flush=True)
+    write_scene_result(name, detail)
+
+
 def run_direct(name: str) -> None:
     case = scene_cases(name)[1 if len(scene_cases(name)) > 1 else 0]
     grids = [(128, 128)] if common.quick() else [(256, 256), (512, 512), (512, 1024)]
@@ -964,7 +1166,7 @@ def run_timed(name: str, workers: int | None) -> None:
         common.Criterion("완성 시간", worst["max_ms"] / 1e3, LIMIT_S, "<=", case=worst["label"], unit="s", note=note)
     )
     good = common.official() and all(c.passed for c in criteria) and bool(prior.get("negative_controls"))
-    verdict = "미완료" if not good else ("복구" if _uses_l1_prime(detail) else "합격")
+    verdict = "미완료" if not good else ("복구" if _recovery(detail) else "합격")
     common.write_result(
         exp,
         verdict,
@@ -1078,7 +1280,20 @@ def run_proof() -> int:
         for scene_name in ("S-T", "S-S", "S-TS"):
             negatives.extend(run_negatives_for_core(scene_name, ckpt))
         direct = direct_rows(shear, ckpt, [(128, 128)] if quick else [(256, 256)])
-    common.write_detail("E2.core", {"rows": rows, "direct": direct, "negatives": negatives})
+        # L5 (lead's request for far S-S): the case that asked for it, and the middle of the far range.
+        l5_rows = {}
+        for u, index in () if quick else ((5.5, 5), (41.5, 8)):
+            far = Case(index, f"S-S far u={u:g}", bs.s_s(bs.d_for_u_um(u, 1.0), far=True))
+            l5_rows[far.label] = l5_case("core", far, None, ckpt)
+    for label, entry in l5_rows.items():
+        criteria.append(common.Criterion("L5 vs 브루트포스 |I| rel L2", entry["i_rel_l2"], LIMIT_I, "<=", case=label))
+        criteria.append(common.Criterion("L5 vs 브루트포스 V 사용률", entry["v_usage"], 1.0, "<=", case=label))
+        usage = entry["l5_row"]["score"]["v_pixel_usage"]
+        criteria.append(common.Criterion("L5 픽셀 V 사용률 (조밀 기준)", usage, 1.0, "<=", case=label))
+        wall = entry["l5_row"]["wall_s"]
+        criteria.append(common.Criterion("L5 잠정 시간", wall, LIMIT_S, "<=", case=label, unit="s", note="단일 스레드"))
+    negatives.extend(_l5_negatives({"l5": l5_rows}))
+    common.write_detail("E2.core", {"rows": rows, "direct": direct, "negatives": negatives, "l5": l5_rows})
     good = all(c.passed for c in criteria) and all(n["ok"] for n in negatives)
     common.write_result(
         "E2.core",
@@ -1126,6 +1341,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--negatives", action="store_true")
     parser.add_argument("--scans", action="store_true")
     parser.add_argument("--brute", action="store_true")
+    parser.add_argument("--l5", action="store_true")
+    parser.add_argument("--adopt-l5", action="store_true")
     parser.add_argument("--direct", action="store_true")
     parser.add_argument("--timed", action="store_true")
     parser.add_argument("--workers", type=int, help="--timed: job threads, 4 by default in an official section")
@@ -1145,6 +1362,10 @@ def main(argv: list[str] | None = None) -> int:
         run_one(name, args.case or 0, args.one)
     elif args.timed:
         run_timed(name, args.workers)
+    elif args.l5:
+        run_l5_measure(name, args.case)
+    elif args.adopt_l5:
+        adopt_l5(name, args.case)
     else:
         everything = not (args.accuracy or args.negatives or args.scans or args.brute or args.direct)
         if args.accuracy or everything:
