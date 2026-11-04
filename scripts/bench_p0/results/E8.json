@@ -1,0 +1,840 @@
+{
+ "exp": "E8",
+ "verdict": "사용자 보고",
+ "summary_ko": "불합격: 2 MB STEP 첫 가져오기: 2 MB 첫 가져오기 최대 25.71 s (한도 10, 메시 스레드 1), 삼각형 최대 676,228 (한도 800,000), 캐시 적중 최대 61.9 ms (한도 200); 판정 사용자 보고",
+ "criteria": [
+  {
+   "name": "2 MB STEP 첫 가져오기",
+   "case": "dense",
+   "value": 25.7100184999872,
+   "limit": 10.0,
+   "op": "<=",
+   "unit": "s",
+   "passed": false,
+   "note": "provisional, 메시 스레드 1, 자식 시작 포함, 파일군 전체의 최댓값"
+  },
+  {
+   "name": "삼각형 수",
+   "case": "knobs",
+   "value": 676228,
+   "limit": 800000,
+   "op": "<=",
+   "unit": "개",
+   "passed": true,
+   "note": "요청 편차 0.02 mm, 0.2 rad; 넘으면 예산 단계가 키운다"
+  },
+  {
+   "name": "예산을 넘긴 가져오기 수",
+   "case": "",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "캐시 적중",
+   "case": "dense",
+   "value": 0.061923000030219555,
+   "limit": 0.2,
+   "op": "<=",
+   "unit": "s",
+   "passed": true,
+   "note": "provisional, 같은 프로세스 반복과 새 프로세스 첫 호출의 최댓값"
+  },
+  {
+   "name": "왕복 부품 수와 면 수 차이",
+   "case": "",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": "해석 장면과 파일군, 쓰기와 재내보내기 모두"
+  },
+  {
+   "name": "왕복 위치: 꼭짓점 vs 해석해",
+   "case": "baked-m",
+   "value": 7.023057930860511e-10,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "왕복 위치: 무게중심 vs 해석해",
+   "case": "",
+   "value": 4.718168026370929e-10,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "재내보내기 위치: 꼭짓점 vs 해석해",
+   "case": "baked-m",
+   "value": 7.023057930860511e-10,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "왕복 위치: 파일군 쓰기 전 vs 읽은 뒤",
+   "case": "plates",
+   "value": 1.370763694601422e-10,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "꼭짓점과 무게중심 중 최댓값"
+  },
+  {
+   "name": "재내보내기 위치: 파일군 세대 비교",
+   "case": "dense",
+   "value": 2.0925327947839965e-11,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "꼭짓점, 무게중심, 같은 UV의 곡면 점 중 최댓값"
+  },
+  {
+   "name": "캐시 배열 = 자식 배열 (불일치 배열 수)",
+   "case": "",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "메시 경계 상자: 프리즘 부품 vs 해석해",
+   "case": "baked-m",
+   "value": 4.1467274058959447e-10,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "AC-57 형식"
+  },
+  {
+   "name": "재실행 삼각형 수 차이",
+   "case": "",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": "독립 캐시와 다른 스레드 수"
+  },
+  {
+   "name": "재실행 경계 상자 차이",
+   "case": "",
+   "value": 0.0,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "재실행 비트 불일치",
+   "case": "",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": "캐시 키에 스레드 수가 없어도 되는 근거"
+  },
+  {
+   "name": "부모 프로세스의 OCP 흔적",
+   "case": "",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "부피 오차 / (편차 x 면적)",
+   "case": "",
+   "value": 0.49213818224664346,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": "내부 검사: 빠르기만 한 나쁜 메시를 거른다"
+  },
+  {
+   "name": "열린 모서리",
+   "case": "",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": "내부 검사, 부품별"
+  },
+  {
+   "name": "삼각화 안 된 면",
+   "case": "",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": "내부 검사"
+  },
+  {
+   "name": "뒤집힌 부품",
+   "case": "",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": "내부 검사"
+  },
+  {
+   "name": "구 정점의 곡면 거리",
+   "case": "",
+   "value": 9.391598609909124e-12,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "구 법선이 바깥쪽 (cos 최소)",
+   "case": "",
+   "value": 0.9927149001206419,
+   "limit": 0.0,
+   "op": ">",
+   "unit": "",
+   "passed": true,
+   "note": "내부 검사"
+  },
+  {
+   "name": "step_real_mount",
+   "case": "",
+   "value": "미검증",
+   "limit": "검증",
+   "op": "==",
+   "unit": "",
+   "passed": false,
+   "note": "계획 412 복구 조치: 실물 없으면 합성만"
+  }
+ ],
+ "recovery": [
+  "실물 마운트 없음: 합성 파일만 측정, step_real_mount = 미검증 (계획 412, 864행)"
+ ],
+ "proposals": {
+  "ac57.max_import_s": 10.0,
+  "ac57.max_triangles": 800000,
+  "ac57.max_cache_s": 0.2,
+  "ac57.max_bbox_mm": 1e-06,
+  "ac58.max_pos_mm": 1e-06,
+  "ac57.linear_deflection_mm": 0.02,
+  "ac57.angular_deflection_rad": 0.2,
+  "ac57.child_threads": 4,
+  "ac57.step_real_mount": "미검증"
+ },
+ "negative_controls": [
+  {
+   "name": "기준 파일은 한도 안",
+   "expected": "꼭짓점 오차 <= 1e-06 mm",
+   "observed": 1.133518490860468e-10,
+   "ok": true
+  },
+  {
+   "name": "좌표를 소수 5자리로 자른 파일(739점)",
+   "expected": "꼭짓점 오차 > 1e-06 mm",
+   "observed": 8.27968197891511e-06,
+   "ok": true
+  },
+  {
+   "name": "부품 하나를 1e-05 mm 옮긴 파일",
+   "expected": "꼭짓점 오차 = 1e-05 mm > 한도",
+   "observed": 9.999997502067962e-06,
+   "ok": true
+  },
+  {
+   "name": "부품 하나를 2e-07 mm 옮긴 파일 (분해능)",
+   "expected": "꼭짓점 오차 = 2e-07 mm, 한도 안에서도 정확히 읽힘",
+   "observed": 1.9999750143961722e-07,
+   "ok": true
+  },
+  {
+   "name": "부품 하나를 뺀 파일",
+   "expected": "부품 수 차이 1",
+   "observed": 1,
+   "ok": true
+  },
+  {
+   "name": "단위를 m로 속인 파일(1곳)",
+   "expected": "꼭짓점 오차 >> 한도",
+   "observed": 865889.4398581738,
+   "ok": true
+  },
+  {
+   "name": "정상 메시",
+   "expected": "부피 오차 <= 편차 x 면적, 닫힌 면",
+   "observed": {
+    "volume_over_bound": 0.49213818224664346,
+    "open_edges": 0
+   },
+   "ok": true
+  },
+  {
+   "name": "자식이 면 방향 뒤집기를 빠뜨림",
+   "expected": "부피 오차 > 편차 x 면적",
+   "observed": 1000.088316298409,
+   "ok": true
+  },
+  {
+   "name": "삼각형 감김을 전부 뒤집음",
+   "expected": "부호 있는 부피 < 0, 구 법선 cos 최소 < 0",
+   "observed": {
+    "volume": -27899429.515146777,
+    "normal_cos": -1.0000000420631951
+   },
+   "ok": true
+  },
+  {
+   "name": "삼각형 하나를 지움",
+   "expected": "열린 모서리 3",
+   "observed": 3,
+   "ok": true
+  },
+  {
+   "name": "캐시 정점을 f4로 저장 (+-500 mm 부품)",
+   "expected": "위치 오차 > 1e-06 mm: f8이 필요함",
+   "observed": 1.5237986019656091e-05,
+   "ok": true
+  },
+  {
+   "name": "자식이 면의 위치 변환을 빠뜨림 (공유 부품 조립)",
+   "expected": "프리즘 경계 상자 오차 > 한도, 정상은 한도 안",
+   "observed": {
+    "defect": 200.00007053628653,
+    "normal": 1.1901590823981678e-12
+   },
+   "ok": true
+  },
+  {
+   "name": "예산을 42,844로 줄임 (예산 없으면 171,378)",
+   "expected": "삼각형 <= 예산, 단계 > 0",
+   "observed": {
+    "triangles": 23660,
+    "level": 3
+   },
+   "ok": true
+  },
+  {
+   "name": "예산 1개 (불가능)",
+   "expected": "budget_met = false, 숨기지 않음",
+   "observed": {
+    "triangles": 1000,
+    "budget_met": false
+   },
+   "ok": true
+  },
+  {
+   "name": "자식 안에 3 s 지연을 심음",
+   "expected": "시계가 자식을 포함하면 측정값 >= 3 s (아래 한도만: 바쁜 PC에서도 흔들리지 않음)",
+   "observed": {
+    "delayed_s": 9.248942099977285,
+    "plain_s": 6.6493416000157595
+   },
+   "ok": true
+  },
+  {
+   "name": "적중에 자식을 금지",
+   "expected": "자식 없이 같은 메시",
+   "observed": "cache",
+   "ok": true
+  },
+  {
+   "name": "캐시 가운데 바이트 1개 변조",
+   "expected": "손상 검출, 미스로 처리, 다시 만든 메시 = 원본",
+   "observed": {
+    "reason": "unreadable: BadZipFile(\"Bad CRC-32 for file 'normals.npy'\")",
+    "load": true,
+    "source": "child",
+    "same": true
+   },
+   "ok": true
+  },
+  {
+   "name": "캐시 파일 절반 잘림",
+   "expected": "손상 검출, 미스로 처리, 다시 만든 메시 = 원본",
+   "observed": {
+    "reason": "unreadable: BadZipFile('File is not a zip file')",
+    "load": true,
+    "source": "child",
+    "same": true
+   },
+   "ok": true
+  },
+  {
+   "name": "다른 파일의 캐시를 이 키에 복사",
+   "expected": "헤더 불일치 검출, 다시 만듦",
+   "observed": {
+    "reason": "header step_sha256 is '9fde5f23e10e4198fd0b7756896b1b5b7630df632143d8a1fc7ad713a",
+    "source": "child",
+    "foreign_triangles": 892
+   },
+   "ok": true
+  },
+  {
+   "name": "STEP 내용 변경 (부품 1 mm 이동)",
+   "expected": "미스, 자식 실행, 정점이 1 mm 옮겨짐",
+   "observed": {
+    "source": "child",
+    "vertices_moved_mm": 1.0
+   },
+   "ok": true
+  },
+  {
+   "name": "메시 설정 변경",
+   "expected": "미스, 자식 실행, 다른 삼각형 수",
+   "observed": {
+    "source": "child",
+    "triangles": [
+     171378,
+     62634
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "OCP를 심은 프로세스",
+   "expected": "import 전 흔적 없음, 후 모듈과 .pyd 모두 검출",
+   "observed": {
+    "before": [],
+    "after_modules": 3,
+    "after_binaries": 1
+   },
+   "ok": true
+  },
+  {
+   "name": "저장 중 자식이 죽음",
+   "expected": "오류 보고, 캐시 없음, 임시 파일 제거, 다음 가져오기 정상",
+   "observed": {
+    "error": "STEP child exit code 9: no message",
+    "tmp_during": true,
+    "tmp_after_close": false,
+    "next": "child"
+   },
+   "ok": true
+  },
+  {
+   "name": "실행 중 자식을 죽임",
+   "expected": "프로세스 없음(실제 인터프리터), 캐시 없음, 임시 파일 없음, 2 s 안에 끝남",
+   "observed": {
+    "gone": true,
+    "cache": false,
+    "tmp": false,
+    "close_s": 0.029005800024606287
+   },
+   "ok": true
+  },
+  {
+   "name": "Popen.pid = 일하는 프로세스",
+   "expected": "pid 일치, 부모와 다름, 자식에는 OCP 있음",
+   "observed": {
+    "popen": 43100,
+    "child": 43100,
+    "parent": 21728,
+    "ocp": true
+   },
+   "ok": true
+  },
+  {
+   "name": "쓸 수 없는 파일 4종",
+   "expected": "모두 StepImportError와 이유",
+   "observed": {
+    "garbage.step": "STEP child exit code 2: not a readable STEP file: C:\\Users\\watqd\\AppDa",
+    "empty.stp": "STEP child exit code 2: not a readable STEP file: C:\\Users\\watqd\\AppDa",
+    "mount.sldprt": "not a STEP file (.step, .stp): mount.sldprt",
+    "missing.step": "no such file: C:\\Users\\watqd\\AppData\\Local\\optray\\bench_p0\\e8\\p0-step\\"
+   },
+   "ok": true
+  }
+ ],
+ "checked_range": {
+  "file_bytes_judged": [
+   2102451,
+   2194266
+  ],
+  "file_bytes_reported_only": [
+   217669,
+   10469238,
+   51995866
+  ],
+  "families": [
+   "plates",
+   "knobs",
+   "screws",
+   "dense",
+   "mixed"
+  ],
+  "triangles": [
+   123024,
+   676228
+  ],
+  "part_size_mm": [
+   1.0,
+   30.0,
+   300.0
+  ],
+  "position_mm": [
+   0.0,
+   500.0
+  ],
+  "rotation_deg": [
+   0.0,
+   0.001,
+   30.0,
+   45.0,
+   90.0,
+   137.5,
+   180.0
+  ],
+  "units": [
+   "INCH",
+   "M",
+   "MM"
+  ],
+  "round_trip_cases": [
+   "located-mm",
+   "baked-mm",
+   "located-inch",
+   "baked-m",
+   "shared-assembly",
+   "mirrored-baked"
+  ],
+  "paths": [
+   "korean_spaces",
+   "long_plain",
+   "long_prefixed"
+  ],
+  "mesh_threads": [
+   1,
+   2
+  ],
+  "not_checked": [
+   "실물 마운트 STEP (사용자 경로 없음, step_real_mount = 미검증)",
+   "cadquery-ocp 8.0.1.0.0 (8.0.1.1.0이 통과해 대체판이 필요 없음)",
+   "재부팅 직후의 진짜 콜드 시작 (cold_disk는 같은 바이트의 디스크 읽기 시간만 잰다)",
+   "거울 변환이 위치로 남은 조립 인스턴스 (OCC 위치가 거울을 받지 않음; 기하에 구운 거울상은 검사함)",
+   "이름과 색 (XDE): AC-58은 부품 수와 위치만 본다",
+   "면 없는 STEP, 비다양체 셸이 든 파일"
+  ]
+ },
+ "timing": {
+  "official": false,
+  "samples_ms": [
+   7145.501699997112,
+   7223.124700016342,
+   6638.36449990049,
+   6799.064700026065,
+   6398.316300008446,
+   9401.40870003961,
+   10796.524200006388,
+   10973.930999985896,
+   10485.421899938956,
+   8467.524999985471,
+   7677.765800035559,
+   7117.630900000222,
+   7730.418400024064,
+   8105.025400058366,
+   8255.642400006764,
+   17652.325400034897,
+   17338.00260000862,
+   16395.530799985863,
+   16967.85410004668,
+   25710.0184999872,
+   11709.577000001445,
+   9774.359299917705,
+   6036.73739999067,
+   6111.554500064813,
+   6147.332999971695
+  ],
+  "p95_ms": 17589.460840029642,
+  "max_ms": 25710.0184999872,
+  "median_ms": 8255.642400006764,
+  "gpu": false,
+  "power": {
+   "source": "AC",
+   "battery_percent": 77
+  },
+  "lock_wait_s": 0.0,
+  "cpu_other_before": null,
+  "cpu_other_after": null,
+  "cache_samples_ms": [
+   7.002600003033876,
+   7.267700042575598,
+   9.229599963873625,
+   12.702199979685247,
+   12.43220001924783,
+   11.21130003593862,
+   11.250599985942245,
+   9.850500035099685,
+   10.385399917140603,
+   8.06890008971095,
+   7.242799969390035,
+   7.784200017340481,
+   7.7668000012636185,
+   8.201099932193756,
+   7.903599995188415,
+   9.0658999979496,
+   7.454399950802326,
+   8.06600006762892,
+   7.5801999773830175,
+   9.573200019076467,
+   9.044199949130416,
+   9.605900035239756,
+   9.945100056938827,
+   9.800400002859533,
+   10.322800022549927,
+   20.060200011357665,
+   22.258599987253547,
+   21.21090004220605,
+   22.145999944768846,
+   22.217900026589632,
+   24.696100037544966,
+   21.427799947559834,
+   23.127499967813492,
+   23.93240004312247,
+   23.34720001090318,
+   26.606999919749796,
+   24.84069997444749,
+   27.96520001720637,
+   22.90710003580898,
+   30.130999977700412,
+   27.77239994611591,
+   22.491400013677776,
+   22.28190004825592,
+   21.668699919246137,
+   24.499400053173304,
+   23.541799979284406,
+   24.84530000947416,
+   22.0285999821499,
+   23.660500068217516,
+   21.50839997921139,
+   9.312500013038516,
+   8.007499971427023,
+   9.751699981279671,
+   9.062599972821772,
+   8.455800008960068,
+   9.043200057931244,
+   8.353999932296574,
+   9.016400086693466,
+   9.352699969895184,
+   9.25839995034039,
+   11.504200054332614,
+   10.60969999525696,
+   8.306300034746528,
+   11.589500005356967,
+   8.614899939857423,
+   9.413300082087517,
+   9.340199991129339,
+   10.28679998125881,
+   11.018799967132509,
+   7.547599961981177,
+   10.918800020590425,
+   12.852500076405704,
+   9.207800030708313,
+   9.689700091257691,
+   9.634100017137825,
+   32.766199903562665,
+   52.42690001614392,
+   37.79630002100021,
+   29.549399972893298,
+   32.57130004931241,
+   31.040200032293797,
+   39.086799952201545,
+   61.923000030219555,
+   18.463199958205223,
+   30.980000039562583,
+   37.48109994921833,
+   24.162500048987567,
+   31.123599968850613,
+   61.75749993417412,
+   51.68410006444901,
+   34.90259998943657,
+   45.937999966554344,
+   61.387799913063645,
+   41.37059999629855,
+   41.54840006958693,
+   47.219700063578784,
+   19.21040005981922,
+   20.73949994519353,
+   35.66240007057786,
+   45.82500003743917,
+   8.421000093221664,
+   11.120700044557452,
+   9.65709995944053,
+   10.76840003952384,
+   9.233699995093048,
+   11.460699955932796,
+   9.365700068883598,
+   11.28519990015775,
+   9.974800050258636,
+   9.758200030773878,
+   9.955599904060364,
+   10.349199990741909,
+   10.603300062939525,
+   11.280199978500605,
+   9.100300027057528,
+   10.370499920099974,
+   10.022700065746903,
+   10.12799993623048,
+   10.896699968725443,
+   11.23349997214973,
+   11.182400048710406,
+   12.60679995175451,
+   12.745099957101047,
+   13.393500004895031,
+   11.643100064247847
+  ],
+  "cache_max_ms": 61.923000030219555,
+  "threads": 1
+ },
+ "params": {
+  "default_settings": {
+   "linear_mm": 0.02,
+   "angular_rad": 0.2,
+   "budget": 800000
+  },
+  "files": {
+   "plates": {
+    "bytes": 2194266,
+    "n_parts": 12,
+    "sha256": "feea038dd10d111b4dbe2df19052fd0149e96caed7eb1aa908d7ad6730ad628a"
+   },
+   "knobs": {
+    "bytes": 2164552,
+    "n_parts": 50,
+    "sha256": "2a2e1f302bd6348e41ffaf5d95a38d3be4f3bf833ff65bb7df2b85fd2749cf2f"
+   },
+   "screws": {
+    "bytes": 2136803,
+    "n_parts": 25,
+    "sha256": "a4fcf7579747c07bb504fcac04ca90760d04bea968e02ca0aef4cf55a5e90134"
+   },
+   "dense": {
+    "bytes": 2104002,
+    "n_parts": 1229,
+    "sha256": "19ba127ae5352fe2e382a56fcdafea799f2aeedf4a829e1bcbadeb5ae99bc80f"
+   },
+   "mixed": {
+    "bytes": 2102451,
+    "n_parts": 24,
+    "sha256": "6bbe4450eba583eeb1c7aa0a8a24ffa22bc041d19a35730ffbb7a1b7f51826f1"
+   }
+  },
+  "samples": {
+   "cold": 5,
+   "warm": 20,
+   "fresh": 5
+  },
+  "real_mount": null,
+  "work_dir": "C:\\Users\\watqd\\AppData\\Local\\optray\\bench_p0\\e8\\p0-step"
+ },
+ "notes_ko": [
+  "plates: 2.19 MB, 첫 가져오기 최대 7.22 s, 삼각형 123,024, 단계 0, 메시 3.60 s, 읽기 0.62 s, import OCP 0.95 s, 캐시 적중 최대 12.7 ms (5.9 MB)",
+  "knobs: 2.16 MB, 첫 가져오기 최대 10.97 s, 삼각형 676,228, 단계 0, 메시 4.34 s, 읽기 0.46 s, import OCP 0.80 s, 캐시 적중 최대 30.1 ms (22.6 MB)",
+  "screws: 2.14 MB, 첫 가져오기 최대 8.26 s, 삼각형 123,768, 단계 0, 메시 5.99 s, 읽기 0.25 s, import OCP 0.77 s, 캐시 적중 최대 12.9 ms (6.0 MB)",
+  "dense: 2.10 MB, 첫 가져오기 최대 25.71 s, 삼각형 585,944, 단계 5, 메시 20.00 s, 읽기 1.15 s, import OCP 0.92 s, 캐시 적중 최대 61.9 ms (18.7 MB)",
+  "mixed: 2.10 MB, 첫 가져오기 최대 11.71 s, 삼각형 207,802, 단계 0, 메시 3.93 s, 읽기 0.33 s, import OCP 0.69 s, 캐시 적중 최대 13.4 ms (8.4 MB)",
+  "시간은 공유 PC에서 메시 스레드 1개로 잰 잠정값이다. 공식 값은 lead의 drain(스레드 4)에서 나온다.",
+  "OCC의 선형 편차는 상한이 아니다: 구에서 삼각형 중심의 곡면 거리가 요청 편차의 1.74배까지 나온다. 계획에 이 한도는 없어 판정에 넣지 않았고, 메시 품질은 부피 오차로 본다. M5에서 편차를 공차처럼 쓰면 안 된다.",
+  "BRepBndLib.AddOptimal은 파일 없이도 해석해와 2.24e-06 mm 다르다: 1e-6 mm 비교의 기준으로 쓸 수 없어, 위치 판정은 꼭짓점, 무게중심, 곡면 점으로 한다. 세대끼리 비교할 때만 이 값이 작다.",
+  "AC-57의 경계 상자 1e-6 mm는 기준을 정해야 한다: 프리즘 부품과 같은 파일 재실행에서는 성립하지만, 곡면이 극값인 부품은 메시 정점이 곡면 극점에 놓이지 않아 해석해보다 최대 1.10e-02 mm 작다(요청 편차 0.02 mm). AC-57 시험은 B-rep 꼭짓점이 정하는 부품이나 재실행 비교로 써야 한다.",
+  "스레드 수와 재실행: 소형 파일 [1, 1, 2] 비트 동일 = True, 파일군 재실행 비트 동일 = True. 예산 단계 경로와 직행 메시 비트 동일 = True.",
+  "경로: {\"korean_spaces\": {\"length\": 84, \"read\": \"ok\", \"write\": \"ok\"}, \"long_plain\": {\"length\": 431, \"read\": \"no such file: C:\\\\Users\\\\watqd\\\\AppData\\\\Local\\\\optray\\\\bench_p0\\\\e8\\\\p0-step\\\\long\\\\segment-00-xxxxxxxxxxxxxxxxxx\\\\segment-01-xxxx\", \"write\": \"[WinError 3] 지정된 경로를 찾을 수 없습니다: 'C:\\\\\\\\Users\\\\\\\\watqd\\\\\\\\AppData\\\\\\\\Local\\\\\\\\optray\\\\\\\\bench_p0\\\\\\\\e8\\\\\\\\p0-step\\\\\\\\long\\\\\\\\segment-00-xxxxx\"}, \"long_prefixed\": {\"length\": 435, \"read\": \"ok\", \"write\": \"ok\"}}",
+  "콜드 디스크 추가분(파일 캐시를 지난 읽기): 캐시 22.6 MB 9.1 ms, 자식 바이너리 125개 336 MB 0.20 s.",
+  "크기 영향(판정 아님): mixed 0.2 MB, 2.1 s, 삼각형 23,625, 단계 0, 캐시 4.5 ms, 그중 sha256 0.4 ms.",
+  "크기 영향(판정 아님): mixed 10.5 MB, 18.4 s, 삼각형 603,311, 단계 1, 캐시 36.2 ms, 그중 sha256 5.3 ms.",
+  "크기 영향(판정 아님): mixed 52.0 MB, 35.8 s, 삼각형 630,120, 단계 4, 캐시 70.1 ms, 그중 sha256 26.3 ms.",
+  "편차 표(detail의 sweep): 25행 중 11행이 스레드 1에서 10 s를 넘는다: plates 0.01/0.1 11.1 s, plates 0.002/0.05 32.3 s, knobs 0.01/0.1 14.0 s, screws 0.01/0.1 15.2 s, screws 0.002/0.05 73.8 s, dense 0.1/0.5 11.4 s, dense 0.02/0.2 18.0 s, dense 0.01/0.1 42.4 s, dense 0.002/0.05 478.4 s, mixed 0.01/0.1 15.5 s, mixed 0.002/0.05 35.8 s",
+  "M5 참고: 자식은 임시 파일 이름을 부모에게서 받아 폴더를 뒤지지 않고, venv 실행기를 건너뛰어 Popen.pid로 바로 죽일 수 있다. psutil은 dev 의존성이라 M5의 OCP 검사는 sys.modules만 쓰거나 의존성을 옮겨야 한다."
+ ],
+ "env": {
+  "git_commit": "4ee4d625e337f58c809fefecb3dcb64d8ba1b5c2",
+  "git_dirty": false,
+  "python": "3.12.10",
+  "numpy": "2.5.4",
+  "scipy": "1.18.1",
+  "pygfx": "0.17.0",
+  "wgpu": "0.32.0",
+  "rendercanvas": "2.7.2",
+  "cadquery_ocp": "8.0.1.1.0",
+  "optray_file": "C:\\Users\\watqd\\AppData\\Local\\optray\\worktrees\\p0-step\\src\\optray\\__init__.py",
+  "optray_in_repo": true,
+  "cpu": "Intel(R) Core(TM) Ultra 7 258V",
+  "cpu_logical": 8,
+  "cpu_physical": 8,
+  "ram_total_gb": 31.51043701171875,
+  "ram_available_gb": 13.215351104736328,
+  "power": {
+   "source": "AC",
+   "battery_percent": 77
+  },
+  "cpu_other": {
+   "others_pct": 65.32165368533447,
+   "window_s": 0.5,
+   "n_processes": 792,
+   "n_denied": 0,
+   "top": [
+    {
+     "pid": 34164,
+     "name": "python.exe",
+     "pct": 13.530550345318451
+    },
+    {
+     "pid": 59000,
+     "name": "python.exe",
+     "pct": 12.403995254845542
+    },
+    {
+     "pid": 50688,
+     "name": "python.exe",
+     "pct": 12.403362678753313
+    },
+    {
+     "pid": 49420,
+     "name": "python.exe",
+     "pct": 12.01900841464256
+    },
+    {
+     "pid": 4,
+     "name": "System",
+     "pct": 6.369379088407374
+    }
+   ]
+  },
+  "quick": false,
+  "official": false,
+  "time_utc": "2026-11-04T12:47:17+00:00",
+  "checkpoints": {
+   "E8.jsonl": {
+    "entries": 33,
+    "hits": 0,
+    "puts": 33,
+    "hit_commits": []
+   }
+  }
+ }
+}

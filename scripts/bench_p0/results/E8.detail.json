@@ -1,0 +1,2438 @@
+{
+ "timed": {
+  "plates": {
+   "bytes": 2194266,
+   "n_parts": 12,
+   "runs": [
+    {
+     "wall_s": 7.145501699997112,
+     "triangles": 123024,
+     "vertices": 122208,
+     "peak_memory_mb": 272.6171875,
+     "child_pool_threads": 1,
+     "level": 0,
+     "linear_mm_used": 0.02,
+     "angular_rad_used": 0.2,
+     "level_counts": {
+      "3": 38544,
+      "2": 55824,
+      "0": 123024
+     },
+     "budget_met": true,
+     "phases": {
+      "spawn_to_main_s": 0.36132121086120605,
+      "import_ocp_s": 1.0769488000078127,
+      "read_transfer_s": 0.6912785000167787,
+      "triangulate_s": 4.168090699939057,
+      "collect_s": 0.4098778000334278,
+      "save_s": 0.012339700013399124
+     },
+     "threads": 1
+    },
+    {
+     "wall_s": 7.223124700016342,
+     "triangles": 123024,
+     "vertices": 122208,
+     "peak_memory_mb": 272.03515625,
+     "child_pool_threads": 1,
+     "level": 0,
+     "linear_mm_used": 0.02,
+     "angular_rad_used": 0.2,
+     "level_counts": {
+      "3": 38544,
+      "2": 55824,
+      "0": 123024
+     },
+     "budget_met": true,
+     "phases": {
+      "spawn_to_main_s": 0.3981170654296875,
+      "import_ocp_s": 0.9093850000062957,
+      "read_transfer_s": 0.7237233000341803,
+      "triangulate_s": 4.125873400014825,
+      "collect_s": 0.5643433999503031,
+      "save_s": 0.015899499994702637
+     },
+     "threads": 1
+    },
+    {
+     "wall_s": 6.63836449990049,
+     "triangles": 123024,
+     "vertices": 122208,
+     "peak_memory_mb": 271.9921875,
+     "child_pool_threads": 1,
+     "level": 0,
+     "linear_mm_used": 0.02,
+     "angular_rad_used": 0.2,
+     "level_counts": {
+      "3": 38544,
+      "2": 55824,
+      "0": 123024
+     },
+     "budget_met": true,
+     "phases": {
+      "spawn_to_main_s": 0.4166281223297119,
+      "import_ocp_s": 0.8447716999799013,
+      "read_transfer_s": 0.5847430999856442,
+      "triangulate_s": 3.886733299936168,
+      "collect_s": 0.4968057000078261,
+      "save_s": 0.012347700074315071
+     },
+     "threads": 1
+    },
+    {
+     "wall_s": 6.799064700026065,
+     "triangles": 123024,
+     "vertices": 122208,
+     "peak_memory_mb": 272.6171875,
+     "child_pool_threads": 1,
+     "level": 0,
+     "linear_mm_used": 0.02,
+     "angular_rad_used": 0.2,
+     "level_counts": {
+      "3": 38544,
+      "2": 55824,
+      "0": 123024
+     },
+     "budget_met": true,
+     "phases": {
+      "spawn_to_main_s": 0.39370059967041016,
+      "import_ocp_s": 0.8622304999735206,
+      "read_transfer_s": 0.5959950999822468,
+      "triangulate_s": 3.956755500053987,
+      "collect_s": 0.45819949998985976,
+      "save_s": 0.018464199965819716
+     },
+     "threads": 1
+    },
+    {
+     "wall_s": 6.398316300008446,
+     "triangles": 123024,
+     "vertices": 122208,
+     "peak_memory_mb": 272.1796875,
+     "child_pool_threads": 1,
+     "level": 0,
+     "linear_mm_used": 0.02,
+     "angular_rad_used": 0.2,
+     "level_counts": {
+      "3": 38544,
+      "2": 55824,
+      "0": 123024
+     },
+     "budget_met": true,
+     "phases": {
+      "spawn_to_main_s": 0.3496105670928955,
+      "import_ocp_s": 0.9545375999296084,
+      "read_transfer_s": 0.6190108000300825,
+      "triangulate_s": 3.6013969000196084,
+      "collect_s": 0.4011197999352589,
+      "save_s": 0.0115686000790447
+     },
+     "threads": 1
+    }
+   ],
+   "hit": {
+    "warm_s": [
+     0.007002600003033876,
+     0.007267700042575598,
+     0.009229599963873625,
+     0.012702199979685247,
+     0.01243220001924783,
+     0.01121130003593862,
+     0.011250599985942245,
+     0.009850500035099685,
+     0.010385399917140603,
+     0.00806890008971095,
+     0.007242799969390035,
+     0.007784200017340481,
+     0.0077668000012636185,
+     0.008201099932193756,
+     0.007903599995188415,
+     0.0090658999979496,
+     0.007454399950802326,
+     0.00806600006762892,
+     0.0075801999773830175,
+     0.009573200019076467
+    ],
+    "fresh_s": [
+     0.009044199949130416,
+     0.009605900035239756,
+     0.009945100056938827,
+     0.009800400002859533,
+     0.010322800022549927
+    ],
+    "max_s": 0.012702199979685247,
+    "triangles": 123024,
+    "cache_bytes": 5878852
+   }
+  },
+  "knobs": {
+   "bytes": 2164552,
+   "n_parts": 50,
+   "runs": [
+    {
+     "wall_s": 9.40140870003961,
+     "triangles": 676228,
+     "vertices": 401296,
+     "peak_memory_mb": 419.2421875,
+     "child_pool_threads": 1,
+     "level": 0,
+     "linear_mm_used": 0.02,
+     "angular_rad_used": 0.2,
+     "level_counts": {
+      "3": 93050,
+      "2": 173078,
+      "0": 676228
+     },
+     "budget_met": true,
+     "phases": {
+      "spawn_to_main_s": 0.3375990390777588,
+      "import_ocp_s": 0.8459561999188736,
+      "read_transfer_s": 0.5624275000300258,
+      "triangulate_s": 5.115471199969761,
+      "collect_s": 1.9586652000434697,
+      "save_s": 0.037658900022506714
+     },
+     "threads": 1
+    },
+    {
+     "wall_s": 10.796524200006388,
+     "triangles": 676228,
+     "vertices": 401296,
+     "peak_memory_mb": 419.3125,
+     "child_pool_threads": 1,
+     "level": 0,
+     "linear_mm_used": 0.02,
+     "angular_rad_used": 0.2,
+     "level_counts": {
+      "3": 93050,
+      "2": 173078,
+      "0": 676228
+     },
+     "budget_met": true,
+     "phases": {
+      "spawn_to_main_s": 0.32241249084472656,
+      "import_ocp_s": 1.1357448999769986,
+      "read_transfer_s": 0.5526134999236092,
+      "triangulate_s": 5.212264400091954,
+      "collect_s": 2.426787899923511,
+      "save_s": 0.051416800008155406
+     },
+     "threads": 1
+    },
+    {
+     "wall_s": 10.973930999985896,
+     "triangles": 676228,
+     "vertices": 401296,
+     "peak_memory_mb": 419.34765625,
+     "child_pool_threads": 1,
+     "level": 0,
+     "linear_mm_used": 0.02,
+     "angular_rad_used": 0.2,
+     "level_counts": {
+      "3": 93050,
+      "2": 173078,
+      "0": 676228
+     },
+     "budget_met": true,
+     "phases": {
+      "spawn_to_main_s": 0.6696217060089111,
+      "import_ocp_s": 1.347479399992153,
+      "read_transfer_s": 0.631018599960953,
+      "triangulate_s": 5.430078600067645,
+      "collect_s": 2.182377399993129,
+      "save_s": 0.02814319997560233
+     },
+     "threads": 1
+    },
+    {
+     "wall_s": 10.485421899938956,
+     "triangles": 676228,
+     "vertices": 401296,
+     "peak_memory_mb": 418.6953125,
+     "child_pool_threads": 1,
+     "level": 0,
+     "linear_mm_used": 0.02,
+     "angular_rad_used": 0.2,
+     "level_counts": {
+      "3": 93050,
+      "2": 173078,
+      "0": 676228
+     },
+     "budget_met": true,
+     "phases": {
+      "spawn_to_main_s": 0.47141075134277344,
+      "import_ocp_s": 0.9004248999990523,
+      "read_transfer_s": 0.5327813000185415,
+      "triangulate_s": 5.3772810999071226,
+      "collect_s": 2.580347100039944,
+      "save_s": 0.0521880000596866
+     },
+     "threads": 1
+    },
+    {
+     "wall_s": 8.467524999985471,
+     "triangles": 676228,
+     "vertices": 401296,
+     "peak_memory_mb": 419.77734375,
+     "child_pool_threads": 1,
+     "level": 0,
+     "linear_mm_used": 0.02,
+     "angular_rad_used": 0.2,
+     "level_counts": {
+      "3": 93050,
+      "2": 173078,
+      "0": 676228
+     },
+     "budget_met": true,
+     "phases": {
+      "spawn_to_main_s": 0.7357470989227295,
+      "import_ocp_s": 0.7968461000127718,
+      "read_transfer_s": 0.45612909994088113,
+      "triangulate_s": 4.340935000102036,
+      "collect_s": 1.648914499906823,
+      "save_s": 0.0280736000277102
+     },
+     "threads": 1
+    }
+   ],
+   "hit": {
+    "warm_s": [
+     0.020060200011357665,
+     0.022258599987253547,
+     0.02121090004220605,
+     0.022145999944768846,
+     0.022217900026589632,
+     0.024696100037544966,
+     0.021427799947559834,
+     0.023127499967813492,
+     0.02393240004312247,
+     0.02334720001090318,
+     0.026606999919749796,
+     0.02484069997444749,
+     0.02796520001720637,
+     0.02290710003580898,
+     0.030130999977700412,
+     0.02777239994611591,
+     0.022491400013677776,
+     0.02228190004825592,
+     0.021668699919246137,
+     0.024499400053173304
+    ],
+    "fresh_s": [
+     0.023541799979284406,
+     0.02484530000947416,
+     0.0220285999821499,
+     0.023660500068217516,
+     0.02150839997921139
+    ],
+    "max_s": 0.030130999977700412,
+    "triangles": 676228,
+    "cache_bytes": 22565080
+   }
+  },
+  "screws": {
+   "bytes": 2136803,
+   "n_parts": 25,
+   "runs": [
+    {
+     "wall_s": 7.677765800035559,
+     "triangles": 123768,
+     "vertices": 124168,
+     "peak_memory_mb": 268.62890625,
+     "child_pool_threads": 1,
+     "level": 0,
+     "linear_mm_used": 0.02,
+     "angular_rad_used": 0.2,
+     "level_counts": {
+      "3": 30398,
+      "2": 47580,
+      "0": 123768
+     },
+     "budget_met": true,
+     "phases": {
+      "spawn_to_main_s": 0.32971978187561035,
+      "import_ocp_s": 0.6448144000023603,
+      "read_transfer_s": 0.2422247000504285,
+      "triangulate_s": 5.793466700008139,
+      "collect_s": 0.3252744999481365,
+      "save_s": 0.009415999986231327
+     },
+     "threads": 1
+    },
+    {
+     "wall_s": 7.117630900000222,
+     "triangles": 123768,
+     "vertices": 124168,
+     "peak_memory_mb": 269.2421875,
+     "child_pool_threads": 1,
+     "level": 0,
+     "linear_mm_used": 0.02,
+     "angular_rad_used": 0.2,
+     "level_counts": {
+      "3": 30398,
+      "2": 47580,
+      "0": 123768
+     },
+     "budget_met": true,
+     "phases": {
+      "spawn_to_main_s": 0.35685038566589355,
+      "import_ocp_s": 0.7447644000640139,
+      "read_transfer_s": 0.21302629995625466,
+      "triangulate_s": 5.104184699943289,
+      "collect_s": 0.3470935000805184,
+      "save_s": 0.011229499941691756
+     },
+     "threads": 1
+    },
+    {
+     "wall_s": 7.730418400024064,
+     "triangles": 123768,
+     "vertices": 124168,
+     "peak_memory_mb": 269.234375,
+     "child_pool_threads": 1,
+     "level": 0,
+     "linear_mm_used": 0.02,
+     "angular_rad_used": 0.2,
+     "level_counts": {
+      "3": 30398,
+      "2": 47580,
+      "0": 123768
+     },
+     "budget_met": true,
+     "phases": {
+      "spawn_to_main_s": 0.35962414741516113,
+      "import_ocp_s": 0.9556840000441298,
+      "read_transfer_s": 0.2886577999452129,
+      "triangulate_s": 5.382867499953136,
+      "collect_s": 0.3676388000603765,
+      "save_s": 0.015342099941335618
+     },
+     "threads": 1
+    },
+    {
+     "wall_s": 8.105025400058366,
+     "triangles": 123768,
+     "vertices": 124168,
+     "peak_memory_mb": 269.0625,
+     "child_pool_threads": 1,
+     "level": 0,
+     "linear_mm_used": 0.02,
+     "angular_rad_used": 0.2,
+     "level_counts": {
+      "3": 30398,
+      "2": 47580,
+      "0": 123768
+     },
+     "budget_met": true,
+     "phases": {
+      "spawn_to_main_s": 0.3695797920227051,
+      "import_ocp_s": 0.7799835000187159,
+      "read_transfer_s": 0.222165200044401,
+      "triangulate_s": 5.832431199960411,
+      "collect_s": 0.4786597000202164,
+      "save_s": 0.016356299980543554
+     },
+     "threads": 1
+    },
+    {
+     "wall_s": 8.255642400006764,
+     "triangles": 123768,
+     "vertices": 124168,
+     "peak_memory_mb": 269.18359375,
+     "child_pool_threads": 1,
+     "level": 0,
+     "linear_mm_used": 0.02,
+     "angular_rad_used": 0.2,
+     "level_counts": {
+      "3": 30398,
+      "2": 47580,
+      "0": 123768
+     },
+     "budget_met": true,
+     "phases": {
+      "spawn_to_main_s": 0.4088459014892578,
+      "import_ocp_s": 0.7695423000259325,
+      "read_transfer_s": 0.24887430004309863,
+      "triangulate_s": 5.990934799890965,
+      "collect_s": 0.39840040006674826,
+      "save_s": 0.011834900011308491
+     },
+     "threads": 1
+    }
+   ],
+   "hit": {
+    "warm_s": [
+     0.009312500013038516,
+     0.008007499971427023,
+     0.009751699981279671,
+     0.009062599972821772,
+     0.008455800008960068,
+     0.009043200057931244,
+     0.008353999932296574,
+     0.009016400086693466,
+     0.009352699969895184,
+     0.00925839995034039,
+     0.011504200054332614,
+     0.01060969999525696,
+     0.008306300034746528,
+     0.011589500005356967,
+     0.008614899939857423,
+     0.009413300082087517,
+     0.009340199991129339,
+     0.01028679998125881,
+     0.011018799967132509,
+     0.007547599961981177
+    ],
+    "fresh_s": [
+     0.010918800020590425,
+     0.012852500076405704,
+     0.009207800030708313,
+     0.009689700091257691,
+     0.009634100017137825
+    ],
+    "max_s": 0.012852500076405704,
+    "triangles": 123768,
+    "cache_bytes": 5958948
+   }
+  },
+  "dense": {
+   "bytes": 2104002,
+   "n_parts": 1229,
+   "runs": [
+    {
+     "wall_s": 17.652325400034897,
+     "triangles": 585944,
+     "vertices": 323415,
+     "peak_memory_mb": 394.5625,
+     "child_pool_threads": 1,
+     "level": 5,
+     "linear_mm_used": 0.64,
+     "angular_rad_used": 1.0,
+     "level_counts": {
+      "3": 2023074,
+      "4": 1012770,
+      "5": 585944
+     },
+     "budget_met": true,
+     "phases": {
+      "spawn_to_main_s": 0.46796679496765137,
+      "import_ocp_s": 0.7478541999589652,
+      "read_transfer_s": 0.7448640000075102,
+      "triangulate_s": 13.806587600032799,
+      "collect_s": 1.424628800014034,
+      "save_s": 0.026714500039815903
+     },
+     "threads": 1
+    },
+    {
+     "wall_s": 17.338002600008622,
+     "triangles": 585944,
+     "vertices": 323415,
+     "peak_memory_mb": 394.75,
+     "child_pool_threads": 1,
+     "level": 5,
+     "linear_mm_used": 0.64,
+     "angular_rad_used": 1.0,
+     "level_counts": {
+      "3": 2023074,
+      "4": 1012770,
+      "5": 585944
+     },
+     "budget_met": true,
+     "phases": {
+      "spawn_to_main_s": 0.40032386779785156,
+      "import_ocp_s": 0.8999428000533953,
+      "read_transfer_s": 0.8569612000137568,
+      "triangulate_s": 13.330804400029592,
+      "collect_s": 1.415070499991998,
+      "save_s": 0.025537899928167462
+     },
+     "threads": 1
+    },
+    {
+     "wall_s": 16.395530799985863,
+     "triangles": 585944,
+     "vertices": 323415,
+     "peak_memory_mb": 394.9921875,
+     "child_pool_threads": 1,
+     "level": 5,
+     "linear_mm_used": 0.64,
+     "angular_rad_used": 1.0,
+     "level_counts": {
+      "3": 2023074,
+      "4": 1012770,
+      "5": 585944
+     },
+     "budget_met": true,
+     "phases": {
+      "spawn_to_main_s": 0.3835909366607666,
+      "import_ocp_s": 0.743793600006029,
+      "read_transfer_s": 0.6595461000688374,
+      "triangulate_s": 12.543797499965876,
+      "collect_s": 1.53091349999886,
+      "save_s": 0.026005799998529255
+     },
+     "threads": 1
+    },
+    {
+     "wall_s": 16.96785410004668,
+     "triangles": 585944,
+     "vertices": 323415,
+     "peak_memory_mb": 394.70703125,
+     "child_pool_threads": 1,
+     "level": 5,
+     "linear_mm_used": 0.64,
+     "angular_rad_used": 1.0,
+     "level_counts": {
+      "3": 2023074,
+      "4": 1012770,
+      "5": 585944
+     },
+     "budget_met": true,
+     "phases": {
+      "spawn_to_main_s": 0.35785675048828125,
+      "import_ocp_s": 0.669209299958311,
+      "read_transfer_s": 0.5944502999773249,
+      "triangulate_s": 12.768553100060672,
+      "collect_s": 1.8048983999760821,
+      "save_s": 0.034000399988144636
+     },
+     "threads": 1
+    },
+    {
+     "wall_s": 25.7100184999872,
+     "triangles": 585944,
+     "vertices": 323415,
+     "peak_memory_mb": 394.5078125,
+     "child_pool_threads": 1,
+     "level": 5,
+     "linear_mm_used": 0.64,
+     "angular_rad_used": 1.0,
+     "level_counts": {
+      "3": 2023074,
+      "4": 1012770,
+      "5": 585944
+     },
+     "budget_met": true,
+     "phases": {
+      "spawn_to_main_s": 0.6919577121734619,
+      "import_ocp_s": 0.917823199997656,
+      "read_transfer_s": 1.145318299997598,
+      "triangulate_s": 20.00454140000511,
+      "collect_s": 2.2445593000156805,
+      "save_s": 0.029263800010085106
+     },
+     "threads": 1
+    }
+   ],
+   "hit": {
+    "warm_s": [
+     0.032766199903562665,
+     0.05242690001614392,
+     0.037796300021000206,
+     0.029549399972893298,
+     0.03257130004931241,
+     0.031040200032293797,
+     0.039086799952201545,
+     0.061923000030219555,
+     0.018463199958205223,
+     0.030980000039562583,
+     0.03748109994921833,
+     0.024162500048987567,
+     0.031123599968850613,
+     0.06175749993417412,
+     0.05168410006444901,
+     0.03490259998943657,
+     0.045937999966554344,
+     0.061387799913063645,
+     0.04137059999629855,
+     0.04154840006958693
+    ],
+    "fresh_s": [
+     0.047219700063578784,
+     0.01921040005981922,
+     0.02073949994519353,
+     0.03566240007057786,
+     0.04582500003743917
+    ],
+    "max_s": 0.061923000030219555,
+    "triangles": 585944,
+    "cache_bytes": 18696836
+   }
+  },
+  "mixed": {
+   "bytes": 2102451,
+   "n_parts": 24,
+   "runs": [
+    {
+     "wall_s": 11.709577000001445,
+     "triangles": 207802,
+     "vertices": 164134,
+     "peak_memory_mb": 293.0625,
+     "child_pool_threads": 1,
+     "level": 0,
+     "linear_mm_used": 0.02,
+     "angular_rad_used": 0.2,
+     "level_counts": {
+      "3": 42328,
+      "2": 69382,
+      "0": 207802
+     },
+     "budget_met": true,
+     "phases": {
+      "spawn_to_main_s": 0.5656914710998535,
+      "import_ocp_s": 1.7389916999964043,
+      "read_transfer_s": 0.6432848999975249,
+      "triangulate_s": 7.25175020005554,
+      "collect_s": 0.9418857999844477,
+      "save_s": 0.019530100049450994
+     },
+     "threads": 1
+    },
+    {
+     "wall_s": 9.774359299917705,
+     "triangles": 207802,
+     "vertices": 164134,
+     "peak_memory_mb": 293.125,
+     "child_pool_threads": 1,
+     "level": 0,
+     "linear_mm_used": 0.02,
+     "angular_rad_used": 0.2,
+     "level_counts": {
+      "3": 42328,
+      "2": 69382,
+      "0": 207802
+     },
+     "budget_met": true,
+     "phases": {
+      "spawn_to_main_s": 0.6700429916381836,
+      "import_ocp_s": 1.5740617999108508,
+      "read_transfer_s": 0.6797935999929905,
+      "triangulate_s": 5.880412600003183,
+      "collect_s": 0.6181121000554413,
+      "save_s": 0.01347509992774576
+     },
+     "threads": 1
+    },
+    {
+     "wall_s": 6.03673739999067,
+     "triangles": 207802,
+     "vertices": 164134,
+     "peak_memory_mb": 292.46875,
+     "child_pool_threads": 1,
+     "level": 0,
+     "linear_mm_used": 0.02,
+     "angular_rad_used": 0.2,
+     "level_counts": {
+      "3": 42328,
+      "2": 69382,
+      "0": 207802
+     },
+     "budget_met": true,
+     "phases": {
+      "spawn_to_main_s": 0.3404805660247803,
+      "import_ocp_s": 0.6670702999690548,
+      "read_transfer_s": 0.34014420001767576,
+      "triangulate_s": 3.8415937999961898,
+      "collect_s": 0.4852807999122888,
+      "save_s": 0.012175800045952201
+     },
+     "threads": 1
+    },
+    {
+     "wall_s": 6.111554500064813,
+     "triangles": 207802,
+     "vertices": 164134,
+     "peak_memory_mb": 292.80078125,
+     "child_pool_threads": 1,
+     "level": 0,
+     "linear_mm_used": 0.02,
+     "angular_rad_used": 0.2,
+     "level_counts": {
+      "3": 42328,
+      "2": 69382,
+      "0": 207802
+     },
+     "budget_met": true,
+     "phases": {
+      "spawn_to_main_s": 0.3228888511657715,
+      "import_ocp_s": 0.678119899937883,
+      "read_transfer_s": 0.34113559999968857,
+      "triangulate_s": 3.86836319998838,
+      "collect_s": 0.5354988001054153,
+      "save_s": 0.016547299921512604
+     },
+     "threads": 1
+    },
+    {
+     "wall_s": 6.147332999971695,
+     "triangles": 207802,
+     "vertices": 164134,
+     "peak_memory_mb": 292.046875,
+     "child_pool_threads": 1,
+     "level": 0,
+     "linear_mm_used": 0.02,
+     "angular_rad_used": 0.2,
+     "level_counts": {
+      "3": 42328,
+      "2": 69382,
+      "0": 207802
+     },
+     "budget_met": true,
+     "phases": {
+      "spawn_to_main_s": 0.33977484703063965,
+      "import_ocp_s": 0.692134500015527,
+      "read_transfer_s": 0.33227390004321933,
+      "triangulate_s": 3.926643199985847,
+      "collect_s": 0.49322020006366074,
+      "save_s": 0.01270329998806119
+     },
+     "threads": 1
+    }
+   ],
+   "hit": {
+    "warm_s": [
+     0.008421000093221664,
+     0.011120700044557452,
+     0.00965709995944053,
+     0.01076840003952384,
+     0.009233699995093048,
+     0.011460699955932796,
+     0.009365700068883598,
+     0.01128519990015775,
+     0.009974800050258636,
+     0.009758200030773878,
+     0.009955599904060364,
+     0.010349199990741909,
+     0.010603300062939525,
+     0.011280199978500605,
+     0.009100300027057528,
+     0.010370499920099974,
+     0.010022700065746903,
+     0.01012799993623048,
+     0.010896699968725443,
+     0.01123349997214973
+    ],
+    "fresh_s": [
+     0.011182400048710406,
+     0.01260679995175451,
+     0.012745099957101047,
+     0.013393500004895031,
+     0.011643100064247847
+    ],
+    "max_s": 0.013393500004895031,
+    "triangles": 207802,
+    "cache_bytes": 8405908
+   }
+  }
+ },
+ "accuracy": {
+  "round_trip": {
+   "located-mm": {
+    "unit": "MM",
+    "units_in_file": [
+     "millimetre"
+    ],
+    "before_writing": {
+     "part_count_error": 0,
+     "centroid_mm": 2.8494085778911694e-14,
+     "vertex_mm": 1.2710574864626038e-13,
+     "vertex_count_error": 0,
+     "aabb_mm": 2.2351741698922213e-06,
+     "volume_rel": 7.09432512735475e-14,
+     "area_rel": 8.881784197001252e-16,
+     "one_to_one": true,
+     "order_preserved": true,
+     "order": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17
+     ]
+    },
+    "file": {
+     "part_count_error": 0,
+     "centroid_mm": 7.645761027045601e-11,
+     "vertex_mm": 1.133518490860468e-10,
+     "vertex_count_error": 0,
+     "aabb_mm": 2.2351741698922213e-06,
+     "volume_rel": 3.118547642344538e-10,
+     "area_rel": 4.191980096379666e-12,
+     "one_to_one": true,
+     "order_preserved": true,
+     "order": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17
+     ]
+    },
+    "rewritten": {
+     "part_count_error": 0,
+     "centroid_mm": 7.643461683468813e-11,
+     "vertex_mm": 1.133518490860468e-10,
+     "vertex_count_error": 0,
+     "aabb_mm": 2.2351741698922213e-06,
+     "volume_rel": 3.118567626358981e-10,
+     "area_rel": 4.21862544897067e-12,
+     "one_to_one": true,
+     "order_preserved": true,
+     "order": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17
+     ]
+    },
+    "generations": {
+     "part_count_error": 0,
+     "face_count_error": 0,
+     "centroid_mm": 7.645761027045601e-11,
+     "vertex_mm": 1.133518490860468e-10,
+     "aabb_mm": 9.947598300641403e-11,
+     "volume_rel": 3.119258185080298e-10,
+     "area_rel": 4.192868274799366e-12,
+     "surface_mm": null,
+     "order_preserved": true
+    },
+    "generations_rewrite": {
+     "part_count_error": 0,
+     "face_count_error": 0,
+     "centroid_mm": 2.5655217760678982e-12,
+     "vertex_mm": 0.0,
+     "aabb_mm": 0.0,
+     "volume_rel": 4.218847493575595e-15,
+     "area_rel": 5.306866057708248e-14,
+     "surface_mm": 3.387617395835238e-11,
+     "order_preserved": true
+    },
+    "mesh": {
+     "linear_mm_used": 0.02,
+     "prismatic_aabb_mm": 8.532197171007283e-11,
+     "curved_shortfall_mm": 0.009975606867556053,
+     "curved_overshoot_mm": 0.0,
+     "volume_over_bound": 0.49213818224664346,
+     "sphere_vertex_mm": 8.526512829121202e-14,
+     "sphere_chord_mm": 0.0347900989373926,
+     "sphere_normal_min_dot": 0.9927149001206419,
+     "open_edges": 0
+    }
+   },
+   "baked-mm": {
+    "unit": "MM",
+    "units_in_file": [
+     "millimetre"
+    ],
+    "before_writing": {
+     "part_count_error": 0,
+     "centroid_mm": 3.26540580689313e-13,
+     "vertex_mm": 1.2710574864626038e-13,
+     "vertex_count_error": 0,
+     "aabb_mm": 2.2351741790771484e-06,
+     "volume_rel": 1.333377852574813e-13,
+     "area_rel": 1.0080825063596421e-13,
+     "one_to_one": true,
+     "order_preserved": true,
+     "order": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17
+     ]
+    },
+    "file": {
+     "part_count_error": 0,
+     "centroid_mm": 7.645761027045601e-11,
+     "vertex_mm": 1.133518490860468e-10,
+     "vertex_count_error": 0,
+     "aabb_mm": 2.2351741698922213e-06,
+     "volume_rel": 3.118547642344538e-10,
+     "area_rel": 4.191980096379666e-12,
+     "one_to_one": true,
+     "order_preserved": true,
+     "order": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17
+     ]
+    },
+    "rewritten": {
+     "part_count_error": 0,
+     "centroid_mm": 7.643461683468813e-11,
+     "vertex_mm": 1.133518490860468e-10,
+     "vertex_count_error": 0,
+     "aabb_mm": 2.2351741698922213e-06,
+     "volume_rel": 3.118567626358981e-10,
+     "area_rel": 4.21862544897067e-12,
+     "one_to_one": true,
+     "order_preserved": true,
+     "order": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17
+     ]
+    },
+    "generations": {
+     "part_count_error": 0,
+     "face_count_error": 0,
+     "centroid_mm": 7.64392668005424e-11,
+     "vertex_mm": 1.133518490860468e-10,
+     "aabb_mm": 9.947598300641403e-11,
+     "volume_rel": 3.1198821304201374e-10,
+     "area_rel": 4.091171845743702e-12,
+     "surface_mm": null,
+     "order_preserved": true
+    },
+    "generations_rewrite": {
+     "part_count_error": 0,
+     "face_count_error": 0,
+     "centroid_mm": 2.5655217760678982e-12,
+     "vertex_mm": 0.0,
+     "aabb_mm": 0.0,
+     "volume_rel": 4.218847493575595e-15,
+     "area_rel": 5.306866057708248e-14,
+     "surface_mm": 3.387617395835238e-11,
+     "order_preserved": true
+    },
+    "mesh": {
+     "linear_mm_used": 0.02,
+     "prismatic_aabb_mm": 8.532197171007283e-11,
+     "curved_shortfall_mm": 0.009975606867556053,
+     "curved_overshoot_mm": 0.0,
+     "volume_over_bound": 0.49213818224664346,
+     "sphere_vertex_mm": 8.526512829121202e-14,
+     "sphere_chord_mm": 0.0347900989373926,
+     "sphere_normal_min_dot": 0.9927149001206419,
+     "open_edges": 0
+    }
+   },
+   "located-inch": {
+    "unit": "INCH",
+    "units_in_file": [
+     "INCH"
+    ],
+    "before_writing": {
+     "part_count_error": 0,
+     "centroid_mm": 2.8494085778911694e-14,
+     "vertex_mm": 1.2710574864626038e-13,
+     "vertex_count_error": 0,
+     "aabb_mm": 2.2351741698922213e-06,
+     "volume_rel": 7.09432512735475e-14,
+     "area_rel": 8.881784197001252e-16,
+     "one_to_one": true,
+     "order_preserved": true,
+     "order": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17
+     ]
+    },
+    "file": {
+     "part_count_error": 0,
+     "centroid_mm": 2.7332694997954257e-10,
+     "vertex_mm": 3.215852054962912e-10,
+     "vertex_count_error": 0,
+     "aabb_mm": 2.2352620590027072e-06,
+     "volume_rel": 2.3205082300137292e-10,
+     "area_rel": 1.9347079494025365e-11,
+     "one_to_one": true,
+     "order_preserved": true,
+     "order": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17
+     ]
+    },
+    "rewritten": {
+     "part_count_error": 0,
+     "centroid_mm": 2.7346170125256603e-10,
+     "vertex_mm": 3.215852054962912e-10,
+     "vertex_count_error": 0,
+     "aabb_mm": 2.2352620590027072e-06,
+     "volume_rel": 2.3207058497121125e-10,
+     "area_rel": 1.937416893582622e-11,
+     "one_to_one": true,
+     "order_preserved": true,
+     "order": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17
+     ]
+    },
+    "generations": {
+     "part_count_error": 0,
+     "face_count_error": 0,
+     "centroid_mm": 2.7332694997954257e-10,
+     "vertex_mm": 3.2150302534776866e-10,
+     "aabb_mm": 2.311253410880454e-10,
+     "volume_rel": 2.319797687277969e-10,
+     "area_rel": 1.9347856650142603e-11,
+     "surface_mm": null,
+     "order_preserved": true
+    },
+    "generations_rewrite": {
+     "part_count_error": 0,
+     "face_count_error": 0,
+     "centroid_mm": 2.421022536401194e-12,
+     "vertex_mm": 0.0,
+     "aabb_mm": 0.0,
+     "volume_rel": 1.9761969838327786e-14,
+     "area_rel": 5.306866057708248e-14,
+     "surface_mm": 3.389717531478856e-11,
+     "order_preserved": true
+    },
+    "mesh": {
+     "linear_mm_used": 0.02,
+     "prismatic_aabb_mm": 2.219735506514553e-10,
+     "curved_shortfall_mm": 0.009975606878356302,
+     "curved_overshoot_mm": 1.2597922705026576e-11,
+     "volume_over_bound": 0.4921381821159176,
+     "sphere_vertex_mm": 9.391598609909124e-12,
+     "sphere_chord_mm": 0.0347900989282266,
+     "sphere_normal_min_dot": 0.992714900130618,
+     "open_edges": 0
+    }
+   },
+   "baked-m": {
+    "unit": "M",
+    "units_in_file": [
+     "metre"
+    ],
+    "before_writing": {
+     "part_count_error": 0,
+     "centroid_mm": 3.26540580689313e-13,
+     "vertex_mm": 1.2710574864626038e-13,
+     "vertex_count_error": 0,
+     "aabb_mm": 2.2351741790771484e-06,
+     "volume_rel": 1.333377852574813e-13,
+     "area_rel": 1.0080825063596421e-13,
+     "one_to_one": true,
+     "order_preserved": true,
+     "order": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17
+     ]
+    },
+    "file": {
+     "part_count_error": 0,
+     "centroid_mm": 4.718168026370929e-10,
+     "vertex_mm": 7.023057930860511e-10,
+     "vertex_count_error": 0,
+     "aabb_mm": 2.2351741698922213e-06,
+     "volume_rel": 9.455727312257522e-10,
+     "area_rel": 2.817402977584038e-10,
+     "one_to_one": true,
+     "order_preserved": true,
+     "order": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17
+     ]
+    },
+    "rewritten": {
+     "part_count_error": 0,
+     "centroid_mm": 4.720247280079907e-10,
+     "vertex_mm": 7.023057930860511e-10,
+     "vertex_count_error": 0,
+     "aabb_mm": 2.2351741698922213e-06,
+     "volume_rel": 9.455514149436794e-10,
+     "area_rel": 2.8176716515559974e-10,
+     "one_to_one": true,
+     "order_preserved": true,
+     "order": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17
+     ]
+    },
+    "generations": {
+     "part_count_error": 0,
+     "face_count_error": 0,
+     "centroid_mm": 4.717317245608786e-10,
+     "vertex_mm": 7.023057930860511e-10,
+     "aabb_mm": 4.3721115616790485e-10,
+     "volume_rel": 9.454392824181923e-10,
+     "area_rel": 2.816396005300703e-10,
+     "surface_mm": null,
+     "order_preserved": true
+    },
+    "generations_rewrite": {
+     "part_count_error": 0,
+     "face_count_error": 0,
+     "centroid_mm": 2.7106623332579975e-12,
+     "vertex_mm": 0.0,
+     "aabb_mm": 0.0,
+     "volume_rel": 2.1316282072803006e-14,
+     "area_rel": 5.306866057708248e-14,
+     "surface_mm": 3.3900332736077265e-11,
+     "order_preserved": true
+    },
+    "mesh": {
+     "linear_mm_used": 0.02,
+     "prismatic_aabb_mm": 4.1467274058959447e-10,
+     "curved_shortfall_mm": 0.009975606867556053,
+     "curved_overshoot_mm": 0.0,
+     "volume_over_bound": 0.49213818224664346,
+     "sphere_vertex_mm": 8.526512829121202e-14,
+     "sphere_chord_mm": 0.0347900989373926,
+     "sphere_normal_min_dot": 0.9927149001206419,
+     "open_edges": 0
+    }
+   },
+   "shared-assembly": {
+    "unit": "MM",
+    "units_in_file": [
+     "millimetre"
+    ],
+    "before_writing": {
+     "part_count_error": 0,
+     "centroid_mm": 3.552713678800501e-15,
+     "vertex_mm": 3.552713678800501e-15,
+     "vertex_count_error": 0,
+     "aabb_mm": 1.4901161193847656e-07,
+     "volume_rel": 1.3322676295501878e-15,
+     "area_rel": 5.551115123125783e-16,
+     "one_to_one": true,
+     "order_preserved": true,
+     "order": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+     ]
+    },
+    "file": {
+     "part_count_error": 0,
+     "centroid_mm": 2.1949503527443767e-12,
+     "vertex_mm": 4.3899007054887534e-12,
+     "vertex_count_error": 0,
+     "aabb_mm": 1.4901161193847656e-07,
+     "volume_rel": 2.220446049250313e-16,
+     "area_rel": 5.262457136723242e-14,
+     "one_to_one": true,
+     "order_preserved": true,
+     "order": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+     ]
+    },
+    "rewritten": {
+     "part_count_error": 0,
+     "centroid_mm": 2.2056645197277485e-11,
+     "vertex_mm": 8.654501440871751e-11,
+     "vertex_count_error": 0,
+     "aabb_mm": 1.4901161193847656e-07,
+     "volume_rel": 1.3804513088189196e-12,
+     "area_rel": 1.1224354778960333e-12,
+     "one_to_one": true,
+     "order_preserved": true,
+     "order": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+     ]
+    },
+    "generations": {
+     "part_count_error": 0,
+     "face_count_error": 0,
+     "centroid_mm": 2.1949503527443767e-12,
+     "vertex_mm": 4.3899007054887534e-12,
+     "aabb_mm": 3.2507330161024584e-12,
+     "volume_rel": 1.3322676295501878e-15,
+     "area_rel": 5.3290705182007514e-14,
+     "surface_mm": null,
+     "order_preserved": true
+    },
+    "generations_rewrite": {
+     "part_count_error": 0,
+     "face_count_error": 0,
+     "centroid_mm": 2.2056645197277485e-11,
+     "vertex_mm": 8.654501440871751e-11,
+     "aabb_mm": 5.977085493213963e-11,
+     "volume_rel": 1.3804513088189196e-12,
+     "area_rel": 1.1224354778960333e-12,
+     "surface_mm": 8.654501440871751e-11,
+     "order_preserved": true
+    },
+    "mesh": {
+     "linear_mm_used": 0.02,
+     "prismatic_aabb_mm": 1.1901590823981678e-12,
+     "curved_shortfall_mm": 0.00621539390539283,
+     "curved_overshoot_mm": 7.105427357601002e-15,
+     "volume_over_bound": 0.16569575993963484,
+     "sphere_vertex_mm": 0.0,
+     "sphere_chord_mm": 0.0,
+     "sphere_normal_min_dot": 1.0,
+     "open_edges": 0
+    }
+   },
+   "mirrored-baked": {
+    "unit": "MM",
+    "units_in_file": [
+     "millimetre"
+    ],
+    "before_writing": {
+     "part_count_error": 0,
+     "centroid_mm": 1.1457157353758233e-13,
+     "vertex_mm": 2.864289338439558e-14,
+     "vertex_count_error": 0,
+     "aabb_mm": 7.105427357601002e-15,
+     "volume_rel": 1.1102230246251565e-15,
+     "area_rel": 1.4432899320127035e-15,
+     "one_to_one": true,
+     "order_preserved": true,
+     "order": [
+      0,
+      1,
+      2,
+      3,
+      4
+     ]
+    },
+    "file": {
+     "part_count_error": 0,
+     "centroid_mm": 8.1164961121005e-12,
+     "vertex_mm": 1.0472322486363248e-11,
+     "vertex_count_error": 0,
+     "aabb_mm": 1.2732925824820995e-11,
+     "volume_rel": 4.2799097599299785e-13,
+     "area_rel": 3.3006930522105904e-13,
+     "one_to_one": true,
+     "order_preserved": true,
+     "order": [
+      0,
+      1,
+      2,
+      3,
+      4
+     ]
+    },
+    "rewritten": {
+     "part_count_error": 0,
+     "centroid_mm": 8.002841444963892e-12,
+     "vertex_mm": 1.0472322486363248e-11,
+     "vertex_count_error": 0,
+     "aabb_mm": 1.2732925824820995e-11,
+     "volume_rel": 4.2799097599299785e-13,
+     "area_rel": 2.7711166694643907e-13,
+     "one_to_one": true,
+     "order_preserved": true,
+     "order": [
+      0,
+      1,
+      2,
+      3,
+      4
+     ]
+    },
+    "generations": {
+     "part_count_error": 0,
+     "face_count_error": 0,
+     "centroid_mm": 8.002845387867003e-12,
+     "vertex_mm": 1.0472322486363248e-11,
+     "aabb_mm": 1.2732925824820995e-11,
+     "volume_rel": 4.2787995369053533e-13,
+     "area_rel": 3.297362383136715e-13,
+     "surface_mm": null,
+     "order_preserved": true
+    },
+    "generations_rewrite": {
+     "part_count_error": 0,
+     "face_count_error": 0,
+     "centroid_mm": 1.2000601937284141e-13,
+     "vertex_mm": 0.0,
+     "aabb_mm": 0.0,
+     "volume_rel": 1.5543122344752192e-15,
+     "area_rel": 5.306866057708248e-14,
+     "surface_mm": 3.279798062528626e-12,
+     "order_preserved": true
+    },
+    "mesh": {
+     "linear_mm_used": 0.02,
+     "prismatic_aabb_mm": 8.924416761146858e-12,
+     "curved_shortfall_mm": 0.010968428381657347,
+     "curved_overshoot_mm": 0.0,
+     "volume_over_bound": 0.48554653080794435,
+     "sphere_vertex_mm": 1.5987211554602254e-14,
+     "sphere_chord_mm": 0.015132463844183874,
+     "sphere_normal_min_dot": 0.9994372235003982,
+     "open_edges": 0
+    }
+   }
+  },
+  "families": {
+   "plates": {
+    "generations": {
+     "part_count_error": 0,
+     "face_count_error": 0,
+     "centroid_mm": 8.098375979756589e-11,
+     "vertex_mm": 1.370763694601422e-10,
+     "aabb_mm": 9.882228368951473e-11,
+     "volume_rel": 3.0033753262159735e-12,
+     "area_rel": 1.5415446696920299e-12,
+     "surface_mm": null,
+     "order_preserved": true
+    },
+    "generations_rewrite": {
+     "part_count_error": 0,
+     "face_count_error": 0,
+     "centroid_mm": 2.114888455072035e-12,
+     "vertex_mm": 0.0,
+     "aabb_mm": 9.663381206337363e-13,
+     "volume_rel": 1.3566925360919413e-13,
+     "area_rel": 6.505906924303417e-14,
+     "surface_mm": 6.275021706798964e-12,
+     "order_preserved": true
+    },
+    "mesh": {
+     "parts_mesh": 12,
+     "parts_brep": 12,
+     "volume_over_bound": 0.02058249768806385,
+     "aabb_overshoot_mm": 0.0,
+     "aabb_shortfall_mm": 5.0590642786119133e-11,
+     "inverted_parts": 0,
+     "linear_mm_used": 0.02,
+     "faces_unmeshed": 0,
+     "open_edges": 0
+    },
+    "array_mismatches": [],
+    "rewritten_triangles": [
+     123024,
+     123024
+    ],
+    "rewritten_bounds_mm": 0.0
+   },
+   "knobs": {
+    "generations": {
+     "part_count_error": 0,
+     "face_count_error": 0,
+     "centroid_mm": 1.6989812696111872e-11,
+     "vertex_mm": 1.3429039653943915e-10,
+     "aabb_mm": 4.938272013532696e-13,
+     "volume_rel": 4.559685962135518e-12,
+     "area_rel": 6.107780947672836e-12,
+     "surface_mm": null,
+     "order_preserved": true
+    },
+    "generations_rewrite": {
+     "part_count_error": 0,
+     "face_count_error": 0,
+     "centroid_mm": 5.241185933161326e-13,
+     "vertex_mm": 0.0,
+     "aabb_mm": 0.0,
+     "volume_rel": 1.0436096431476471e-14,
+     "area_rel": 3.3084646133829665e-14,
+     "surface_mm": 7.65831913203787e-12,
+     "order_preserved": true
+    },
+    "mesh": {
+     "parts_mesh": 50,
+     "parts_brep": 50,
+     "volume_over_bound": 0.18753699875712515,
+     "aabb_overshoot_mm": 3.552713678800501e-15,
+     "aabb_shortfall_mm": 0.009926565232603934,
+     "inverted_parts": 0,
+     "linear_mm_used": 0.02,
+     "faces_unmeshed": 0,
+     "open_edges": 0
+    },
+    "array_mismatches": [],
+    "rewritten_triangles": [
+     676228,
+     676398
+    ],
+    "rewritten_bounds_mm": 0.0
+   },
+   "screws": {
+    "generations": {
+     "part_count_error": 0,
+     "face_count_error": 0,
+     "centroid_mm": 9.604117626003959e-11,
+     "vertex_mm": 1.2637054312942307e-10,
+     "aabb_mm": 8.918732419260778e-11,
+     "volume_rel": 4.00546262824264e-11,
+     "area_rel": 1.6468160168869872e-11,
+     "surface_mm": null,
+     "order_preserved": true
+    },
+    "generations_rewrite": {
+     "part_count_error": 0,
+     "face_count_error": 0,
+     "centroid_mm": 1.1368683772161603e-13,
+     "vertex_mm": 0.0,
+     "aabb_mm": 0.0,
+     "volume_rel": 3.552713678800501e-15,
+     "area_rel": 3.6637359812630166e-15,
+     "surface_mm": 1.889562797554693e-12,
+     "order_preserved": true
+    },
+    "mesh": {
+     "parts_mesh": 50,
+     "parts_brep": 50,
+     "volume_over_bound": 0.07724780381165733,
+     "aabb_overshoot_mm": 0.0,
+     "aabb_shortfall_mm": 0.003613615830687422,
+     "inverted_parts": 0,
+     "linear_mm_used": 0.02,
+     "faces_unmeshed": 0,
+     "open_edges": 0
+    },
+    "array_mismatches": [],
+    "rewritten_triangles": [
+     123768,
+     123768
+    ],
+    "rewritten_bounds_mm": 0.0
+   },
+   "dense": {
+    "generations": {
+     "part_count_error": 0,
+     "face_count_error": 0,
+     "centroid_mm": 1.2739141556616556e-12,
+     "vertex_mm": 1.347046671087056e-10,
+     "aabb_mm": 2.2737367544323206e-13,
+     "volume_rel": 4.141131881851834e-14,
+     "area_rel": 6.661338147750939e-14,
+     "surface_mm": null,
+     "order_preserved": true
+    },
+    "generations_rewrite": {
+     "part_count_error": 0,
+     "face_count_error": 0,
+     "centroid_mm": 4.547473508864641e-13,
+     "vertex_mm": 0.0,
+     "aabb_mm": 5.684341886080802e-14,
+     "volume_rel": 8.881784197001252e-16,
+     "area_rel": 4.440892098500626e-16,
+     "surface_mm": 2.0925327947839965e-11,
+     "order_preserved": true
+    },
+    "mesh": {
+     "parts_mesh": 1229,
+     "parts_brep": 1229,
+     "volume_over_bound": 0.48151684084904445,
+     "aabb_overshoot_mm": 0.0,
+     "aabb_shortfall_mm": 0.793857653518117,
+     "inverted_parts": 0,
+     "linear_mm_used": 0.64,
+     "faces_unmeshed": 0,
+     "open_edges": 0
+    },
+    "array_mismatches": [],
+    "rewritten_triangles": [
+     585944,
+     585944
+    ],
+    "rewritten_bounds_mm": 0.0
+   },
+   "mixed": {
+    "generations": {
+     "part_count_error": 0,
+     "face_count_error": 0,
+     "centroid_mm": 8.76266526134959e-11,
+     "vertex_mm": 1.370763694601422e-10,
+     "aabb_mm": 8.992628863779828e-11,
+     "volume_rel": 4.00546262824264e-11,
+     "area_rel": 1.6468160168869872e-11,
+     "surface_mm": null,
+     "order_preserved": true
+    },
+    "generations_rewrite": {
+     "part_count_error": 0,
+     "face_count_error": 0,
+     "centroid_mm": 1.9175704717049795e-12,
+     "vertex_mm": 0.0,
+     "aabb_mm": 0.0,
+     "volume_rel": 1.0436096431476471e-14,
+     "area_rel": 6.106226635438361e-14,
+     "surface_mm": 1.889562797554693e-12,
+     "order_preserved": true
+    },
+    "mesh": {
+     "parts_mesh": 36,
+     "parts_brep": 36,
+     "volume_over_bound": 0.18745221211808458,
+     "aabb_overshoot_mm": 3.552713678800501e-15,
+     "aabb_shortfall_mm": 0.009926565232603934,
+     "inverted_parts": 0,
+     "linear_mm_used": 0.02,
+     "faces_unmeshed": 0,
+     "open_edges": 0
+    },
+    "array_mismatches": [],
+    "rewritten_triangles": [
+     207802,
+     207802
+    ],
+    "rewritten_bounds_mm": 0.0
+   }
+  }
+ },
+ "determinism": {
+  "small": {
+   "threads": [
+    1,
+    1,
+    2
+   ],
+   "pool_threads": [
+    1,
+    1,
+    2
+   ],
+   "triangulate_s": [
+    7.888999300077558,
+    4.367481700028293,
+    2.13321670005098
+   ],
+   "cpu_s": [
+    6.421875,
+    5.25,
+    5.0625
+   ],
+   "triangle_difference": 0,
+   "aabb_mm": 0.0,
+   "bit_identical": true
+  },
+  "family": {
+   "threads": [
+    1,
+    1,
+    2
+   ],
+   "pool_threads": [
+    1,
+    1,
+    2
+   ],
+   "triangulate_s": [
+    4.859118900028989,
+    5.027476800023578,
+    2.2500867000781
+   ],
+   "cpu_s": [
+    6.609375,
+    6.59375,
+    6.140625
+   ],
+   "triangle_difference": 0,
+   "aabb_mm": 0.0,
+   "bit_identical": true
+  },
+  "ladder": {
+   "budget": 57126,
+   "level": 2,
+   "triangles": 44798,
+   "direct_level": 0,
+   "direct_triangles": 44798,
+   "bit_identical": true
+  }
+ },
+ "paths": {
+  "korean_spaces": {
+   "length": 84,
+   "read": "ok",
+   "write": "ok"
+  },
+  "long_plain": {
+   "length": 431,
+   "read": "no such file: C:\\Users\\watqd\\AppData\\Local\\optray\\bench_p0\\e8\\p0-step\\long\\segment-00-xxxxxxxxxxxxxxxxxx\\segment-01-xxxx",
+   "write": "[WinError 3] 지정된 경로를 찾을 수 없습니다: 'C:\\\\Users\\\\watqd\\\\AppData\\\\Local\\\\optray\\\\bench_p0\\\\e8\\\\p0-step\\\\long\\\\segment-00-xxxxx"
+  },
+  "long_prefixed": {
+   "length": 435,
+   "read": "ok",
+   "write": "ok"
+  }
+ },
+ "sweep": [
+  {
+   "family": "plates",
+   "linear_mm": 0.1,
+   "angular_rad": 0.5,
+   "wall_s": 3.4747568999882787,
+   "triangles": 51984,
+   "level": 0,
+   "linear_mm_used": 0.1,
+   "angular_rad_used": 0.5,
+   "phases": {
+    "spawn_to_main_s": 0.3557701110839844,
+    "import_ocp_s": 0.7239916999824345,
+    "read_transfer_s": 0.6000016999896616,
+    "triangulate_s": 1.2019704000558704,
+    "collect_s": 0.2001725999871269,
+    "save_s": 0.008743299986235797
+   },
+   "peak_memory_mb": 250.546875,
+   "hit_s": 0.005551400012336671,
+   "bytes": 2468920
+  },
+  {
+   "family": "plates",
+   "linear_mm": 0.05,
+   "angular_rad": 0.35,
+   "wall_s": 3.978299199952744,
+   "triangles": 71184,
+   "level": 0,
+   "linear_mm_used": 0.05,
+   "angular_rad_used": 0.35,
+   "phases": {
+    "spawn_to_main_s": 0.40593624114990234,
+    "import_ocp_s": 0.8097057000268251,
+    "read_transfer_s": 0.5568353999406099,
+    "triangulate_s": 1.528917400049977,
+    "collect_s": 0.25401519995648414,
+    "save_s": 0.00654430000577122
+   },
+   "peak_memory_mb": 255.4609375,
+   "hit_s": 0.008326100069098175,
+   "bytes": 3390536
+  },
+  {
+   "family": "plates",
+   "linear_mm": 0.02,
+   "angular_rad": 0.2,
+   "wall_s": 5.8883824000367895,
+   "triangles": 123024,
+   "level": 0,
+   "linear_mm_used": 0.02,
+   "angular_rad_used": 0.2,
+   "phases": {
+    "spawn_to_main_s": 0.3720066547393799,
+    "import_ocp_s": 0.8033312000334263,
+    "read_transfer_s": 0.5861222000094131,
+    "triangulate_s": 3.1807709999848157,
+    "collect_s": 0.4755996000021696,
+    "save_s": 0.01080829999409616
+   },
+   "peak_memory_mb": 271.9765625,
+   "hit_s": 0.009028600063174963,
+   "bytes": 5878852
+  },
+  {
+   "family": "plates",
+   "linear_mm": 0.01,
+   "angular_rad": 0.1,
+   "wall_s": 11.091175600071438,
+   "triangles": 243984,
+   "level": 0,
+   "linear_mm_used": 0.01,
+   "angular_rad_used": 0.1,
+   "phases": {
+    "spawn_to_main_s": 0.38655996322631836,
+    "import_ocp_s": 0.7258126999950036,
+    "read_transfer_s": 0.5095117000164464,
+    "triangulate_s": 8.365223399945535,
+    "collect_s": 0.7003159000305459,
+    "save_s": 0.01822540001012385
+   },
+   "peak_memory_mb": 315.74609375,
+   "hit_s": 0.014130899915471673,
+   "bytes": 11684936
+  },
+  {
+   "family": "plates",
+   "linear_mm": 0.002,
+   "angular_rad": 0.05,
+   "wall_s": 32.30169570003636,
+   "triangles": 485904,
+   "level": 0,
+   "linear_mm_used": 0.002,
+   "angular_rad_used": 0.05,
+   "phases": {
+    "spawn_to_main_s": 0.3902888298034668,
+    "import_ocp_s": 0.7205124000320211,
+    "read_transfer_s": 0.48823099990841,
+    "triangulate_s": 28.61860270006582,
+    "collect_s": 1.653512499993667,
+    "save_s": 0.03258050000295043
+   },
+   "peak_memory_mb": 435.421875,
+   "hit_s": 0.03563219995703548,
+   "bytes": 23297116
+  },
+  {
+   "family": "knobs",
+   "linear_mm": 0.1,
+   "angular_rad": 0.5,
+   "wall_s": 3.9584483000217006,
+   "triangles": 143202,
+   "level": 0,
+   "linear_mm_used": 0.1,
+   "angular_rad_used": 0.5,
+   "phases": {
+    "spawn_to_main_s": 0.4052128791809082,
+    "import_ocp_s": 0.7771402000216767,
+    "read_transfer_s": 0.542134299990721,
+    "triangulate_s": 1.4006402000086382,
+    "collect_s": 0.3956974999746308,
+    "save_s": 0.012006600038148463
+   },
+   "peak_memory_mb": 273.515625,
+   "hit_s": 0.011916999937966466,
+   "bytes": 5333008
+  },
+  {
+   "family": "knobs",
+   "linear_mm": 0.05,
+   "angular_rad": 0.35,
+   "wall_s": 5.161666900035925,
+   "triangles": 275608,
+   "level": 0,
+   "linear_mm_used": 0.05,
+   "angular_rad_used": 0.35,
+   "phases": {
+    "spawn_to_main_s": 0.4430415630340576,
+    "import_ocp_s": 0.7929056999273598,
+    "read_transfer_s": 0.555466000107117,
+    "triangulate_s": 2.2064072999637574,
+    "collect_s": 0.7220180999720469,
+    "save_s": 0.013968999963253736
+   },
+   "peak_memory_mb": 309.37109375,
+   "hit_s": 0.013949599931947887,
+   "bytes": 9701276
+  },
+  {
+   "family": "knobs",
+   "linear_mm": 0.02,
+   "angular_rad": 0.2,
+   "wall_s": 8.203697600052692,
+   "triangles": 676228,
+   "level": 0,
+   "linear_mm_used": 0.02,
+   "angular_rad_used": 0.2,
+   "phases": {
+    "spawn_to_main_s": 0.4317491054534912,
+    "import_ocp_s": 0.8180068000219762,
+    "read_transfer_s": 0.5051644999766722,
+    "triangulate_s": 4.359202100080438,
+    "collect_s": 1.639328100020066,
+    "save_s": 0.030585599946789443
+   },
+   "peak_memory_mb": 419.74609375,
+   "hit_s": 0.03211040003225207,
+   "bytes": 22565080
+  },
+  {
+   "family": "knobs",
+   "linear_mm": 0.01,
+   "angular_rad": 0.1,
+   "wall_s": 13.978938700049184,
+   "triangles": 410250,
+   "level": 2,
+   "linear_mm_used": 0.04,
+   "angular_rad_used": 0.225,
+   "phases": {
+    "spawn_to_main_s": 0.3747577667236328,
+    "import_ocp_s": 0.7450112999649718,
+    "read_transfer_s": 0.48670769995078444,
+    "triangulate_s": 10.74692760000471,
+    "collect_s": 1.1252892999909818,
+    "save_s": 0.022628100006841123
+   },
+   "peak_memory_mb": 345.84375,
+   "hit_s": 0.023994999937713146,
+   "bytes": 14178700
+  },
+  {
+   "family": "knobs",
+   "linear_mm": 0.002,
+   "angular_rad": 0.05,
+   "wall_s": 9.236902600037865,
+   "triangles": 443136,
+   "level": 4,
+   "linear_mm_used": 0.032,
+   "angular_rad_used": 0.253125,
+   "phases": {
+    "spawn_to_main_s": 0.27994799613952637,
+    "import_ocp_s": 0.9075136000756174,
+    "read_transfer_s": 0.5372235999675468,
+    "triangulate_s": 6.095290599972941,
+    "collect_s": 1.0114929000847042,
+    "save_s": 0.020088799996301532
+   },
+   "peak_memory_mb": 355.16015625,
+   "hit_s": 0.02075859997421503,
+   "bytes": 15108588
+  },
+  {
+   "family": "screws",
+   "linear_mm": 0.1,
+   "angular_rad": 0.5,
+   "wall_s": 3.008777300012298,
+   "triangles": 42654,
+   "level": 0,
+   "linear_mm_used": 0.1,
+   "angular_rad_used": 0.5,
+   "phases": {
+    "spawn_to_main_s": 0.3529775142669678,
+    "import_ocp_s": 0.7147386000724509,
+    "read_transfer_s": 0.24946890003047884,
+    "triangulate_s": 1.1938910000026226,
+    "collect_s": 0.12925909995101392,
+    "save_s": 0.008690500049851835
+   },
+   "peak_memory_mb": 243.58203125,
+   "hit_s": 0.005154800019226968,
+   "bytes": 2065464
+  },
+  {
+   "family": "screws",
+   "linear_mm": 0.05,
+   "angular_rad": 0.35,
+   "wall_s": 3.940973800024949,
+   "triangles": 60226,
+   "level": 0,
+   "linear_mm_used": 0.05,
+   "angular_rad_used": 0.35,
+   "phases": {
+    "spawn_to_main_s": 0.3747110366821289,
+    "import_ocp_s": 0.7251761000370607,
+    "read_transfer_s": 0.24499969999305904,
+    "triangulate_s": 1.8587324999971315,
+    "collect_s": 0.16301539994310588,
+    "save_s": 0.0065845000790432096
+   },
+   "peak_memory_mb": 248.83984375,
+   "hit_s": 0.005220699938945472,
+   "bytes": 2908936
+  },
+  {
+   "family": "screws",
+   "linear_mm": 0.02,
+   "angular_rad": 0.2,
+   "wall_s": 8.549887800007127,
+   "triangles": 123768,
+   "level": 0,
+   "linear_mm_used": 0.02,
+   "angular_rad_used": 0.2,
+   "phases": {
+    "spawn_to_main_s": 0.4612424373626709,
+    "import_ocp_s": 1.0040511999977753,
+    "read_transfer_s": 0.2618613999802619,
+    "triangulate_s": 6.124607800040394,
+    "collect_s": 0.33142729999963194,
+    "save_s": 0.010543699958361685
+   },
+   "peak_memory_mb": 269.3515625,
+   "hit_s": 0.009468800039030612,
+   "bytes": 5958948
+  },
+  {
+   "family": "screws",
+   "linear_mm": 0.01,
+   "angular_rad": 0.1,
+   "wall_s": 15.19197919999715,
+   "triangles": 210620,
+   "level": 0,
+   "linear_mm_used": 0.01,
+   "angular_rad_used": 0.1,
+   "phases": {
+    "spawn_to_main_s": 0.38416218757629395,
+    "import_ocp_s": 0.6909898000303656,
+    "read_transfer_s": 0.23049989994615316,
+    "triangulate_s": 12.959770000074059,
+    "collect_s": 0.5606830000178888,
+    "save_s": 0.016012399923056364
+   },
+   "peak_memory_mb": 297.02734375,
+   "hit_s": 0.011219100095331669,
+   "bytes": 10127844
+  },
+  {
+   "family": "screws",
+   "linear_mm": 0.002,
+   "angular_rad": 0.05,
+   "wall_s": 73.84911990002729,
+   "triangles": 423696,
+   "level": 0,
+   "linear_mm_used": 0.002,
+   "angular_rad_used": 0.05,
+   "phases": {
+    "spawn_to_main_s": 0.3216824531555176,
+    "import_ocp_s": 0.6577812000177801,
+    "read_transfer_s": 0.23839770001359284,
+    "triangulate_s": 71.09995720000006,
+    "collect_s": 1.124557700008154,
+    "save_s": 0.02245940000284463
+   },
+   "peak_memory_mb": 429.44921875,
+   "hit_s": 0.022861799923703074,
+   "bytes": 20355516
+  },
+  {
+   "family": "dense",
+   "linear_mm": 0.1,
+   "angular_rad": 0.5,
+   "wall_s": 11.418817199999467,
+   "triangles": 511618,
+   "level": 3,
+   "linear_mm_used": 0.8,
+   "angular_rad_used": 1.0,
+   "phases": {
+    "spawn_to_main_s": 0.3432424068450928,
+    "import_ocp_s": 0.7938375999219716,
+    "read_transfer_s": 0.8017960999859497,
+    "triangulate_s": 7.252697800053284,
+    "collect_s": 1.6388584000524133,
+    "save_s": 0.02780369995161891
+   },
+   "peak_memory_mb": 375.546875,
+   "hit_s": 0.023621900007128716,
+   "bytes": 16395600
+  },
+  {
+   "family": "dense",
+   "linear_mm": 0.05,
+   "angular_rad": 0.35,
+   "wall_s": 9.380299500073306,
+   "triangles": 511618,
+   "level": 4,
+   "linear_mm_used": 0.8,
+   "angular_rad_used": 1.0,
+   "phases": {
+    "spawn_to_main_s": 0.33432579040527344,
+    "import_ocp_s": 0.716587399947457,
+    "read_transfer_s": 0.6472977000521496,
+    "triangulate_s": 5.3631852000253275,
+    "collect_s": 1.4748442999552935,
+    "save_s": 0.02901850000489503
+   },
+   "peak_memory_mb": 375.375,
+   "hit_s": 0.030113500077277422,
+   "bytes": 16395608
+  },
+  {
+   "family": "dense",
+   "linear_mm": 0.02,
+   "angular_rad": 0.2,
+   "wall_s": 17.9945211999584,
+   "triangles": 585944,
+   "level": 5,
+   "linear_mm_used": 0.64,
+   "angular_rad_used": 1.0,
+   "phases": {
+    "spawn_to_main_s": 0.5761139392852783,
+    "import_ocp_s": 0.9595968000357971,
+    "read_transfer_s": 0.8002787999575958,
+    "triangulate_s": 13.850284800049849,
+    "collect_s": 1.4014154999749735,
+    "save_s": 0.023285300005227327
+   },
+   "peak_memory_mb": 394.359375,
+   "hit_s": 0.019814600003883243,
+   "bytes": 18696836
+  },
+  {
+   "family": "dense",
+   "linear_mm": 0.01,
+   "angular_rad": 0.1,
+   "wall_s": 42.4041608000407,
+   "triangles": 585944,
+   "level": 6,
+   "linear_mm_used": 0.64,
+   "angular_rad_used": 1.0,
+   "phases": {
+    "spawn_to_main_s": 0.37650513648986816,
+    "import_ocp_s": 0.7198790999827906,
+    "read_transfer_s": 0.6961854000110179,
+    "triangulate_s": 37.9190166000044,
+    "collect_s": 2.0760476000141352,
+    "save_s": 0.03052839997690171
+   },
+   "peak_memory_mb": 424.41015625,
+   "hit_s": 0.035723699955269694,
+   "bytes": 18696892
+  },
+  {
+   "family": "dense",
+   "linear_mm": 0.002,
+   "angular_rad": 0.05,
+   "wall_s": 478.3849622999551,
+   "triangles": 686062,
+   "level": 8,
+   "linear_mm_used": 0.512,
+   "angular_rad_used": 1.0,
+   "phases": {
+    "spawn_to_main_s": 0.3811464309692383,
+    "import_ocp_s": 1.0398648000555113,
+    "read_transfer_s": 1.3072669999673963,
+    "triangulate_s": 473.06285039999057,
+    "collect_s": 1.9897302000317723,
+    "save_s": 0.038674999959766865
+   },
+   "peak_memory_mb": 977.203125,
+   "hit_s": 0.03253580001182854,
+   "bytes": 21789772
+  },
+  {
+   "family": "mixed",
+   "linear_mm": 0.1,
+   "angular_rad": 0.5,
+   "wall_s": 3.688353499979712,
+   "triangles": 60582,
+   "level": 0,
+   "linear_mm_used": 0.1,
+   "angular_rad_used": 0.5,
+   "phases": {
+    "spawn_to_main_s": 0.42313313484191895,
+    "import_ocp_s": 0.8574418000644073,
+    "read_transfer_s": 0.44475359993521124,
+    "triangulate_s": 1.3286700000753626,
+    "collect_s": 0.20381219999399036,
+    "save_s": 0.009057399933226407
+   },
+   "peak_memory_mb": 250.0703125,
+   "hit_s": 0.005291600013151765,
+   "bytes": 2663704
+  },
+  {
+   "family": "mixed",
+   "linear_mm": 0.05,
+   "angular_rad": 0.35,
+   "wall_s": 4.2589862999739125,
+   "triangles": 96728,
+   "level": 0,
+   "linear_mm_used": 0.05,
+   "angular_rad_used": 0.35,
+   "phases": {
+    "spawn_to_main_s": 0.3468477725982666,
+    "import_ocp_s": 0.8455365999834612,
+    "read_transfer_s": 0.48832250002305955,
+    "triangulate_s": 1.7733664999250323,
+    "collect_s": 0.2879819000372663,
+    "save_s": 0.013243500026874244
+   },
+   "peak_memory_mb": 259.8359375,
+   "hit_s": 0.008791100000962615,
+   "bytes": 4078472
+  },
+  {
+   "family": "mixed",
+   "linear_mm": 0.02,
+   "angular_rad": 0.2,
+   "wall_s": 8.35821420000866,
+   "triangles": 207802,
+   "level": 0,
+   "linear_mm_used": 0.02,
+   "angular_rad_used": 0.2,
+   "phases": {
+    "spawn_to_main_s": 0.4238412380218506,
+    "import_ocp_s": 1.1584519000025466,
+    "read_transfer_s": 0.5610163999954239,
+    "triangulate_s": 5.042692999937572,
+    "collect_s": 0.648401299957186,
+    "save_s": 0.012890600017271936
+   },
+   "peak_memory_mb": 292.875,
+   "hit_s": 0.017501799971796572,
+   "bytes": 8405908
+  },
+  {
+   "family": "mixed",
+   "linear_mm": 0.01,
+   "angular_rad": 0.1,
+   "wall_s": 15.50253169995267,
+   "triangles": 483220,
+   "level": 0,
+   "linear_mm_used": 0.01,
+   "angular_rad_used": 0.1,
+   "phases": {
+    "spawn_to_main_s": 0.44592785835266113,
+    "import_ocp_s": 0.9045306000625715,
+    "read_transfer_s": 0.42704620002768934,
+    "triangulate_s": 12.262390399933793,
+    "collect_s": 1.0478058999869972,
+    "save_s": 0.022627400001510978
+   },
+   "peak_memory_mb": 371.73828125,
+   "hit_s": 0.020424699992872775,
+   "bytes": 18446024
+  },
+  {
+   "family": "mixed",
+   "linear_mm": 0.002,
+   "angular_rad": 0.05,
+   "wall_s": 35.822615499957465,
+   "triangles": 778594,
+   "level": 1,
+   "linear_mm_used": 0.004,
+   "angular_rad_used": 0.07500000000000001,
+   "phases": {
+    "spawn_to_main_s": 0.37383460998535156,
+    "import_ocp_s": 0.7489424999803305,
+    "read_transfer_s": 0.40329060005024076,
+    "triangulate_s": 31.82172389992047,
+    "collect_s": 2.0158426000270993,
+    "save_s": 0.032997600035741925
+   },
+   "peak_memory_mb": 454.328125,
+   "hit_s": 0.0332551000174135,
+   "bytes": 28608760
+  }
+ ],
+ "sweep_source": "this run",
+ "scaling": [
+  {
+   "bytes": 217669,
+   "n_parts": 2,
+   "wall_s": 2.130426299991086,
+   "triangles": 23625,
+   "level": 0,
+   "phases": {
+    "spawn_to_main_s": 0.39635539054870605,
+    "import_ocp_s": 0.8480717000784352,
+    "read_transfer_s": 0.06809119996614754,
+    "triangulate_s": 0.34546780004166067,
+    "collect_s": 0.09155729995109141,
+    "save_s": 0.0063038000371307135
+   },
+   "peak_memory_mb": 242.39453125,
+   "budget_met": true,
+   "hit_s": 0.00454710004851222,
+   "cache_bytes": 939072,
+   "hash_s": 0.0003643999807536602
+  },
+  {
+   "bytes": 10469238,
+   "n_parts": 116,
+   "wall_s": 18.352148499921896,
+   "triangles": 603311,
+   "level": 1,
+   "phases": {
+    "spawn_to_main_s": 0.3694334030151367,
+    "import_ocp_s": 0.8725486999610439,
+    "read_transfer_s": 1.6904978000093251,
+    "triangulate_s": 13.06314919993747,
+    "collect_s": 1.8802054000552744,
+    "save_s": 0.03144419996533543
+   },
+   "peak_memory_mb": 424.71875,
+   "budget_met": true,
+   "hit_s": 0.03617500001564622,
+   "cache_bytes": 25149700,
+   "hash_s": 0.00526270002592355
+  },
+  {
+   "bytes": 51995866,
+   "n_parts": 540,
+   "wall_s": 35.77408550004475,
+   "triangles": 630120,
+   "level": 4,
+   "phases": {
+    "spawn_to_main_s": 0.3479890823364258,
+    "import_ocp_s": 0.7850912000285462,
+    "read_transfer_s": 10.791817399905995,
+    "triangulate_s": 20.57758810010273,
+    "collect_s": 2.5422882999992,
+    "save_s": 0.04229269991628826
+   },
+   "peak_memory_mb": 533.87109375,
+   "budget_met": true,
+   "hit_s": 0.07010120002087206,
+   "cache_bytes": 28761768,
+   "hash_s": 0.02629720000550151
+  }
+ ],
+ "cold_disk": {
+  "cache_bytes": 22565080,
+  "cache_read_s": 0.009091399959288538,
+  "binaries": 125,
+  "binaries_bytes": 336348472,
+  "binaries_read_s": 0.19896329916082323
+ },
+ "real_mount": null
+}
