@@ -328,15 +328,21 @@ class LiteralSum:
     comes from intensities alone (``metrics.four_step``). L0 only: the sum needs each wavelength's own ``U_a``."""
 
     images: F64 | None = None
+    _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def add(self, weight: float, fields: Sequence[C128]) -> None:
-        """``fields``: per arm, the bench components ``(3, ny, nx)``."""
-        if self.images is None:
-            self.images = np.zeros((len(ARM_STEPS), *fields[0].shape[1:]))
+        """``fields``: per arm, the bench components ``(3, ny, nx)``. The job's emitters run on its pool, so the sum
+        takes a lock, and on more than one thread its order, hence its last bits, follow the pool."""
         rest = np.sum(fields[:-1], axis=0) if len(fields) > 1 else 0.0
-        for k, step in enumerate(ARM_STEPS):
+        parts = []
+        for step in ARM_STEPS:
             total = rest + step * fields[-1]
-            self.images[k] += weight * np.sum(total.real**2 + total.imag**2, axis=0)
+            parts.append(weight * np.sum(total.real**2 + total.imag**2, axis=0))
+        with self._lock:
+            if self.images is None:
+                self.images = np.zeros((len(ARM_STEPS), *fields[0].shape[1:]))
+            for k, part in enumerate(parts):
+                self.images[k] += part
 
 
 def _pair_term(

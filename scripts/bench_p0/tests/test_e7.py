@@ -7,6 +7,7 @@ numbers here are bounds on the machinery, not E7's results (``e7_vector.py``). N
 from __future__ import annotations
 
 import math
+import threading
 from dataclasses import replace
 
 import common
@@ -470,6 +471,26 @@ def test_literal_sum_matches_the_pair_form_and_gives_v_from_intensities(source: 
     lit = four.mean >= 0.1 * float(four.mean.max())
     v_map = mt.v_map_from_mutual(result.mutual[(0, 1)], *result.arm_intensity)
     assert float(np.max(np.abs(four.v - v_map)[lit])) <= e7.TOL_LITERAL
+
+
+def test_literal_sum_adds_up_when_the_job_runs_on_a_pool() -> None:
+    """The emitters run on the job's pool: every thread's first add and every ``+=`` must count."""
+    field = np.ones((3, 256, 256), np.complex128)
+    expected = np.full((256, 256), 3.0 * 4.0)  # three components of |1|², four threads
+    for _ in range(50):
+        literal = vf.LiteralSum()
+        start = threading.Barrier(4)
+
+        def add(literal: vf.LiteralSum = literal, start: threading.Barrier = start) -> None:
+            start.wait()
+            literal.add(1.0, [field])
+
+        threads = [threading.Thread(target=add) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert np.array_equal(literal.images[0], expected)
 
 
 def test_literal_sum_refuses_the_envelope_levels() -> None:

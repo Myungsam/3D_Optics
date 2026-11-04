@@ -315,8 +315,9 @@ def rule_y_row(name: str, index: int) -> dict[str, Any]:
 def four_real_steps(scene_at: Callable[[float], bs.Scene], config: JobConfig, source: VectorSource | None) -> float:
     """§6.2's 4-step through whole jobs at four mirror positions: V from the sums of the intensities alone. Centred on
     the frame, ``scene_at(k − 1.5)``: the steps span 3λ/4 of OPD, and on the slope of the coherence envelope (S-TS at
-    OPD 4 µm: d ln V/dΔ = −0.33 per µm) steps from the frame onward read V that far away, 3.5 % high, usage 1.76 on
-    ``0.02·max(V, 0.2)``. A central step cancels that to first order."""
+    OPD 4 µm: d ln V/dΔ = −0.33 per µm) steps from the frame onward read V that far away: 3.5 % high, usage 1.76 on
+    ``0.02·max(V, 0.2)``, in this lane's first run (N_σ fixed at 7 there). A central step cancels that to first
+    order."""
     sums = []
     for k in range(4):
         scene = scene_at(k - 1.5)
@@ -709,6 +710,16 @@ def run_accuracy(ckpt: common.Checkpoint) -> dict[str, Any]:
         "literal": literals,
         "two_replay": replays,
         "four_steps": four_steps,
+        "four_step_frames": {
+            "S-S": {"d_um": d_s, "opd_um": d_s, "u": 0.5, "moved": "M_A", "step_um": step_s, "offsets": "k − 1.5"},
+            "S-TS": {
+                "d_um": d_ts,
+                "opd_um": 4.0,
+                "moved": "Tb2, Tb3 (Δ_t)",
+                "step_um": step_ts * 1e3,
+                "offsets": "k − 1.5",
+            },
+        },
         "ports": ports,
         "rule_y": rule_y,
         "tilt": tilt,
@@ -1237,6 +1248,16 @@ def main(argv: list[str] | None = None) -> int:
         "Jones 지도 경로는 계획 299행의 정의 평면 판정까지만 구현했고, "
         "그 뒤 광선 방향 대응은 M4 몫이다(주광선 값 + 경고).",
     ]
+    frames = accuracy.get("four_step_frames")
+    if frames:
+        s_s, s_ts = frames["S-S"], frames["S-TS"]
+        notes.append(
+            f"실제 거울 4단의 프레임: S-S d = {s_s['d_um']:g} µm(u = {s_s['u']:g}), M_A를 {s_s['step_um']:g} µm씩; "
+            f"S-TS d = {s_ts['d_um']:g} µm, OPD {s_ts['opd_um']:g} µm, Δ_t를 {s_ts['step_um']:g} µm씩. 4단 모두 프레임 "
+            f"중심(k − 1.5), S-TS는 규칙의 N_σ다. 이 lane의 첫 실행(커밋 cc464db)은 프레임에서 앞으로만 밟고 "
+            f"N_σ = 7로 고정해 S-TS에서 V가 3.5 % 높았다(사용률 1.76). 간섭 포락선 기울기가 원인이며 test_e7이 "
+            f"앞으로만 밟는 쪽을 결함으로 고정한다. d = 400 µm는 이 행에 없다."
+        )
     if timing:
         if not timing["official"]:
             notes.append(
