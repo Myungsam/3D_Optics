@@ -57,7 +57,7 @@ LIMIT_TRIANGLES = 800_000
 LIMIT_CACHE_S = 0.2
 LIMIT_ROUND_TRIP_MM = 1e-6
 
-REV = 3  # in every checkpoint key and file manifest: raise it when the child or a measurement changes
+REV = 4  # in every checkpoint key and file manifest: raise it when the child or a measurement changes
 TIMED_THREADS = 4
 TARGET_BYTES = 2_000_000
 SCALE_BYTES = (200_000, 10_000_000, 50_000_000)
@@ -176,6 +176,23 @@ def shared_instance_parts() -> list[dict[str, Any]]:
         parts.append(
             {"kind": kind, "params": params, "matrix": pose_matrix(axis, angle, (60.0 * i - 200.0, 30.0, -10.0))}
         )
+    return parts
+
+
+def mirrored_parts() -> list[dict[str, Any]]:
+    """Bodies mirrored by moving their geometry, as CAD does: the negative determinant reverses faces."""
+    r = rotation((1.0, 2.0, 3.0), 37.0) @ np.diag((-1.0, 1.0, 1.0))
+    kinds = (
+        ("box", {"a": 30.0, "b": 21.0, "c": 12.0}),
+        ("cylinder", {"r": 7.5, "h": 30.0}),
+        ("cone", {"r1": 9.0, "r2": 3.0, "h": 30.0}),
+        ("sphere", {"r": 12.0}),
+        ("plate", {"w": 30.0, "d": 24.0, "t": 3.0, "r": 1.5, "pitch": 7.5, "nx": 3, "ny": 3}),
+    )
+    parts = []
+    for i, (kind, params) in enumerate(kinds):
+        matrix = [[*(float(x) for x in r[row]), offset] for row, offset in enumerate((80.0 * i, -25.0, 10.0))]
+        parts.append({"kind": kind, "params": params, "matrix": matrix, "placement": "baked"})
     return parts
 
 
@@ -844,7 +861,7 @@ def _cache_controls(
 
     real_spawn = sc._spawn
 
-    def refuse(mode: str, request: dict[str, Any]) -> Any:
+    def refuse(mode: str) -> Any:
         raise AssertionError(f"child started on a cache hit: {mode}")
 
     sc._spawn = refuse
@@ -1037,6 +1054,9 @@ def determinism(folder: Path, step: Path, threads_list: tuple[int, ...]) -> dict
     first = meshes[keys[0]]
     row: dict[str, Any] = {
         "threads": list(threads_list),
+        "pool_threads": [mesh.report["pool_threads"] for mesh in meshes.values()],
+        "triangulate_s": [mesh.report["phases"]["triangulate_s"] for mesh in meshes.values()],
+        "cpu_s": [mesh.report["cpu_s"] for mesh in meshes.values()],
         "triangle_difference": 0,
         "aabb_mm": 0.0,
         "bit_identical": True,
@@ -1130,6 +1150,7 @@ def accuracy(files: dict[str, dict[str, Any]], folder: Path) -> dict[str, Any]:
         ("located-inch", round_trip_parts("located"), "INCH", False),
         ("baked-m", round_trip_parts("baked"), "M", False),
         ("shared-assembly", shared_instance_parts(), "MM", True),
+        ("mirrored-baked", mirrored_parts(), "MM", False),
     ]
     if common.quick():
         cases = cases[:1]
@@ -1637,7 +1658,7 @@ def _checked_range(files: dict, timed: dict, acc: dict, paths: dict, scale_rows:
             "실물 마운트 STEP (사용자 경로 없음, step_real_mount = 미검증)",
             "cadquery-ocp 8.0.1.0.0 (8.0.1.1.0이 통과해 대체판이 필요 없음)",
             "재부팅 직후의 진짜 콜드 시작 (cold_disk는 같은 바이트의 디스크 읽기 시간만 잰다)",
-            "거울상 인스턴스 (감김 처리는 코드에만 있고 그런 파일을 만들 수 없었음)",
+            "거울 변환이 위치로 남은 조립 인스턴스 (OCC 위치가 거울을 받지 않음; 기하에 구운 거울상은 검사함)",
             "이름과 색 (XDE): AC-58은 부품 수와 위치만 본다",
             "면 없는 STEP, 비다양체 셸이 든 파일",
         ],

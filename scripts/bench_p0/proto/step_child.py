@@ -16,7 +16,8 @@ it for a caller that wants to cancel: ``job.close()`` kills the child and remove
 folder is ever scanned (rule of ``tests/unit/infra/test_no_folder_scan.py`` for M5). ``build_step``, ``probe_step`` and
 ``rewrite_step`` run the other child modes that make synthetic files and report their B-rep facts.
 
-Child side, ``python -P step_child.py <mode> <request json>``, one JSON report written to ``request["report"]``:
+Child side, ``python -P step_child.py <mode>``, the request as JSON on stdin (a command line holds only 32 kB, and a
+``probe`` request carries a table per face), one JSON report written to ``request["report"]``:
 
 - ``mesh``: read the STEP file, triangulate within the budget, write the cache with ``os.replace``.
 - ``build``: make solids from a part list (see ``KINDS``) and write them as STEP.
@@ -168,10 +169,8 @@ def read_cache(target: Path, sha256: str, settings: MeshSettings) -> StepMesh:
     return StepMesh(vertices, arrays["normals"], triangles, ranges, header)
 
 
-def load_cached(step: str | Path, cache_dir: str | Path, settings: MeshSettings) -> StepMesh | None:
-    """The cached mesh of ``step``, or ``None``. A file that fails ``read_cache`` is removed and counts as a miss."""
-    sha256 = file_sha256(step)
-    target = cache_file(cache_dir, sha256, settings)
+def _hit_or_none(target: Path, sha256: str, settings: MeshSettings) -> StepMesh | None:
+    """A file that fails ``read_cache`` is removed and counts as a miss."""
     try:
         return read_cache(target, sha256, settings)
     except FileNotFoundError:
@@ -180,6 +179,12 @@ def load_cached(step: str | Path, cache_dir: str | Path, settings: MeshSettings)
         with contextlib.suppress(OSError):  # a scanner may hold it for a moment; the rebuild's os.replace overwrites it
             target.unlink(missing_ok=True)
         return None
+
+
+def load_cached(step: str | Path, cache_dir: str | Path, settings: MeshSettings) -> StepMesh | None:
+    """The cached mesh of ``step``, or ``None`` on a miss."""
+    sha256 = file_sha256(step)
+    return _hit_or_none(cache_file(cache_dir, sha256, settings), sha256, settings)
 
 
 def _child_command() -> tuple[list[str], dict[str, str]]:
@@ -195,11 +200,11 @@ def _child_command() -> tuple[list[str], dict[str, str]]:
     return [executable, "-P", _CHILD_FILE], env
 
 
-def _spawn(mode: str, request: dict[str, Any]) -> subprocess.Popen:
+def _spawn(mode: str) -> subprocess.Popen:
     command, env = _child_command()
     return subprocess.Popen(
-        [*command, mode, json.dumps(request)],
-        stdin=subprocess.DEVNULL,
+        [*command, mode],
+        stdin=subprocess.PIPE,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
         env=env,
@@ -256,9 +261,9 @@ def start_mesh_child(
     """Start the ``mesh`` child. ``plant`` asks it for a defect or a delay, for negative controls only."""
     target = cache_file(cache_dir, sha256, settings)
     target.parent.mkdir(parents=True, exist_ok=True)
-    token = uuid.uuid4().hex
-    tmp = target.with_name(f"{target.name}.{token}.tmp")
-    report_path = target.with_name(f"{target.name}.{token}.json")
+    token = uuid.uuid4().hex  # shorter than the final name, so that a deep folder fails on neither or on the final name
+    tmp = target.with_name(f"{token}.tmp")
+    report_path = target.with_name(f"{token}.json")
     request = {
         "step": str(step),
         "step_sha256": sha256,
@@ -271,7 +276,11 @@ def start_mesh_child(
         "spawn_epoch": time.time(),
         "plant": plant or {},
     }
-    return MeshJob(_spawn("mesh", request), target, tmp, report_path)
+    process = _spawn("mesh")
+    with contextlib.suppress(OSError):  # a child that died at once is reported by wait()
+        process.stdin.write(json.dumps(request))
+        process.stdin.close()
+    return MeshJob(process, target, tmp, report_path)
 
 
 def import_step(
@@ -289,10 +298,10 @@ def import_step(
         raise StepImportError(f"not a STEP file (.step, .stp): {step.name}")
     if not step.is_file():
         raise StepImportError(f"no such file: {step}")
-    cached = load_cached(step, cache_dir, settings)
+    sha256 = file_sha256(step)
+    cached = _hit_or_none(cache_file(cache_dir, sha256, settings), sha256, settings)
     if cached is not None:
         return cached
-    sha256 = file_sha256(step)
     job = start_mesh_child(step, sha256, cache_dir, settings, threads=threads, plant=plant)
     try:
         report = job.wait(timeout_s)
@@ -311,9 +320,9 @@ def _run_child(mode: str, request: dict[str, Any], timeout_s: float) -> dict[str
     os.close(handle)
     report_path = Path(name)
     try:
-        process = _spawn(mode, {**request, "report": str(report_path)})
+        process = _spawn(mode)
         try:
-            _, stderr = process.communicate(timeout=timeout_s)
+            _, stderr = process.communicate(json.dumps({**request, "report": str(report_path)}), timeout=timeout_s)
         except subprocess.TimeoutExpired as error:
             process.kill()
             process.communicate()
@@ -598,17 +607,23 @@ def _save_cache(tmp: str, target: str, arrays: dict[str, np.ndarray], header: di
 
 
 def _process_use() -> dict[str, Any]:
-    """Peak memory and the package binaries the process has mapped; empty without psutil (a dev tool). Windows may name
-    a mapped file by another hard link, in another venv, so this looks for ``site-packages`` and not ``sys.prefix``."""
+    """Peak memory, CPU seconds and the package binaries the process has mapped; empty without psutil (a dev tool).
+    Windows may name a mapped file by another hard link, in another venv, so this looks for ``site-packages`` and not
+    ``sys.prefix``."""
     try:
         import psutil
     except ImportError:
-        return {"peak_memory_mb": None, "binaries": []}
+        return {"peak_memory_mb": None, "cpu_s": None, "binaries": []}
     process = psutil.Process()
     info = process.memory_info()
+    times = process.cpu_times()
     paths = {region.path for region in process.memory_maps()}
     binaries = sorted(p for p in paths if "site-packages" in p.lower() and p.lower().endswith((".pyd", ".dll")))
-    return {"peak_memory_mb": getattr(info, "peak_wset", info.rss) / 2**20, "binaries": binaries}
+    return {
+        "peak_memory_mb": getattr(info, "peak_wset", info.rss) / 2**20,
+        "cpu_s": times.user + times.system,
+        "binaries": binaries,
+    }
 
 
 def _mode_mesh(request: dict[str, Any]) -> dict[str, Any]:
@@ -698,15 +713,25 @@ def _make_torus(p: dict[str, float]) -> list[Any]:
     return [_ocp().BRepPrimAPI_MakeTorus(p["major"], p["minor"]).Shape()]
 
 
+def _rectangle(w: float, d: float) -> Any:
+    ocp = _ocp()
+    corners = [ocp.gp_Pnt(0.0, 0.0, 0.0), ocp.gp_Pnt(w, 0.0, 0.0), ocp.gp_Pnt(w, d, 0.0), ocp.gp_Pnt(0.0, d, 0.0)]
+    wire = ocp.BRepBuilderAPI_MakeWire()
+    for a, b in zip(corners, corners[1:] + corners[:1], strict=True):
+        wire.Add(ocp.BRepBuilderAPI_MakeEdge(a, b).Edge())
+    return wire.Wire()
+
+
+def _make_sheet(p: dict[str, float]) -> list[Any]:
+    """A bare rectangular face outside any solid: the surface bodies some vendor files hold."""
+    return [_ocp().BRepBuilderAPI_MakeFace(_rectangle(p["w"], p["d"]), True).Face()]
+
+
 def _make_plate(p: dict[str, float]) -> list[Any]:
     """Plate [0, w] x [0, d] x [0, t] with a centred grid of round through holes: planes and cylinders."""
     ocp = _ocp()
     w, d, t, r, pitch = p["w"], p["d"], p["t"], p["r"], p["pitch"]
-    corners = [ocp.gp_Pnt(0.0, 0.0, 0.0), ocp.gp_Pnt(w, 0.0, 0.0), ocp.gp_Pnt(w, d, 0.0), ocp.gp_Pnt(0.0, d, 0.0)]
-    outer = ocp.BRepBuilderAPI_MakeWire()
-    for a, b in zip(corners, corners[1:] + corners[:1], strict=True):
-        outer.Add(ocp.BRepBuilderAPI_MakeEdge(a, b).Edge())
-    face = ocp.BRepBuilderAPI_MakeFace(outer.Wire(), True)
+    face = ocp.BRepBuilderAPI_MakeFace(_rectangle(w, d), True)
     for x, y in plate_hole_centres(p):
         axis = ocp.gp_Ax2(ocp.gp_Pnt(x, y, 0.0), ocp.gp_Dir(0.0, 0.0, 1.0), ocp.gp_Dir(1.0, 0.0, 0.0))
         edge = ocp.BRepBuilderAPI_MakeEdge(ocp.gp_Circ(axis, r)).Edge()
@@ -801,6 +826,7 @@ KINDS = {
     "sphere": _make_sphere,
     "torus": _make_torus,
     "plate": _make_plate,
+    "sheet": _make_sheet,
     "knob": _make_knob,
     "screw": _make_screw,
 }
@@ -923,10 +949,10 @@ MODES = {
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 2 or argv[0] not in MODES:
-        print(f"usage: step_child.py {'|'.join(MODES)} <request json>", file=sys.stderr)
+    if len(argv) != 1 or argv[0] not in MODES:
+        print(f"usage: step_child.py {'|'.join(MODES)}, with the request as JSON on stdin", file=sys.stderr)
         return EXIT_USAGE
-    request = json.loads(argv[1])
+    request = json.loads(sys.stdin.read())
     try:
         report = MODES[argv[0]](request)
     except _Refused as error:

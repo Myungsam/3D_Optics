@@ -203,7 +203,7 @@ def test_second_import_starts_no_child_and_returns_the_same_bits(step_file, tmp_
     assert first.source == "child"
     assert e8.child_arrays_mismatch(first) == []
 
-    def refuse(mode, request):
+    def refuse(mode):
         raise AssertionError(f"child started on a hit: {mode}")
 
     monkeypatch.setattr(sc, "_spawn", refuse)
@@ -490,6 +490,40 @@ def test_an_impossible_budget_is_reported_not_hidden(step_file, tmp_path):
 def test_thread_count_does_not_change_the_bits(step_file, tmp_path):
     row = e8.determinism(tmp_path, step_file, (1, 1, 2))
     assert row["bit_identical"] and row["triangle_difference"] == 0 and row["aabb_mm"] == 0.0
+
+
+def test_a_request_too_long_for_a_command_line_reaches_the_child(step_file):
+    """CreateProcess refuses a command line over 32 kB (WinError 206); a probe carries a table per face."""
+    report = sc.probe_step(step_file, uv_from={"face_uv": [[0.0, 1.0, 0.0, 1.0]] * 5000})
+    assert report["n_solids"] == 2 and not report["uv_reused"]
+
+
+def test_faces_outside_any_solid_get_their_own_range(tmp_path):
+    step = tmp_path / "sheet.step"
+    sc.build_step([box(), {"kind": "sheet", "params": {"w": 5.0, "d": 3.0}, "matrix": IDENTITY}], step, facts=False)
+    report = sc.probe_step(step)
+    assert report["n_solids"] == 1 and report["n_faces"] == 7
+    mesh = sc.import_step(step, tmp_path / "cache", SMALL)
+    assert len(mesh.part_ranges) == 2 and mesh.part_ranges[1][1] == len(mesh.triangles)
+    vertices, triangles = e8.part_mesh(mesh, 1)
+    assert np.allclose(np.ptp(vertices[np.unique(triangles)], axis=0), (5.0, 3.0, 0.0))
+    assert e8.open_edges(vertices, triangles) == 4, "a bare rectangle is open along its four sides"
+    assert e8.open_edges(*e8.part_mesh(mesh, 0)) == 0
+
+
+def test_mirrored_bodies_keep_their_volume_and_winding(tmp_path):
+    parts = e8.mirrored_parts()
+    assert all(np.linalg.det(np.array(part["matrix"])[:, :3]) < 0.0 for part in parts)
+    step = tmp_path / "mirrored.step"
+    sc.build_step(parts, step, facts=False)
+    row = e8.compare_to_analytic(sc.probe_step(step), parts)
+    assert row["part_count_error"] == 0 and row["vertex_count_error"] == 0
+    assert row["vertex_mm"] <= e8.LIMIT_ROUND_TRIP_MM and row["volume_rel"] <= 1e-6
+    mesh = sc.import_step(step, tmp_path / "cache", SMALL)
+    checked = e8.mesh_vs_analytic(mesh, parts, row["order"])
+    assert checked["volume_over_bound"] <= 1.0 and checked["open_edges"] == 0
+    assert checked["sphere_normal_min_dot"] > 0.9
+    assert all(e8.signed_volume(*e8.part_mesh(mesh, i)) > 0.0 for i in range(len(parts)))
 
 
 def test_every_part_kind_builds_with_the_volume_it_should_have(tmp_path):
