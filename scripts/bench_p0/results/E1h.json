@@ -1,0 +1,846 @@
+{
+ "exp": "E1h",
+ "verdict": "합격",
+ "summary_ko": "landscape.zmx (0, 10) mm: 브리지 주광선 vs Session 3.6e-15 mm, 오라클 1.1e-14 mm (상한 1e-06). 행 밖 보고: stop 앞 거울에서 비축 점광원 조준이 둥근 수 96/495건 실패, 규칙 6이 stop 조준점을 옮기는 브리지 결함.",
+ "criteria": [
+  {
+   "name": "주광선 위치: 브리지 vs Session side_view",
+   "case": "행: landscape.zmx, (0, 10) mm",
+   "value": 3.552713678800501e-15,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "전 면, 규칙 6 끔·켬, 64²·256²"
+  },
+  {
+   "name": "주광선 위치: 브리지 vs Session section_at",
+   "case": "행: landscape.zmx, (0, 10) mm",
+   "value": 2.8916994303251375e-14,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "전 면"
+  },
+  {
+   "name": "주광선 위치: 브리지 vs 독립 오라클",
+   "case": "행: landscape.zmx, (0, 10) mm",
+   "value": 1.0741085019148343e-14,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "전 면, 상수 이름 그대로의 비교"
+  },
+  {
+   "name": "주광선 OPL: 브리지 vs Session",
+   "case": "행: landscape.zmx, (0, 10) mm",
+   "value": 2.842170943040401e-14,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "행 상한을 OPL에도 적용"
+  },
+  {
+   "name": "주광선 OPL: 브리지 vs 독립 오라클",
+   "case": "행: landscape.zmx, (0, 10) mm",
+   "value": 0.0,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "s 라벨: 브리지 vs Session",
+   "case": "행: landscape.zmx, (0, 10) mm",
+   "value": 0.0,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "필드 frame 원점 vs chief_ray",
+   "case": "행: landscape.zmx, (0, 10) mm",
+   "value": 2.842170943040401e-14,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "plan §3.2-7"
+  },
+  {
+   "name": "측면도 팬 11광선: 브리지 계 vs Session",
+   "case": "행: landscape.zmx, (0, 10) mm",
+   "value": 0.0,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "plan 186의 측면도 사용처"
+  },
+  {
+   "name": "AC-16 상 높이",
+   "case": "행: landscape.zmx, (0, 10) mm",
+   "value": 4.612456772079554e-05,
+   "limit": 0.00993,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "AC-16 시험의 허용치"
+  },
+  {
+   "name": "AC-16 왜곡",
+   "case": "행: landscape.zmx, (0, 10) mm",
+   "value": 8.57004382504023e-05,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "%p",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "주광선 위치: 5×5 격자·작은·큰 높이, 인코딩 4종",
+   "case": "emitter_and_encoding",
+   "value": 1.7053025658242404e-13,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "행 밖 범위, 165건, 거부 0건"
+  },
+  {
+   "name": "주광선 위치: stop 앞 접힘 거울",
+   "case": "fold_mirror_before_stop",
+   "value": 1.3750023135602815e-10,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "행 밖 범위, 10건, 거부 0건"
+  },
+  {
+   "name": "주광선 위치: stop 앞 Pass",
+   "case": "pass_before_stop",
+   "value": 4.322062729257126e-14,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "행 밖 범위, 2건, 거부 0건"
+  },
+  {
+   "name": "주광선 위치: stop을 렌즈 면으로",
+   "case": "stop_on_a_lens_face",
+   "value": 1.7053025658242404e-13,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "행 밖 범위, 16건, 거부 0건"
+  },
+  {
+   "name": "주광선 위치: 편심 stop 구경",
+   "case": "decentred_stop_aperture",
+   "value": 7.230432717318531e-11,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "행 밖 범위, 5건, 거부 0건"
+  },
+  {
+   "name": "주광선 위치: stop 2개, 첫 면 유지",
+   "case": "two_stops",
+   "value": 2.843086946266819e-14,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "행 밖 범위, 1건, 거부 0건"
+  },
+  {
+   "name": "주광선 위치: 역방향 구간의 stop",
+   "case": "reverse_span",
+   "value": 1.5888218580782548e-14,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "행 밖 범위, 1건, 거부 0건"
+  },
+  {
+   "name": "주광선 위치: 레이저·평면파는 축 광선",
+   "case": "laser_and_plane_wave_on_axis",
+   "value": 1.4210854715202004e-14,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "행 밖 범위, 4건, 거부 0건"
+  },
+  {
+   "name": "주광선 OPL: 범위 전체",
+   "case": "모든 군",
+   "value": 1.9610979506978765e-12,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "204건"
+  },
+  {
+   "name": "필드 frame 원점 vs chief_ray: 범위 전체",
+   "case": "모든 군",
+   "value": 8.526512829121202e-14,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "plan §3.2-7"
+  },
+  {
+   "name": "독립 오라클: 범위 전체",
+   "case": "emitter_and_encoding",
+   "value": 5.684341886080802e-14,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "측면도 팬: 범위 전체",
+   "case": "emitter_and_encoding",
+   "value": 1.1368683772161603e-13,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "거부 건수: 접힘 군 밖",
+   "case": "접힘 군 제외",
+   "value": 0,
+   "limit": 0.0,
+   "op": "<=",
+   "unit": "건",
+   "passed": true,
+   "note": "접힘 군의 거부는 findings의 조준 주사"
+  },
+  {
+   "name": "주광선 위치: 로드 가능한 사본 전부",
+   "case": "21개 파일",
+   "value": 1.4210881820230466e-14,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "규칙 6 끔·켬, 거부 0건"
+  },
+  {
+   "name": "거부 건수: 사본",
+   "case": "21개 파일",
+   "value": 0,
+   "limit": 0.0,
+   "op": "<=",
+   "unit": "건",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "주광선 위치: 거울 앞 stop, 조준이 답을 낸 경우",
+   "case": "거울 사슬 주사",
+   "value": 1.0822040128817952e-09,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "펼친 파일과 비교"
+  }
+ ],
+ "recovery": [],
+ "proposals": {},
+ "negative_controls": [
+  {
+   "name": "stop을 렌즈 앞면으로 옮김: 측면도 팬",
+   "expected": "오차 > 1e-06 mm",
+   "observed": "inf mm",
+   "ok": true
+  },
+  {
+   "name": "stop 플래그 제거: anchor가 stop이 됨 (발광점 축, h = 2 mm)",
+   "expected": "오차 > 1e-06 mm",
+   "observed": "2.501e+00 mm",
+   "ok": true
+  },
+  {
+   "name": "stop 플래그 제거: anchor 주광선이 파일의 구경에 막힘 (발광점 축, h = 10 mm)",
+   "expected": "path_no_chief",
+   "observed": "path_no_chief",
+   "ok": true
+  },
+  {
+   "name": "편심 구경 파일에서 stop 플래그 제거 (렌즈 축, 행의 인코딩)",
+   "expected": "오차 > 1e-06 mm",
+   "observed": "7.348e-01 mm",
+   "ok": true
+  },
+  {
+   "name": "stop을 렌즈 앞면으로 옮김",
+   "expected": "오차 > 1e-06 mm",
+   "observed": "2.518e+00 mm",
+   "ok": true
+  },
+  {
+   "name": "stop 조준점을 상한 근처로 옮김: 전 면 비교는 잡고, 상면만 보면 놓치고, 상한 아래는 통과",
+   "expected": "2e-06 mm: 전 면 > 1e-06, 상면만 ≤ 1e-06; 1e-07 mm: 전 면 ≤ 1e-06",
+   "observed": "2e-06 mm: 전 면 2.546e-06, 상면 2.980e-07; 1e-07 mm: 전 면 1.273e-07",
+   "ok": true
+  },
+  {
+   "name": "V1을 SURF 1로 잘못 읽어 물체를 stop 앞 100 mm에 둠",
+   "expected": "오차 > 1e-06 mm",
+   "observed": "1.898e+00 mm",
+   "ok": true
+  },
+  {
+   "name": "물체를 1e-4 mm 옮김",
+   "expected": "오차 > 1e-06 mm",
+   "observed": "1.173e-05 mm",
+   "ok": true
+  },
+  {
+   "name": "파일의 WAVM 0.5876 µm를 씀 ([ac16].lambda_um 대신)",
+   "expected": "오차 > 1e-06 mm",
+   "observed": "1.603e-05 mm",
+   "ok": true
+  },
+  {
+   "name": "발광점 y 부호 뒤집기",
+   "expected": "오차 > 1e-06 mm",
+   "observed": "1.950e+01 mm",
+   "ok": true
+  },
+  {
+   "name": "T_path를 빼고 비교 (발광점 축)",
+   "expected": "오차 > 1e-06 mm",
+   "observed": "1.000e+01 mm",
+   "ok": true
+  },
+  {
+   "name": "거울 뒤 좌표계 손잡이를 놓침",
+   "expected": "오차 > 1e-06 mm",
+   "observed": "1.950e+01 mm",
+   "ok": true
+  },
+  {
+   "name": "유리 1e-4 mm 추가: OPL 비교",
+   "expected": "오차 > 1e-06 mm",
+   "observed": "1.519e-04 mm",
+   "ok": true
+  },
+  {
+   "name": "유리 1e-4 mm 추가: s 라벨 비교",
+   "expected": "오차 > 1e-06 mm",
+   "observed": "1.000e-04 mm",
+   "ok": true
+  },
+  {
+   "name": "두 stop 중 둘째가 남음",
+   "expected": "오차 > 1e-06 mm",
+   "observed": "2.208e+00 mm",
+   "ok": true
+  },
+  {
+   "name": "오라클을 0.5876 µm로 계산",
+   "expected": "오차 > 1e-06 mm",
+   "observed": "1.603e-05 mm",
+   "ok": true
+  },
+  {
+   "name": "오라클에 유리 1e-4 mm 추가",
+   "expected": "오차 > 1e-06 mm",
+   "observed": "1.001e-04 mm",
+   "ok": true
+  },
+  {
+   "name": "frame 원점을 다른 파장의 주광선과 비교 (gap 추정기)",
+   "expected": "오차 > 1e-09 mm",
+   "observed": "1.603e-05 mm",
+   "ok": true
+  }
+ ],
+ "checked_range": {
+  "emitter_mm": {
+   "small": [
+    [
+     0.0,
+     0.001
+    ],
+    [
+     0.001,
+     0.0
+    ]
+   ],
+   "mid": [
+    0.0,
+    10.0
+   ],
+   "grid": [
+    -10.0,
+    -5.0,
+    0.0,
+    5.0,
+    10.0
+   ],
+   "large": [
+    [
+     0.0,
+     20.0
+    ],
+    [
+     20.0,
+     0.0
+    ],
+    [
+     25.0,
+     -25.0
+    ],
+    [
+     0.0,
+     30.0
+    ],
+    [
+     0.0,
+     40.0
+    ]
+   ],
+   "beyond": [
+    45.0,
+    50.0,
+    55.0,
+    80.0
+   ]
+  },
+  "encodings": [
+   "lens_axis",
+   "emitter_axis",
+   "to_stop_axis",
+   "general_pose"
+  ],
+  "stop_surface": [
+   1,
+   2,
+   3
+  ],
+  "stop_aperture_decentre_mm": [
+   [
+    0.0,
+    0.0
+   ],
+   [
+    0.5,
+    -0.3
+   ]
+  ],
+  "before_stop": [
+   "없음",
+   "거울 1~3장",
+   "Pass (제거)",
+   "Pass (구경)",
+   "역방향 유리면 2개",
+   "이상 렌즈 + 거울 5장"
+  ],
+  "stops_on_path": [
+   0,
+   1,
+   2
+  ],
+  "extent_apertures": [
+   false,
+   true
+  ],
+  "sources": [
+   "point",
+   "laser",
+   "plane wave"
+  ],
+  "grid_n": [
+   64,
+   256
+  ],
+  "chain_legs_mm": [
+   10.0,
+   40.0,
+   160.0
+  ],
+  "chain_random_draws": 50,
+  "not_checked": [
+   "LED (브리지가 받지 않음, E2 emitter_input)",
+   "PARAXIAL 면의 stop",
+   "COORDBRK가 낀 역방향 구간",
+   "p0-e1g 패치"
+  ]
+ },
+ "timing": null,
+ "params": {
+  "row": {
+   "scan_off": {
+    "case": "scan off",
+    "roles": "ozzzd",
+    "stop_row": 1,
+    "pos_frames_mm": 2.8916994303251375e-14,
+    "pos_side_mm": 3.552713678800501e-15,
+    "side_miss_mm": null,
+    "per_surface_mm": [
+     0.0,
+     7.119291619286993e-15,
+     0.0,
+     2.8916994303251375e-14
+    ],
+    "dir_frames": 1.1188630228279524e-16,
+    "labels_mm": 0.0,
+    "label_offset_mm": 0.0,
+    "opl_mm": 2.842170943040401e-14,
+    "added": 0,
+    "start_mm": 0.0,
+    "gap_mm": 2.842170943040401e-14,
+    "arm_frame_mm": 0.0,
+    "fan_mm": 0.0,
+    "intensity_rel_l2": 0.0
+   },
+   "scan_on": {
+    "case": "scan on",
+    "roles": "ozzzd",
+    "stop_row": 1,
+    "pos_frames_mm": 2.8916994303251375e-14,
+    "pos_side_mm": 3.552713678800501e-15,
+    "side_miss_mm": null,
+    "per_surface_mm": [
+     0.0,
+     7.119291619286993e-15,
+     0.0,
+     2.8916994303251375e-14
+    ],
+    "dir_frames": 1.1188630228279524e-16,
+    "labels_mm": 0.0,
+    "label_offset_mm": 0.0,
+    "opl_mm": 2.842170943040401e-14,
+    "added": 2,
+    "start_mm": 0.0,
+    "gap_mm": 2.842170943040401e-14,
+    "arm_frame_mm": 0.0,
+    "fan_mm": 0.0,
+    "intensity_rel_l2": 0.0
+   },
+   "fine_off": {
+    "case": "fine off",
+    "roles": "ozzzd",
+    "stop_row": 1,
+    "pos_frames_mm": 1.464821375527116e-14,
+    "pos_side_mm": 3.552713678800501e-15,
+    "side_miss_mm": null,
+    "per_surface_mm": [
+     0.0,
+     7.119291619286993e-15,
+     0.0,
+     1.464821375527116e-14
+    ],
+    "dir_frames": 1.1188630228279524e-16,
+    "labels_mm": 0.0,
+    "label_offset_mm": 0.0,
+    "opl_mm": 2.842170943040401e-14,
+    "added": 0,
+    "start_mm": 0.0,
+    "gap_mm": 1.4210854715202004e-14,
+    "arm_frame_mm": 0.0,
+    "fan_mm": 0.0,
+    "intensity_rel_l2": 0.0
+   },
+   "fine_on": {
+    "case": "fine on",
+    "roles": "ozzzd",
+    "stop_row": 1,
+    "pos_frames_mm": 1.464821375527116e-14,
+    "pos_side_mm": 3.552713678800501e-15,
+    "side_miss_mm": null,
+    "per_surface_mm": [
+     0.0,
+     7.119291619286993e-15,
+     0.0,
+     1.464821375527116e-14
+    ],
+    "dir_frames": 1.1188630228279524e-16,
+    "labels_mm": 0.0,
+    "label_offset_mm": 0.0,
+    "opl_mm": 2.842170943040401e-14,
+    "added": 2,
+    "start_mm": 0.0,
+    "gap_mm": 1.4210854715202004e-14,
+    "arm_frame_mm": 0.0,
+    "fan_mm": 0.0,
+    "intensity_rel_l2": 0.0
+   },
+   "oracle": {
+    "pos_mm": 1.0741085019148343e-14,
+    "image_mm": 5.329070518200751e-15,
+    "opl_mm": 0.0
+   },
+   "distortion": {
+    "image_height_mm": 9.74995387543228,
+    "distortion_um": 180.6461245677209,
+    "distortion_pct": -1.8190857004382504
+   },
+   "grid_independence_mm": 1.4210854715202004e-14,
+   "chief_at_stop_mm": 1.7652545940127523e-46,
+   "roles": "ozzzd",
+   "stop_row": 1
+  },
+  "findings": {
+   "row_blind_spot": {
+    "roles": "oazzzd",
+    "error_mm": 2.8916994303251375e-14
+   },
+   "aim_fails_on_a_plain_v11_session": {
+    "tilt_deg": 30.0,
+    "to_stop_mm": 40.0,
+    "to_emitter_mm": 20.0,
+    "session": "no section cache (failed): ValueError: no ray from the object point reaches the stop point target_local=(0.0, 0.0): initial ray MISSED",
+    "session_with_candidate": [
+     0.0,
+     0.8660254037844386,
+     -0.5000000000000001
+    ]
+   },
+   "s_l_b_a_arm": {
+    "arm": [
+     "COL:P",
+     "BS1:T",
+     "M_A:R",
+     "Ta1:R",
+     "Ta2:R",
+     "Ta3:R",
+     "Ta4:R",
+     "L1:P",
+     "L2:P",
+     "BS2:R",
+     "D1"
+    ],
+    "bridge_today": {
+     "roles": "oaimmmmmzzzzmd",
+     "stop_part": "",
+     "enpd_mm": null,
+     "stop_semi_diameter_mm": 0.0,
+     "h_at_collimator_mm": 0.0,
+     "run_arm": "ok",
+     "gap_mm": 2.842170943040401e-14
+    },
+    "rule_7_as_planned": "paraxial_oblique: 이상 렌즈 면 1: h = 9.57e-10 mm, θ = 9.57e-12 rad (문턱 1e-12, 1e-09)",
+    "rule_7_as_planned_with_candidate": {
+     "roles": "oimmmmmzzzzmd",
+     "stop_part": "L1",
+     "enpd_mm": null,
+     "stop_semi_diameter_mm": 12.7,
+     "h_at_collimator_mm": 0.0,
+     "run_arm": "ok",
+     "gap_mm": 2.842170943040401e-14
+    }
+   },
+   "rule6_moves_stop_target": {
+    "off_mm": 1.4211288389453755e-14,
+    "off_chief_at_stop": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "off_stop_apertures": [],
+    "rule6_mm": 0.5000235687862272,
+    "rule6_chief_at_stop": [
+     0.5000000000005042,
+     -1.0180579475145953e-12,
+     0.004854826589159516
+    ],
+    "rule6_stop_apertures": [
+     [
+      5.0,
+      0.5,
+      0.0
+     ]
+    ]
+   },
+   "anchor_has_no_beam_size_for_a_point_source": {
+    "enpd_mm": null,
+    "anchor_semi_diameter_mm": 0.0,
+    "fan_spread_at_detector_mm": 0.0
+   },
+   "implicit_stop_with_a_decentred_first_surface": {
+    "roles": "oazzzd",
+    "error_mm": 1.7574394427880344,
+    "session_at_surface_1": [
+     1.5,
+     -0.6999999999999982,
+     -8.881784197001252e-16
+    ],
+    "bridge_at_anchor": [
+     0.0,
+     -2.1895288505075267e-47,
+     1.7516230804060213e-46
+    ]
+   },
+   "v11_side_view_centre_ray": {
+    "stop_on_back_face_miss_at_stop_mm": 0.1373549916996382,
+    "stop_on_back_face_worst_mm": 0.14235833398830844,
+    "fold_mirror_miss_at_stop_mm": 89.99999999999991,
+    "laser_decentred_aperture_miss_mm": 0.729017249212489
+   },
+   "stop_also_used_by_paraxial_j": {
+    "direct_j": [
+     [
+      -0.9930582017116885,
+      0.0
+     ],
+     [
+      0.0,
+      -0.9930582017116885
+     ]
+    ],
+    "bridged_j": null,
+    "entry_before": "Decenter(dx=0.0, dy=0.0, tx_deg=0.0, ty_deg=0.0, tz_deg=-0.0, order=0)"
+   }
+  },
+  "lambda_um": 0.5875618,
+  "object_to_stop_mm": 80.0,
+  "limit_mm": 1e-06,
+  "range_limits": [
+   {
+    "h_mm": 45.0,
+    "direct": "ok",
+    "off": "ok",
+    "rule6": "path_no_chief: 주광선이 의 범위 밖: h = 13.3479 > R = 12.7 mm"
+   },
+   {
+    "h_mm": 50.0,
+    "direct": "ok",
+    "off": "negative_path: 면 3까지 경로 t = -0.208947 mm < 0",
+    "rule6": "negative_path: 면 3까지 경로 t = -0.208947 mm < 0"
+   },
+   {
+    "h_mm": 55.0,
+    "direct": "fails at surface 2",
+    "off": "path_no_chief: 주광선이 면 2에서 실패 (MISSED)",
+    "rule6": "path_no_chief: 주광선이 면 2에서 실패 (MISSED)"
+   },
+   {
+    "h_mm": 80.0,
+    "direct": "fails at surface 2",
+    "off": "path_no_chief: 주광선이 면 2에서 실패 (MISSED)",
+    "rule6": "path_no_chief: 주광선이 면 2에서 실패 (MISSED)"
+   }
+  ],
+  "aim_scan_failed_of_cases": {
+   "round, aim_chief_ray": "96/495",
+   "round, aim_chief_ray, 거울 1장, 입사 45°": "1/45 {'path_no_chief': 1}",
+   "round, aim_chief_ray, 거울 1장, 입사 30°": "2/45 {'path_no_chief': 2}",
+   "round, aim_chief_ray, 거울 2장, U자": "32/135 {'path_no_chief': 32}",
+   "round, aim_chief_ray, 거울 2장, 마이컬슨 팔": "25/135 {'path_no_chief': 25}",
+   "round, aim_chief_ray, 거울 3장, 비틀림": "36/135 {'path_no_chief': 32, 'negative_path': 4}",
+   "round, seeded_on_axis": "0/495",
+   "round, seeded_on_axis, 거울 1장, 입사 45°": "0/45 {}",
+   "round, seeded_on_axis, 거울 1장, 입사 30°": "0/45 {}",
+   "round, seeded_on_axis, 거울 2장, U자": "0/135 {}",
+   "round, seeded_on_axis, 거울 2장, 마이컬슨 팔": "0/135 {}",
+   "round, seeded_on_axis, 거울 3장, 비틀림": "0/135 {}",
+   "random, aim_chief_ray": "2/250",
+   "random, aim_chief_ray, 거울 1장, 입사 45°": "0/50 {}",
+   "random, aim_chief_ray, 거울 1장, 입사 30°": "0/50 {}",
+   "random, aim_chief_ray, 거울 2장, U자": "1/50 {'path_no_chief': 1}",
+   "random, aim_chief_ray, 거울 2장, 마이컬슨 팔": "0/50 {}",
+   "random, aim_chief_ray, 거울 3장, 비틀림": "1/50 {'path_no_chief': 1}",
+   "random, seeded_on_axis": "0/250",
+   "random, seeded_on_axis, 거울 1장, 입사 45°": "0/50 {}",
+   "random, seeded_on_axis, 거울 1장, 입사 30°": "0/50 {}",
+   "random, seeded_on_axis, 거울 2장, U자": "0/50 {}",
+   "random, seeded_on_axis, 거울 2장, 마이컬슨 팔": "0/50 {}",
+   "random, seeded_on_axis, 거울 3장, 비틀림": "0/50 {}"
+  }
+ },
+ "notes_ko": [
+  "행만으로는 stop 유지를 증명하지 못한다: stop 플래그를 지워 anchor가 stop이 되어도 오차 2.9e-14 mm다. landscape의 stop이 SURF 1이고 광원 축이 렌즈 축이라 anchor가 같은 점에 놓인다. 그래서 인코딩·거울·편심·stop 이동 군을 같은 상한으로 함께 쟀다.",
+  "S-L-B A 팔 (계획 장면, 축 위 LED 점): 계획대로의 규칙 7이면 paraxial_oblique: 이상 렌즈 면 1: h = 9.57e-10 mm, θ = 9.57e-12 rad (문턱 1e-12, 1e-09). 조준 잔차 허용치 1e-9 mm가 이상 렌즈 문턱 1e-12 mm보다 커서다. 브리지의 규칙 7 추가 (축 광선이 stop 중심을 지나면 anchor가 stop)로 오늘은 통과한다: {'roles': 'oaimmmmmzzzzmd', 'stop_part': '', 'enpd_mm': None, 'stop_semi_diameter_mm': 0.0, 'h_at_collimator_mm': 0.0, 'run_arm': 'ok', 'gap_mm': 2.842170943040401e-14}. 이때 파일의 stop은 stop이 아니고 측면도 팬 반경이 0이다 (아래 빈틈). 후보 seed는 파일의 stop을 유지한 채 통과한다: {'roles': 'oimmmmmzzzzmd', 'stop_part': 'L1', 'enpd_mm': None, 'stop_semi_diameter_mm': 12.7, 'h_at_collimator_mm': 0.0, 'run_arm': 'ok', 'gap_mm': 2.842170943040401e-14}.",
+  "거울 앞 stop의 점광원 조준 주사: 둥근 수 495건 중 96건, 무작위 수 250건 중 2건 실패. 실패는 항상 거부이고, 답을 낸 경우는 펼친 파일과 일치한다. 후보 seed (광원 축에서 시작하는 Newton, 이 스크립트의 monkeypatch)의 실패는 각각 0건, 0건이다. 축 위 발광점은 브리지의 규칙 7 추가로 빠져 있어도 비축 발광점은 남는다: 둥근 수 실패 중 27건은 1 µm 비축이고, 거울이 무한 평면인 이 주사에서 부품을 1 µm 끈 것과 같은 기하다. 파이프라인도 같은 함수를 부르므로 수정 소유는 trace/aiming.py (M1)다.",
+  "v1.1 조준 결함 (src 변경 없음, 보고만): aim_chief_ray의 seed는 발광점에서 stop으로 곧장 가는 직선이라 stop 앞에 거울이 있으면 답이 있어도 실패한다. 브리지 없는 직접 Session도 같다: no section cache (failed): ValueError: no ray from the object point reaches the stop point target_local=(0.0, 0.0): initial ray MISSED. 후보 seed를 넣은 같은 Session의 frame 원점: [0.0, 0.8660254037844386, -0.5000000000000001].",
+  "브리지 결함 (행 밖, bridge.py 소유자 수정 필요): 규칙 6이 자기 구경 없는 stop에 넣은 구경이 조준점이 된다. 같은 유리 다른 면의 구경이 편심이면 주광선이 0.500 mm 옮겨진다 (규칙 6 끔: 1.4e-14 mm). 합성 LA1131 변형에서 잰 값이고 사본에는 해당 파일이 없다.",
+  "브리지 빈틈 (행 밖): stop 없는 경로의 점광원은 enpd_mm = None, anchor 반구경 0.0라서 측면도 팬 퍼짐이 0 mm다. 규칙 7 둘째 조항의 빔 크기가 없다.",
+  "규칙 7과 직접 Session의 차이 (행 밖): STOP 없는 파일의 SURF 1이 편심이면 Session은 그 면을, dummy는 광원 축을 조준해 1.757 mm 어긋난다. 사본에는 해당 파일이 없다 (cyl45는 회전뿐이라 같다).",
+  "v1.1 측면도 결함 (src 변경 없음, 보고만): 점광원 팬은 발광점에서 stop hit로 곧장 향하므로 stop 앞에 굴절·반사가 있으면 중심 광선이 주광선이 아니다. stop이 렌즈 뒷면이면 stop에서 0.137 mm, 거울이면 90.0 mm 빗나간다. 레이저 팬은 stop 구경 중심을 조준해 편심 구경에서 0.729 mm 어긋난다. 파동 파이프라인의 주광선은 맞다.",
+  "계획 186의 'stop 사용처 세 곳'에 led_section.paraxial_j (:400)가 빠졌다. 브리지 계는 첫 면 before가 항상 있어 (:395) 그 경로를 잃는다: 직접 J [[-0.9930582017116885, 0.0], [0.0, -0.9930582017116885]], 브리지 J None. led_section_iter의 미리보기 안에서만 쓰이는 값이고 (:531) P0 시제품은 부르지 않으므로 지금 영향은 없다. 브리지 계를 그 함수에 넣게 되면 replay로 가는 시간 문제다.",
+  "역방향 곡면의 s 라벨은 손으로 쓴 순방향 파일과 0.118 mm 다르다 (2·sag: 라벨 규칙이 면의 국소 z를 쓴다). 주광선 위치는 같으므로 물리가 아니라 표시 문제이고, E1f가 s로 비교할 때 볼 값이다.",
+  "주광선 존재 범위: h = 45 mm: 직접 ok, 규칙 6 끔 ok, 켬 path_no_chief: 주광선이 의 범위 밖: h = 13.3479 > R = 12.7 mm; h = 50 mm: 직접 ok, 규칙 6 끔 negative_path: 면 3까지 경로 t = -0.208947 mm < 0, 켬 negative_path: 면 3까지 경로 t = -0.208947 mm < 0; h = 55 mm: 직접 fails at surface 2, 규칙 6 끔 path_no_chief: 주광선이 면 2에서 실패 (MISSED), 켬 path_no_chief: 주광선이 면 2에서 실패 (MISSED); h = 80 mm: 직접 fails at surface 2, 규칙 6 끔 path_no_chief: 주광선이 면 2에서 실패 (MISSED), 켬 path_no_chief: 주광선이 면 2에서 실패 (MISSED)",
+  "사본 중 stop 앞에 굴절·반사가 있는 파일: 없음. 로드 거부 (비교 안 함): ['GRIN2306A.zmx', 'BSF2550.zmx', 'RC04SMA-P01.zmx', 'reject_unknown_keyword.zmx', 'reject_scbd_f0.zmx', 'reject_scbd_f2.zmx', 'reject_empty.zmx', 'reject_unknown_binary.zmx', 'zip_no_zmx.zmx', 'zip_nsc_zmx.zmx']"
+ ],
+ "env": {
+  "git_commit": "fefbade1ae89d5837f3bc58f56cc0180ef8f2a08",
+  "git_dirty": false,
+  "python": "3.12.10",
+  "numpy": "2.5.4",
+  "scipy": "1.18.1",
+  "pygfx": "0.17.0",
+  "wgpu": "0.32.0",
+  "rendercanvas": "2.7.2",
+  "cadquery_ocp": "8.0.1.1.0",
+  "optray_file": "C:\\Users\\watqd\\AppData\\Local\\optray\\worktrees\\p0-e1h\\src\\optray\\__init__.py",
+  "optray_in_repo": true,
+  "cpu": "Intel(R) Core(TM) Ultra 7 258V",
+  "cpu_logical": 8,
+  "cpu_physical": 8,
+  "ram_total_gb": 31.51043701171875,
+  "ram_available_gb": 15.242847442626953,
+  "power": {
+   "source": "AC",
+   "battery_percent": 77
+  },
+  "cpu_other": {
+   "others_pct": 18.7661091070866,
+   "window_s": 0.5,
+   "n_processes": 763,
+   "n_denied": 0,
+   "top": [
+    {
+     "pid": 24732,
+     "name": "python.exe",
+     "pct": 12.445144740176543
+    },
+    {
+     "pid": 4,
+     "name": "System",
+     "pct": 1.7330931326996455
+    },
+    {
+     "pid": 25864,
+     "name": "claude.exe",
+     "pct": 0.714258286732425
+    },
+    {
+     "pid": 15872,
+     "name": "WindowsTerminal.exe",
+     "pct": 0.598678577486988
+    },
+    {
+     "pid": 14088,
+     "name": "CrossDeviceService.exe",
+     "pct": 0.4983378574622218
+    }
+   ]
+  },
+  "quick": false,
+  "official": false,
+  "time_utc": "2026-11-04T11:59:20+00:00",
+  "checkpoints": {}
+ }
+}
