@@ -16,9 +16,9 @@ first. This module is the job itself, usable alone after ``import common``::
     ``field_n`` (None: ``scene.field_n``), ``det_n`` (None: the scene's detector), ``levels`` (subset of ``ALL_LEVELS``:
     ``L1``, ``L1p`` (L1′), ``L2``, ``L3``, ``L4``, ``L5``; without ``L1`` the job is L0), ``delta_sigma_div`` (δσ =
     rule / this; the protocol's base is 2), ``n_sigma`` (fix N_σ, a negative control), ``n_env`` (envelope nodes; None:
-    N_σ, each σ built), ``m`` (fix the emitter grid; None: the rule), ``surface_model`` (``"ray"``, ``"thin"``, ``"auto"``: thin
-    where ``accel.surface_model_for`` allows; ``"straight"``: ``accel.straight_path`` where it allows, otherwise as
-    ``auto``), ``promote`` (grow the detector when the Nyquist check asks), ``workers`` (None:
+    N_σ, each σ built), ``m`` (fix the emitter grid; None: the rule), ``surface_model`` (``"ray"``, ``"thin"``,
+    ``"auto"``: thin where ``accel.surface_model_for`` allows; ``"straight"``: ``accel.straight_path`` where it allows,
+    otherwise as ``auto``), ``promote`` (grow the detector when the Nyquist check asks), ``workers`` (None:
     ``wave.fft.fft_threads()``, which ``common.cpu_slots(1)`` makes 1), ``defect`` (a planted defect, see below),
     ``allow_tilt_violation`` (run a grid the tilt rule refuses, S-EV and S-W only; ``result.defects`` records it),
     ``lut_per_fwhm`` (L3's grid, samples per Δ_FWHM), ``l3_rule`` (plan line 284 on glass and lens arms: more nodes, or
