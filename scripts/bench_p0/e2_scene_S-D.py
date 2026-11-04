@@ -16,8 +16,8 @@ Stages
                  own window edge (the edge falls on the lit pixels) and on edge + 16.4 µm (S-T's 66 ± 24 µm frame, where
                  it falls on dim ones), both signs, every L, at that L's final combination. V ≤ 0.02 on the lit pixels
                  and per pixel against the reference. The same frames with the cap defect ``spread + 6Δ_FWHM``: F32 and
-                 plan line 698 say it shows at L = 10 and not at L = 1, 2. Plus L = 1, 2, 5 at the peak with α = 2: the
-                 driver has α = 2 only at L = 10.
+                 plan line 698 say it shows at L = 10 and not at L = 1, 2. Plus every L at the peak with α = 2 (the
+                 driver has α = 2 only at L = 10), and the demodulated V's gate with a planted N_σ.
     ``minus213`` The −213 µm frame of plan lines 698 and 779. It lies outside the window (|−213| > 150.2), so the job's
                  V there is exactly 0 with any sampling: a pass says nothing about N_σ (preamble rule 5). What can fail
                  is the sum with the window off, in the same frame, at the rule's N_σ and at the cap's, and with the
@@ -72,6 +72,7 @@ PLANT_PEAK = 0.015  # plan line 698: n_g − 1 wrong by +1.5 %
 LUT_LIMIT_RAD = 0.05  # plan line 284
 PAST_WINDOW_UM = -240.0  # L = 10: past the window, where the rule's own N_σ gives a false V without it
 INSIDE_WINDOW_UM = -145.0  # L = 10: inside the window edge, where the cap's alias shows with the window on
+DEMOD_PLANT_N = 14  # L = 10, α = 2: its alias at 31.8 µm lands on the lit pixels, the demodulated gate must catch it
 L_WIDE_REACH_UM = 40.0  # how far the wide scan goes past the window
 L_DIRECT = frozenset({"L1", "L2", "L4"})  # L1 without L3: the window is a mask there, ``no_window`` can lift it
 
@@ -95,15 +96,19 @@ def table_peak_um(length: float) -> float:
     return (bs.NG_BK7_530 - 1.0) * length * 1e3
 
 
-def case_config(length: float) -> JobConfig:
-    """The final combination the driver found for this L."""
+def final_of(label: str, length: float) -> JobConfig:
+    """The final combination the driver found for this case."""
     detail = e2.load_detail("S-D")
-    entry = next((c for c in detail["cases"] if c["label"] == f"L_mm={length:g}"), None)
+    entry = next((c for c in detail["cases"] if c["label"] == label), None)
     if entry is None or "final" not in entry:
         if common.quick():
             return e2.quick_config(bs.s_d(length))
-        raise SystemExit(f"no final combination for L = {length}: run e2_samples.py --scene S-D --accuracy first")
+        raise SystemExit(f"no final combination for {label}: run e2_samples.py --scene S-D --accuracy first")
     return e2.config_from(entry["final"])
+
+
+def case_config(length: float) -> JobConfig:
+    return final_of(f"L_mm={length:g}", length)
 
 
 def planned(scene: Scene, config: JobConfig) -> dict[str, float]:
@@ -217,10 +222,24 @@ def frames_stage(ckpt: common.Checkpoint) -> dict[str, Any]:
                 planted = frame_row(ckpt, label, scene, replace(config, defect="d_max_spread_cap"), "cap")
                 rows.append({**row, "kind": "straddle", "L_mm": length, "x_um": x, "edge_extra_um": extra})
                 rows.append({**planted, "kind": "straddle_cap", "L_mm": length, "x_um": x, "edge_extra_um": extra})
-        if length != 10.0:
-            label = f"L={length:g},x=0,alpha={ALPHA_MRAD:g}"
-            row = frame_row(ckpt, label, bs.s_d(length, ALPHA_MRAD), config, "rule")
-            rows.append({**row, "kind": "peak_fringes", "L_mm": length, "x_um": 0.0})
+        label = f"L={length:g},x=0,alpha={ALPHA_MRAD:g}"
+        row = frame_row(ckpt, label, bs.s_d(length, ALPHA_MRAD), config, "rule")
+        rows.append({**row, "kind": "peak_fringes", "L_mm": length, "x_um": 0.0})
+    length = max(lengths())
+    fixed = replace(final_of(f"L_mm={length:g},alpha_mrad={ALPHA_MRAD:g}", length), n_sigma=DEMOD_PLANT_N)
+    planted = frame_row(ckpt, f"L={length:g},x=0,alpha={ALPHA_MRAD:g}", bs.s_d(length, ALPHA_MRAD), fixed, "fixed N")
+    good = next(r for r in rows if r["kind"] == "peak_fringes" and r["L_mm"] == length)
+    rows.append({**planted, "kind": "peak_fringes_planted", "L_mm": length, "x_um": 0.0})
+    controls.append(
+        {
+            "name": f"{PREFIX}복조 V, L = {length:g}, α = {ALPHA_MRAD:g} mrad, N = {DEMOD_PLANT_N} 고정",
+            "expected": "작업 vs 기준 사용률 > 1",
+            "observed": f"N = {DEMOD_PLANT_N}: {planted['score'].get('v_demod_usage', float('nan')):.1f}; 규칙 N = "
+            f"{good['n_sigma']}: {good['score']['v_demod_usage']:.3f}, 추정기 자체 편향 "
+            f"{good['score']['v_demod_bias_usage']:.2f}",
+            "ok": planted["score"].get("v_demod_usage", 0.0) > 1.0,
+        }
+    )
     for length in lengths():
         at_edge = [r for r in rows if r["kind"] == "straddle_cap" and r["L_mm"] == length and r["edge_extra_um"] == 0.0]
         worst = max(at_edge, key=lambda r: r["score"]["v_pixel_lit_max"])
@@ -586,7 +605,7 @@ def criteria_of(extra: dict[str, Any]) -> list[common.Criterion]:
             worst = max(fringes, key=lambda r: r["score"]["v_pixel_usage"])
             out.append(
                 common.Criterion(
-                    f"{PREFIX}무늬 프레임 L = 1, 2, 5, 픽셀 V 사용률",
+                    f"{PREFIX}무늬 프레임, 픽셀 V 사용률",
                     worst["score"]["v_pixel_usage"],
                     1.0,
                     "<=",
