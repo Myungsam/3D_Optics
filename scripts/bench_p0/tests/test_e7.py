@@ -547,6 +547,62 @@ def test_unknown_words_are_refused() -> None:
         vf.with_output_jones(None, _s_s(), VectorSource(jones="map"))
 
 
+# --- the other port -------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("scene_of", "counts"),
+    [(_s_s, [1, 3]), (_s_ts, [5, 7])],
+    ids=["S-S", "S-TS"],
+)
+def test_other_port_has_odd_arms_on_the_pipeline_frame(scene_of, counts: list[int]) -> None:
+    """D2: every arm odd, the frame's handedness the pipeline's, and the pair still +1: the difference is even."""
+    scene = e7.other_port(scene_of())
+    plan = fj.plan_job(scene, JobConfig(field_n=128, det_n=64, m=(3, 3), surface_model="straight"))
+    jones = vf.plan_jones(plan, VectorSource())
+    assert [j.reflections for j in jones] == counts
+    for k, j in enumerate(jones):
+        frame = np.asarray(plan.centre_arms[k].field.frame.matrix, dtype=np.float64)
+        assert np.max(np.abs(frame[:3, 0] - j.basis[0])) <= e7.TOL_BASIS
+        assert np.max(np.abs(frame[:3, 1] - j.basis[1])) <= e7.TOL_BASIS
+    _, _, tables = vf.arm_tables(jones, VectorSource(jx=1.0, jy=1.0, y_field="same"))
+    assert np.allclose(tables[(0, 1)], np.eye(2), atol=1e-14)
+
+
+def test_single_odd_arm_keeps_the_bits() -> None:
+    """``diag(−1, +1)`` to an odd power: the x component is −1 and its norm exactly 1.0."""
+    full = e7.other_port(_s_s())
+    arm = full.arms_at("D2")[0]
+    scene = replace(full, arms=(arm,))
+    assert vf.arm_jones(scene, arm).local[0, 0] == -1.0
+    assert np.array_equal(fj.run_scene(scene, FAST).intensity, vf.run_vector_scene(scene, FAST).intensity)
+
+
+def test_the_two_ports_cancel_in_power_and_share_v() -> None:
+    """A lossless splitter: what D1's fringes gain D2's lose, under every polarization."""
+    row = e7.port_row("S-S", 1)
+    for numbers in row["states"].values():
+        assert numbers["power_balance"] <= e7.TOL_BALANCE
+        assert numbers["d2_rel_l2_to_scalar"] <= e7.LIMIT_TWO_ARM
+        assert numbers["v_d2"] == pytest.approx(numbers["v_d1"], rel=1e-3)
+    assert row["real_rerun_i_rel_l2"] <= e7.LIMIT_TWO_ARM
+
+
+def test_four_real_mirror_steps_read_the_scalar_v_and_nothing_on_the_orthogonal_pair() -> None:
+    """The intensity-only estimator of §6.2 sees V where there is one, or its 0 on the orthogonal pair means nothing."""
+    d_um = bs.d_for_u_um(0.5, 0.2)
+    at = lambda k: bs.s_s(d_um + k * bs.LED_UM / 4.0)  # noqa: E731
+    expected = e7.v_numbers(fj.run_scene(at(0), FAST), at(0))["v_mutual"]
+    assert e7.four_real_steps(at, FAST, None) == pytest.approx(expected, rel=0.02)
+    assert e7.four_real_steps(at, FAST, VectorSource(inserts=e7.hwp_arm_b(90.0))) <= e7.LIMIT_ORTH_V
+
+
+def test_rule_y_row_reads_both_components() -> None:
+    row = e7.rule_y_row("S-S", 2)
+    assert row["w_y_mm"] < row["w_x_mm"]  # the planted y amplitude really is narrower at the detector
+    assert len(row["m_x"]) == len(row["m_y"]) == 2
+
+
 # --- reading the clock ----------------------------------------------------------------------------------------------
 
 

@@ -49,7 +49,9 @@ Accuracy (``run_accuracy``), each with its own limit
     - ``two_replay``: 45° input against scalar ≤ 1e-6 (AC-42), a mixing arm against one propagation, ``theta`` against
       two separate scalar runs at their two half angles.
     - ``frames``: the chain against the pipeline's ``Field.frame``, and against a conductor product written apart from
-      it.
+      it, at both ports.
+    - ``ports``: D2, whose arms are odd (1 and 3, 5 and 7): against scalar, and the interference terms of the two
+      ports cancelling in power. ``rule_y``: whether the y component's narrower beam changes the rule's M.
 
 Negative controls (``run_controls``, the clock's in ``timing_controls``)
     Each runs the same estimator as the real row. Bugs that leave V alone on these scenes are the point: a dropped
@@ -60,10 +62,10 @@ Negative controls (``run_controls``, the clock's in ``timing_controls``)
     off by 0.1°, the literal form's rounding (the bit test sees it). Clock: the two-replay route against ×1.2, doubled
     replays against ×2.2.
 
-Not checked (also in ``checked_range``): unequal reflection counts in a job (chain level only), a non-uniform element
-(the map route runs on S-S and S-TS, where the map is constant), the plan's matching by ray direction past the
-defining plane, ``jones_map_degenerate`` in a job, a waveplate's dispersion, a polarizer or Fresnel coefficients,
-three arms, a laser source.
+Not checked (also in ``checked_range``): an odd difference of reflections in a job (no scene has one: chain level
+only; D2's arms differ by 2), a non-uniform element (the map route runs on S-S and S-TS, where the map is constant),
+the plan's matching by ray direction past the defining plane, ``jones_map_degenerate`` in a job, a waveplate's
+dispersion, a polarizer or Fresnel coefficients, three arms, a laser source.
 """
 
 from __future__ import annotations
@@ -117,6 +119,7 @@ TOL_ARM_POWER = 1e-12  # this lane's: a lossless insert multiplies by 1 up to ro
 TOL_LITERAL = 1e-8  # this lane's: the rounding of k·L ≈ 4e6 rad in two forms of one sum
 TOL_TILT_REL = 0.05  # this lane's: V_orth with tilt against the mean of α_x² over the emitters
 TOL_CROSS = 1e-6  # as AC-42's 45° row: two replays of one amplitude against one propagation
+TOL_BALANCE = 1e-6  # this lane's: the two ports' interference terms cancel in power, on a lossless splitter
 V_NOT_VACUOUS = 0.02  # an orthogonal frame's scalar V must be this far above the limit
 ANGLE_OFF_DEG = 0.1
 DELTAS_DEG = (0.0, 30.0, 60.0, 85.0, 89.0, 89.9, 90.0)
@@ -140,6 +143,11 @@ GRID_CORNERS = (  # scene, case index, field, detector, N_env (None: L0, each wa
     ("S-TS", 1, 128, 256, None),
     ("S-TS", 1, 256, 1024, 3),
 )
+
+
+def other_port(scene: bs.Scene) -> bs.Scene:
+    """The same MZ read at D2: its arms hold an odd number of reflections each (1 and 3, 5 and 7), D1's an even one."""
+    return replace(scene, detectors=(scene.detectors[1], scene.detectors[0]))
 
 
 def hwp_arm_b(delta_deg: float) -> dict[int, tuple[tuple[str, np.ndarray], ...]]:
@@ -254,6 +262,48 @@ def bit_row(case: Case, config: JobConfig, arm_index: int) -> dict[str, Any]:
         "n_nodes": first.n_nodes,
         "peak": float(first.intensity.max()),
         "defects": list(first.defects),
+    }
+
+
+def port_row(name: str, index: int) -> dict[str, Any]:
+    """D2 in a job: the vector sum against scalar, and the two ports' interference terms, which must cancel in power
+    whatever the polarization: a sign of the chain that V cannot see would add them instead."""
+    case = scene_cases(name)[index]
+    config = replace(small_config(name), defect=None)
+    d2_scene = other_port(case.scene)
+    scalar_d1, scalar_d2 = fj.run_scene(case.scene, config), fj.run_scene(d2_scene, config)
+    rows: dict[str, Any] = {"scene": name, "label": case.label, "states": {}}
+    for title, jx, jy in (("x", 1.0, 0.0), ("y (s)", 0.0, 1.0), ("45°", SQRT_HALF, SQRT_HALF)):
+        source = VectorSource(jx=jx, jy=jy)
+        d1 = vf.with_output_jones(scalar_d1, case.scene, source)
+        d2 = vf.with_output_jones(scalar_d2, d2_scene, source)
+        arms = float(np.sum(d1.arm_intensity) + np.sum(d2.arm_intensity))
+        balance = (float(np.sum(d1.intensity)) + float(np.sum(d2.intensity)) - arms) / arms
+        rows["states"][title] = {
+            "d2_rel_l2_to_scalar": mt.rel_l2(d2.intensity, scalar_d2.intensity),
+            "power_balance": abs(balance),
+            "v_d1": v_numbers(d1, case.scene)["v_mutual"],
+            "v_d2": v_numbers(d2, d2_scene)["v_mutual"],
+        }
+    real = vf.run_vector_scene(d2_scene, config)
+    rows["real_rerun_i_rel_l2"] = mt.rel_l2(real.intensity, scalar_d2.intensity)
+    return rows
+
+
+def rule_y_row(name: str, index: int) -> dict[str, Any]:
+    """The rule's M is taken on the x component: does the y component's narrower beam ask for more?"""
+    case = scene_cases(name)[index]
+    config = case_config(name, case)[0]
+    src = case.scene.source
+    scene_y = replace(case.scene, source=replace(src, theta_rad=src.theta_rad * 0.75))
+    plan_x, plan_y = fj.plan_job(case.scene, config), fj.plan_job(scene_y, config)
+    return {
+        "scene": name,
+        "label": case.label,
+        "m_x": list(plan_x.m),
+        "m_y": list(plan_y.m),
+        "w_x_mm": plan_x.rule.w_detector_mm,
+        "w_y_mm": plan_y.rule.w_detector_mm,
     }
 
 
@@ -382,6 +432,7 @@ def two_replay_row(name: str, case: Case, config: JobConfig) -> dict[str, Any]:
         "orthogonal": v_numbers(orth, scene),
         "v_scalar": v_numbers(scalar, scene),
         "theta_vs_two_scalars_rel_l2": mt.rel_l2(theta.intensity, expected),
+        "theta_mutual_rel_l2": mt.rel_l2(theta.mutual[(0, 1)], 0.5 * (scalar.mutual[(0, 1)] + scalar_y.mutual[(0, 1)])),
         "theta_vs_scalar_rel_l2": mt.rel_l2(theta.intensity, scalar.intensity),
         "field_dx_mm": {"x": scalar.field_dx_mm, "y_scalar": scalar_y.field_dx_mm},
     }
@@ -402,11 +453,12 @@ def conductor_vector(scene: bs.Scene, arm: bs.Arm, axis: np.ndarray) -> np.ndarr
 def frame_rows() -> list[dict[str, Any]]:
     """The chain against the pipeline's frame and against ``conductor_vector``, every arm, both surface models."""
     rows = []
-    for name, index in (("S-S", 1), ("S-TS", 1)):
+    for name, index, port in (("S-S", 1, "D1"), ("S-TS", 1, "D1"), ("S-S", 1, "D2"), ("S-TS", 1, "D2")):
         case = scene_cases(name)[index]
+        scene = case.scene if port == "D1" else other_port(case.scene)
         for model in ("straight", "ray"):
             config = JobConfig(field_n=128, det_n=128, m=(3, 3), surface_model=model)
-            plan = fj.plan_job(case.scene, config)
+            plan = fj.plan_job(scene, config)
             jones = vf.plan_jones(plan, VectorSource())
             x, y, _ = vf.source_axes(plan.scene)
             arms = plan.scene.arms_at(plan.scene.detector.id)
@@ -428,7 +480,7 @@ def frame_rows() -> list[dict[str, Any]]:
             _, _, tables = vf.arm_tables(jones, VectorSource(jx=1.0, jy=1.0, y_field="same"))
             rows.append(
                 {
-                    "scene": name,
+                    "scene": f"{name} {port}",
                     "model": model,
                     "reflections": [j.reflections for j in jones],
                     "frame_max_abs": max(errors),
@@ -559,6 +611,33 @@ def run_accuracy(ckpt: common.Checkpoint) -> dict[str, Any]:
                         ),
                     }
                 )
+        for name, index in (("S-S", 2),) if common.quick() else (("S-S", 2), ("S-TS", 1)):  # odd arms, at D2
+            base = scene_cases(name)[index]
+            case = Case(index, f"{base.label}, D2", other_port(base.scene))
+            config = replace(small_config(name), defect=None, n_sigma=3 if name == "S-TS" else None)
+            for arm_index in (0, 1):
+                bits.append(
+                    {
+                        "scene": name,
+                        "label": case.label,
+                        "model": config.surface_model,
+                        **_cached(
+                            ckpt,
+                            "bits-d2",
+                            f"{name} {case.label} arm {arm_index}",
+                            config,
+                            lambda c=case, cf=config, k=arm_index: bit_row(c, cf, k),
+                        ),
+                    }
+                )
+        ports = [
+            _cached(ckpt, "port", name, None, lambda n=name: port_row(n, 1))
+            for name in (("S-S",) if common.quick() else ("S-S", "S-TS"))
+        ]
+        rule_y = [
+            _cached(ckpt, "rule-y", f"{name} {case.index}", None, lambda n=name, i=case.index: rule_y_row(n, i))
+            for name, case in _chosen(GATED_CASES)
+        ]
         for name, case in _chosen(V_CASES):
             config, grids = case_config(name, case)
             config = _as_quick(config, near=not case.scene.scan.get("far"))
@@ -606,6 +685,7 @@ def run_accuracy(ckpt: common.Checkpoint) -> dict[str, Any]:
             lambda: {
                 name: {
                     "scalar": four_real_steps(at, four_config[name], None),
+                    "scalar_v_mutual": v_numbers(fj.run_scene(at(0), four_config[name]), at(0))["v_mutual"],
                     "orthogonal": four_real_steps(at, four_config[name], VectorSource(inserts=hwp_arm_b(90.0))),
                 }
                 for name, at in (("S-S", s_at), *(() if common.quick() else (("S-TS", ts_at),)))
@@ -621,6 +701,8 @@ def run_accuracy(ckpt: common.Checkpoint) -> dict[str, Any]:
         "literal": literals,
         "two_replay": replays,
         "four_steps": four_steps,
+        "ports": ports,
+        "rule_y": rule_y,
         "tilt": tilt,
         "frames": frames,
         "parity": parity,
@@ -999,6 +1081,15 @@ def accuracy_criteria(acc: dict[str, Any]) -> list[common.Criterion]:
     out.append(c("직교 V (3-D 합의 세기만, 팔 위상 4단)", value, LIMIT_ORTH_V, "<=", case=where))
     value, where = worst_of([(row["orthogonal"], f"{name}") for name, row in acc["four_steps"].items()])
     out.append(c("직교 V (실제 거울 4단, 세기 합만)", value, LIMIT_ORTH_V, "<=", case=where))
+    value, where = worst_of(
+        [
+            (abs(row["scalar"] - row["scalar_v_mutual"]) / (0.02 * max(row["scalar_v_mutual"], 0.2)), name)
+            for name, row in acc["four_steps"].items()
+        ]
+    )
+    out.append(
+        c("실제 거울 4단이 스칼라 V를 재현 (사용률)", value, 1.0, "<=", case=where, note="이 추정기가 V를 본다는 증거")
+    )
     value, where = min((r["v_scalar"]["v_mutual"], labelled(r)) for r in rows)
     out.append(
         c("직교 프레임의 스칼라 V", value, V_NOT_VACUOUS, ">=", case=where, note="한도보다 충분히 커야 시험이 유효")
@@ -1038,10 +1129,18 @@ def accuracy_criteria(acc: dict[str, Any]) -> list[common.Criterion]:
         ("one_45_max_abs", "45° 입력, 전파 1회 vs 스칼라 최대 차/봉우리", LIMIT_45),
         ("cross_rel_l2", "x·y 섞는 팔: 2 replay vs 전파 1회 rel L2", TOL_CROSS),
         ("theta_vs_two_scalars_rel_l2", "x·y 진폭 다름: 2 replay vs 스칼라 2회 합 rel L2", LIMIT_I),
+        ("theta_mutual_rel_l2", "x·y 진폭 다름: 2 replay vs 스칼라 2회 합, mutual rel L2", LIMIT_I),
     ):
         value, where = worst_of([(r[key], labelled(r)) for r in acc["two_replay"]])
         out.append(c(title, value, limit, "<=", case=where))
     out.append(c("y 0 필드, 두 팔 전력 bit 동일", all(r["zero_arm_bits"] for r in acc["two_replay"]), True, "=="))
+    port_rows = [(r, title, row) for r in acc["ports"] for title, row in r["states"].items()]
+    value, where = worst_of([(row["d2_rel_l2_to_scalar"], f"{r['scene']} {title}") for r, title, row in port_rows])
+    out.append(c("출구 D2 (홀수 반사) 벡터 vs 스칼라 rel L2", value, LIMIT_TWO_ARM, "<=", case=where))
+    value, where = worst_of([(row["power_balance"], f"{r['scene']} {title}") for r, title, row in port_rows])
+    out.append(c("두 출구 간섭항 상쇄 (전력 합)", value, TOL_BALANCE, "<=", case=where))
+    different = [f"{r['scene']} {r['label']}" for r in acc["rule_y"] if r["m_x"] != r["m_y"]]
+    out.append(c("y 성분(θ_y = 0.75 θ)의 규칙 M = x의 M", not different, True, "==", note="; ".join(different)))
     value, where = worst_of([(r["frame_max_abs"], f"{r['scene']} {r['model']}") for r in acc["frames"]])
     out.append(c("체인 기저 vs 파이프라인 Field.frame", value, TOL_BASIS, "<=", case=where, unit="각 성분"))
     value, where = worst_of([(r["conductor_max_abs"], f"{r['scene']} {r['model']}") for r in acc["frames"]])
@@ -1120,7 +1219,10 @@ def main(argv: list[str] | None = None) -> int:
         "S-S·S-TS의 두 팔은 반사 수가 같아(2회, 6회) 쌍 인자가 입력 x, y 모두 +1이다. "
         "S-TS는 비평면 경로지만 U자 우회가 편광을 되돌린다. 그래서 벡터는 이 두 장면의 V를 바꾸지 않으며, "
         "부호 결함은 이 장면으로 보이지 않고 체인 대비로만 보인다.",
-        "홀수 차 반사, 비균일 소자는 작업 단위로 돌지 않았다: 체인 단위와 상수 지도까지만 확인했다.",
+        "분할기 반사도 거울과 같은 E′ = −reflect(E)로 두었다(계획은 거울만 적었다). r = i√R는 c_a에 그대로 있다. "
+        "두 팔 다 분할기 반사가 같거나 짝수 차이인 MZ에서는 이 선택이 결과를 바꾸지 않는다.",
+        "반사 수의 홀수 차는 작업 단위로 돌지 않았다(장면에 없다: 체인 단위만). 출구 D2의 1·3회, 5·7회는 차가 짝수다. "
+        "비균일 소자도 작업 단위로 돌지 않았다(상수 지도까지만).",
         "Jones 지도 경로는 계획 299행의 정의 평면 판정까지만 구현했고, "
         "그 뒤 광선 방향 대응은 M4 몫이다(주광선 값 + 경고).",
     ]
@@ -1144,10 +1246,10 @@ def main(argv: list[str] | None = None) -> int:
         "clock_grids": "필드 128², 256², 512², 검출 256², 1024², N_env 1, 3, L0, 발광점 25~1755",
         "s_ts_d_um": [0.0, 133.0, 400.0, 1391.0],
         "delta_psi_deg": list(DELTAS_DEG),
-        "reflections_per_arm": [2, 6],
+        "reflections_per_arm": [1, 2, 3, 5, 6, 7],
         "reflections_chain_level": [1, 2, 3],
         "inputs": ["x", "y(s)", "45°", "원편광 쌍", "x·y 진폭 다름(θ_y = 0.75 θ)", "y 0 필드", "x·y 섞는 팔"],
-        "not_checked": "작업 단위의 홀수 차 반사, 비균일 소자(상수 지도만), 초점 근처 광선 방향 대응, "
+        "not_checked": "작업 단위의 반사 수 홀수 차(체인 단위만), 비균일 소자(상수 지도만), 초점 근처 광선 방향 대응, "
         "jones_map_degenerate의 작업 경로, 파장판 분산, 편광기·Fresnel, 세 팔 이상, 레이저 광원",
     }
     common.write_detail(EXP, {"accuracy": accuracy, "clock": timing})
