@@ -11,6 +11,7 @@ import math
 from dataclasses import replace
 
 import common
+import e2_samples as e2
 import numpy as np
 import pytest
 from proto import accel
@@ -226,6 +227,20 @@ def test_window_straddling_frame_and_its_negative_controls() -> None:
         >= 0.9
     )
     assert _at_opd(run_scene(bright, JobConfig(field_n=128, det_n=512, levels=BRUTE, **FAST)), bright, 49.0)[0] < 1e-3
+
+
+def test_demodulated_v_gates_the_job_and_not_the_estimators_bias() -> None:
+    """S-T at α = 2 mrad: V changes fast across the frame, and the low-pass alone misses the exact map by more than the
+    limit. The gate is job against reference, both through the estimator, and it can fail: on a frame whose centre sits
+    12 µm off, N = 14's alias at 31.8 µm reaches the lit pixels. At α = 2 with OPD 0 it would not reach them."""
+    scene = bs.s_t(2.0, 6.0)
+    reference = rf.UnfoldedScene(scene).pixel_maps(64)
+    grid = {"field_n": 128, "det_n": 512, "levels": BRUTE, **FAST}
+    good = e2.score(run_scene(scene, JobConfig(**grid)), scene, reference)
+    assert good["v_demod_usage"] < 0.25
+    assert good["v_demod_bias_usage"] > good["v_demod_usage"]
+    planted = e2.score(run_scene(scene, JobConfig(n_sigma=14, **grid)), scene, reference)
+    assert planted["v_demod_usage"] > 1.0
 
 
 def test_d_max_from_the_frame_centre_is_caught_by_the_pixels() -> None:

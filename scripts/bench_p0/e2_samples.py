@@ -59,11 +59,12 @@ Limits (never relaxed; plan 276, 406, §6)
     (peak ``≤ 1 µm`` absolute, §6.5); completion ``≤ 60 s``, worst of 5 cold runs, exclusive (official only).
 
 Per scene (``scene.v_kind`` picks the metrics in ``score``)
-    S-T, S-D: V per pixel, spacing and demodulated V when fringes exist; ``--scans``: the OPD scan's FWHM, far frames,
-    Δ_peak, W, V_peak. S-S, S-TS: area V with the overlap removed, V per pixel, intensity; S-TS also 4-step. S-L-B:
-    ``--scans`` holds the envelope's FWHM against brute force.
-    S-L, S-L-AL, S-ML, S-L-B: ``mutual`` V against ``targets["v_ray"]`` where the scene has one. The §6 reference does
-    not cover a lens arm, so intensity there is judged against the base and ``--brute``; E1e owns the phase map.
+    S-T, S-D: V per pixel, spacing and demodulated V when fringes exist, the job against the dense reference through
+    the same estimator (``v_demod_usage``; the estimator's own bias is ``v_demod_bias_usage``, not gating); ``--scans``:
+    the OPD scan's FWHM, far frames, Δ_peak, W, V_peak. S-S, S-TS: area V with the overlap removed, V per pixel,
+    intensity; S-TS also 4-step. S-L-B: ``--scans`` holds the envelope's FWHM against brute force. S-L, S-L-AL, S-ML,
+    S-L-B: ``mutual`` V against ``targets["v_ray"]`` where the scene has one. The §6 reference does not cover a lens
+    arm, so intensity there is judged against the base and ``--brute``; E1e owns the phase map.
 
 A verdict from here is a proposal: ``미완료`` until a timed official run, then ``합격``, or ``복구`` when L1′ is in the
 final combination (plan row E2).
@@ -253,20 +254,31 @@ def score(result: FringeResult, scene: Scene, reference: rf.ReferenceMaps | None
             out["v_mutual_dev"] = abs(out["v_mutual"] - target) / target
     alpha = float(scene.scan.get("alpha_mrad", 0.0)) * 1e-3
     if "demod" in scene.v_kind and alpha > 0.0 and reference is not None:
-        # §6.1, §6.2 through the intensity alone, with the mutual term's own answer beside it.
+        # §6.1, §6.2 through the intensity alone. The job and the reference go through the same estimator, because its
+        # low-pass has a bias of its own on a V that changes fast across the frame: that is ``v_demod_bias_usage``,
+        # the reference through the estimator against the reference, and it does not gate. Nor does
+        # ``v_demod_abs_usage``, the job through the estimator against the exact map.
         background = maps.ia + maps.ib
         if float(np.max(maps.v_map[background >= 0.1 * float(background.max())])) >= FRINGE_V_MIN:
             period = src.wl_um / (2.0 * math.sin(alpha))
-            estimate = mt.fringe_period(i_map, result.det.dx, result.det.dy, background)
-            carrier = (estimate.fx_per_mm, estimate.fy_per_mm)
-            demod = mt.demodulate(i_map, result.det.dx, result.det.dy, carrier, background)
-            stride = result.det.nx // reference.mutual.shape[0]
-            compare = mt.compare_v_pixels(demod.v_map[::stride, ::stride], reference.v_map, reference.intensity)
+            dx, dy = result.det.dx, result.det.dy
+            estimate = mt.fringe_period(i_map, dx, dy, background)
+            job = mt.demodulate(i_map, dx, dy, (estimate.fx_per_mm, estimate.fy_per_mm), background)
+            dense = rf.UnfoldedScene(scene).pixel_maps(result.det.nx)
+            dense_background = dense.arm_intensity[0] + dense.arm_intensity[1]
+            dense_estimate = mt.fringe_period(dense.intensity, dx, dy, dense_background)
+            carrier = (dense_estimate.fx_per_mm, dense_estimate.fy_per_mm)
+            through = mt.demodulate(dense.intensity, dx, dy, carrier, dense_background)
+            s = result.det.nx // reference.mutual.shape[0]
             out["fringe_period_um"] = estimate.period_um
             out["fringe_method"] = estimate.method
             out["fringe_period_ref_um"] = period
             out["fringe_period_dev"] = abs(estimate.period_um - period) / period
-            out["v_demod_usage"] = compare.max_usage
+            out["v_demod_usage"] = mt.compare_v_pixels(job.v_map, through.v_map, dense.intensity).max_usage
+            exact = reference.v_map
+            lit = reference.intensity
+            out["v_demod_abs_usage"] = mt.compare_v_pixels(job.v_map[::s, ::s], exact, lit).max_usage
+            out["v_demod_bias_usage"] = mt.compare_v_pixels(through.v_map[::s, ::s], exact, lit).max_usage
     return out
 
 
@@ -457,7 +469,9 @@ def protocol_case(name: str, case: Case, ckpt: common.Checkpoint) -> dict[str, A
         walk("m_scale", lambda v: replace(base, m=(max(1, round(rule_m[0] * v)), max(1, round(rule_m[1] * v)))))
 
     final = final_config(scene, chosen)
-    final_row = _run_ckpt(ckpt, case, final, reference, base_maps, tag="final")
+    # Only what is scored changed for demodulated scenes (v_demod_*), so only their final row runs again.
+    tag = "final-demod2" if "demod" in scene.v_kind else "final"
+    final_row = _run_ckpt(ckpt, case, final, reference, base_maps, tag=tag)
     return {
         "label": case.label,
         "scan": scene.scan,
@@ -798,7 +812,7 @@ def criteria_of(detail: dict[str, Any]) -> list[common.Criterion]:
         ("i_rel_l2_ref", LIMIT_I, "세기 rel L2 (조밀 기준)"),
         ("v_mutual_dev", 0.02, "mutual V 편차 (광선 기준)"),
         ("fringe_period_dev", 0.01, "무늬 간격 편차"),
-        ("v_demod_usage", 1.0, "복조 V 허용치 사용률"),
+        ("v_demod_usage", 1.0, "복조 V 사용률 (작업 vs 기준, 같은 추정기)"),
     ):
         found = worst(key)
         if found is not None:
