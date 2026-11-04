@@ -4762,6 +4762,272 @@
     "arm_frame_mm": 6.7651253869747795e-12
    }
   ],
+  "no_stop_file": [
+   {
+    "case": "flag cleared, lens_axis",
+    "roles": "ozzzd",
+    "stop_row": 1,
+    "pos_frames_mm": 2.8916994303251375e-14,
+    "pos_side_mm": 3.552713678800501e-15,
+    "side_miss_mm": null,
+    "per_surface_mm": [
+     0.0,
+     7.119291619286993e-15,
+     0.0,
+     2.8916994303251375e-14
+    ],
+    "dir_frames": 1.1188630228279524e-16,
+    "labels_mm": 0.0,
+    "label_offset_mm": 0.0,
+    "opl_mm": 2.842170943040401e-14,
+    "added": 2,
+    "start_mm": 0.0,
+    "gap_mm": 2.842170943040401e-14,
+    "arm_frame_mm": 0.0
+   },
+   {
+    "case": "flag cleared, emitter_axis",
+    "roles": "ozzzd",
+    "stop_row": 1,
+    "pos_frames_mm": 2.9777166713245526e-14,
+    "pos_side_mm": 7.105427357601002e-15,
+    "side_miss_mm": null,
+    "per_surface_mm": [
+     2.1895288505075267e-47,
+     7.105427357601002e-15,
+     1.3322676295501878e-15,
+     2.9777166713245526e-14
+    ],
+    "dir_frames": 1.1188630228279524e-16,
+    "labels_mm": 0.0,
+    "label_offset_mm": 0.0,
+    "opl_mm": 2.842170943040401e-14,
+    "added": 2,
+    "start_mm": 0.0,
+    "gap_mm": 2.842170943040401e-14,
+    "arm_frame_mm": 1.7763568394002505e-15
+   },
+   {
+    "case": "flag cleared, to_stop_axis",
+    "roles": "ozzzd",
+    "stop_row": 1,
+    "pos_frames_mm": 2.5011331388797805e-14,
+    "pos_side_mm": 2.1390168887322673e-14,
+    "side_miss_mm": null,
+    "per_surface_mm": [
+     1.432144669219779e-14,
+     2.5011331388797805e-14,
+     2.1390168887322673e-14,
+     1.464821375527116e-14
+    ],
+    "dir_frames": 2.7755575615628914e-17,
+    "labels_mm": 3.552713678800501e-15,
+    "label_offset_mm": -1.7516230804060213e-46,
+    "opl_mm": 2.842170943040401e-14,
+    "added": 2,
+    "start_mm": 0.0,
+    "gap_mm": 1.4210854715202004e-14,
+    "arm_frame_mm": 2.8916994303251375e-14
+   },
+   {
+    "case": "flag cleared, general_pose",
+    "roles": "ozzzd",
+    "stop_row": 1,
+    "pos_frames_mm": 1.7053025658242404e-13,
+    "pos_side_mm": 1.6077746776921858e-13,
+    "side_miss_mm": null,
+    "per_surface_mm": [
+     5.684341886080802e-14,
+     1.1368683772161603e-13,
+     8.038873388460929e-14,
+     1.7053025658242404e-13
+    ],
+    "dir_frames": 7.108895957933346e-16,
+    "labels_mm": 1.3482039130942643e-46,
+    "label_offset_mm": -1.3482039130942643e-46,
+    "opl_mm": 8.526512829121202e-14,
+    "added": 2,
+    "start_mm": 5.684341886080802e-14,
+    "gap_mm": 1.4210854715202004e-14,
+    "arm_frame_mm": 1.7053025658242404e-13
+   },
+   {
+    "case": "flag cleared, decentred aperture, lens_axis",
+    "roles": "ozzzd",
+    "stop_row": 1,
+    "pos_frames_mm": 3.469446951953614e-17,
+    "pos_side_mm": 0.0,
+    "side_miss_mm": null,
+    "per_surface_mm": [
+     0.0,
+     0.0,
+     0.0,
+     3.469446951953614e-17
+    ],
+    "dir_frames": 0.0,
+    "labels_mm": 0.0,
+    "label_offset_mm": 0.0,
+    "opl_mm": 0.0,
+    "added": 2,
+    "start_mm": 0.0,
+    "gap_mm": 3.469446951953614e-17,
+    "arm_frame_mm": 0.0
+   },
+   {
+    "case": "flag cleared, decentred aperture, emitter_axis",
+    "roles": "ozzzd",
+    "stop_row": 1,
+    "pos_frames_mm": 3.0057762437045266e-13,
+    "pos_side_mm": 3.0057762437045266e-13,
+    "side_miss_mm": null,
+    "per_surface_mm": [
+     2.349787031619144e-13,
+     3.0057762437045266e-13,
+     2.8554944826507214e-13,
+     4.099174346044983e-14
+    ],
+    "dir_frames": 3.3936770270841663e-15,
+    "labels_mm": 3.197442310920451e-14,
+    "label_offset_mm": 0.0,
+    "opl_mm": 0.0,
+    "added": 2,
+    "start_mm": 0.0,
+    "gap_mm": 1.4210854715202004e-14,
+    "arm_frame_mm": 5.019792867067165e-14
+   },
+   {
+    "case": "flag cleared, decentred aperture, to_stop_axis",
+    "roles": "ozzzd",
+    "stop_row": 1,
+    "pos_frames_mm": 2.194088346924805e-14,
+    "pos_side_mm": 2.194088346924805e-14,
+    "side_miss_mm": null,
+    "per_surface_mm": [
+     1.776505932098434e-14,
+     2.194088346924805e-14,
+     2.1683198553528097e-14,
+     1.4648938514368614e-14
+    ],
+    "dir_frames": 1.5701164162106307e-16,
+    "labels_mm": 0.0,
+    "label_offset_mm": 0.0,
+    "opl_mm": 0.0,
+    "added": 2,
+    "start_mm": 0.0,
+    "gap_mm": 2.842170943040401e-14,
+    "arm_frame_mm": 1.4650343557415755e-14
+   },
+   {
+    "case": "flag cleared, decentred aperture, general_pose",
+    "roles": "ozzzd",
+    "stop_row": 1,
+    "pos_frames_mm": 8.038873388460929e-14,
+    "pos_side_mm": 8.038873388460929e-14,
+    "side_miss_mm": null,
+    "per_surface_mm": [
+     8.038873388460929e-14,
+     5.684341886080802e-14,
+     5.684341886080802e-14,
+     5.684341886080802e-14
+    ],
+    "dir_frames": 6.080941944488118e-16,
+    "labels_mm": 0.0,
+    "label_offset_mm": 0.0,
+    "opl_mm": 5.684341886080802e-14,
+    "added": 2,
+    "start_mm": 5.684341886080802e-14,
+    "gap_mm": 1.4210854715202004e-14,
+    "arm_frame_mm": 5.684341886080802e-14
+   },
+   {
+    "case": "decentring COORDBRK first, lens_axis",
+    "roles": "ozzzd",
+    "stop_row": 1,
+    "pos_frames_mm": 2.847716647714797e-14,
+    "pos_side_mm": 1.1102230246251565e-16,
+    "side_miss_mm": null,
+    "per_surface_mm": [
+     8.95090418262362e-16,
+     3.5596458096434965e-15,
+     0.0,
+     2.847716647714797e-14
+    ],
+    "dir_frames": 3.469446951953614e-18,
+    "labels_mm": 0.0,
+    "label_offset_mm": 0.0,
+    "opl_mm": 5.684341886080802e-14,
+    "added": 0,
+    "start_mm": 0.0,
+    "gap_mm": 2.842170943040401e-14,
+    "arm_frame_mm": 0.0
+   },
+   {
+    "case": "decentring COORDBRK first, emitter_axis",
+    "roles": "ozzzd",
+    "stop_row": 1,
+    "pos_frames_mm": 2.842170943040401e-14,
+    "pos_side_mm": 1.7763568394002505e-15,
+    "side_miss_mm": null,
+    "per_surface_mm": [
+     1.1102230246251565e-15,
+     3.5596458096434965e-15,
+     2.220446049250313e-16,
+     2.842170943040401e-14
+    ],
+    "dir_frames": 3.469446951953614e-18,
+    "labels_mm": 0.0,
+    "label_offset_mm": 0.0,
+    "opl_mm": 5.684341886080802e-14,
+    "added": 0,
+    "start_mm": 0.0,
+    "gap_mm": 2.842170943040401e-14,
+    "arm_frame_mm": 0.0
+   },
+   {
+    "case": "decentring COORDBRK first, to_stop_axis",
+    "roles": "ozzzd",
+    "stop_row": 1,
+    "pos_frames_mm": 1.78770040618573e-14,
+    "pos_side_mm": 2.9299793175153404e-14,
+    "side_miss_mm": null,
+    "per_surface_mm": [
+     1.5206318169906574e-14,
+     1.168427320845466e-14,
+     1.78770040618573e-14,
+     5.347542221830668e-15
+    ],
+    "dir_frames": 3.3766115072321297e-16,
+    "labels_mm": 0.0,
+    "label_offset_mm": 0.0,
+    "opl_mm": 5.684341886080802e-14,
+    "added": 0,
+    "start_mm": 0.0,
+    "gap_mm": 1.4210854715202004e-14,
+    "arm_frame_mm": 1.6764000044290903e-14
+   },
+   {
+    "case": "decentring COORDBRK first, general_pose",
+    "roles": "ozzzd",
+    "stop_row": 1,
+    "pos_frames_mm": 2.0495186137532011e-13,
+    "pos_side_mm": 2.0495186137532011e-13,
+    "side_miss_mm": null,
+    "per_surface_mm": [
+     1.2710574864626038e-13,
+     1.2710574864626038e-13,
+     1.2710574864626038e-13,
+     2.0495186137532011e-13
+    ],
+    "dir_frames": 1.1430445635548515e-15,
+    "labels_mm": 1.9057074900381215e-33,
+    "label_offset_mm": 1.9057074900381215e-33,
+    "opl_mm": 8.526512829121202e-14,
+    "added": 0,
+    "start_mm": 5.684341886080802e-14,
+    "gap_mm": 0.0,
+    "arm_frame_mm": 2.0495186137532011e-13
+   }
+  ],
   "two_stops": [
    {
     "case": "first stays",
@@ -5147,11 +5413,11 @@
    "flagged": [],
    "powered_before_stop": 0,
    "side_vs_chief_mm": 3.925231146709438e-17,
-   "off_mm": 1.1775693440128312e-16,
-   "off_roles": "oazzzzd",
+   "off_mm": 0.0,
+   "off_roles": "ozzzzd",
    "off_added": 0,
-   "rule6_mm": 1.1775693440128312e-16,
-   "rule6_roles": "oazzzzd",
+   "rule6_mm": 0.0,
+   "rule6_roles": "ozzzzd",
    "rule6_added": 2
   },
   {
