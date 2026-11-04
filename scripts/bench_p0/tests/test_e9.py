@@ -6,6 +6,7 @@ Run: ``uv run pytest scripts/bench_p0/tests/test_e9.py -n 1``. Everything on the
 
 from __future__ import annotations
 
+import json
 import math
 import subprocess
 import sys
@@ -159,6 +160,61 @@ def test_speed_rows_can_fail_and_the_note_can_be_replaced():
     assert all(row.name.startswith("속도") for row in rows)
     assert e9.speed_note(speed).startswith("속도(")
     assert "2.9배" in e9.speed_summary(rows)
+
+
+def test_official_run_keeps_the_accuracy_and_replaces_the_clocks(tmp_path, monkeypatch):
+    """The drain's branch, with no GPU and no perf lock: only its own clocks, summary and note may change."""
+    monkeypatch.setenv("OPTRAY_BENCH_RESULTS_DIR", str(tmp_path))
+    monkeypatch.setenv("OPTRAY_BENCH_CKPT_DIR", str(tmp_path))
+    accuracy = common.Criterion("기준 장면: 위치", 1e-13, e9.LIMIT_MM, "<=", "S-L", "mm")
+    old_clock = common.Criterion("속도: GPU f64 / CPU f64 (잠정)", 10.0, e9.SPEED_MIN, ">=", "x", "배")
+    common.write_result(
+        e9.EXP,
+        "합격",
+        "앞; 속도 최소 10.0배(잠정, ≥ 3); 뒤",
+        [accuracy, old_clock],
+        negative_controls=[{"name": "c", "expected": "e", "observed": "o", "ok": True}],
+        checked_range={"n": 1},
+        params={"summary_head": "앞", "summary_tail": "뒤"},
+        notes_ko=["다른 노트", "속도(잠정, 공식은 drain): 옛 시계"],
+    )
+    common.write_detail(e9.EXP, {"scenes": {"S-L": 1}, "speed": {"old": 1}})
+    case = {
+        "n_roots": 10,
+        "ratio_warm": 4.0,
+        "ratio_new_job": 2.0,
+        "ratio_process": 0.5,
+        "gpu_f64_median_ms": 1.0,
+        "gpu_f64_ms": [9.0, 1.0, 2.0],
+        "cpu_budget_ms": [2.0],
+        "cpu_one_ms": [3.0],
+        "f64_over_f32": 1.5,
+    }
+    speed = {"demo_scene": case, "sweep": [{"n_roots": 10, "ratio_one": 1.0}], "software_control": {}}
+
+    class Record:
+        def timing(self, samples_ms, **extra):
+            assert samples_ms == [1.0, 2.0]  # the first run after the pipeline is not a warm clock
+            return {"official": True, "samples_ms": samples_ms, **extra}
+
+    monkeypatch.setattr(common, "official", lambda: True)
+    monkeypatch.setattr(e9, "run_speed", lambda size: (speed, Record()))
+    e9.main()
+    result = common.read_result(e9.EXP)
+    by_name = {c["name"]: c for c in result["criteria"]}
+    assert by_name["기준 장면: 위치"]["value"] == 1e-13
+    assert "속도: GPU f64 / CPU f64 (잠정)" not in by_name
+    assert by_name["속도: GPU f64 / CPU f64 (공식)"]["value"] == 4.0
+    assert by_name["속도: 새 작업, 버퍼와 파이프라인부터 (공식)"]["passed"] is False
+    assert result["verdict"] == "복구"  # a failed clock means the row's recovery, whatever the accuracy
+    assert result["summary_ko"] == "앞; 속도 최소 2.0배(공식, ≥ 3); 뒤"
+    assert result["notes_ko"][0] == "다른 노트"
+    assert len(result["notes_ko"]) == 2
+    assert result["notes_ko"][1].startswith("속도(공식)")
+    assert result["timing"]["official"] is True
+    detail = json.loads((tmp_path / f"{e9.EXP}.detail.json").read_text(encoding="utf-8"))
+    assert detail["scenes"] == {"S-L": 1}
+    assert detail["speed"]["demo_scene"]["ratio_warm"] == 4.0
 
 
 def test_every_mutant_applies():
