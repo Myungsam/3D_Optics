@@ -9,16 +9,18 @@ only answers that question and reads the driver's results for the table. Re-run 
     uv run python scripts/bench_p0/e2_scene_S-S.py --fields    # one emitter at a time, against the 1024² field
     uv run python scripts/bench_p0/e2_scene_S-S.py --jobs      # the whole job at u = 2.5, against the 1024² field
     uv run python scripts/bench_p0/e2_scene_S-S.py --report    # writes results/E2.S-S.nyquist.json
+    uv run python scripts/bench_p0/e2_scene_S-S.py --table noL5  # every case: results/E2.S-S.table-noL5.detail.json
+    uv run python scripts/bench_p0/e2_scene_S-S.py --threads   # each final combination once on 4 threads, provisional
 
 Each part checkpoints and takes ``common.cpu_slots(1)``; ``--report`` runs whatever part has no checkpoint yet.
 ``OPTRAY_BENCH_QUICK=1`` is a smoke test of the parts on few emitters and grids, its files elsewhere, and writes no
-report. Run ``--report`` after the driver's ``--brute``: the warnings the driver's ``surface_op.ray`` runs counted are
-what this script's rule must reproduce.
+report. Run ``--report`` after the driver's last step: the warnings the driver's ``surface_op.ray`` runs counted are
+what this script's rule must reproduce, and it adds its answer to the driver's ``results/E2.S-S.json``.
 
 What each part can get wrong, so the answer can fail
     ``--messages`` splits the warnings by text. The rule under test: an arm's a2 surface warns when
     ``k·|α_e|·dx + δ > π/2``, ``|α_e|`` the emitter's vector tilt and ``δ`` one small constant of that arm and surface.
-    ``--report`` fits ``δ`` here and predicts the counts of the other frames, E3's and the driver's: a wrong rule
+    ``--report`` fits ``δ`` here at one frame and predicts the counts of the others, E3's and the driver's: a wrong rule
     misses. ``--grids`` predicts the field size at which they stop, on the same window. ``--fields`` and ``--jobs``
     measure what the flagged replays do to the field, ``U_aU_b*``, ``V`` and ``I``, with grids that break the per-axis
     rule as planted defects: at 512² the error must be below the limits, and the broken grids must be caught.
@@ -60,6 +62,8 @@ TILT_NOTE = "replay 입력 기울기"
 COUNT_TOL = 0.1  # the rule's counts against the measured ones
 V_FLOOR_TOL = mt.V_TOL_REL * mt.V_TOL_FLOOR  # §6.4 at its floor, 0.004: the smallest V error that fails anywhere
 LIMIT_I = e2.LIMIT_I
+THREADS = 4  # engine/scheduler.py: LANE_THREAD_BUDGET, a timed job's budget
+NOTE_MARK = "nyquist 경고:"  # the line this script adds to the driver's result, replaced on a re-run
 
 
 def far_scene(u: float) -> bs.Scene:
@@ -329,25 +333,141 @@ def _job_summary(row: dict[str, Any]) -> dict[str, Any]:
     return {k: row[k] for k in keep}
 
 
-# --- the report ----------------------------------------------------------------------------------------------------
+# --- the 4-thread pass and the table -------------------------------------------------------------------------------
 
 
-def _delta_table(messages: dict[str, Any]) -> dict[str, dict[str, float]]:
-    """``δ = ratio·π/2 − k|α|dx`` per arm and surface, from the warned replays: what the a2 ratio adds to the emitter's
-    tilt (the residual phase of the paraxial collimator on an exact sphere, ``k·r³/(2f³)·dx``)."""
-    samples: dict[str, list[float]] = {}
-    for row in messages["rows"]:
-        for arm, data in enumerate(row["arms"]):
-            for surface, ratio in data["a2_ratio"].items():
-                samples.setdefault(f"{arm}:{surface}", []).append(ratio * NYQUIST_GRADIENT_LIMIT - row["vector_step"])
+def part_threads(ckpt: common.Checkpoint) -> list[dict[str, Any]]:
+    """Each case's final combination once, cold, on a timed job's budget of 4 threads. Provisional: the machine is
+    shared and only the lead's drain times anything (``e2_samples.py --timed``)."""
+    detail = e2.load_detail("S-S")
+    cases = {c.label: c for c in e2.scene_cases("S-S")}
+    rows = []
+    with common.timed_section() as rec, common.cpu_slots(1):
+        for entry in detail["cases"]:
+            config = replace(e2.config_from(entry["final"]), workers=THREADS)
+            key = {"rev": REV, "part": "threads", "case": entry["label"], "config": config.key(), "workers": THREADS}
+            found = ckpt.get(key)
+            if found is None:
+                with rec.sample():
+                    result = run_scene(cases[entry["label"]].scene, config)
+                found = ckpt.put(
+                    key,
+                    {
+                        "case": entry["label"],
+                        "workers": THREADS,
+                        "wall_s": rec.samples_ms[-1] * 1e-3,
+                        "seconds": result.seconds,
+                        "n_replays": result.n_replays,
+                        "m": list(result.m),
+                    },
+                )
+            rows.append(found)
+            print(f"  threads {entry['label']}: {found['wall_s']:.1f} s, {found['n_replays']} replays", flush=True)
+    return rows
+
+
+def case_row(case: dict[str, Any], brute: dict[str, Any] | None, timed: dict[str, Any] | None) -> dict[str, Any]:
+    """One case of the table: what the protocol chose, how far it is from each §6 limit, what it costs."""
+    row, score = case["final_row"], case["final_row"]["score"]
+    scan = case["scan"]
+    a_mm = 1.0 if scan["far"] else 0.2
+    u = a_mm * scan["d_um"] * 1e-3 / (bs.LED_UM * 1e-3 * bs.COLLIMATOR_F_MM)
+    usage = {"v_area": score["v_area_usage"], "v_pixel": score["v_pixel_usage"], "i": score["i_rel_l2_ref"] / LIMIT_I}
+    worst = max(usage.values())
+    ladder = [
+        {
+            "factor": t["factor"],
+            "value": t["value"],
+            **(
+                {"refused": t["refused"]}
+                if "refused" in t
+                else {
+                    "m": t["m"],
+                    "det_n": t["det_n"],
+                    "change": t["change"],
+                    "v_pixel_usage": t["score"]["v_pixel_usage"],
+                    "v_area_usage": t["score"]["v_area_usage"],
+                    "i_rel_l2_ref": t["score"]["i_rel_l2_ref"],
+                    "wall_s": t["wall_s"],
+                }
+            ),
+        }
+        for t in case["table"]
+    ]
     return {
-        key: {"median": float(np.median(v)), "min": float(np.min(v)), "max": float(np.max(v)), "n": len(v)}
-        for key, v in samples.items()
+        "case": case["label"],
+        "u": u,
+        "a_mm": a_mm,
+        "abs_sinc": abs(math.sin(math.pi * u) / (math.pi * u)) if u > 0.0 else 1.0,
+        "field_n": case["final"]["field_n"],
+        "det_n": row["det_n"],
+        "m": row["m"],
+        "levels": case["final"]["levels"],
+        "n_replays": row["n_replays"],
+        "axis_step": row["field_tilt_rad"],
+        "v_area": score["v_area"],
+        "v_area_ref": score["v_area_ref"],
+        "v_area_ref_1d": score["v_area_ref_1d"],
+        "usage": usage,
+        "v_pixel_usage_dim": score["v_pixel_usage_dim"],
+        "safety_factor": 1.0 / worst if worst > 0.0 else None,
+        "wall_s_1_thread": row["wall_s"],
+        "seconds_1_thread": row["seconds"],
+        "wall_s_4_threads": None if timed is None else timed["wall_s"],
+        "brute": None if brute is None else {k: brute[k] for k in ("i_rel_l2", "v_usage", "v_max_err")},
+        "brute_warnings": None if brute is None else brute["brute_row"]["warnings"],
+        "brute_wall_s": None if brute is None else brute["brute_row"]["wall_s"],
+        "chosen": case["chosen"],
+        "ladder": ladder,
     }
 
 
+def write_table(tag: str, ckpt: common.Checkpoint) -> list[dict[str, Any]]:
+    """``results/E2.S-S.table-<tag>.detail.json``: every case, so that a table survives the next run of the protocol
+    (the lead wants the one without L5 kept beside the one with it)."""
+    detail = e2.load_detail("S-S")
+    brute = {b["label"]: b for b in detail["brute"]}
+    timed = {t["case"]: t for t in part_threads(ckpt)}
+    rows = [case_row(c, brute.get(c["label"]), timed.get(c["label"])) for c in detail["cases"]]
+    common.write_detail(
+        f"E2.S-S.table-{tag}",
+        {
+            "tag": tag,
+            "rows": rows,
+            "negatives": detail["negatives"],
+            "scans": detail["scans"],
+            "direct": detail["direct"],
+        },
+    )
+    return rows
+
+
+# --- the report ----------------------------------------------------------------------------------------------------
+
+
+def thresholds(messages: dict[str, Any]) -> dict[str, dict[str, float]]:
+    """Per arm and surface, at the map's pitch: the largest ``k|α|dx`` that stayed clean and the smallest that warned.
+    ``delta`` is what the a2 ratio adds to the emitter's tilt, the rest of ``π/2`` below their midpoint: the residual
+    phase of the paraxial collimator on an exact sphere, ``k·r³/(2f³)·dx``, about 0.03 rad at the window's edge."""
+    rows = messages["rows"]
+    surfaces = sorted({s for row in rows for arm in row["arms"] for s in arm["a2_ratio"]})
+    out: dict[str, dict[str, float]] = {}
+    for arm in range(2):
+        for surface in surfaces:
+            warned = [r["vector_step"] for r in rows if surface in r["arms"][arm]["a2_ratio"]]
+            clean = [r["vector_step"] for r in rows if surface not in r["arms"][arm]["a2_ratio"]]
+            middle = 0.5 * (max(clean) + min(warned))
+            out[f"{arm}:{surface}"] = {
+                "clean_max": max(clean),
+                "warned_min": min(warned),
+                "delta": NYQUIST_GRADIENT_LIMIT - middle,
+                "n_warned": len(warned),
+            }
+    return out
+
+
 def predicted_warnings(
-    a_mm: float, mx: int, my: int, dx_mm: float, deltas: dict[str, dict[str, float]], dx0: float
+    a_mm: float, mx: int, my: int, dx_mm: float, table: dict[str, dict[str, float]], dx0: float
 ) -> int:
     """How many a2 warnings a job's replays give under the rule: one per arm, surface and emitter past the limit. ``δ``
     goes with the pitch, like every phase step; ``dx0`` is the pitch it was fitted at."""
@@ -355,13 +475,12 @@ def predicted_warnings(
     xs, ys = emitter_points(a_mm, mx), emitter_points(a_mm, my)
     vector = k * np.hypot(xs[None, :], ys[:, None]) / bs.COLLIMATOR_F_MM * dx_mm
     scale = dx_mm / dx0
-    return sum(int(np.count_nonzero(vector + scale * d["median"] > NYQUIST_GRADIENT_LIMIT)) for d in deltas.values())
+    return sum(int(np.count_nonzero(vector + scale * d["delta"] > NYQUIST_GRADIENT_LIMIT)) for d in table.values())
 
 
-def counts_against_rule(
-    detail: dict[str, Any], deltas: dict[str, dict[str, float]], dx0: float
-) -> list[dict[str, Any]]:
-    """The rule fitted at u = 2.5 against what other runs counted: E3's replays (its own loop), the driver's brute."""
+def counts_against_rule(detail: dict[str, Any], table: dict[str, dict[str, float]], dx0: float) -> list[dict[str, Any]]:
+    """The rule fitted at u = 2.5, M = 29 × 15 against what other runs counted: E3's replays, in a loop of its own, and
+    the driver's brute force. ``fit`` marks the frame the rule came from, which proves nothing."""
     out = []
     seen = set()
     for row in _find_rows(common.read_result("E3") or {}, "replay_warnings"):
@@ -371,15 +490,18 @@ def counts_against_rule(
             continue
         seen.add(label)
         dx = dense["tilt_rad_per_px"] / (2.0 * math.pi / (bs.LED_UM * 1e-3) * 0.005)
-        pred = predicted_warnings(1.0, dense["mx"], dense["my"], dx, deltas, dx0)
+        pred = predicted_warnings(1.0, dense["mx"], dense["my"], dx, table, dx0)
         real = dense["replay_warnings"]["nyquist"]
-        out.append({"run": "E3", "u": row["u"], "m": [dense["mx"], dense["my"]], "measured": real, "rule": pred})
+        out.append(
+            {"run": "E3", "case": f"u={row['u']:g}", "m": [dense["mx"], dense["my"]], "measured": real, "rule": pred}
+        )
     for row in detail.get("brute", []):
         brute = row["brute_row"]
         a_mm = 1.0 if "far" in row["label"] else 0.2
-        pred = predicted_warnings(a_mm, brute["m"][0], brute["m"][1], brute["field_dx_mm"], deltas, dx0)
+        pred = predicted_warnings(a_mm, brute["m"][0], brute["m"][1], brute["field_dx_mm"], table, dx0)
         real = brute["warnings"].get("nyquist", 0)
-        out.append({"run": "brute", "case": row["label"], "m": brute["m"], "measured": real, "rule": pred})
+        fit = row["label"] == "d_um=132.5,far=1"
+        out.append({"run": "brute", "case": row["label"], "m": brute["m"], "measured": real, "rule": pred, "fit": fit})
     return out
 
 
@@ -397,8 +519,131 @@ def _find_rows(data: Any, wanted: str) -> list[dict[str, Any]]:
     return found
 
 
-def write_report() -> None:
-    ckpt = common.checkpoint(EXP)
+def _corner_ratio(grid: dict[str, Any]) -> float | None:
+    """The corner emitter's largest a2 ratio on this grid; ``None`` when it does not warn."""
+    values = [r for arm in grid["emitters"]["corner"]["arms"] for r in arm["a2_ratio"].values()]
+    return max(values) if values else None
+
+
+def _negatives(grids: list[dict], fields: list[dict], jobs: list[dict]) -> list[dict[str, Any]]:
+    out = []
+    planted = [r for r in jobs if r.get("role") == "planted"]
+    caught = [r for r in planted if r["change"]["i_rel_l2"] > LIMIT_I or r["change"]["v_usage"] > 1.0]
+    out.append(
+        {
+            "name": "축별 규칙을 깬 격자로 작업 전체 실행 (u = 2.5)",
+            "expected": "π를 넘는 192²에서 |I| 또는 픽셀 V 한도를 넘는다",
+            "observed": [
+                {"n": r["n"], "axis_step": r["field_tilt_rad"], **r["change"], "warnings": r["warnings"]}
+                for r in planted
+            ],
+            "ok": any(r["n"] == 192 for r in caught),
+        }
+    )
+    at_192 = [r for r in fields if r["n"] == 192]
+    past = [r for r in at_192 if r["axis_step"] > math.pi]
+    below = [r for r in at_192 if r["axis_step"] <= math.pi]
+    out.append(
+        {
+            "name": "192²에서 벡터 기울기와 축별 기울기가 갈리는 발광점",
+            "expected": "축별 > π(벡터 3.71)는 깨지고, 축별 2.97 < π(벡터 4.20)는 깨지지 않는다: 접힘은 축별 기울기를 "
+            "따른다",
+            "observed": {
+                "past_pi": [
+                    {k: r[k] for k in ("model", "emitter", "axis_step", "vector_step", "mutual")} for r in past
+                ],
+                "below_pi": [
+                    {k: r[k] for k in ("model", "emitter", "axis_step", "vector_step", "mutual")}
+                    for r in below
+                    if r["emitter"] == "inner"
+                ],
+            },
+            "ok": bool(past)
+            and all(r["mutual"] > LIMIT_I for r in past)
+            and all(r["mutual"] <= LIMIT_I for r in below),
+        }
+    )
+    refused = next(r for r in jobs if r.get("role") == "rule")
+    out.append(
+        {
+            "name": "작업이 규칙을 깬 256²를 거부",
+            "expected": "GridRuleViolation",
+            "observed": refused["refused"],
+            "ok": bool(refused["refused"]),
+        }
+    )
+    fixed = {g["n"]: g for g in grids if g["window"] == "fixed"}
+    ratio_512, ratio_640 = _corner_ratio(fixed[512]), _corner_ratio(fixed[640])
+    out.append(
+        {
+            "name": "같은 창의 640²: 축별로는 더 여유 있어도 벡터 기울기가 넘으면 경고가 남는다",
+            "expected": f"512²의 비 {ratio_512} × 512/640 = {ratio_512 * 512.0 / 640.0:.3f}: 경고가 남는다",
+            "observed": ratio_640,
+            "ok": ratio_640 is not None and abs(ratio_640 - ratio_512 * 512.0 / 640.0) <= 0.02,
+        }
+    )
+    return out
+
+
+def _notes(
+    messages: dict, grids: list[dict], fields: list[dict], jobs: list[dict], axis: float, corner: float, good: bool
+) -> list[str]:
+    rows = messages["rows"]
+    warned = sum(1 for row in rows for arm in row["arms"] if arm["a2_ratio"])
+    total = sum(len(arm["a2_ratio"]) for row in rows for arm in row["arms"])
+    other = sum(len(arm["other"]) for row in rows for arm in row["arms"])
+    tilt = sum(arm["tilt_notes"] for row in rows for arm in row["arms"])
+    table = [f"{g['window']} n = {g['n']}, ±{g['half_mm']:.2f} mm: {_corner_ratio(g)}" for g in grids]
+    at = {(r["model"], r["emitter"]): r for r in fields if r["n"] == 512}
+    ray_1024 = next(r for r in jobs if r["model"] == "ray" and r["n"] == REF_N)
+    straight = {r["n"]: r for r in jobs if r["model"] == "straight" and "wall_s" in r}
+    cost = straight[REF_N]["wall_s"] / straight[512]["wall_s"]
+    return [
+        f"경고의 정체: '면 3', '면 4 a2 잔여 위상이 Nyquist 한계를 넘음'. u = 2.5에서 팔 replay {2 * len(rows)}회 중 "
+        f"{warned}회, 경고 {total}개(거울과 BS2, 팔 replay당 2개), 입력 기울기 경고 {tilt}개, 그 밖의 경고 {other}개. "
+        "fringe_job의 'nyquist: N replay(s)'는 replay 수가 아니라 경고 수다.",
+        "조건은 inverse_aim._nyquist_ratio의 np.hypot(tx, ty) > π/2, 곧 벡터 노름이다. 계획 §6.4와 "
+        "bench_scenes.input_tilt_phase의 α_max는 한 축의 a/(2f)다. 그래서 격자 규칙은 이 replay에서 정의대로 "
+        f"지켜지고(최대 {axis:.3f} rad), 벡터로 읽으면 모서리에서 넘는다(최대 {corner:.3f} rad).",
+        "경고가 난 replay와 나지 않은 replay의 오차: u = 41.5, a2 경로, 512² vs 1024²에서 모서리(경고) U_aU_b* "
+        f"{at[('ray', 'corner')]['mutual']:.2e}, 가장자리(경고 없음, 같은 축별 기울기) "
+        f"{at[('ray', 'edge_x')]['mutual']:.2e}.",
+        "모서리 경고 비, 격자별: "
+        + "; ".join(table)
+        + f". job 창의 1024²는 경고 {ray_1024['warnings']}, 펼친 경로의 시간은 512²의 {cost:.1f}배(u = 2.5). "
+        "같은 창의 720²는 깨끗하지만 job의 field_grid는 창을 넓힌다.",
+        "펼친 경로(surface_model=straight)에는 a2 면이 없어 이 경고가 나지 않는다. 경고가 없다는 사실이 벡터 기준을 "
+        "지켰다는 뜻은 아니다. M1의 a2 경로에서는 사용자가 이 경고를 본다.",
+        "결정할 일: 규칙을 축별로 둘지 벡터로 둘지. "
+        + ("측정은 축별을 지지한다" if good else "측정이 한도를 넘었으니 criteria를 보라")
+        + ". 벡터로 정하면 원거리와 근거리 128²의 최종 조합이 바뀐다.",
+    ]
+
+
+def annotate_main(summary: str, notes: list[str]) -> None:
+    """Put this answer in the scene's own result, which is what the report reads. Run after the driver's last step."""
+    exp = e2.exp_name("S-S")
+    prior = common.read_result(exp)
+    if prior is None:
+        return
+    fields = ("name", "value", "limit", "op", "case", "unit", "note")
+    kept = [n for n in prior["notes_ko"] if not n.startswith(NOTE_MARK)]
+    common.write_result(
+        exp,
+        prior["verdict"],
+        prior["summary_ko"],
+        [common.Criterion(**{k: c[k] for k in fields}) for c in prior["criteria"]],
+        recovery=prior["recovery"],
+        proposals=prior["proposals"],
+        negative_controls=prior["negative_controls"],
+        checked_range=prior["checked_range"],
+        timing=prior["timing"],
+        params=prior["params"],
+        notes_ko=[*kept, f"{NOTE_MARK} {summary}. 자세한 내용은 {EXP}.json", notes[1]],
+    )
+
+
+def write_report(ckpt: common.Checkpoint) -> None:
     with common.cpu_slots(1):
         messages = part_messages(ckpt)
         grids = part_grids(ckpt)
@@ -408,8 +653,8 @@ def write_report() -> None:
         print("quick: the parts ran, no report", flush=True)
         return
     detail = e2.load_detail("S-S")
-    deltas = _delta_table(messages)
-    counts = counts_against_rule(detail, deltas, messages["dx_mm"])
+    table = thresholds(messages)
+    counts = counts_against_rule(detail, table, messages["dx_mm"])
     per_case = []
     for case in detail["cases"]:
         final = case["final_row"]
@@ -426,44 +671,52 @@ def write_report() -> None:
             }
         )
     limit = NYQUIST_GRADIENT_LIMIT
-    worst_axis = max((row["axis_step"] for row in per_case), default=float("nan"))
-    worst_corner = max((row["corner_step"] for row in per_case), default=float("nan"))
+    axis = max(row["axis_step"] for row in per_case)
+    corner = max(row["corner_step"] for row in per_case)
     at_512 = [r for r in fields if r["n"] == 512]
-    worst_field = max(r["mutual"] for r in at_512)
-    worst_bound = max(r["v_bound"] for r in at_512)
     finals = [r for r in jobs if r.get("role") == "final"]
-    worst_job_i = max(r["change"]["i_rel_l2"] for r in finals)
-    worst_job_v = max(r["change"]["v_usage"] for r in finals)
+    misses = [abs(c["rule"] - c["measured"]) / max(c["measured"], 1) for c in counts if not c.get("fit")]
+    measured_step = messages["measured_input"]["corner_step_lit"]
     criteria = [
+        common.Criterion("격자 규칙, 축별 k·α_max·dx", axis, limit, "<=", case="모든 사례의 최종 격자", unit="rad"),
         common.Criterion(
-            "격자 규칙, 축별 k·α_max·dx (bench_scenes)", worst_axis, limit, "<=", case="모든 사례", unit="rad"
+            "모서리 입력의 축별 위상 계단 측정", measured_step, limit, "<=", case="u = 2.5, 512²", unit="rad"
         ),
         common.Criterion(
-            "한 발광점 U_aU_b* rel L2, 512² vs 1024²", worst_field, LIMIT_I, "<=", case="u = 41.5, 두 경로"
+            "한 발광점 U_aU_b* rel L2, 512² vs 1024²", max(r["mutual"] for r in at_512), LIMIT_I, "<=", case="u = 41.5"
         ),
         common.Criterion(
-            "한 발광점 V 오차 상한, 512² vs 1024²", worst_bound, V_FLOOR_TOL, "<=", case="u = 41.5, 두 경로"
+            "한 발광점 V 오차 상한, 512² vs 1024²",
+            max(r["v_bound"] for r in at_512),
+            V_FLOOR_TOL,
+            "<=",
+            case="u = 41.5",
         ),
-        common.Criterion("작업 전체 |I| rel L2, 512² vs 1024²", worst_job_i, LIMIT_I, "<=", case="u = 2.5"),
-        common.Criterion("작업 전체 픽셀 V 사용률, 512² vs 1024²", worst_job_v, 1.0, "<=", case="u = 2.5"),
+        common.Criterion(
+            "작업 |I| rel L2, 512² vs 1024²",
+            max(r["change"]["i_rel_l2"] for r in finals),
+            LIMIT_I,
+            "<=",
+            case="u = 2.5",
+        ),
+        common.Criterion(
+            "작업 픽셀 V 사용률, 512² vs 1024²", max(r["change"]["v_usage"] for r in finals), 1.0, "<=", case="u = 2.5"
+        ),
+        common.Criterion("경고 수: 규칙 vs 측정", max(misses), COUNT_TOL, "<=", case=f"{len(misses)}개 실행"),
     ]
-    misses = [abs(c["rule"] - c["measured"]) / max(c["measured"], 1) for c in counts]
-    if misses:
-        criteria.append(
-            common.Criterion(
-                "경고 수: 규칙 vs 측정 (E3, 브루트)", max(misses), COUNT_TOL, "<=", case=f"{len(misses)}개 실행"
-            )
-        )
     negatives = _negatives(grids, fields, jobs)
+    holds = axis <= limit
     summary = (
-        f"원거리 S-S의 nyquist는 a2 면의 벡터 기울기 경고: 축별 {worst_axis:.3f} rad ≤ π/2로 격자 규칙은 지켜지고, "
-        f"모서리 발광점 {worst_corner:.3f} rad만 넘는다"
+        f"원거리 S-S의 nyquist는 a2 면의 벡터 기울기 경고다. 격자 규칙은 축별로 {axis:.3f} rad ≤ π/2로 "
+        f"{'지켜지고' if holds else '깨지고'}, 벡터로 읽으면 모서리에서 {corner:.3f} rad로 넘는다"
     )
+    good = all(c.passed for c in criteria) and all(n["ok"] for n in negatives)
+    notes = _notes(messages, grids, fields, jobs, axis, corner, good)
     common.write_detail(
         EXP,
         {
             "messages": messages,
-            "deltas": deltas,
+            "thresholds": table,
             "grids": grids,
             "fields": fields,
             "jobs": jobs,
@@ -473,97 +726,29 @@ def write_report() -> None:
     )
     common.write_result(
         EXP,
-        "사용자 보고",
+        "합격" if good else "사용자 보고",
         summary,
         criteria,
         negative_controls=negatives,
         checked_range={
             "u": [2.5, 41.5],
-            "field_n": [192, 384, 512, 640, 660, 720, 1024],
+            "field_n": [192, 384, 512, 600, 640, 660, 720, 800, 864, 1024],
             "emitter_mm": [1.0, 1.0],
             "models": ["straight", "ray"],
-            "not_checked": "직접 작업 비교는 u = 2.5뿐이다. u = 41.5는 한 발광점씩 비교했고, 합은 그 최악값으로 묶인다",
+            "not_checked": "작업 전체 비교는 u = 2.5뿐이다. u = 41.5는 한 발광점씩 비교했다. 근거리 128²는 --brute의 "
+            "경고 수만 본다",
         },
-        params={"rev": REV, "per_case": per_case, "deltas": deltas, "counts": counts, "finals": finals},
-        notes_ko=_notes(messages, grids, worst_axis, worst_corner),
+        params={"rev": REV, "per_case": per_case, "thresholds": table, "counts": counts, "finals": finals},
+        notes_ko=notes,
     )
-
-
-def _negatives(grids: list[dict], fields: list[dict], jobs: list[dict]) -> list[dict[str, Any]]:
-    out = []
-    planted = [r for r in jobs if r.get("role") == "planted"]
-    worst = max(planted, key=lambda r: r["change"]["i_rel_l2"])
-    caught = worst["change"]["i_rel_l2"] > LIMIT_I or worst["change"]["v_usage"] > 1.0
-    out.append(
-        {
-            "name": "축별 규칙을 깬 격자로 작업 전체 실행",
-            "expected": "|I| 또는 픽셀 V 한도를 넘는다",
-            "observed": [
-                {"n": r["n"], "axis_step": r["field_tilt_rad"], **r["change"], "warnings": r["warnings"]}
-                for r in planted
-            ],
-            "ok": bool(caught),
-        }
-    )
-    planted_fields = [r for r in fields if r["n"] < 512]
-    worst_field = max(planted_fields, key=lambda r: r["mutual"])
-    out.append(
-        {
-            "name": "축별 규칙을 깬 격자로 한 발광점 비교",
-            "expected": f"U_aU_b* rel L2 > {LIMIT_I} 또는 V 오차 상한 > {V_FLOOR_TOL}",
-            "observed": {k: worst_field[k] for k in ("model", "n", "emitter", "axis_step", "mutual", "v_bound")},
-            "ok": bool(worst_field["mutual"] > LIMIT_I or worst_field["v_bound"] > V_FLOOR_TOL),
-        }
-    )
-    refused = next(r for r in jobs if r.get("role") == "rule")
-    out.append(
-        {
-            "name": "작업이 규칙을 깬 256²를 거부",
-            "expected": "GridRuleViolation",
-            "observed": refused["refused"],
-            "ok": bool(refused["refused"]),
-        }
-    )
-    corner = {g["n"]: g["emitters"]["corner"]["arms"] for g in grids}
-    scale = 512.0 / 640.0
-    ratio_512 = max(r for arm in corner[512] for r in arm["a2_ratio"].values())
-    fires_640 = any(arm["a2_ratio"] for arm in corner.get(640, []))
-    out.append(
-        {
-            "name": "같은 창의 640²: 축별 규칙은 더 여유 있지만 벡터 기울기로는 아직 넘는다",
-            "expected": f"512²의 비 {ratio_512:.2f} × 512/640 = {ratio_512 * scale:.2f} > 1이므로 경고가 남는다",
-            "observed": corner.get(640),
-            "ok": bool(fires_640),
-        }
-    )
-    return out
-
-
-def _notes(messages: dict, grids: list[dict], worst_axis: float, worst_corner: float) -> list[str]:
-    n_replays = 2 * len(messages["rows"])
-    warned = sum(1 for row in messages["rows"] for arm in row["arms"] if arm["a2_ratio"])
-    total = sum(len(arm["a2_ratio"]) for row in messages["rows"] for arm in row["arms"])
-    other = [o for row in messages["rows"] for arm in row["arms"] for o in arm["other"]]
-    tilt = sum(arm["tilt_notes"] for row in messages["rows"] for arm in row["arms"])
-    clean = [g["n"] for g in grids if not any(a["a2_ratio"] for a in g["emitters"]["corner"]["arms"])]
-    return [
-        f"u = 2.5: 팔 replay {n_replays}회 중 {warned}회가 a2 경고, 경고 {total}개(거울과 BS2, 팔 replay당 2개), "
-        f"입력 기울기 경고 {tilt}개, 그 밖의 경고 {len(other)}개. fringe_job의 'nyquist: N replay(s)'는 replay 수가 "
-        "아니라 경고 수다.",
-        "경고 조건은 inverse_aim._nyquist_ratio의 np.hypot(tx, ty) > π/2, 곧 벡터 노름이다. 계획 §6.4와 "
-        "bench_scenes.input_tilt_phase의 α_max는 한 축의 a/(2f)다. 두 정의가 다르므로 격자 규칙은 이 replay에서 "
-        f"정의대로 지켜지고(최대 {worst_axis:.3f} rad), 벡터로 읽으면 모서리에서 어긋난다(최대 {worst_corner:.3f} rad)",
-        f"같은 창에서 모서리 경고가 없는 필드 n: {clean}. job의 field_grid는 n ≥ 580에서 더 넓은 기본 창을 고르므로 "
-        "벡터 기준을 작업에서 지키려면 약 840² 이상이 필요하다(해당 n은 이 스크립트가 재지 않았고 식으로 계산).",
-        "펼친 경로(surface_model=straight)에는 a2 면이 없어 이 경고가 나지 않는다. 경고가 없다는 사실이 벡터 기준을 "
-        "지켰다는 뜻은 아니다.",
-    ]
+    annotate_main(summary, notes)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    for name in ("messages", "grids", "fields", "jobs", "report"):
+    for name in ("messages", "grids", "fields", "jobs", "threads", "report"):
         parser.add_argument(f"--{name}", action="store_true")
+    parser.add_argument("--table", metavar="TAG", help="write results/E2.S-S.table-TAG.detail.json")
     args = parser.parse_args(argv)
     ckpt = common.checkpoint(EXP)
     parts = {"messages": part_messages, "grids": part_grids, "fields": part_fields, "jobs": part_jobs}
@@ -571,8 +756,12 @@ def main(argv: list[str] | None = None) -> int:
         if getattr(args, name):
             with common.cpu_slots(1):
                 part(ckpt)
+    if args.threads:
+        part_threads(ckpt)
+    if args.table:
+        write_table(args.table, ckpt)
     if args.report:
-        write_report()
+        write_report(ckpt)
     return 0
 
 
