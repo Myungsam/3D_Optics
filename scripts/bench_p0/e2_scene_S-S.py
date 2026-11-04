@@ -69,6 +69,7 @@ LIMIT_I = e2.LIMIT_I
 THREADS = 4  # engine/scheduler.py: LANE_THREAD_BUDGET, a timed job's budget
 NOTE_MARK = "nyquist 경고:"  # the lines this script adds to the driver's result, replaced on a re-run
 L5_MARK = "L5 J 민감도"
+DIRECT_MARK = "직접 측정:"
 
 
 def far_scene(u: float) -> bs.Scene:
@@ -690,6 +691,17 @@ def l5_notes(detail: dict[str, Any]) -> list[str]:
     return out
 
 
+def direct_notes(detail: dict[str, Any]) -> list[str]:
+    """The labels of the driver's direct rows name wavelengths; S-S has one, and its ``n_replays`` shows it."""
+    if not detail["direct"]:
+        return []
+    rows = ", ".join(
+        f"{r['label']} {r['field_n']}→{r['det_n']} {r['model']} {r['wall_s']:.1f} s, replay {r['n_replays']}"
+        for r in detail["direct"]
+    )
+    return [f"{DIRECT_MARK} S-S는 단색이라 파장 축이 없다. 두 표시 모두 한 파장으로 돈다(사례 u = 0.5): {rows}"]
+
+
 def annotate_main(summary: str, notes: list[str], extra: list[str]) -> None:
     """Put this answer in the scene's own result, which is what the report reads. Run after the driver's last step."""
     exp = e2.exp_name("S-S")
@@ -697,7 +709,7 @@ def annotate_main(summary: str, notes: list[str], extra: list[str]) -> None:
     if prior is None:
         return
     fields = ("name", "value", "limit", "op", "case", "unit", "note")
-    kept = [n for n in prior["notes_ko"] if not n.startswith((NOTE_MARK, L5_MARK))]
+    kept = [n for n in prior["notes_ko"] if not n.startswith((NOTE_MARK, L5_MARK, DIRECT_MARK))]
     common.write_result(
         exp,
         prior["verdict"],
@@ -825,7 +837,7 @@ def write_report(ckpt: common.Checkpoint) -> None:
         },
         notes_ko=notes,
     )
-    annotate_main(summary, notes, [warning_note(per_case), *l5_notes(detail)])
+    annotate_main(summary, notes, [warning_note(per_case), *l5_notes(detail), *direct_notes(detail)])
 
 
 def main(argv: list[str] | None = None) -> int:
