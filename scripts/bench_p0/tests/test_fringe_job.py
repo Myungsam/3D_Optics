@@ -11,6 +11,7 @@ import math
 from dataclasses import replace
 
 import common
+import e2_samples as e2
 import numpy as np
 import pytest
 from proto import accel
@@ -18,7 +19,15 @@ from proto import compose as cmp
 from proto import metrics as mt
 from proto import references as rf
 from proto.bridge import emitter_input, pipeline, run_arm
-from proto.fringe_job import GridRuleViolation, JobConfig, detector_of, l5_validity, plan_job, run_scene
+from proto.fringe_job import (
+    GridRuleViolation,
+    JobConfig,
+    arm_coefficient,
+    detector_of,
+    l5_validity,
+    plan_job,
+    run_scene,
+)
 from proto.scene_path import arm_path, scene_led
 
 from optray.contracts.wave_types import GridSpec
@@ -220,6 +229,20 @@ def test_window_straddling_frame_and_its_negative_controls() -> None:
     assert _at_opd(run_scene(bright, JobConfig(field_n=128, det_n=512, levels=BRUTE, **FAST)), bright, 49.0)[0] < 1e-3
 
 
+def test_demodulated_v_gates_the_job_and_not_the_estimators_bias() -> None:
+    """S-T at α = 2 mrad: V changes fast across the frame, and the low-pass alone misses the exact map by more than the
+    limit. The gate is job against reference, both through the estimator, and it can fail: on a frame whose centre sits
+    12 µm off, N = 14's alias at 31.8 µm reaches the lit pixels. At α = 2 with OPD 0 it would not reach them."""
+    scene = bs.s_t(2.0, 6.0)
+    reference = rf.UnfoldedScene(scene).pixel_maps(64)
+    grid = {"field_n": 128, "det_n": 512, "levels": BRUTE, **FAST}
+    good = e2.score(run_scene(scene, JobConfig(**grid)), scene, reference)
+    assert good["v_demod_usage"] < 0.25
+    assert good["v_demod_bias_usage"] > good["v_demod_usage"]
+    planted = e2.score(run_scene(scene, JobConfig(n_sigma=14, **grid)), scene, reference)
+    assert planted["v_demod_usage"] > 1.0
+
+
 def test_d_max_from_the_frame_centre_is_caught_by_the_pixels() -> None:
     """F33: the centre pixel alone gives too few σ. The alias keeps 3Δ_FWHM from the centre, so the pixels at 10 % of
     the peak (±8.6 µm) do not see it; the pixels at 1e-3 of the peak (±14.9 µm) do. The threshold matters here."""
@@ -291,6 +314,93 @@ def test_l3_rule_leaves_a_mirror_scene_alone() -> None:
     plan = plan_job(bs.s_ts(133.0), JobConfig(field_n=128, det_n=128, levels=L1_PRIME, n_env=1, l3_rule=True, **FAST))
     assert plan.lut_rule is None
     assert plan.uses_lut
+
+
+@pytest.mark.parametrize(("d_um", "centred_max"), [(133.0, 0.6), (400.0, 0.6)])
+def test_four_step_frames_must_straddle_the_opd(d_um: float, centred_max: float) -> None:
+    """Dense integrals alone, so no job in it: four frames up one side of the coherence envelope bias V past the limit
+    of §6.2; centred on the frame's OPD they do not."""
+    delta_um = 4.0
+    value = rf.v_shear(d_um, delta_um, 0.2, 100.0, 0.53, 0.03)
+    tolerance = 0.02 * max(value, 0.2)
+
+    def usage(offset: float) -> float:
+        frames = e2.four_step_frames(d_um, delta_um, offset)
+        dense = e2._four_step_v([e2._dense_area(f) for f in frames])
+        model = rf.UnfoldedScene(frames[0])
+        return abs(dense - value * math.exp(-((d_um * 1e-3) ** 2) / (2.0 * model.w_mm**2))) / tolerance
+
+    assert usage(-1.5) < centred_max
+    assert usage(0.0) > 1.0
+
+
+@pytest.mark.parametrize("d_um", [133.0, 400.0])
+def test_four_step_row_through_the_job(d_um: float) -> None:
+    """The scan's own row: the job's frames, centred under the limit and off centre over it, and beside each the dense
+    integrals' answer, so a change in either shows which one moved."""
+    row = e2.four_step_row(d_um, 4.0, JobConfig(field_n=128, det_n=128, levels=L1_PRIME, n_env=1, **FAST))
+    assert row["v_dev"] < 1.0
+    assert row["v_dev_off_centre"] > 1.0
+    assert row["v_four_step"] == pytest.approx(row["v_four_step_dense"], abs=2e-3)
+    assert row["v_four_step_off_centre"] == pytest.approx(row["v_four_step_dense_off_centre"], abs=2e-3)
+
+
+def _synthetic_maps(n: int, half_mm: float, w_mm: float, period_mm: float | None) -> e2.Maps:
+    """Two Gaussian arms, equal, with fringes along x when ``period_mm`` is given."""
+    pitch = 2.0 * half_mm / n
+    axis = (np.arange(n) - n // 2) * pitch
+    x, y = np.meshgrid(axis, axis)
+    arm = np.exp(-2.0 * (x * x + y * y) / (w_mm * w_mm))
+    phase = np.zeros_like(x) if period_mm is None else 2.0 * np.pi * x / period_mm
+    return e2.Maps(arm, arm, arm * np.exp(1j * phase), n)
+
+
+def test_a_detector_row_judges_the_image_and_can_fail() -> None:
+    """A fringe-free beam on ±8 mm passes 256² and fails 16². Fringes of 150 µm, as S-T at α = 2 mrad, pass at 8 px per
+    fringe and fail below, at 4 px and under 2 px: the same samples, read through the row's cubic spline."""
+    smooth = _synthetic_maps(1024, 8.0, 2.0, None)
+    assert e2.passes_quarter(e2.detector_row(smooth, 256)["change"])
+    low = e2.detector_row(smooth, 16)
+    assert not e2.passes_quarter(low["change"])
+    assert low["no_job"]
+    assert low["kernel"] == e2.DET_KERNEL
+    assert low["other_kernels"]["i_rel_l2_fourier"] < low["change"]["i_rel_l2"]  # why Fourier cannot be the kernel
+
+    fringes = _synthetic_maps(1024, 6.0, 2.0, 0.15)
+    pitch_ok = e2.detector_row(fringes, 512)  # 6.4 px per fringe
+    coarse = e2.detector_row(fringes, 256)  # 3.2 px
+    aliased = e2.detector_row(fringes, 64)  # 0.8 px
+    assert pitch_ok["change"]["i_rel_l2"] < coarse["change"]["i_rel_l2"] < aliased["change"]["i_rel_l2"]
+    assert not e2.passes_quarter(coarse["change"])
+    assert not e2.passes_quarter(aliased["change"])
+
+
+def test_detector_controls_include_the_fringes_nyquist() -> None:
+    """On a frame with fringes a second control sits below 2 px per fringe; a frame without has only 16²."""
+    fringes = _synthetic_maps(1024, 6.0, 2.0, 0.15)
+    rows = e2.det_controls(fringes, {"nyquist_px_per_fringe": 6.4, "det_n": 512})
+    assert [r["det_n"] for r in rows] == [16, 128]
+    assert all(r["failed"] for r in rows)
+    smooth = _synthetic_maps(1024, 8.0, 2.0, None)
+    only = e2.det_controls(smooth, {"nyquist_px_per_fringe": 1e9, "det_n": 256})
+    assert [r["det_n"] for r in only] == [16]
+    assert only[0]["failed"]
+
+
+def test_a_windowed_frame_records_the_nyquist_control_as_not_applicable() -> None:
+    """S-T's 66 ± 24: a carrier in the geometry, no fringe on the detector, so a sub-Nyquist grid has nothing to lose
+    and that control could not fail. It says so, with the reason; the 16² control still runs and fails."""
+    scene = bs.s_t(2.0, 33.0)
+    maps = e2.Maps.of(run_scene(scene, JobConfig(field_n=128, det_n=1024, levels=BRUTE, n_env=None, **FAST)))
+    assert not e2.fringes_survive(maps)[0]
+    rows = e2.det_controls(maps, {"nyquist_px_per_fringe": 5.09, "det_n": 512})
+    assert [("not_applicable" in r) for r in rows] == [True, False]
+    assert "V 최대" in rows[0]["not_applicable"]
+    assert rows[1]["det_n"] == 16
+    assert rows[1]["failed"]
+    detail = {"cases": [{"label": "66±24", "det_controls": rows}]}
+    assert [n["ok"] for n in e2._det_negatives(detail)] == [True]
+    assert "해당 없음" in e2._det_not_applicable(detail)[0]
 
 
 def test_half_integer_u_against_the_sinc() -> None:
@@ -531,6 +641,47 @@ def test_emitter_fields_equal_point_field(n: int) -> None:
                 assert mt.rel_l2(np.asarray(mine.u), np.asarray(exact.u)) < 1.5e-6
                 assert (mine.dx, mine.n, mine.s_mm, mine.ref_R) == (exact.dx, exact.n, exact.s_mm, exact.ref_R)
                 assert mine.frame == exact.frame
+
+
+def test_emitter_fields_on_a_straight_twin_use_the_twin_distance() -> None:
+    """S-LI has no collimator first: the folded path enters at the splitter, 150 mm from the emitter, its straight twin
+    at the lens, 400 mm. The fast field is the sphere about the emitter from the plane it lies on, or the replay is
+    wrong."""
+    scene = bs.s_li()
+    plan = plan_job(scene, JobConfig(field_n=128, det_n=128, m=(3, 3), surface_model="straight"))
+    for arm, built in zip(plan.arms, plan.centre_arms, strict=True):
+        assert arm.twin is not None
+        straight = arm.twin.straight
+        assert straight.source.distance_mm == pytest.approx(400.0)
+        assert arm.fields.r0 == pytest.approx(400.0)
+        xy = (0.05, -0.03)
+        exact = emitter_input(straight, arm.plane, plan.led, scene.source.wl_um, xy, plan.na)[0]
+        assert mt.rel_l2(np.asarray(arm.fields.field(scene.source.wl_um, xy).u), np.asarray(exact.u)) < 1.5e-6
+        out = built.replay(exact)
+        assert not any(code == "energy_loss" for code, _ in built.cache.replay_warnings())
+        assert float(np.sum(np.abs(np.asarray(out.u)) ** 2)) > 0.0
+
+
+def test_arms_entering_on_different_planes_keep_the_source_between_them() -> None:
+    """A point source lights each arm's first operator at its own distance, 150 and 250 mm on S-LI's folded path. Each
+    field has peak 1 on its plane, so the job scales it by 1/r0: a balanced interferometer has equal arms and V = 1, the
+    folded and the straight paths the same intensity. Before: power ratio 2.78, V 0.882, folded vs straight 0.999."""
+    scene = bs.s_li()
+    grid = {"field_n": 128, "det_n": 128, "m": (3, 3)}
+    folded = run_scene(scene, JobConfig(surface_model="ray", **grid))
+    straight = run_scene(scene, JobConfig(surface_model="straight", **grid))
+    assert float(folded.arm_intensity[0].sum() / folded.arm_intensity[1].sum()) == pytest.approx(1.0, rel=2e-3)
+    assert mt.v_mutual(folded.mutual[(0, 1)], *folded.arm_intensity) == pytest.approx(1.0, abs=2e-3)
+    assert mt.v_mutual(straight.mutual[(0, 1)], *straight.arm_intensity) == pytest.approx(1.0, abs=2e-3)
+    assert mt.rel_l2(straight.intensity, folded.intensity) < 5e-3
+
+
+def test_arms_on_one_plane_keep_their_coefficients_exactly() -> None:
+    """With a collimator first both arms enter on its plane and nothing is scaled, down to the last bit."""
+    for scene in (bs.s_t(), bs.s_s(132.5), bs.s_ts(133.0), bs.s_d(2.0), bs.s_l_b()):
+        plan = plan_job(scene, JobConfig(field_n=128, det_n=128, surface_model="straight"))
+        for arm, tokens in zip(plan.arms, scene.arms_at(scene.detector.id), strict=True):
+            assert arm.coeff == arm_coefficient(scene, tokens.path)
 
 
 def test_emitter_fields_refuse_what_they_do_not_model() -> None:

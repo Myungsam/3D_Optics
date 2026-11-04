@@ -1,0 +1,870 @@
+{
+ "exp": "E2.core",
+ "verdict": "사용자 보고",
+ "summary_ko": "작은 장면 끝에서 끝까지: 조밀 기준 대비 작업 전체와 음성 대조 (시간은 단일 스레드 잠정)",
+ "criteria": [
+  {
+   "name": "픽셀 V 사용률 (조밀 기준)",
+   "case": "S-T alpha=2, L0 ray",
+   "value": 0.06188596246490402,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "세기 rel L2 (조밀 기준)",
+   "case": "S-T alpha=2, L0 ray",
+   "value": 0.0012543137290004676,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "잠정 시간",
+   "case": "S-T alpha=2, L0 ray",
+   "value": 10.080854099942371,
+   "limit": 60.0,
+   "op": "<=",
+   "unit": "s",
+   "passed": true,
+   "note": "단일 스레드"
+  },
+  {
+   "name": "vs L0 |I| rel L2",
+   "case": "S-T alpha=2, L1 + L3, 펼침",
+   "value": 7.240735596514698e-05,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "vs L0 V 사용률",
+   "case": "S-T alpha=2, L1 + L3, 펼침",
+   "value": 0.06782662867459849,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "픽셀 V 사용률 (조밀 기준)",
+   "case": "S-T alpha=2, L1 + L3, 펼침",
+   "value": 0.008357983483336051,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "세기 rel L2 (조밀 기준)",
+   "case": "S-T alpha=2, L1 + L3, 펼침",
+   "value": 0.0012535084395752425,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "잠정 시간",
+   "case": "S-T alpha=2, L1 + L3, 펼침",
+   "value": 0.5297943000914529,
+   "limit": 60.0,
+   "op": "<=",
+   "unit": "s",
+   "passed": true,
+   "note": "단일 스레드"
+  },
+  {
+   "name": "픽셀 V 사용률 (조밀 기준)",
+   "case": "S-T 66±24, L0 ray",
+   "value": 6.002744196175384e-08,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "세기 rel L2 (조밀 기준)",
+   "case": "S-T 66±24, L0 ray",
+   "value": 0.00021688274377927342,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "창 걸침 프레임 V",
+   "case": "S-T 66±24, L0 ray",
+   "value": 0.0,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "잠정 시간",
+   "case": "S-T 66±24, L0 ray",
+   "value": 14.165181100019254,
+   "limit": 60.0,
+   "op": "<=",
+   "unit": "s",
+   "passed": true,
+   "note": "단일 스레드"
+  },
+  {
+   "name": "vs L0 |I| rel L2",
+   "case": "S-T 66±24, L1 + L3, 펼침",
+   "value": 3.5597764400589267e-07,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "vs L0 V 사용률",
+   "case": "S-T 66±24, L1 + L3, 펼침",
+   "value": 0.0,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "픽셀 V 사용률 (조밀 기준)",
+   "case": "S-T 66±24, L1 + L3, 펼침",
+   "value": 6.002744196175384e-08,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "세기 rel L2 (조밀 기준)",
+   "case": "S-T 66±24, L1 + L3, 펼침",
+   "value": 0.00021691282820839074,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "창 걸침 프레임 V",
+   "case": "S-T 66±24, L1 + L3, 펼침",
+   "value": 0.0,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "잠정 시간",
+   "case": "S-T 66±24, L1 + L3, 펼침",
+   "value": 0.4496932999463752,
+   "limit": 60.0,
+   "op": "<=",
+   "unit": "s",
+   "passed": true,
+   "note": "단일 스레드"
+  },
+  {
+   "name": "픽셀 V 사용률 (조밀 기준)",
+   "case": "S-TS d=133,opd=4, L0 ray",
+   "value": 0.08174048166387905,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "세기 rel L2 (조밀 기준)",
+   "case": "S-TS d=133,opd=4, L0 ray",
+   "value": 0.0005134167098318564,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "면적 V 사용률",
+   "case": "S-TS d=133,opd=4, L0 ray",
+   "value": 0.08683440467065719,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "잠정 시간",
+   "case": "S-TS d=133,opd=4, L0 ray",
+   "value": 520.6033063998912,
+   "limit": 60.0,
+   "op": "<=",
+   "unit": "s",
+   "passed": false,
+   "note": "단일 스레드"
+  },
+  {
+   "name": "vs L0 |I| rel L2",
+   "case": "S-TS d=133,opd=4, L1′ + L3, 펼침",
+   "value": 3.2204619324743066e-05,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "vs L0 V 사용률",
+   "case": "S-TS d=133,opd=4, L1′ + L3, 펼침",
+   "value": 0.014186740398672541,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "픽셀 V 사용률 (조밀 기준)",
+   "case": "S-TS d=133,opd=4, L1′ + L3, 펼침",
+   "value": 0.08349924815142742,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "세기 rel L2 (조밀 기준)",
+   "case": "S-TS d=133,opd=4, L1′ + L3, 펼침",
+   "value": 0.0005038438889595771,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "면적 V 사용률",
+   "case": "S-TS d=133,opd=4, L1′ + L3, 펼침",
+   "value": 0.0886813775915665,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "잠정 시간",
+   "case": "S-TS d=133,opd=4, L1′ + L3, 펼침",
+   "value": 4.131184400059283,
+   "limit": 60.0,
+   "op": "<=",
+   "unit": "s",
+   "passed": true,
+   "note": "단일 스레드"
+  },
+  {
+   "name": "픽셀 V 사용률 (조밀 기준)",
+   "case": "S-TS d=1391,opd=0, L0 펼침",
+   "value": 0.3129443481991612,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "세기 rel L2 (조밀 기준)",
+   "case": "S-TS d=1391,opd=0, L0 펼침",
+   "value": 0.00045914282491149036,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "면적 V 사용률",
+   "case": "S-TS d=1391,opd=0, L0 펼침",
+   "value": 0.22323440766565567,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "잠정 시간",
+   "case": "S-TS d=1391,opd=0, L0 펼침",
+   "value": 128.46786550001707,
+   "limit": 60.0,
+   "op": "<=",
+   "unit": "s",
+   "passed": false,
+   "note": "단일 스레드"
+  },
+  {
+   "name": "vs L0 |I| rel L2",
+   "case": "S-TS d=1391,opd=0, L1′ + L3, 펼침",
+   "value": 8.752560265319217e-06,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "vs L0 V 사용률",
+   "case": "S-TS d=1391,opd=0, L1′ + L3, 펼침",
+   "value": 0.0059173793083965726,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "픽셀 V 사용률 (조밀 기준)",
+   "case": "S-TS d=1391,opd=0, L1′ + L3, 펼침",
+   "value": 0.31147596523669296,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "세기 rel L2 (조밀 기준)",
+   "case": "S-TS d=1391,opd=0, L1′ + L3, 펼침",
+   "value": 0.00045944846125706417,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "면적 V 사용률",
+   "case": "S-TS d=1391,opd=0, L1′ + L3, 펼침",
+   "value": 0.2205748813695809,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "잠정 시간",
+   "case": "S-TS d=1391,opd=0, L1′ + L3, 펼침",
+   "value": 14.00328319997061,
+   "limit": 60.0,
+   "op": "<=",
+   "unit": "s",
+   "passed": true,
+   "note": "단일 스레드"
+  },
+  {
+   "name": "픽셀 V 사용률 (조밀 기준)",
+   "case": "S-S u=1.5, L0 ray",
+   "value": 0.32157131288809665,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "세기 rel L2 (조밀 기준)",
+   "case": "S-S u=1.5, L0 ray",
+   "value": 0.0003078578646916758,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "면적 V 사용률",
+   "case": "S-S u=1.5, L0 ray",
+   "value": 0.31990350183292,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "잠정 시간",
+   "case": "S-S u=1.5, L0 ray",
+   "value": 17.85107410000637,
+   "limit": 60.0,
+   "op": "<=",
+   "unit": "s",
+   "passed": true,
+   "note": "단일 스레드"
+  },
+  {
+   "name": "vs L0 |I| rel L2",
+   "case": "S-S u=1.5, L0 펼침",
+   "value": 3.521714879734587e-07,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "vs L0 V 사용률",
+   "case": "S-S u=1.5, L0 펼침",
+   "value": 1.5963559954583836e-05,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "픽셀 V 사용률 (조밀 기준)",
+   "case": "S-S u=1.5, L0 펼침",
+   "value": 0.3215786512824658,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "세기 rel L2 (조밀 기준)",
+   "case": "S-S u=1.5, L0 펼침",
+   "value": 0.0003078591652163139,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "면적 V 사용률",
+   "case": "S-S u=1.5, L0 펼침",
+   "value": 0.3199054778611998,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "잠정 시간",
+   "case": "S-S u=1.5, L0 펼침",
+   "value": 5.592379500041716,
+   "limit": 60.0,
+   "op": "<=",
+   "unit": "s",
+   "passed": true,
+   "note": "단일 스레드"
+  },
+  {
+   "name": "L5 vs 브루트포스 |I| rel L2",
+   "case": "S-S far u=5.5",
+   "value": 4.031279742611495e-06,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "L5 vs 브루트포스 V 사용률",
+   "case": "S-S far u=5.5",
+   "value": 0.0006455329397275777,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "L5 픽셀 V 사용률 (조밀 기준)",
+   "case": "S-S far u=5.5",
+   "value": 0.6469124040184084,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "L5 잠정 시간",
+   "case": "S-S far u=5.5",
+   "value": 13.862501300056465,
+   "limit": 60.0,
+   "op": "<=",
+   "unit": "s",
+   "passed": true,
+   "note": "단일 스레드"
+  },
+  {
+   "name": "L5 vs 브루트포스 |I| rel L2",
+   "case": "S-S far u=41.5",
+   "value": 3.5214430445710787e-06,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "L5 vs 브루트포스 V 사용률",
+   "case": "S-S far u=41.5",
+   "value": 0.0001753680528820533,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "L5 픽셀 V 사용률 (조밀 기준)",
+   "case": "S-S far u=41.5",
+   "value": 0.27843328220138425,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "L5 잠정 시간",
+   "case": "S-S far u=41.5",
+   "value": 43.08470980008133,
+   "limit": 60.0,
+   "op": "<=",
+   "unit": "s",
+   "passed": true,
+   "note": "단일 스레드"
+  }
+ ],
+ "recovery": [],
+ "proposals": {},
+ "negative_controls": [
+  {
+   "name": "S-T: 고정 N = 21",
+   "expected": "49 µm에서 |γ| ≥ 0.9 (F17a)",
+   "observed": "N = 21, OPD 49.0 µm: |γ| = 1.000 (V = 0.513, 어두운 픽셀), 참값 0",
+   "ok": true
+  },
+  {
+   "name": "S-T: 고정 N = 21, 중심 49 µm",
+   "expected": "밝은 픽셀에서 V ≥ 0.9 (F17a)",
+   "observed": "N = 21, 프레임 중심 49 µm: V = 0.995; 규칙 N = 32: V = 0.000",
+   "ok": true
+  },
+  {
+   "name": "S-T: 고정 N = 35, 창 끔",
+   "expected": "83.3 µm에서 |γ| ≥ 0.9 (F17a)",
+   "observed": "N = 35, OPD 83.3 µm: |γ| = 1.000 (V = 0.505, 어두운 픽셀), 참값 0",
+   "ok": true
+  },
+  {
+   "name": "S-T: 프레임 중심 D_max",
+   "expected": "픽셀별 비교가 잡는다 (F33). 세기 ≥ 10 %만 보면 놓치고 1e-3까지 내려야 잡는다",
+   "observed": "V 사용률 0.05, 문턱 1e-3에서 4.24, 세기 rel L2 1.41e-03",
+   "ok": true
+  },
+  {
+   "name": "S-S: 고정 M, u = M",
+   "expected": "V ≈ 1 (plan 666)",
+   "observed": "u = M = 5: V = 0.802, 참값 0",
+   "ok": true
+  },
+  {
+   "name": "S-S: M = 3",
+   "expected": "픽셀 V 또는 세기에서 탈락",
+   "observed": "V 사용률 186.04, 문턱 1e-3에서 186.60, 세기 rel L2 1.49e-02",
+   "ok": true
+  },
+  {
+   "name": "S-S: 빔 이동 끔",
+   "expected": "픽셀 V 또는 세기에서 탈락 (F41)",
+   "observed": "V 사용률 10.41, 문턱 1e-3에서 29.77, 세기 rel L2 1.47e-01",
+   "ok": true
+  },
+  {
+   "name": "S-TS: L1 그대로 (τ 없음)",
+   "expected": "plan 281: 큰 전단에서 깨진다",
+   "observed": "V 사용률 2.18, 문턱 1e-3에서 2.32, 세기 rel L2 2.67e-03",
+   "ok": true
+  },
+  {
+   "name": "L5 J×0, S-S far u=5.5",
+   "expected": "브루트포스 비교가 잡는다",
+   "observed": "|I| rel L2 2.16e-01, V 사용률 13.55",
+   "ok": true
+  },
+  {
+   "name": "L5 J×0.5, S-S far u=5.5",
+   "expected": "브루트포스 비교가 잡는다",
+   "observed": "|I| rel L2 1.55e-01, V 사용률 8.47",
+   "ok": true
+  },
+  {
+   "name": "L5 J×0, S-S far u=41.5",
+   "expected": "브루트포스 비교가 잡는다",
+   "observed": "|I| rel L2 1.78e-01, V 사용률 0.97",
+   "ok": true
+  },
+  {
+   "name": "L5 J×0.5, S-S far u=41.5",
+   "expected": "브루트포스 비교가 잡는다",
+   "observed": "|I| rel L2 1.28e-01, V 사용률 0.67",
+   "ok": true
+  }
+ ],
+ "checked_range": {
+  "frames": [
+   "S-T alpha=2: L0 ray",
+   "S-T alpha=2: L1 + L3, 펼침",
+   "S-T 66±24: L0 ray",
+   "S-T 66±24: L1 + L3, 펼침",
+   "S-TS d=133,opd=4: L0 ray",
+   "S-TS d=133,opd=4: L1′ + L3, 펼침",
+   "S-TS d=1391,opd=0: L0 펼침",
+   "S-TS d=1391,opd=0: L1′ + L3, 펼침",
+   "S-S u=1.5: L0 ray",
+   "S-S u=1.5: L0 펼침"
+  ],
+  "u": [
+   0.56,
+   1.5,
+   5.8
+  ],
+  "opd_um": [
+   0.0,
+   4.0,
+   66.0
+  ],
+  "not_checked": "렌즈 팔, 유리판은 T3 lane의 --accuracy. 512² 이상은 T3."
+ },
+ "timing": {
+  "official": false,
+  "samples_ms": [
+   10080.854099942371,
+   529.7943000914529,
+   14165.181100019254,
+   449.6932999463752,
+   520603.30639989115,
+   4131.184400059283,
+   128467.86550001707,
+   14003.28319997061,
+   17851.07410000637,
+   5592.379500041716
+  ],
+  "note": "단일 스레드"
+ },
+ "params": {
+  "rev": "e2-2",
+  "rows": [
+   {
+    "case": "S-T alpha=2",
+    "title": "L0 ray",
+    "m": [
+     1,
+     1
+    ],
+    "n_sigma": 22,
+    "n_nodes": 22,
+    "wall_s": 10.080854099942371
+   },
+   {
+    "case": "S-T alpha=2",
+    "title": "L1 + L3, 펼침",
+    "m": [
+     1,
+     1
+    ],
+    "n_sigma": 22,
+    "n_nodes": 1,
+    "wall_s": 0.5297943000914529
+   },
+   {
+    "case": "S-T 66±24",
+    "title": "L0 ray",
+    "m": [
+     1,
+     1
+    ],
+    "n_sigma": 32,
+    "n_nodes": 32,
+    "wall_s": 14.165181100019254
+   },
+   {
+    "case": "S-T 66±24",
+    "title": "L1 + L3, 펼침",
+    "m": [
+     1,
+     1
+    ],
+    "n_sigma": 32,
+    "n_nodes": 1,
+    "wall_s": 0.4496932999463752
+   },
+   {
+    "case": "S-TS d=133,opd=4",
+    "title": "L0 ray",
+    "m": [
+     15,
+     5
+    ],
+    "n_sigma": 13,
+    "n_nodes": 13,
+    "wall_s": 520.6033063998912
+   },
+   {
+    "case": "S-TS d=133,opd=4",
+    "title": "L1′ + L3, 펼침",
+    "m": [
+     15,
+     5
+    ],
+    "n_sigma": 13,
+    "n_nodes": 1,
+    "wall_s": 4.131184400059283
+   },
+   {
+    "case": "S-TS d=1391,opd=0",
+    "title": "L0 펼침",
+    "m": [
+     44,
+     5
+    ],
+    "n_sigma": 12,
+    "n_nodes": 12,
+    "wall_s": 128.46786550001707
+   },
+   {
+    "case": "S-TS d=1391,opd=0",
+    "title": "L1′ + L3, 펼침",
+    "m": [
+     44,
+     5
+    ],
+    "n_sigma": 12,
+    "n_nodes": 1,
+    "wall_s": 14.00328319997061
+   },
+   {
+    "case": "S-S u=1.5",
+    "title": "L0 ray",
+    "m": [
+     23,
+     5
+    ],
+    "n_sigma": 1,
+    "n_nodes": 1,
+    "wall_s": 17.85107410000637
+   },
+   {
+    "case": "S-S u=1.5",
+    "title": "L0 펼침",
+    "m": [
+     23,
+     5
+    ],
+    "n_sigma": 1,
+    "n_nodes": 1,
+    "wall_s": 5.592379500041716
+   }
+  ]
+ },
+ "notes_ko": [
+  "최종 수치는 T3 lane과 lead drain에서 나온다. 여기 수치는 잠정이다."
+ ],
+ "env": {
+  "git_commit": "17a3a2b31c733bd8627bbbe226efb8e957480aa2",
+  "git_dirty": true,
+  "python": "3.12.10",
+  "numpy": "2.5.4",
+  "scipy": "1.18.1",
+  "pygfx": "0.17.0",
+  "wgpu": "0.32.0",
+  "rendercanvas": "2.7.2",
+  "cadquery_ocp": "8.0.1.1.0",
+  "optray_file": "C:\\Users\\watqd\\AppData\\Local\\optray\\worktrees\\p0-samples\\src\\optray\\__init__.py",
+  "optray_in_repo": true,
+  "cpu": "Intel(R) Core(TM) Ultra 7 258V",
+  "cpu_logical": 8,
+  "cpu_physical": 8,
+  "ram_total_gb": 31.51043701171875,
+  "ram_available_gb": 12.409954071044922,
+  "power": {
+   "source": "AC",
+   "battery_percent": 77
+  },
+  "cpu_other": {
+   "others_pct": 86.29174963915287,
+   "window_s": 0.5,
+   "n_processes": 1076,
+   "n_denied": 1,
+   "top": [
+    {
+     "pid": 51372,
+     "name": "python.exe",
+     "pct": 11.066700971095687
+    },
+    {
+     "pid": 22688,
+     "name": "python.exe",
+     "pct": 11.021399540117804
+    },
+    {
+     "pid": 48672,
+     "name": "python.exe",
+     "pct": 10.947849081813942
+    },
+    {
+     "pid": 8964,
+     "name": "python.exe",
+     "pct": 10.743201419454406
+    },
+    {
+     "pid": 42576,
+     "name": "python.exe",
+     "pct": 10.671974697474242
+    }
+   ]
+  },
+  "quick": false,
+  "official": false,
+  "time_utc": "2026-11-04T17:52:03+00:00",
+  "checkpoints": {
+   "E2.core.jsonl": {
+    "entries": 24,
+    "hits": 20,
+    "puts": 4,
+    "hit_commits": [
+     "a1f82da79cab59135e79d3df1d071ddc464da6b6"
+    ]
+   }
+  }
+ }
+}
