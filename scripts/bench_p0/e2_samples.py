@@ -1286,7 +1286,7 @@ def run_proof() -> int:
                 criteria.append(common.Criterion("면적 V 사용률", s["v_area_usage"], 1.0, "<=", case=where))
             if case is straddle:
                 criteria.append(common.Criterion("창 걸침 프레임 V", s["v_pixel_lit_max"], 0.02, "<=", case=where))
-            if not row["defects"]:
+            if (case is half and title == "L0 펼침") or "L3" in title:  # what a run would use, not brute force
                 criteria.append(
                     common.Criterion(
                         "잠정 시간", row["wall_s"], LIMIT_S, "<=", case=where, unit="s", note="단일 스레드"
@@ -1330,7 +1330,14 @@ def run_proof() -> int:
             "rev": REV,
             "rows": [{k: r[k] for k in ("case", "title", "m", "n_sigma", "n_nodes", "wall_s")} for r in rows],
         },
-        notes_ko=["최종 수치는 T3 lane과 lead drain에서 나온다. 여기 수치는 잠정이다."],
+        notes_ko=[
+            "최종 수치는 T3 lane과 lead drain에서 나온다. 여기 수치는 잠정이다.",
+            "계획 관련 발견: (1) AC-33의 '49 µm에서 V ≥ 0.9'는 |γ|다. 그 픽셀의 V는 0.513이다(기운 팔의 빔이 0.6 mm "
+            "어긋남). 프레임 중심을 49 µm에 두면 밝은 픽셀에서 V = 0.995. (2) 프레임 중심 D_max 결함은 세기 ≥ 10 % "
+            "픽셀에서 안 잡히고(사용률 0.05) 문턱 1e-3에서 잡힌다(4.24). (3) L = 10 조밀 FT 봉우리는 §6.5 표의 "
+            "닫힌식보다 1.2 µm 작다.",
+            "L5 J×−1은 잡히지 않는다: 대칭 발광점 격자에서 J의 부호는 세기에 보이지 않는다.",
+        ],
     )
     return 0
 
