@@ -24,7 +24,9 @@ Michelson + LA1131 (S-ML). Both arms through ``scene_path.arm_path`` and ``compo
 estimate ``V_ray`` on the same pixels (plan: the reference of a lens arm is not 1). Phase is ``arg M`` against the ray
 OPD map, weighted by ``|M|``; its piston goes against ABCD, where the cat's eye adds π of Gouy phase. Cross-checks of
 V: the 4-step of §6.2, arithmetically and with M2 really moved, and complex demodulation on real fringes with M2
-tilted, from the intensity map alone.
+tilted, from the intensity map alone. The ray map has no Gaussian curvature, so the arms' difference stays in the phase
+RMS and the piston, with mean (k/2)·(1/R_a − 1/R_b)·w²/2: that makes both conservative, and it is most of the 0.07 rad
+of w0 = 0.5 in ``ml_widths``.
 
     Physics with an answer other than 1: a cat's eye inverts the beam, so a decentred input gives V = exp(−2d²/w²)
     (``catseye_decentred``), and a tilted M1 shifts the beam by 2α·EFL without fringes (``catseye_tilted``), where a
