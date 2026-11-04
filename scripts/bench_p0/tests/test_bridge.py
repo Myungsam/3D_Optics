@@ -27,6 +27,7 @@ from proto.bridge import (
     chief_opl_mm,
     chief_ray,
     default_glass,
+    emitter_input,
     euler_xyz_deg,
     frame_at,
     gouy_phase,
@@ -35,7 +36,9 @@ from proto.bridge import (
     rigid,
     run_arm,
     whole_file,
+    with_wavelength,
 )
+from proto.scene_path import arm_elements, arm_path, lens_values, resolved, scene_led, scene_source
 
 import optray.wave.pipeline as pl
 from optray.contracts.optics_types import RayBundle
@@ -45,8 +48,24 @@ from optray.contracts.zmx_types import Aperture, Decenter, build_system, make_su
 from optray.geometry.frames import _rotation, decenter_transform, surface_frames
 from optray.trace.tracer import trace
 from optray.zmx.load import load_zmx
+from tests.data.bench_scenes import (
+    GAP_2EFL,
+    LensRule,
+    all_cases,
+    e1b_parity,
+    s_d,
+    s_l,
+    s_l_al,
+    s_l_b,
+    s_mich_l,
+    s_ml,
+    s_s,
+    s_t,
+)
+from tests.unit.infra.test_bench_scenes import chief_leaf
 
 WL = 0.6328
+WL_LED = 0.53
 GRID = GridSpec(n=128, preview_n=128, n_max=256)
 OFF = BenchOptions(extent_apertures=False)
 GENERAL = rigid(33.0, 47.0, -112.0, (500.0, -400.0, 300.0))
@@ -88,6 +107,13 @@ def beam_w(field) -> float:
     power = inten.sum()
     centre = (inten.sum(axis=0) * x).sum() / power
     return 2.0 * math.sqrt((inten.sum(axis=0) * (x - centre) ** 2).sum() / power)
+
+
+def beam_centroid(field) -> float:
+    """Centroid along x of a field, in mm."""
+    inten = np.abs(field.u.astype(np.complex128)) ** 2
+    x = (np.arange(inten.shape[1]) - inten.shape[1] // 2) * field.dx
+    return float((inten.sum(axis=0) * x).sum() / inten.sum())
 
 
 def power(field) -> float:
@@ -767,3 +793,189 @@ def test_module_docstring_names_the_public_api() -> None:
         "ArmField",
     ):
         assert name in doc
+
+
+# ---- scene_path: bench_scenes data + arm → elements ---------------------------------------------------------------
+
+
+def _scene_cases():
+    return list(all_cases())
+
+
+@pytest.mark.parametrize("label,scene", _scene_cases(), ids=[label for label, _ in _scene_cases()])
+def test_every_arm_of_every_scene_matches_the_scene_kernel(label: str, scene) -> None:
+    """The bridge's chief against the independent ray kernel of ``tests/unit/infra/test_bench_scenes.py``, in the bench:
+    hit on the detector, direction, OPL from the source point. Only a decentred ideal lens may be refused before E1g."""
+    scene = resolved(scene)
+    for arm in scene.arms:
+        path = arm_path(scene, arm)
+        decentred = label.startswith("E1g-pair") and "L:P" in arm.path
+        if decentred:
+            assert isinstance(path, BridgeRejected) and path.code == "paraxial_oblique", arm.path
+            path = arm_path(scene, arm, BenchOptions(allow_oblique_paraxial=True))
+        assert not isinstance(path, BridgeRejected), (arm.path, path)
+        chief = chief_ray(path)
+        leaf = chief_leaf(scene, arm)
+        hit = (path.T_path @ np.array([*chief.pos[-1, 0], 1.0]))[:3]
+        assert np.abs(hit - np.asarray(leaf.q)).max() <= 1e-9
+        assert np.abs(path.T_path[:3, :3] @ chief.dir[-1, 0] - np.asarray(leaf.d)).max() <= 1e-12
+        assert chief_opl_mm(path) == pytest.approx(leaf.opl, abs=1e-9)
+
+
+def test_kernel_comparison_sees_a_moved_mirror() -> None:
+    """Negative control of the test above: one mirror 1 µm off in the bridge only."""
+    scene = s_mich_l(1.0)
+    arm = scene.arms[0]
+    moved_part = replace(scene.part("M1"), position=(0.0, 100.001, 0.0))
+    other = replace(scene, parts=tuple(moved_part if p.id == "M1" else p for p in scene.parts))
+    path = arm_path(other, arm)
+    assert not isinstance(path, BridgeRejected)
+    assert abs(chief_opl_mm(path) - chief_leaf(scene, arm).opl) > 1e-3
+
+
+def test_tokens_become_the_right_elements() -> None:
+    """Direction of travel against a part's normal decides a reverse span (bench_scenes module docstring)."""
+    s = resolved(s_l())
+    elements = arm_elements(s, s.arms[0])  # BS1:T, M_A:R, L1:P, L2:P, BS2:R, D1
+    assert [type(e).__name__ for e in elements] == ["Pass", "Mirror", "ZmxSpan", "ZmxSpan", "Mirror", "Detector"]
+    assert [e.reverse for e in elements if isinstance(e, ZmxSpan)] == [True, False]  # convex faces toward each other
+    flats = resolved(s_l_al())
+    assert [e.reverse for e in arm_elements(flats, flats.arms[0]) if isinstance(e, ZmxSpan)] == [False, True]
+    ml = resolved(s_ml())
+    # BS:R, LA:P, M1:R, LA:P, BS:T, D: forward to the mirror, backward from it
+    assert [e.reverse for e in arm_elements(ml, ml.arms[0]) if isinstance(e, ZmxSpan)] == [False, True]
+    d = s_d(2.0)
+    assert [e.reverse for e in arm_elements(d, d.arms[1]) if isinstance(e, ZmxSpan)] == [
+        False,
+        True,
+    ]  # the plate
+    with pytest.raises(ValueError, match="does not fit"):
+        arm_elements(s, replace(s.arms[0], path=("M_A:T", "D1")))
+    with pytest.raises(ValueError, match="resolve"):
+        arm_elements(s_l(), s_l().arms[0])
+
+
+def test_lens_values_come_from_the_file_at_the_rules_wavelength() -> None:
+    """LA1131 nominal f = 49.8 mm, bf = 46.3 mm at 587.6 nm (tests/data/nominal_values.csv); the rule's λ moves them."""
+    rule = LensRule(GAP_2EFL, "LA1131.zmx", 0.5876, {})
+    values = lens_values(rule)
+    assert values.efl_mm == pytest.approx(49.8, rel=5e-3)
+    assert values.bfl_mm == pytest.approx(46.3, rel=5e-3)
+    assert values.thickness_mm == pytest.approx(5.34)
+    assert lens_values(replace(rule, wl_um=0.6328)).bfl_mm == pytest.approx(46.467, abs=2e-3)  # plan iteration 7, S-ML
+    assert resolved(s_ml()).part("M1").position[1] == pytest.approx(50.0 + 5.34 + 46.467, abs=2e-3)
+    plain = s_mich_l(1.0)
+    assert resolved(plain) is plain
+
+
+def test_s_l_b_chief_is_the_axis_ray_exactly() -> None:
+    """Rule 7's addition: without it aiming through the folds left h = 9.6e-10 mm at the collimator (rejected)."""
+    scene = resolved(s_l_b())
+    arm = scene.arms[0]
+    assert "L1:P" in arm.path
+    path = arm_path(scene, arm)
+    assert not isinstance(path, BridgeRejected), path
+    assert path.origin[path.system.stop_index].role == "anchor"
+    chief = chief_ray(path)
+    collimator = path.surface_index("COL")
+    assert chief.pos[collimator, 0][0] == 0.0 and chief.pos[collimator, 0][1] == 0.0
+
+
+def test_a_stop_on_the_axis_keeps_its_own_aim() -> None:
+    """Rule 7 itself: the file's stop stays, on axis too (the addition above needs a stop off the axis)."""
+    o = load("landscape")
+    src = BenchSource(PointSource(WL, (0.0, 0.0), 1.0, 0.02), frame_at((0, 0, -80.0), x=(1, 0, 0)))
+    path = build_path_system([whole_file(o)], src, OFF)
+    assert not isinstance(path, BridgeRejected)
+    assert path.system.stop_index == o.stop_index and path.origin[1].role == "zmx"
+
+
+def _gaussian_led_arm(scene, options: BenchOptions):
+    path = arm_path(scene, 0, options)
+    assert not isinstance(path, BridgeRejected)
+    grid = GridSpec(n=256, preview_n=256, n_max=512)
+    plane = pipeline(path, grid).input_plane()
+    given = emitter_input(path, plane, scene_led(scene, path), scene.source.wl_um, na=path.source.na)
+    arm = run_arm(path, grid, input_field=given)
+    assert not isinstance(arm, BridgeRejected)
+    return path, arm
+
+
+def test_led_rule6_starts_from_the_1_over_e2_angle_not_from_the_cone() -> None:
+    """The pipeline's pilot for a point source is the cone (w = 3θ·r). Rule 6 takes r·tan θ: on S-T the BS (R·cos 45° =
+    10.6 mm) is above 5 w = 10.0 and needs no aperture; the cone would put one on it. COL and M1, R = 10 mm, sit at
+    r/w = 4.999, so they take one, and it changes nothing (F36: nothing moves at r/w ≥ 5 on a Gaussian beam)."""
+    scene = s_t()
+    source = scene_source(scene)
+    path, on = _gaussian_led_arm(scene, BenchOptions())
+    rows = {r.part: r for r in path.extents}
+    assert rows["COL"].w_mm == pytest.approx(100.0 * math.tan(scene.source.theta_rad), rel=1e-9)
+    assert {r.part for r in path.extents if r.added} == {"COL", "M1"}
+    cone = build_path_system(arm_elements(scene, scene.arms[0]), replace(source, emission_half_angle_rad=None))
+    assert not isinstance(cone, BridgeRejected)
+    assert {r.part for r in cone.extents if r.added} == {"COL", "BS", "M1"}  # negative control
+    _, off = _gaussian_led_arm(scene, OFF)
+    assert rel_l2(off.field, on.field) <= LIMIT_U
+
+
+def test_another_wavelength_changes_only_the_media() -> None:
+    """``chief_opl_mm(path, wl)`` and ``with_wavelength``: the dense-σ OPL of §3.3, against the kernel's dispersion."""
+    scene = s_d(2.0)
+    air, plate = arm_path(scene, 0), arm_path(scene, 1)
+    assert not isinstance(air, BridgeRejected) and not isinstance(plate, BridgeRejected)
+    for wl in (0.50, 0.53, 0.56):
+        assert chief_opl_mm(air, wl) == pytest.approx(chief_leaf(scene, scene.arms[0], wl_um=wl).opl, abs=1e-9)
+        assert chief_opl_mm(plate, wl) == pytest.approx(chief_leaf(scene, scene.arms[1], wl_um=wl).opl, abs=1e-9)
+    assert chief_opl_mm(air, 0.50) == chief_opl_mm(air, 0.56)  # no glass on that arm
+    assert chief_opl_mm(plate, 0.50) > chief_opl_mm(plate, 0.56)  # normal dispersion
+    other = with_wavelength(plate, 0.50)
+    assert other.system is plate.system and other.source.wl_um == 0.50
+    assert chief_opl_mm(other) == chief_opl_mm(plate, 0.50)
+    assert chief_ray(other).wl_um == 0.50
+
+
+def test_led_scene_runs_and_replays_an_off_axis_emitter_point() -> None:
+    """The route p0-samples takes: build on the on-axis point, replay another emitter point on the same input plane."""
+    grid = GridSpec(n=256, preview_n=256, n_max=512)
+    scene = s_s(d_um=0.0)
+    path = arm_path(scene, 0)
+    assert not isinstance(path, BridgeRejected)
+    led = scene_led(scene, path)
+    plane = pipeline(path, grid).input_plane()
+    built = emitter_input(path, plane, led, WL_LED, (0.0, 0.0), na=path.source.na)
+    arm = run_arm(path, grid, input_field=built)
+    assert not isinstance(arm, BridgeRejected)
+    assert arm.opl_mm == pytest.approx(chief_leaf(scene, scene.arms[0]).opl, abs=1e-9)
+    assert arm.chief_gap_mm <= 1e-9
+    moved = emitter_input(path, plane, led, WL_LED, (0.05, 0.0), na=path.source.na)[0]
+    again = arm.replay(moved)
+    assert again.frame == arm.field.frame
+    x = (np.arange(again.u.shape[1]) - again.u.shape[1] // 2) * again.dx
+    inten = np.abs(again.u.astype(np.complex128)) ** 2
+    walked = abs(float((inten.sum(axis=0) * x).sum() / inten.sum()))
+    still = abs(beam_centroid(arm.field))
+    # a collimated emitter point walks by a·|1 − L/f| (F41): L = 300 mm after f = 100 mm gives 0.1 mm for a = 0.05 mm
+    assert still <= 1e-3
+    assert walked == pytest.approx(0.05 * abs(1.0 - 300.0 / 100.0), abs=0.02)
+
+
+@pytest.mark.parametrize("model", ["ray", "thin", "hybrid"])
+def test_every_surface_model_runs_through_an_off_axis_fold(model: str) -> None:
+    """E1b's route: an off-axis source on 45° mirrors, a1 and a2 alike, frame on the chief."""
+    scene = e1b_parity(3)
+    path = arm_path(scene, 0)
+    assert not isinstance(path, BridgeRejected)
+    arm = run_arm(path, GRID, model)
+    assert not isinstance(arm, BridgeRejected)
+    assert arm.chief_gap_mm <= 1e-9
+    hit = np.asarray(arm.field.frame.matrix)[:3, 3]
+    assert hit == pytest.approx(np.asarray(chief_leaf(scene, scene.arms[0]).q), abs=1e-9)
+
+
+def test_chief_gap_sees_an_oblique_ideal_lens_without_the_patch() -> None:
+    """F18: past the threshold the v1.1 operator keeps its frame on the old axis; ``chief_gap_mm`` is the check."""
+    path = _ideal((1.0, 0.0, 0.0), options=BenchOptions(extent_apertures=False, allow_oblique_paraxial=True))
+    assert not isinstance(path, BridgeRejected)
+    arm = run_arm(path, GRID)
+    assert not isinstance(arm, BridgeRejected)
+    assert arm.chief_gap_mm > 0.1  # f = 100, h = 1, 100 mm after the lens: the chief crosses the axis at 1 mm off
