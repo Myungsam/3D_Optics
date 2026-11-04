@@ -1,0 +1,121 @@
+{
+ "runs": [
+  {
+   "time_utc": "2026-11-04T12:06:58+00:00",
+   "git_commit": "726669003bbc80ec7a48d7c0e9e6504fa77ce36a",
+   "git_dirty": false,
+   "official": false,
+   "verdict": "사용자 보고",
+   "interval_p95_ms": 15.864375059027225,
+   "gpu_p95_ms": 12.937323302874058,
+   "fence_p95_ms": 17.141660023480654,
+   "vsync_fps": 60.125611420729506,
+   "vsync_missed": 0,
+   "other_cpu_pct": 34.958392686280476
+  },
+  {
+   "time_utc": "2026-11-04T12:08:34+00:00",
+   "git_commit": "726669003bbc80ec7a48d7c0e9e6504fa77ce36a",
+   "git_dirty": false,
+   "official": false,
+   "verdict": "사용자 보고",
+   "interval_p95_ms": 15.189429942984134,
+   "gpu_p95_ms": 12.522165149957662,
+   "fence_p95_ms": 16.78330506547354,
+   "vsync_fps": 60.199257737121755,
+   "vsync_missed": 0,
+   "other_cpu_pct": 34.82284617345434
+  },
+  {
+   "time_utc": "2026-11-04T12:10:08+00:00",
+   "git_commit": "726669003bbc80ec7a48d7c0e9e6504fa77ce36a",
+   "git_dirty": false,
+   "official": false,
+   "verdict": "합격",
+   "interval_p95_ms": 14.80198499048128,
+   "gpu_p95_ms": 12.422420294080888,
+   "fence_p95_ms": 15.655344992410392,
+   "vsync_fps": 60.11201091693768,
+   "vsync_missed": 0,
+   "other_cpu_pct": 22.059780106993156
+  },
+  {
+   "time_utc": "2026-11-04T12:13:20+00:00",
+   "git_commit": "d30c1ee8b15de67d75ca89e30202f8c6477f1720",
+   "git_dirty": false,
+   "official": false,
+   "verdict": "합격",
+   "interval_p95_ms": 15.177084953757003,
+   "gpu_p95_ms": 12.621890668756995,
+   "fence_p95_ms": 16.44995496608317,
+   "vsync_fps": 60.07481356801547,
+   "vsync_missed": 0,
+   "other_cpu_pct": 29.253968167462794
+  },
+  {
+   "time_utc": "2026-11-04T12:14:47+00:00",
+   "git_commit": "d30c1ee8b15de67d75ca89e30202f8c6477f1720",
+   "git_dirty": false,
+   "official": false,
+   "verdict": "합격",
+   "interval_p95_ms": 13.29324003891088,
+   "gpu_p95_ms": 11.257566591694193,
+   "fence_p95_ms": 13.745794940041375,
+   "vsync_fps": 59.97741730334372,
+   "vsync_missed": 0,
+   "other_cpu_pct": 46.26607382443226
+  },
+  {
+   "time_utc": "2026-11-04T12:16:09+00:00",
+   "git_commit": "d30c1ee8b15de67d75ca89e30202f8c6477f1720",
+   "git_dirty": false,
+   "official": false,
+   "verdict": "합격",
+   "interval_p95_ms": 12.982635002117604,
+   "gpu_p95_ms": 10.952600278543969,
+   "fence_p95_ms": 14.859494986012578,
+   "vsync_fps": 60.06473356595048,
+   "vsync_missed": 0,
+   "other_cpu_pct": 22.14650564351712
+  },
+  {
+   "time_utc": "2026-11-04T12:20:37+00:00",
+   "git_commit": "a4e038789ffb9771e6f37f68844a4efe7fe1bc86",
+   "git_dirty": false,
+   "official": false,
+   "verdict": "합격",
+   "interval_p95_ms": 13.229140022303909,
+   "gpu_p95_ms": 11.27709080188429,
+   "fence_p95_ms": 14.990174968261268,
+   "vsync_fps": 59.95987305294922,
+   "vsync_missed": 0,
+   "other_cpu_pct": 34.095205448440886
+  },
+  {
+   "time_utc": "2026-11-04T12:22:30+00:00",
+   "git_commit": "a4e038789ffb9771e6f37f68844a4efe7fe1bc86",
+   "git_dirty": false,
+   "official": false,
+   "verdict": "합격",
+   "interval_p95_ms": 14.293065015226594,
+   "gpu_p95_ms": 11.543263875112576,
+   "fence_p95_ms": 16.40481999493204,
+   "vsync_fps": 59.986645772491244,
+   "vsync_missed": 0,
+   "other_cpu_pct": 51.257316040550165
+  },
+  {
+   "time_utc": "2026-11-04T12:24:04+00:00",
+   "git_commit": "a4e038789ffb9771e6f37f68844a4efe7fe1bc86",
+   "git_dirty": false,
+   "official": false,
+   "verdict": "합격",
+   "interval_p95_ms": 13.555399957112968,
+   "gpu_p95_ms": 10.862812035160914,
+   "fence_p95_ms": 13.616325054317713,
+   "vsync_fps": 59.97268903723604,
+   "vsync_missed": 0,
+   "other_cpu_pct": 34.15873752251852
+  }
+ ]
+}
