@@ -695,51 +695,59 @@ def all_cases() -> Iterator[tuple[str, Scene]]:
 
 
 PLAN_GAPS: dict[str, str] = {
-    "G01": "S-Mich-L, S-T, S-D: 'M1 기움' names no axis. Used: normal rotated about +x (fringes along the detector's v "
-    "axis). Any axis in the mirror surface gives the same Λ; only the fringe orientation changes. M1's radius is exactly "
-    "5 w, so any tilt falls under bridge rule 6 and adds an iris at 5 w (F36: no effect at r/w ≥ 5).",
+    "G01": "S-Mich-L, S-T, S-D: 'M1 기움' names no axis. Used: normal rotated about +x (fringes along the detector's "
+    "v axis). Any axis in the mirror surface gives the same Λ; only the fringe orientation changes. M1's radius is "
+    "exactly 5 w, so any tilt falls under bridge rule 6 and adds an iris at 5 w (F36: no effect at r/w ≥ 5).",
     "G02": "S-MZ-L α = 0.1, 0.25: the row gives 'BS, M: 15 (α ≥ 0.5)', ±6, 512², which cannot hold w0 = 8 or 3.2 mm. "
-    "Used by the rule (≥ 5w, 45° × √2, ±3w): BS = M = 57 and 23, detector as S-Mich-L (±24, ±10, 256²); r/w 5.03, 5.06.",
-    "G03": "S-S far field (a = 1 mm): detector ±8 is below §6.4's area-V cover S/2 + 3w + |d| at u = 30.5 (8.62 mm) and "
-    "u = 41.5 (9.20 mm). Kept ±8 as written; those points need ±9.2 or a smaller u range.",
+    "Used by the rule (≥ 5w, 45° × √2, ±3w): BS = M = 57 and 23, detector as S-Mich-L (±24, ±10, 256²); "
+    "r/w 5.03, 5.06.",
+    "G03": "S-S far field (a = 1 mm): detector ±8 is below §6.4's area-V cover S/2 + 3w + |d| at u = 30.5 (8.62 mm) "
+    "and u = 41.5 (9.20 mm). Kept ±8 as written; those points need ±9.2 or a smaller u range.",
     "G04": "S-L, S-L-AL, S-L-B: the lens pair's place on the +y section is not stated. Used: centred, y = L/2 "
-    "(lens_mid_y_mm); S-L's 4f planes then fall inside the section. M_B tilt '필요 시' has no value: m_b_tilt_mrad = 0.",
-    "G05": "S-L-AL: (a) 4f = 807 mm against L = 500: only the lens gap (403 mm) fits on the +y section, so the 4f object "
-    "and image planes fall off it; D1 is not the image plane. (b) '볼록면 마주봄', inherited from S-L, sends collimated "
-    "light into the AL100200G plano side, against its design: ray estimate of mutual V 0.811 (flats facing 1.000), "
-    "−17 waves at 3 w, exit slope 2.8 mrad = 1.9 px per fringe at 3 w, and magnified rim rays miss BS2 at r/w = 4.68. "
-    "S-L pays V 0.985 (flats facing 0.999). Orientation kept as written.",
-    "G06": "S-ML: BFL 46.3 mm is the 587.6 nm nominal; at 632.8 nm the paraxial BFL is 46.467 mm. The 0.17 mm is 0.33 zR at "
-    "M1 (zR 0.50 mm) and drops the ray estimate of V from 0.999 to 0.960, beyond the ±2 % AC. Rule MIRROR_AT_BFL uses the "
-    "source λ, so M1 lands at y = 101.81, not S-Mich's 100; arm OPD 9.11 mm (laser only). (0,50,0) read as the convex vertex.",
+    "(lens_mid_y_mm); S-L's 4f planes then fall inside the section. M_B tilt '필요 시' has no value: "
+    "m_b_tilt_mrad = 0.",
+    "G05": "S-L-AL: (a) 4f = 807 mm against L = 500: only the lens gap (403 mm) fits on the +y section, so the 4f "
+    "object and image planes fall off it; D1 is not the image plane. (b) '볼록면 마주봄', inherited from S-L, sends "
+    "collimated light into the AL100200G plano side, against its design: ray estimate of mutual V 0.811 (flats facing "
+    "1.000), −17 waves at 3 w, exit slope 2.8 mrad = 1.9 px per fringe at 3 w, and magnified rim rays miss BS2 at "
+    "r/w = 4.68. S-L pays V 0.985 (flats facing 0.999). Orientation kept as written.",
+    "G06": "S-ML: BFL 46.3 mm is the 587.6 nm nominal; at 632.8 nm the paraxial BFL is 46.467 mm. The 0.17 mm is "
+    "0.33 zR at M1 (zR 0.50 mm) and drops the ray estimate of V from 0.999 to 0.960, beyond the ±2 % AC. Rule "
+    "MIRROR_AT_BFL uses the source λ, so M1 lands at y = 101.81, not S-Mich's 100; arm OPD 9.11 mm (laser only). "
+    "(0,50,0) read as the convex vertex.",
     "G07": "S-L-B: 'L = 250에 맞춰 좌표 이동' gives no coordinates. L/2 ± 15 puts the trombone inside the 4f; §6.4b's "
     "y = 35, 65 makes Ta4 hit L1. Used: y = 15, 45 on both arms (trombone_y1_mm), before L1 on the A arm.",
-    "G08": "S-TS: detector ±6 is below §6.4's area-V cover, and S-TS measures area V: S/2 + 3w + |d| = 6.26 mm at d = 0, "
-    "6.39 at d = 133 µm, 7.65 at d = 1391 µm (S = 0.52 mm, L = 360 mm). Kept ±6 as written.",
-    "G09": "S-EV: M1 radius 12 with the 0.6 mm offset: the 5 w ring needs 12.01 mm, r/w = 4.994. Negligible power. Kept.",
-    "G10": "S-LI: BS 12 breaks the 5 w rule on the return pass (w = 3.5 mm at 350 mm from the emitter): the ring clips at "
-    "r/w = 2.35; the first pass is fine. The rule needs BS ≥ 26.1 mm. Bridge rule 6 would make it an iris. Kept 12 as written.",
+    "G08": "S-TS: detector ±6 is below §6.4's area-V cover, and S-TS measures area V: S/2 + 3w + |d| = 6.26 mm at "
+    "d = 0, 6.39 at d = 133 µm, 7.65 at d = 1391 µm (S = 0.52 mm, L = 360 mm). Kept ±6 as written.",
+    "G09": "S-EV: M1 radius 12 with the 0.6 mm offset: the 5 w ring needs 12.01 mm, r/w = 4.994. Negligible power. "
+    "Kept.",
+    "G10": "S-LI: BS 12 breaks the 5 w rule on the return pass (w = 3.5 mm at 350 mm from the emitter): the ring "
+    "clips at r/w = 2.35; the first pass is fine. The rule needs BS ≥ 26.1 mm. Bridge rule 6 makes it an iris on the "
+    "return pass (8.49 mm < 5 w = 17.5 mm). Kept 12 as written.",
     "G11": "S-LI: lens 20 = 5 w on axis, but the emitter corners need 20.07 mm (r/w 4.98). Negligible power. Kept.",
     "G12": "S-D: (0,0,50) read as the plate's first face; its axial place has no OPD effect in the collimated beam.",
-    "G13": "S-S, S-TS, S-L-B: θ is not stated. Used θ = w/f (0.02, 0.02, 0.01 rad), as S-T's 'θ = 0.02 rad (w 2 mm)' shows.",
-    "G14": "Every scene crossing a transmissive part: AC-24 defines signatures without lenses or plates. signature leaves "
-    "them out; path lists them as '<id>:P'. If PathSignature must list them, only Arm.signature changes.",
+    "G13": "S-S, S-TS, S-L-B: θ is not stated. Used θ = w/f (0.02, 0.02, 0.01 rad), as S-T's 'θ = 0.02 rad (w 2 mm)' "
+    "shows.",
+    "G14": "Every scene crossing a transmissive part: AC-24 defines signatures without lenses or plates. signature "
+    "leaves them out; path lists them as '<id>:P'. If PathSignature must list them, only Arm.signature changes.",
     "G15": "S-T, S-D: the AC-33 row says '기울인 검출면' while §6.3 and the S-T row tilt M1 ('검출면을 기울이는 것이 "
     "아니다'). Used M1. The mirror of AC-33's OPD scan is not stated: M1 along +y.",
-    "G16": "All scenes, conventions the plan leaves open and the physics does not depend on: detector u_axis, source x_axis, "
-    "splitters R = 0.5 (AC-32 overrides), S-MZ collimator at (−50,0,0) with emitter (−150,0,0) by analogy with S-Mich "
-    "('소스 앞 50 mm' read as the laser waist position). ±3 w is about the detector centre: at α = 2 mrad the tilted "
-    "arm's chief lands 0.6 mm off centre.",
-    "G17": "E1b: wavelength, waist distance, fold direction and detector N are not stated, and '≤ 0.1 px' needs N. Used "
-    "0.6328 µm, waist 50 mm before M1, staircase +z → +y → +z → +y, 256², field 256².",
-    "G18": "E1g pair (AC-62): radii, decentre direction and λ are not stated. Used S-MZ L = 100, M = BS = 8, lens 12.7, "
-    "decentre +x at (100 + h, 50, 0), so 100 mm to D1, 0.6328 µm (AC-62's 190 µm needs it). The '190 µm, 8 px' edge fringe "
-    "holds near h = 0; at h = 5 the 5 mrad chief tilt gives 71 µm = 3.0 px at the far edge, below §6.1's 4 px.",
-    "G19": "E1g single lens: (iii) f/cos θ′ = 102.529 needs the chief heading toward the axis (h, slope of opposite sign); "
-    "the same sign gives 100.794. (iv) tilt angle, (v) aperture radius and the wavelength are not stated, so the table "
-    "holds (i) to (iii) only.",
-    "G20": "S-EV, S-W: field 256² breaks §6.4's input-tilt rule k·α_max·dx ≤ π/2: 11.1 rad at α_max = 0.02 rad on a ±3 w "
-    "window (dx 46.9 µm). It needs dx ≤ 6.6 µm, N ≥ 1811, so 2048² = GRID_N_MAX; replay emits nyquist instead of adapting. "
-    "§3.2 limit (ii) also trips at ρ = 3 w: 1.44e-4 mm against λ/31 = 1.71e-5 mm. S-S (0.56), S-TS (0.56) and S-S far "
-    "(1.39 at 512²) pass. Kept 256² as written; F41 only ever checked these two with a Gaussian model.",
+    "G16": "All scenes, conventions the plan leaves open and the physics does not depend on: detector u_axis, source "
+    "x_axis, splitters R = 0.5 (AC-32 overrides), S-MZ collimator at (−50,0,0) with emitter (−150,0,0) by analogy "
+    "with S-Mich ('소스 앞 50 mm' read as the laser waist position). ±3 w is about the detector centre: at "
+    "α = 2 mrad the tilted arm's chief lands 0.6 mm off centre.",
+    "G17": "E1b: wavelength, waist distance, fold direction and detector N are not stated, and '≤ 0.1 px' needs N. "
+    "Used 0.6328 µm, waist 50 mm before M1, staircase +z → +y → +z → +y, 256², field 256².",
+    "G18": "E1g pair (AC-62): radii, decentre direction and λ are not stated. Used S-MZ L = 100, M = BS = 8, lens "
+    "12.7, decentre +x at (100 + h, 50, 0), so 100 mm to D1, 0.6328 µm (AC-62's 190 µm needs it). The '190 µm, 8 px' "
+    "edge fringe holds near h = 0; at h = 5 the 5 mrad chief tilt gives 71 µm = 3.0 px at the far edge, below §6.1's "
+    "4 px.",
+    "G19": "E1g single lens: (iii) f/cos θ′ = 102.529 needs the chief heading toward the axis (h, slope of opposite "
+    "sign); the same sign gives 100.794. (iv) tilt angle, (v) aperture radius and the wavelength are not stated, so "
+    "the table holds (i) to (iii) only.",
+    "G20": "S-EV, S-W: field 256² breaks §6.4's input-tilt rule k·α_max·dx ≤ π/2: 11.1 rad at α_max = 0.02 rad on a "
+    "±3 w window (dx 46.9 µm). It needs dx ≤ 6.6 µm, N ≥ 1811, so 2048² = GRID_N_MAX; replay emits nyquist instead "
+    "of adapting. §3.2 limit (ii) also trips at ρ = 3 w: 1.44e-4 mm against λ/31 = 1.71e-5 mm. S-S (0.56), S-TS "
+    "(0.56) and S-S far (1.39 at 512²) pass. Kept 256² as written; F41 only ever checked these two with a Gaussian "
+    "model.",
 }

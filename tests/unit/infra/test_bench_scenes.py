@@ -8,7 +8,7 @@ Each relation lives in a ``check_*`` function so that the positive test and its 
 (preamble rule 5). A plan number that violates a rule stays in the data and is pinned here with its gap ID from
 ``PLAN_GAPS``, so correcting the plan fails the pin instead of passing silently.
 
-Re-run: ``uv run pytest tests/unit/infra/test_bench_scenes.py -n 1``. Numbers quoted in ``PLAN_GAPS`` are all asserted here.
+Re-run: ``uv run pytest tests/unit/infra/test_bench_scenes.py -n 1``. The numbers in ``PLAN_GAPS`` are all asserted here.
 
 Checked range: all ``SCAN_CASES`` (α 0.1 to 2 mrad, d 0 to 2.2 mm, Δ_t −0.008 to 2.933 mm, L 1 to 10 mm, h 0.1 to 5 mm).
 Not checked: diffraction (rays only, a Gaussian beam is a 5 w ray ring; ``mutual_v_estimate`` is a size estimate for
@@ -344,7 +344,7 @@ def chief_ray(src, xe: float = 0.0, ye: float = 0.0):
 
 
 def beam_rays(src, r_over_w: float, n_phi: int = 24):
-    """Rays at ``r_over_w`` beam radii: parallel for a laser, slope ``r_over_w·θ`` from each emitter corner for an LED."""
+    """Rays at ``r_over_w`` beam radii: parallel for a laser, slope ``r_over_w·θ`` from each LED emitter corner."""
     ex, ey, ez = source_frame(src)
     rays = []
     for xe, ye in emitter_points(src):
@@ -591,24 +591,29 @@ def check_detector_covers(scene: Scene) -> None:
         assert max(abs(_dot(offset, det.u_axis)), abs(_dot(offset, v_axis))) < det.half_width_mm
 
 
-def check_afocal(
-    scene: Scene, r_mm: float = 0.01, magnification: float = -1.0, tol_slope: float = 1e-8, tol_m: float = 1e-4
-) -> None:
-    """A near-axis ray through the lens arm leaves parallel, at ``magnification`` times its height."""
+def check_afocal(scene: Scene, r_mm: float = 0.01, tol_slope: float = 1e-8, tol_m: float = 1e-4) -> None:
+    """A near-axis ray through the lens arm leaves parallel and inverted, against the same arm without its lenses."""
     arm = scene.arms[0]
-    det = scene.detector
     ex, _, ez = source_frame(scene.source)
-    surfs = build_surfaces(scene, unbounded_detector=True)
     if scene.source.kind == "laser":
         ray = (_step(scene.source.position, r_mm, ex), ez)
     else:  # a point emitter: the slope that lands at height r_mm on the collimator
         ray = (scene.source.position, _hat(_step(ez, r_mm / scene.part("COL").params["f_mm"], ex)))
-    leaf = next(x for x in trace(surfs, *ray) if x.path == arm.path)
-    centre = chief_leaf(scene, arm)
-    slope = _dist(leaf.d, centre.d)
-    height = _dot(_sub(leaf.q, centre.q), det.u_axis) or _dot(_sub(leaf.q, centre.q), _cross(det.normal, det.u_axis))
-    assert slope <= tol_slope, f"{scene.name}: exit slope {slope}"
-    assert abs(abs(height / r_mm) - abs(magnification)) <= tol_m, f"{scene.name}: magnification {height / r_mm}"
+    lenses = {p.id for p in scene.parts if p.kind == "lens_zmx"}
+    bare = replace(scene, parts=tuple(p for p in scene.parts if p.id not in lenses))
+    bare_path = tuple(t for t in arm.path if t.split(":")[0] not in lenses)
+
+    def offset(sc: Scene, path: tuple[str, ...]) -> tuple[tuple, tuple]:
+        leaves = trace(build_surfaces(sc, unbounded_detector=True), *ray)
+        chief = trace(build_surfaces(sc, unbounded_detector=True), *chief_ray(sc.source))
+        leaf = next(x for x in leaves if x.path == path)
+        centre = next(x for x in chief if x.path == path)
+        return _sub(leaf.q, centre.q), _sub(leaf.d, centre.d)
+
+    (with_lens, slope), (without, _) = offset(scene, arm.path), offset(bare, bare_path)
+    magnification = _dot(with_lens, without) / _dot(without, without)
+    assert math.sqrt(_dot(slope, slope)) <= tol_slope, f"{scene.name}: exit slope {slope}"
+    assert abs(magnification + 1.0) <= tol_m, f"{scene.name}: magnification {magnification}"
 
 
 CASES = list(all_cases())
@@ -1105,6 +1110,12 @@ def test_s_t_mirror_move_is_opd_twice_the_move():
     check_shear(scene, a, b, (0.0, 0.0, 0.0))
 
 
+def test_s_t_spectrum_gives_the_stated_coherence_length():
+    """Δ_FWHM = (4 ln 2/π)·λ₀²/Δλ = 8.264 µm for 530/30 nm (plan §6.3)."""
+    source = s_t().source
+    assert 4.0 * math.log(2.0) / math.pi * source.wl_um**2 / source.fwhm_um == pytest.approx(8.264, abs=1e-3)
+
+
 @pytest.mark.parametrize(("l_mm", "peak_um"), [(1.0, 549.3), (2.0, 1098.5), (5.0, 2746.3), (10.0, 5492.6)])
 def test_s_d_group_opd_vanishes_at_the_balance_position(l_mm, peak_um):
     scene = s_d(l_mm)
@@ -1418,6 +1429,13 @@ def test_s_li_bs_radius_needed_for_the_rule():
     scene = with_radius(s_li(), L=25.0)
     assert required_radius(scene, "BS", 12.0, 40.0) == pytest.approx(26.1, abs=0.1)
     assert required_radius(with_radius(s_li(), BS=40.0), "L", 15.0, 25.0) == pytest.approx(20.07, abs=2e-2)
+    # Bridge rule 6, (R − |h|)·cos θ < 5·w, with w = θ·path to the BS: first pass 150 mm, return pass 350 mm.
+    theta = s_li().source.theta_rad
+    reach = s_li().part("BS").radius_mm * abs(s_li().part("BS").normal[1])
+    assert reach == pytest.approx(8.49, abs=0.01)
+    assert reach >= 5.0 * theta * 150.0
+    assert 5.0 * theta * 350.0 == pytest.approx(17.5)
+    assert reach < 17.5
 
 
 def test_s_ev_m1_radius_needed_for_the_rule():
@@ -1476,7 +1494,7 @@ def test_no_part_discs_intersect(label, scene):
 
 @pytest.mark.parametrize("scene", [s_mich_l(0.5), s_t(2.0), s_d(2.0, alpha_mrad=2.0)], ids=lambda s: s.name)
 def test_g01_tilted_m1_sits_under_bridge_rule_6(scene):
-    """M1's radius is exactly 5 w, so any tilt gives (R − |h|)·cos θ < 5 w: rule 6 adds an iris at 5 w (F36: no effect)."""
+    """M1's radius is exactly 5 w, so any tilt gives (R − |h|)·cos θ < 5 w: rule 6 adds an iris (F36: no effect)."""
     m1 = scene.part("M1")
     cos_theta = abs(m1.normal[1])
     assert m1.radius_mm == 5.0 * scene.source.w_mm
