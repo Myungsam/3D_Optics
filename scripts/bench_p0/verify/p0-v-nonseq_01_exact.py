@@ -1,6 +1,7 @@
 """E6 verifier p0-v-nonseq, check 01: v1.1 ``trace`` against 60-digit arithmetic, no ``proto`` involved.
 
-(a) cross-checks: own sag vs the v1.1 sag; exact frames vs ``surface_frames``; exact trace vs ``trace`` on ordinary rays.
+(a) cross-checks: own sag vs the v1.1 sag; exact frames vs ``surface_frames``; exact trace vs ``trace`` on
+    ordinary rays.
 (b) a planted 1e-9 mm defect in the exact trace must show up, so the comparison can fail.
 (c) ``plate_coordbrk20``: rays that cross the plane at growing distance, error of ``trace`` against exact.
 
@@ -166,7 +167,8 @@ def main() -> None:
     res = ordinary(systems)
     for name, w in res.items():
         print(
-            f"{name:20s} equiv {w['n_equiv']:6d}/{w['n_all']:6d} pos {w['pos']:.2e} dir {w['dir']:.2e} opl {w['opl']:.2e}"
+            f"{name:20s} equiv {w['n_equiv']:6d}/{w['n_all']:6d}"
+            f" pos {w['pos']:.2e} dir {w['dir']:.2e} opl {w['opl']:.2e}"
         )
     far = far_crossings()
     for row in far:

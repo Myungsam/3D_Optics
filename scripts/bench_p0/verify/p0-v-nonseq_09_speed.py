@@ -1,8 +1,8 @@
 """E6 verifier p0-v-nonseq, check 09: non-sequential rays/s against ``trace`` (provisional, never official).
 
-Same rays for both, the lane's launch, sequentially-equivalent rays and all rays, one thread (``cpu_slots(1)``), the clocks
-interleaved so load from other lanes hits both. Reports the best of ``repeats`` and the ratio. Then the same on synthetic
-systems with more surfaces, because the table search grows with the rows and the copies have at most three.
+Same rays for both, the lane's launch, sequentially-equivalent rays and all rays, one thread (``cpu_slots(1)``), the
+clocks interleaved so load from other lanes hits both. Reports the best of ``repeats`` and the ratio. Then the same on
+synthetic systems with more surfaces, because the table search grows with the rows and the copies have at most three.
 
 Run: uv run python scripts/bench_p0/verify/p0-v-nonseq_09_speed.py
 """
@@ -83,6 +83,14 @@ def main() -> None:
                 "equivalent": clock(system, table, pos[pick_eq], dirs[pick_eq], wl),
                 "all": clock(system, table, pos[pick_all], dirs[pick_all], wl),
             }
+            if any(not T._is_exact_quadric(r.surface) for r in table.rows):
+                # what the "bracket every non-monotonic ray" variant of check 04 costs (seeds as planes), on all rays
+                real_quadric = T._quadric
+                T._quadric = lambda _s: (0.0, 0.0, 0.0)
+                try:
+                    entry["all_variant_always_bracket"] = clock(system, table, pos[pick_all], dirs[pick_all], wl)
+                finally:
+                    T._quadric = real_quadric
             res["files"][name] = entry
             print(name, json.dumps(entry), flush=True)
         for lenses in (1, 2, 4, 8, 16):

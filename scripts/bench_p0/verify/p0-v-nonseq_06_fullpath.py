@@ -3,11 +3,13 @@
 E6 only compares the sequential route, so rim, mismatch, TIR, range skips and the nearest-surface rule run on no ray in
 its comparison. Here each ray is followed one by one with ``ref.brute_roots`` (no seed, no Newton), the plan's table
 rules (lines 158-166) written out, own Snell. No ``proto`` in the reference: only ``trace`` for the chief-ray signs. The
-tree from ``trace_nonseq`` is then compared node by node, on every ray: same route, same terminal, position within 1e-6 mm.
+tree from ``trace_nonseq`` is then compared node by node, on every ray: same route, same terminal, position within
+1e-6 mm.
 
-Ray sets: ``front`` (``ref.own_rays``), ``around`` (from anywhere on a sphere around the part, aimed into it), ``rim`` (aimed at
-0.98 to 1.02 of a surface's range). A planted defect (the tree run with a range 1 % smaller on one surface, or rim off) has
-to raise the count, so an empty count means the comparison looked.
+Ray sets: ``front`` (``ref.own_rays``), ``around`` (from anywhere on a sphere around the part, aimed into it), ``rim``
+(aimed at 0.98 to 1.02 of a surface's range), ``tangent`` (chord log-uniform), ``sideways`` (along a surface from beyond
+its range). A planted defect (the tree run with a range 1 % smaller on one surface) has to raise the count, so an empty
+count means the comparison looked. ``--synthetic`` runs lenses outside the copies.
 
 Run: uv run python scripts/bench_p0/verify/p0-v-nonseq_06_fullpath.py [--n 300] [--file NAME]
 """
@@ -31,10 +33,12 @@ ref = importlib.util.module_from_spec(_spec)
 sys.modules["nonseq_ref"] = ref
 _spec.loader.exec_module(ref)
 
+import proto.nonseq as nonseq  # noqa: E402
 from proto.nonseq import Interaction, build_table, trace_nonseq  # noqa: E402
 from proto.roots import T_EPS  # noqa: E402
 
 from optray.contracts.optics_types import RayBundle  # noqa: E402
+from optray.contracts.zmx_types import build_system, make_surface  # noqa: E402
 from optray.geometry.frames import surface_frames  # noqa: E402
 from optray.glass.catalog import default_glass_provider  # noqa: E402
 from optray.trace import tracer as T  # noqa: E402
@@ -42,6 +46,11 @@ from optray.trace import tracer as T  # noqa: E402
 GLASS = default_glass_provider()
 OUT = Path(tempfile.gettempdir()) / "p0-v-nonseq_06_fullpath.out.json"
 MATCH_MM = 1e-6
+NOISE_COS = 1e-6
+NOISE_K = 1e-8
+"""A ray that meets a surface below this cos i, or this close to the critical angle, is rounding-limited in any f64
+tracer
+(T_EPS false re-hits, TIR or refraction decided by the last bit). Differences there are counted apart, not dropped."""
 
 
 @dataclass
@@ -139,33 +148,37 @@ def nearest(rows: list[OwnRow], p, d, last: int, travel: int):
     return best
 
 
-def own_path(rows: list[OwnRow], p0, d0, max_depth: int = 32) -> tuple[list, str]:
-    """Nodes [(row order, kind, position)] and the terminal: exited, rim, mismatch, blocked, depth."""
+def own_path(rows: list[OwnRow], p0, d0, max_depth: int = 32) -> tuple[list, str, tuple[float, float]]:
+    """Nodes [(row order, kind, position)], the terminal (exited, rim, mismatch, blocked, depth) and the worst
+    conditioning
+    met on the way: (smallest cos i, smallest |1 − μ²(1 − cos²)|, which is 0 at the critical angle)."""
     p, d = np.array(p0, dtype=np.float64), np.array(d0, dtype=np.float64)
     n, section, last, travel = 1.0, -1, -1, 1
     nodes = []
+    cos_min, k_min = 1.0, 1.0
     for _ in range(max_depth):
         hit = nearest(rows, p, d, last, travel)
         if hit is None:
-            return nodes, "rim" if section >= 0 else "exited"
+            return nodes, "rim" if section >= 0 else "exited", (cos_min, k_min)
         t, row, local, dl = hit
         if section >= 0 and row.section != section:
-            return nodes, "rim"
+            return nodes, "rim", (cos_min, k_min)
         gx, gy = ref.own_grad(row.surface, float(local[0]), float(local[1]))
         if not (math.isfinite(gx) and math.isfinite(gy)):
-            return nodes, "grazed"
+            return nodes, "grazed", (cos_min, k_min)
         nv = np.array([-gx, -gy, 1.0])
         nv /= np.linalg.norm(nv)
         cross = float(np.dot(dl, nv))
+        cos_min = min(cos_min, abs(cross))
         seq = cross * row.sign > 0.0
         n1, n2 = (row.n_before, row.n_after) if seq else (row.n_after, row.n_before)
         position = local @ row.rot.T + row.origin
         if n != n1:
             nodes.append((row.order, "MISMATCH", position))
-            return nodes, "mismatch"
+            return nodes, "mismatch", (cos_min, k_min)
         if row.hole is not None and not bool(ref.inside_extent(row.hole, np.asarray(local[0]), np.asarray(local[1]))):
             nodes.append((row.order, "BLOCKED", position))
-            return nodes, "blocked"
+            return nodes, "blocked", (cos_min, k_min)
         step = 1 if seq else -1
         if row.surface.is_mirror:
             dn = dl - 2.0 * cross * nv
@@ -177,6 +190,7 @@ def own_path(rows: list[OwnRow], p0, d0, max_depth: int = 32) -> tuple[list, str
             orient = nv if cross >= 0.0 else -nv
             mu = n1 / n2
             k = 1.0 - mu * mu * (1.0 - c * c)
+            k_min = min(k_min, abs(k))
             if k < 0.0:
                 dn, kind, next_n, next_step = dl - 2.0 * cross * nv, "TIR", n1, -step
             else:
@@ -186,7 +200,7 @@ def own_path(rows: list[OwnRow], p0, d0, max_depth: int = 32) -> tuple[list, str
         p, d = position, dn @ row.rot.T
         n, last, travel = next_n, row.order, next_step
         section = row.section if next_n != 1.0 else -1
-    return nodes, "depth"
+    return nodes, "depth", (cos_min, k_min)
 
 
 def tree_paths(tree, n_rays: int) -> list[tuple[list, str]]:
@@ -252,12 +266,21 @@ def rays_rim(system, rows, n, rng) -> tuple[np.ndarray, np.ndarray]:
 
 def compare(rows, table, pos, dirs, tree) -> dict:
     theirs = tree_paths(tree, pos.shape[0])
-    counts = {"rays": int(pos.shape[0]), "route_diff": 0, "terminal_diff": 0, "pos_diff": 0, "worst_pos": 0.0}
+    counts = {
+        "rays": int(pos.shape[0]),
+        "route_diff": 0,
+        "terminal_diff": 0,
+        "pos_diff": 0,
+        "route_diff_well_conditioned": 0,
+        "pos_diff_well_conditioned": 0,
+        "worst_pos": 0.0,
+    }
     terminals: dict[str, int] = {}
     kinds: dict[str, int] = {}
     examples = []
     for i in range(pos.shape[0]):
-        mine, term = own_path(rows, pos[i], dirs[i])
+        mine, term, (cos_min, k_min) = own_path(rows, pos[i], dirs[i])
+        noisy = cos_min < NOISE_COS or k_min < NOISE_K
         terminals[term] = terminals.get(term, 0) + 1
         for _, kind, _ in mine:
             kinds[kind] = kinds.get(kind, 0) + 1
@@ -267,6 +290,7 @@ def compare(rows, table, pos, dirs, tree) -> dict:
         if route_mine != route_theirs or term != their_term:
             counts["route_diff"] += int(route_mine != route_theirs)
             counts["terminal_diff"] += int(term != their_term)
+            counts["route_diff_well_conditioned"] += int(not noisy)
             if len(examples) < 10:
                 examples.append(
                     {
@@ -277,6 +301,8 @@ def compare(rows, table, pos, dirs, tree) -> dict:
                         "own_terminal": term,
                         "tree": route_theirs,
                         "tree_terminal": their_term,
+                        "cos_min": cos_min,
+                        "k_min": k_min,
                     }
                 )
             continue
@@ -285,6 +311,7 @@ def compare(rows, table, pos, dirs, tree) -> dict:
             counts["worst_pos"] = max(counts["worst_pos"], e)
             if e > MATCH_MM:
                 counts["pos_diff"] += 1
+                counts["pos_diff_well_conditioned"] += int(not noisy)
                 if len(examples) < 10:
                     examples.append(
                         {"ray": i, "pos": pos[i].tolist(), "dir": dirs[i].tolist(), "err": e, "route": route_mine}
@@ -296,18 +323,117 @@ def compare(rows, table, pos, dirs, tree) -> dict:
     return counts
 
 
+def rays_tangent_global(rows, n, rng) -> tuple[np.ndarray, np.ndarray]:
+    """Near-tangent rays on a random surface of the table (``ref.near_tangent``, chord log-uniform), in global frame."""
+    pos, dirs = [], []
+    for _ in range(4 * n):
+        if len(pos) >= n:
+            break
+        row = rows[int(rng.integers(len(rows)))]
+        rho, phi = row.radius * 0.97 * math.sqrt(rng.uniform()), rng.uniform(0.0, 2.0 * math.pi)
+        x, y = row.ext[3] + rho * math.cos(phi), row.ext[4] + rho * math.sin(phi)
+        if not bool(ref.inside_extent(row.ext, np.asarray(x), np.asarray(y))):
+            continue
+        ray = ref.near_tangent(
+            row.surface,
+            x,
+            y,
+            rng.uniform(0.0, 2.0 * math.pi),
+            10.0 ** rng.uniform(-5.0, math.log10(row.radius)),
+            rng.uniform(0.2, 3.0) * row.radius,
+        )
+        if ray is None:
+            continue
+        pos.append(ray.p @ row.rot.T + row.origin)
+        dirs.append(ray.d @ row.rot.T)
+    return np.array(pos), np.array(dirs)
+
+
+def rays_sideways(rows, n, rng) -> tuple[np.ndarray, np.ndarray]:
+    """Nearly along a surface from beyond its range, at a height inside its sag span: stray light across a lens face."""
+    pos, dirs = [], []
+    for _ in range(n):
+        row = rows[int(rng.integers(len(rows)))]
+        az, off = rng.uniform(0.0, 2.0 * math.pi), rng.uniform(-0.9, 0.9) * row.radius
+        d = np.array([math.cos(az), math.sin(az), rng.normal(0.0, 0.03)])
+        d /= np.linalg.norm(d)
+        lo, hi = row.zspan
+        start = np.array(
+            [
+                row.ext[3] - 1.5 * row.radius * d[0] - off * d[1],
+                row.ext[4] - 1.5 * row.radius * d[1] + off * d[0],
+                rng.uniform(lo, hi),
+            ]
+        )
+        pos.append(start @ row.rot.T + row.origin)
+        dirs.append(d @ row.rot.T)
+    return np.array(pos), np.array(dirs)
+
+
+def synthetic_lenses() -> dict:
+    """Lenses with an asphere the copies lack. The first surface is non-exact, the back is flat or a sphere."""
+
+    def lens(front, back_curv: float = 0.0, thickness: float = 4.0, r: float = 6.0):
+        return build_system(
+            [
+                make_surface(0, thickness=math.inf),
+                front,
+                make_surface(2, curv=back_curv, thickness=30.0, semi_diameter=r, semi_diameter_auto=False),
+                make_surface(3),
+            ],
+            gcat=("SCHOTT",),
+        )
+
+    common_fields = {"thickness": 4.0, "glass_name": "N-BK7", "semi_diameter": 6.0, "semi_diameter_auto": False}
+    sphere_fields = {"glass_name": "N-BK7", "semi_diameter": 10.0, "semi_diameter_auto": False}
+    return {
+        # exact quadrics where the filter keeps rays that re-enter: is the tree right about them?
+        "biconcave": lens(make_surface(1, curv=-0.05, thickness=3.0, **sphere_fields), back_curv=0.05, r=10.0),
+        "strong meniscus": lens(make_surface(1, curv=0.08, thickness=2.0, **sphere_fields), back_curv=0.08, r=10.0),
+        "gull wing lens": lens(make_surface(1, "EVENASPH", curv=0.1, parm=((2, -1.5e-3),), **common_fields)),
+        "mild gull wing lens": lens(make_surface(1, "EVENASPH", curv=0.05, parm=((2, -3e-4),), **common_fields)),
+        "ripple lens": lens(
+            make_surface(1, "EVENASPH", parm=((1, 0.1), (2, -0.02), (3, 1.5e-3), (4, -4e-5)), **common_fields)
+        ),
+        "strong ripple lens": lens(
+            make_surface(
+                1, "EVENASPH", curv=0.05, parm=((2, -0.01), (3, 1.5e-3), (4, -8e-5), (6, 1e-8)), **common_fields
+            )
+        ),
+        "plain asphere lens c=.05 r^4": lens(
+            make_surface(1, "EVENASPH", curv=0.05, parm=((2, 1e-5),), **common_fields)
+        ),
+        "axicon on a sphere": lens(make_surface(1, "ODDASPHE", curv=0.02, parm=((1, -0.2),), **common_fields)),
+    }
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--n", type=int, default=300)
     ap.add_argument("--file", default=None)
+    ap.add_argument("--synthetic", action="store_true", help="asphere lenses outside the copies instead of the copies")
+    ap.add_argument("--fixed", action="store_true", help="run the tree on the rule proposed in check 14")
     args = ap.parse_args()
-    systems = ref.loadable()
-    names = [args.file] if args.file else [n for n in systems if not n.startswith("enc_utf") and n != "enc_ascii_lf"]
+    if args.fixed:
+        spec = importlib.util.spec_from_file_location(
+            "nonseq_fix", Path(__file__).with_name("p0-v-nonseq_14_rootfix.py")
+        )
+        rootfix = importlib.util.module_from_spec(spec)
+        sys.modules["nonseq_fix"] = rootfix
+        spec.loader.exec_module(rootfix)
+        nonseq.forward_hits = rootfix.forward_hits_fixed
+    systems = synthetic_lenses() if args.synthetic else ref.loadable()
+    if args.file:
+        names = [args.file]
+    elif args.synthetic:
+        names = list(systems)
+    else:
+        names = [n for n in systems if not n.startswith("enc_utf") and n != "enc_ascii_lf"]
     out = {}
     with ref.slot():
         for name in names:
             system = systems[name]
-            wl = system.wavelengths_um[system.primary_wl_index]
+            wl = 0.5876 if args.synthetic else system.wavelengths_um[system.primary_wl_index]
             table = build_table(system, wl, GLASS)
             rows = own_table(system, wl)
             assert [r.surface.index for r in rows] == [r.surface.index for r in table.rows], name
@@ -317,13 +443,18 @@ def main() -> None:
             front = ref.own_rays(system, args.n // 3, 607)[:2]
             around = rays_around(system, rows, args.n, rng)
             rim = rays_rim(system, rows, args.n, rng)
+            tangent = rays_tangent_global(rows, args.n, rng)
             entry = {}
-            for label, (pos, dirs) in {"front": front, "around": around, "rim": rim}.items():
+            sideways = rays_sideways(rows, args.n, rng)
+            ray_sets = {"front": front, "around": around, "rim": rim, "tangent": tangent, "sideways": sideways}
+            for label, (pos, dirs) in ray_sets.items():
                 entry[label] = compare(rows, table, pos, dirs, trace_nonseq(table, pos, dirs))
                 c = entry[label]
                 print(
-                    f"{name:20s} {label:7s} rays {c['rays']:5d} route {c['route_diff']:4d} term {c['terminal_diff']:4d}"
-                    f" pos {c['pos_diff']:4d} worst {c['worst_pos']:.1e} {c['terminals']} {c['interactions']}",
+                    f"{name:20s} {label:7s} rays {c['rays']:5d} route {c['route_diff']:4d}"
+                    f" (clean {c['route_diff_well_conditioned']}) term {c['terminal_diff']:4d}"
+                    f" pos {c['pos_diff']:4d} (clean {c['pos_diff_well_conditioned']}) worst {c['worst_pos']:.1e}"
+                    f" {c['terminals']} {c['interactions']}",
                     flush=True,
                 )
             # planted: the tree with the first glass surface's range 1 % smaller must disagree on the rim rays

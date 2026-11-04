@@ -1,8 +1,9 @@
-"""E6 verifier p0-v-nonseq, check 10: sequentially-equivalent rays where the route differs, or the difference passes 1e-9 mm
-inside the cap, on a launch denser in low elevations than the lane's. Each case is held to 60-digit arithmetic.
+"""E6 verifier p0-v-nonseq, check 10: sequentially-equivalent rays where the route differs, or the difference passes
+1e-9 mm inside the cap, on a launch denser in low elevations than the lane's. Each case is held to 60-digit arithmetic.
 
-For each such ray: the route of the tree, the smallest cos i on real surfaces, the crossing distance, and for a plane the
-elevation over it. Answers "is the crossing distance the right thing to cap?" and "what does a false re-hit look like?".
+For each such ray: the route of the tree, the smallest cos i on real surfaces, the crossing distance, and for a plane
+the elevation over it. Answers "is the crossing distance the right thing to cap?" and "what does a false re-hit look
+like?".
 
 Run: uv run --with mpmath python scripts/bench_p0/verify/p0-v-nonseq_10_diverged.py [--n 60000] [--file NAME ...]
 """

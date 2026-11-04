@@ -142,7 +142,7 @@ def plan_rule_on_near_tangent(name: str, surface, r_ext: float, n: int, seed: in
 
 
 def planted_defect(systems) -> dict[str, object]:
-    """Turn off the extremum refinement in the reference (a plain 64-section grid). It has to miss, or a truth count that
+    """Turn off the extremum refinement in the reference (a plain 64-section grid). It has to miss, or a truth count
     matches the rule says nothing."""
     s = systems["AX2510-A"].surfaces[2]
     rng = np.random.default_rng(9)

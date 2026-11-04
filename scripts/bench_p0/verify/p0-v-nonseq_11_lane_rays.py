@@ -1,13 +1,18 @@
 """E6 verifier p0-v-nonseq, check 11: the lane's own numbers on the lane's own rays, with the own reference beside them.
 
 (a) ``reproduce``: re-run ``e6_nonseq.compare`` on all files and wavelengths and compare with ``results/E6.json``.
-(b) ``survey``: the lane's survey families on the non-exact surfaces (same seeds, so the same rays), scored twice: by the lane's
-    sign scan (``brute_roots``, 20004 nodes, blind to a pair closer than one node) and by ``ref.brute_roots`` (dense scan
-    plus golden-section on every extremum). Reproduces "plan rule 7.8 %, prototype 0" and shows what the scan could not see.
-(c) ``mono``: the monotonic-chord skip. Reproduces the bracket fractions; on every ray where the skip fires, the own truth
-    must have at most one root in range, or the skip is wrong. Also the slope bound against a dense own slope scan.
+(b) ``survey``: the lane's survey families on the non-exact surfaces (same seeds, so the same rays), scored twice: by
+    the lane's sign scan (``brute_roots``, 20004 nodes, blind to a pair closer than one node) and by ``ref.brute_roots``
+    (dense scan plus golden-section on every extremum). Reproduces "plan rule 7.8 %, prototype 0" and shows what the
+    scan could not see.
+(c) ``mono``: the monotonic-chord skip. Reproduces the bracket fractions; on every ray where the skip fires, the own
+    truth must have at most one root in range, or the skip is wrong. Also the slope bound against a dense own slope
+    scan.
 
-Run: uv run python scripts/bench_p0/verify/p0-v-nonseq_11_lane_rays.py [--part abc] [--n-truth 10000]
+(d) ``seeds``: the lane's launch with other seeds, on the files where the two tracers can differ.
+(e) ``cos``: the smallest cos i the lane's eligible rays reach per file, with own normals.
+
+Run: uv run python scripts/bench_p0/verify/p0-v-nonseq_11_lane_rays.py [--part abcde] [--n-truth 10000]
 """
 
 from __future__ import annotations
@@ -37,7 +42,9 @@ import e6_nonseq as e6  # noqa: E402
 from proto.nonseq import build_table  # noqa: E402
 from proto.roots import T_EPS, RootStats, brute_roots, forward_roots  # noqa: E402
 
+from optray.contracts.optics_types import RayBundle  # noqa: E402
 from optray.glass.catalog import default_glass_provider  # noqa: E402
+from optray.trace import tracer as T  # noqa: E402
 
 GLASS = default_glass_provider()
 OUT = Path(tempfile.gettempdir()) / "p0-v-nonseq_11_lane_rays.out.json"
@@ -161,9 +168,19 @@ def mono_check(n: int) -> dict:
             s1, s2 = RootStats(), RootStats()
             import dataclasses
 
-            forward_roots(row.surface, p, d, row.extent, row.bounds, stats=s1)
-            forward_roots(row.surface, p, d, row.extent, dataclasses.replace(row.bounds, gmax=math.inf), stats=s2)
-            fractions[mode] = {"with_skip": s1.bracket_rays / s1.rays, "without_skip": s2.bracket_rays / s2.rays}
+            a1, a2 = forward_roots(row.surface, p, d, row.extent, row.bounds, stats=s1)
+            b1, b2 = forward_roots(
+                row.surface, p, d, row.extent, dataclasses.replace(row.bounds, gmax=math.inf), stats=s2
+            )
+            differ = 0
+            for x1, x2 in ((a1, b1), (a2, b2)):
+                same = (np.isnan(x1) & np.isnan(x2)) | (np.abs(x1 - x2) <= 1e-6)
+                differ += int(np.count_nonzero(~same))
+            fractions[mode] = {
+                "with_skip": s1.bracket_rays / s1.rays,
+                "without_skip": s2.bracket_rays / s2.rays,
+                "root_values_differ": differ,
+            }
         # where the skip fires, at most one root: own truth on steep-ish rays just inside the bound
         wrong, tested = 0, 0
         g = row.bounds.gmax
@@ -191,11 +208,76 @@ def mono_check(n: int) -> dict:
     return out
 
 
+def seed_sensitivity(n_seeds: int) -> dict:
+    """The lane's launch with other seeds and four times the random rays, on the files where the tracers differ at all.
+    AC-25 freezes one ray set: is its value typical, or one lucky draw?"""
+    out = {}
+    for name in ("plate_coordbrk20.zmx", "mirror_fold.zmx", "MPD124-M01.zmx", "PS810-A.zmx", "cyl45.zmx"):
+        system = e6.load_system(name)
+        wl = system.wavelengths_um[system.primary_wl_index]
+        table = build_table(system, wl, GLASS)
+        rows = []
+        for seed in range(n_seeds):
+            pos, dirs, _ = e6.launch_rays(system, table, np.random.default_rng(1000 + seed), scale=4.0)
+            c = e6.compare(system, table, pos, dirs, GLASS)
+            rows.append(
+                {
+                    "seed": 1000 + seed,
+                    "eligible": c["eligible"],
+                    "pos_max": c["pos_max"],
+                    "capped_pos": c["capped"]["pos_max"],
+                    "capped_dir": c["capped"]["dir_max"],
+                    "capped_opl": c["capped"]["opl_max"],
+                    "real_pos": c["surfaces"]["pos_max"],
+                    "cos_i_min": c["cos_i_min"],
+                    "order_diverged": c["order_diverged"],
+                    "rim": c["rim_absorbed"],
+                    "mismatch": c["medium_mismatch"],
+                }
+            )
+        out[name] = rows
+        print(name, json.dumps(rows), flush=True)
+    return out
+
+
+def cos_table() -> dict:
+    """Smallest cos i, incoming and outgoing, on the real surfaces, over the lane's eligible rays, with own normals: how
+    near grazing E6 went on each file. On a file with no COORDBRK or dummy ahead of a surface the tracers share every
+    bit,
+    so only the other files test arithmetic at all."""
+    out = {}
+    for name in e6.loadable_files()[0]:
+        system = e6.load_system(name)
+        wl = system.wavelengths_um[system.primary_wl_index]
+        table = build_table(system, wl, GLASS)
+        pos, dirs, _ = e6.launch_rays(system, table, np.random.default_rng(e6.seed_of(name)), scale=1.0)
+        seq = T.trace(system, RayBundle(pos, dirs, wl), GLASS)
+        eligible = e6.sequential_equivalent(table, seq)[0]
+        idx = np.flatnonzero(eligible)
+        worst_in, worst_out = 1.0, 1.0
+        for k, kind, position in table.sequence:
+            if kind != "row":
+                continue
+            row = table.rows[position]
+            hit = (seq.pos[k, idx] - row.origin) @ row.rot
+            grad = np.array(
+                [ref.own_grad(row.surface, float(a), float(b)) for a, b in zip(hit[:, 0], hit[:, 1], strict=True)]
+            )
+            nrm = np.stack([-grad[:, 0], -grad[:, 1], np.ones(idx.size)], axis=1)
+            nrm /= np.linalg.norm(nrm, axis=1, keepdims=True)
+            worst_in = min(worst_in, float(np.min(np.abs(np.sum((seq.dir[k - 1, idx] @ row.rot) * nrm, axis=1)))))
+            worst_out = min(worst_out, float(np.min(np.abs(np.sum((seq.dir[k, idx] @ row.rot) * nrm, axis=1)))))
+        out[name] = {"eligible": int(idx.size), "cos_in_min": worst_in, "cos_out_min": worst_out}
+        print(name, json.dumps(out[name]), flush=True)
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--part", default="abc")
     ap.add_argument("--n-truth", type=int, default=10000)
     ap.add_argument("--n-mono", type=int, default=1000)
+    ap.add_argument("--n-seeds", type=int, default=4)
     args = ap.parse_args()
     res = {}
     with ref.slot():
@@ -205,6 +287,10 @@ def main() -> None:
             res["survey"] = survey(args.n_truth)
         if "c" in args.part:
             res["mono"] = mono_check(args.n_mono)
+        if "d" in args.part:
+            res["seeds"] = seed_sensitivity(args.n_seeds)
+        if "e" in args.part:
+            res["cos"] = cos_table()
     OUT.with_suffix(f".{args.part}.json").write_text(json.dumps(res, indent=1, default=str), encoding="utf-8")
 
 

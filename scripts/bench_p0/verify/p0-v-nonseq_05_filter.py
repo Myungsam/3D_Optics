@@ -1,8 +1,8 @@
 """E6 verifier p0-v-nonseq, check 05: the ray filter and the zero counters (plan line 410, line 162-163).
 
 (a) own ray sets (``ref.own_rays``, wider than the lane's launch: any field up to 90° from a start in front) on all 21
-    files, own filter from ``trace`` alone: position, direction, OPL on every row, rim, mismatch, order. Table ranges are
-    compared with the own reading of plan line 158.
+    files, own filter from ``trace`` alone: position, direction, OPL on every row, rim, mismatch, order. Table
+    ranges are compared with the own reading of plan line 158.
 (b) what the filter removes: per exclusion reason, what the non-sequential tracer does with those rays. A reason where
     the tracers would agree is not needed; a reason hiding a tracer's wrong answer has to be named.
 (c) planted defects with a predicted count, not "> 0": range shrink, a medium off by 1e-12 on one surface, a root
@@ -241,8 +241,9 @@ def part_c() -> list[dict]:
         }
     )
 
-    # 3. rim from a missed root: drop the S2 root on an arbitrary half of the rays. A missed root on a filtered ray must come
-    # out as rim_absorbed, or rim = 0 says nothing about missed roots. Half = an even hash of the local x direction.
+    # 3. rim from a missed root: drop the S2 root on an arbitrary half of the rays. A missed root on a filtered ray must
+    # come out as rim_absorbed, or rim = 0 says nothing about missed roots. Half = an even hash of the local x
+    # direction.
     def even(d_local: np.ndarray) -> np.ndarray:
         return np.round(d_local[:, 0] * 1e12).astype(np.int64) % 2 == 0
 
@@ -297,6 +298,77 @@ def part_c() -> list[dict]:
             "predicted": int(predicted.sum()),
             "observed": int(tree.medium_mismatch.sum()),
             "same_set": bool(np.array_equal(tree.medium_mismatch > 0, predicted)),
+        }
+    )
+
+    # sensitivity near the limits: small defects on the tree alone must read about their own size, not zero
+    def small_defect(defect_table) -> dict:
+        tree = trace_nonseq(defect_table, pos, dirs)
+        ok, chain = order_ok_mask(tree, pos.shape[0], len(table.rows))
+        return compare_rows(system, defect_table, seq, chain, np.flatnonzero(ok), pos, dirs)
+
+    dn = 1e-11
+    media_shift = dataclasses.replace(
+        table,
+        rows=(
+            dataclasses.replace(table.rows[0], n_after=table.rows[0].n_after + dn),
+            dataclasses.replace(table.rows[1], n_before=table.rows[1].n_before + dn),
+        ),
+    )
+    case = small_defect(media_shift)
+    out.append(
+        {
+            "name": "reading: glass index + 1e-11 on the tree, LA1131",
+            "real_dir": case["real_dir"],
+            "real_pos": case["real_pos"],
+            "real_opl": case["real_opl"],
+            "clean_all_read": 0.0,
+        }
+    )
+    shift = 1e-10
+    moved = dataclasses.replace(
+        table,
+        rows=(
+            table.rows[0],
+            dataclasses.replace(table.rows[1], origin=table.rows[1].origin + np.array([0.0, 0.0, shift])),
+        ),
+    )
+    case = small_defect(moved)
+    out.append(
+        {
+            "name": "reading: S2 vertex + 1e-10 mm on the tree, LA1131",
+            "real_pos": case["real_pos"],
+            "real_opl": case["real_opl"],
+            "probe_pos_capped": case["probe_pos_capped"],
+        }
+    )
+
+    # 5. rim end point (plan line 163: on the section's bounding sphere, OPL = n·t from the last node)
+    tree = trace_nonseq(table, pos, dirs)
+    rng = np.random.default_rng(55)
+    n_side = 4000
+    y = rng.uniform(11.0, 12.69, n_side)
+    th = np.radians(rng.uniform(30.0, 70.0, n_side))
+    s1_surface = table.rows[0].surface
+    z = np.broadcast_to(T._sag_fn(s1_surface.kind)(s1_surface, np.zeros(n_side), y)[0], y.shape)
+    d_side = np.stack([np.zeros(n_side), np.sin(th), np.cos(th)], axis=1)
+    p_side = np.stack([np.zeros(n_side), y, z], axis=1) - 20.0 * d_side
+    side = trace_nonseq(table, p_side, d_side)
+    rim_nodes = np.flatnonzero(side.interaction == int(Interaction.RIM))
+    center, radius = table.sections[table.rows[0].section]
+    radial = np.linalg.norm(side.pos[rim_nodes] - center, axis=1) - radius
+    parents = side.parent[rim_nodes]
+    hop = np.linalg.norm(side.pos[rim_nodes] - side.pos[parents], axis=1)
+    n_glass = table.rows[0].n_after
+    out.append(
+        {
+            "name": "rim end point: LA1131 side exits",
+            "rays": n_side,
+            "rim_nodes": int(rim_nodes.size),
+            "max_abs_distance_from_section_sphere_mm": float(np.abs(radial).max(initial=0.0)),
+            "max_opl_minus_n_t_mm": float(
+                np.abs(side.opl[rim_nodes] - side.opl[parents] - n_glass * hop).max(initial=0.0)
+            ),
         }
     )
     return out
@@ -378,6 +450,13 @@ def synthetic_systems() -> dict:
             make_surface(1, curv=0.08, thickness=2.0, glass_name=g, **sd(10.0)),
             make_surface(2, curv=0.08, thickness=30.0, **sd(10.0)),
             make_surface(3),
+        ],
+        "zero gap between two glasses, then glass to air": [
+            make_surface(0, thickness=math.inf),
+            make_surface(1, curv=0.03, thickness=0.0, glass_name=g, **sd(8.0)),
+            make_surface(2, curv=0.03, thickness=4.0, glass_name="N-SF10", **sd(8.0)),
+            make_surface(3, curv=-0.03, thickness=30.0, **sd(8.0)),
+            make_surface(4),
         ],
         "cemented triplet": [
             make_surface(0, thickness=math.inf),
@@ -474,15 +553,16 @@ def part_e(n: int) -> dict:
         r = rows[name]
         print(
             f"{name:50s} elig {r['eligible']:6d} order {r['order_diverged']:5d} rim {r['rim']:5d} mm {r['mismatch']:5d}"
-            f" real pos {r['real_pos']:.2e} dir {r['real_dir']:.2e} opl {r['real_opl']:.2e} capped {r['probe_pos_capped']:.2e}",
+            f" real pos {r['real_pos']:.2e} dir {r['real_dir']:.2e} opl {r['real_opl']:.2e}"
+            f" capped {r['probe_pos_capped']:.2e}",
             flush=True,
         )
     return rows
 
 
 def part_f() -> dict:
-    """cyl45 starts with a COORDBRK plane on the vertex plane of the first real surface: ``trace`` re-bases there. Rays at
-    low elevation cross that plane far from where they hit the toroid, on a real surface, with no cap."""
+    """cyl45 starts with a COORDBRK plane on the vertex plane of the first real surface: ``trace`` re-bases there. Rays
+    at low elevation cross that plane far from where they hit the toroid, on a real surface, with no cap."""
     systems = ref.loadable()
     out = {}
     for name in ("cyl45", "mirror_fold", "plate_coordbrk20", "MPD124-M01", "PS810-A"):
@@ -511,15 +591,89 @@ def part_f() -> dict:
         live = np.flatnonzero(eligible & ok)
         seq = T.trace(system, RayBundle(pos, d_g, wl), GLASS)
         cmp = compare_rows(system, table, seq, chain, live, pos, d_g)
+        by_elevation = {}
+        for lo, hi in ((1e-2, 1e-1), (1e-3, 1e-2), (1e-4, 1e-3), (1e-5, 1e-4), (1e-6, 1e-5), (1e-7, 1e-6)):
+            members = live[(el[live] >= lo) & (el[live] < hi)]
+            if members.size:
+                row_cmp = compare_rows(system, table, seq, chain, members, pos, d_g)
+                by_elevation[f"{lo:g}-{hi:g}"] = {
+                    "rays": int(members.size),
+                    "real_pos": row_cmp["real_pos"],
+                    "real_dir": row_cmp["real_dir"],
+                    "real_opl": row_cmp["real_opl"],
+                    "probe_pos_capped": row_cmp["probe_pos_capped"],
+                }
         out[name] = {
             "rays": n,
             "eligible": int(eligible.sum()),
             "order_diverged": int((eligible & ~ok).sum()),
             "rim": int(tree.rim_absorbed[eligible].sum()),
             "mismatch": int(tree.medium_mismatch[eligible].sum()),
+            "by_elevation_rad": by_elevation,
             **cmp,
         }
         print(name, json.dumps(out[name]), flush=True)
+    return out
+
+
+def part_g(n: int) -> dict:
+    """Launches from anywhere around the part, in front, beside and behind. The filter alone decides what is
+    compared: any
+    rim or mismatch on an eligible ray means the plan's three words let through a ray that is not sequential."""
+    out = {}
+    for name, system in ref.loadable().items():
+        wl = system.wavelengths_um[system.primary_wl_index]
+        table = build_table(system, wl, GLASS)
+        rng = np.random.default_rng(707)
+        origins = np.array([r.origin for r in table.rows])
+        center = origins.mean(axis=0)
+        radius = (
+            max(r.sphere_radius for r in table.rows) + float(np.max(np.linalg.norm(origins - center, axis=1))) + 5.0
+        )
+        u = rng.normal(size=(n, 3))
+        u /= np.linalg.norm(u, axis=1, keepdims=True)
+        pos = center + rng.uniform(1.05, 3.0, n)[:, None] * radius * u
+        d = center + rng.normal(size=(n, 3)) * 0.5 * radius - pos
+        d /= np.linalg.norm(d, axis=1, keepdims=True)
+        run = ref.seq_run(system, wl, pos, d)
+        eligible = run.equivalent
+        tree = trace_nonseq(table, pos, d)
+        ok, chain = order_ok_mask(tree, n, len(table.rows))
+        live = np.flatnonzero(eligible & ok)
+        seq = T.trace(system, RayBundle(pos, d, wl), GLASS)
+        cmp = compare_rows(system, table, seq, chain, live, pos, d)
+        bad = np.flatnonzero(eligible & ~ok)
+        routes = []
+        for i in bad[:5]:
+            mine = tree.ray == i
+            order = np.argsort(tree.depth[mine])
+            routes.append(
+                {
+                    "pos": pos[i].tolist(),
+                    "dir": d[i].tolist(),
+                    "route": [
+                        (int(s), Interaction(int(x)).name)
+                        for s, x in zip(tree.surface[mine][order], tree.interaction[mine][order], strict=True)
+                    ],
+                }
+            )
+        out[name] = {
+            "rays": n,
+            "eligible": int(eligible.sum()),
+            "order_diverged": int(bad.size),
+            "rim": int(tree.rim_absorbed[eligible].sum()),
+            "mismatch": int(tree.medium_mismatch[eligible].sum()),
+            "real_pos": cmp["real_pos"],
+            "real_dir": cmp["real_dir"],
+            "probe_pos_capped": cmp["probe_pos_capped"],
+            "routes": routes,
+        }
+        r = out[name]
+        print(
+            f"{name:20s} elig {r['eligible']:6d} order {r['order_diverged']:4d} rim {r['rim']:4d} mm {r['mismatch']:4d}"
+            f" real {r['real_pos']:.1e} dir {r['real_dir']:.1e} capped {r['probe_pos_capped']:.1e}",
+            flush=True,
+        )
     return out
 
 
@@ -529,7 +683,7 @@ def main() -> None:
     ap.add_argument("--n", type=int, default=20000)
     args = ap.parse_args()
     res = {}
-    parts = "abcdef" if args.part == "all" else args.part
+    parts = "abcdefg" if args.part == "all" else args.part
     with ref.slot():
         for part in parts:
             print(f"--- part {part}", flush=True)
@@ -547,6 +701,8 @@ def main() -> None:
                 res["e"] = part_e(args.n)
             elif part == "f":
                 res["f"] = part_f()
+            elif part == "g":
+                res["g"] = part_g(args.n)
             OUT.with_suffix(f".{args.part}.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
 
 

@@ -146,7 +146,7 @@ def sag_span(surface: Surface, shape: str, a: float, b: float, cx: float, cy: fl
 
 
 def clip_to_slab(p: np.ndarray, d: np.ndarray, lo: float, hi: float, zmin: float, zmax: float) -> tuple[float, float]:
-    """[lo, hi] cut to where the ray's z lies in [zmin, zmax]; a ray parallel to the slab keeps [lo, hi] if inside it."""
+    """[lo, hi] cut to where the ray's z lies in [zmin, zmax]; a ray parallel to the slab keeps [lo, hi] inside it."""
     if not (math.isfinite(zmin) and math.isfinite(zmax)):
         return lo, hi
     if d[2] == 0.0:
@@ -228,8 +228,34 @@ def brute_roots(
     def fn(tt: float) -> float:
         return float(own_g(surface, p, d, np.asarray(tt)))
 
-    roots: list[float] = []
+    # a sag-domain edge between two nodes: the slope is infinite there and a root can sit right next to it, so the grid
+    # gets nodes that close in on the edge from its finite side
     finite = np.isfinite(g)
+    edges = np.flatnonzero(finite[:-1] != finite[1:])
+    if edges.size:
+        added = []
+        for i in edges:
+            good, bad = (float(t[i]), float(t[i + 1])) if finite[i] else (float(t[i + 1]), float(t[i]))
+            for _ in range(70):
+                mid = 0.5 * (good + bad)
+                if mid in (good, bad):
+                    break
+                if math.isfinite(fn(mid)):
+                    good = mid
+                else:
+                    bad = mid
+            width = abs(float(t[i + 1]) - float(t[i]))
+            step = np.logspace(-15.0, math.log10(max(width, 1e-14)), 60)
+            added.append(
+                good + (float(t[i]) - good if finite[i] else float(t[i + 1]) - good) / max(width, 1e-300) * step
+            )
+            added.append(np.array([good]))
+        t = np.unique(np.concatenate([t, *added]))
+        t = t[(t >= t_lo) & (t <= t_hi)]
+        g = own_g(surface, p, d, t)
+        finite = np.isfinite(g)
+
+    roots: list[float] = []
     both = finite[:-1] & finite[1:]
     with np.errstate(invalid="ignore"):
         change = both & (np.sign(g[:-1]) * np.sign(g[1:]) < 0.0)
@@ -611,8 +637,8 @@ def entrance_radius(system: LensSystem) -> float:
 
 
 def own_rays(system: LensSystem, n: int, seed: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """(pos, dir, family) with ``n`` rays per family: 0 collimated fans at fixed fields, 1 point sources on and off axis,
-    2 random start and direction over the forward hemisphere. The first surface vertex is the global origin."""
+    """(pos, dir, family) with ``n`` rays per family: 0 collimated fans at fixed fields, 1 point sources on and off
+    axis, 2 random start and direction over the forward hemisphere. The first surface vertex is the global origin."""
     rng = np.random.default_rng(seed)
     r_in = entrance_radius(system)
     pos, dirs, fam = [], [], []

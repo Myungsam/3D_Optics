@@ -30,6 +30,11 @@ ref = importlib.util.module_from_spec(_spec)
 sys.modules["nonseq_ref"] = ref
 _spec.loader.exec_module(ref)
 
+_f_spec = importlib.util.spec_from_file_location("nonseq_fix", Path(__file__).with_name("p0-v-nonseq_14_rootfix.py"))
+rootfix = importlib.util.module_from_spec(_f_spec)
+sys.modules["nonseq_fix"] = rootfix
+_f_spec.loader.exec_module(rootfix)
+
 from proto import roots as R  # noqa: E402
 from proto.roots import T_EPS, Extent, forward_roots, sag_bounds  # noqa: E402
 
@@ -258,7 +263,8 @@ def score(
     bins: int | None = None,
     plane_seeds: bool = False,
 ) -> dict:
-    """``forward_roots`` on the rays. ``plane_seeds`` runs a variant, not the rule: with the quadric reported as a plane every
+    """``forward_roots`` on the rays. ``plane_seeds`` runs a variant, not the rule: with the quadric reported as a plane
+    every
     non-monotonic ray goes to the bracket search, which shows what the two-distinct-seeds shortcut costs."""
     if not rays:
         return {"rays": 0}
@@ -287,11 +293,16 @@ def evaluate(name: str, surface, ext: Extent, n: int, rng) -> dict:
         exact_quadric = R.T._is_exact_quadric(surface)
         always = score(surface, ext, bounds, rays, plane_seeds=True) if not exact_quadric else None
         fine = score(surface, ext, bounds, rays, plane_seeds=True, bins=256) if not exact_quadric else None
+        ray_p = np.array([r[0] for r in rays])
+        ray_d = np.array([r[1] for r in rays])
+        fix_hits = rootfix.forward_hits_fixed(surface, ray_p, ray_d, ext, bounds)
         chord_bins = [[0, 0] for _ in range(len(CHORD_EDGES) - 1)]
         with_roots = missed = missed_first = plan_missed = extra = n_multi = 0
         mechanisms: dict[str, int] = {}
         first_miss_big_chord = 0
         first_miss_always = first_miss_fine = first_miss_plan = 0
+        fix_missed = fix_first = fix_extra = 0
+        fix_examples = []
         second_duplicate = 0
         examples = []
         for i, (pp, dd, hint) in enumerate(rays):
@@ -324,6 +335,23 @@ def evaluate(name: str, surface, ext: Extent, n: int, rng) -> dict:
             miss = [t for t in want if not got or min(abs(t - v) for v in got) > 1e-6]
             miss_plan = [t for t in want if not got_plan or min(abs(t - v) for v in got_plan) > 1e-6]
             plan_missed += int(bool(miss_plan))
+            got_fix = [t for t in fix_hits.t[i] if np.isfinite(t)]
+            miss_fix = [t for t in want if not got_fix or min(abs(t - v) for v in got_fix) > 1e-6]
+            fix_missed += int(bool(miss_fix))
+            fix_first += int(not got_fix or min(abs(want[0] - v) for v in got_fix) > 1e-6)
+            for t in got_fix:
+                if min(abs(t - v) for v in tr) > 1e-6 and abs(float(ref.own_g(surface, pp, dd, np.asarray(t)))) > 1e-9:
+                    fix_extra += 1
+            if miss_fix and len(fix_examples) < 6:
+                fix_examples.append(
+                    {
+                        "p": pp.tolist(),
+                        "d": dd.tolist(),
+                        "truth": tr[:4],
+                        "found": got_fix,
+                        "chord": tr[1] - tr[0] if len(tr) > 1 else None,
+                    }
+                )
             first_miss_plan += int(not got_plan or min(abs(want[0] - v) for v in got_plan) > 1e-6)
             if always is not None:
                 got_a = [t for t in (always["t1"][i], always["t2"][i]) if np.isfinite(t)]
@@ -341,13 +369,17 @@ def evaluate(name: str, surface, ext: Extent, n: int, rng) -> dict:
                 is_first = abs(miss[0] - want[0]) < 1e-9
                 missed_first += int(is_first)
                 label = diagnose(surface, ext, bounds, pp, dd, miss[0])
-                # the same root twice, a second column that differs from the first by less than a mm-fraction, crowds out a true root
+                # the same root twice: a second column within 1e-6 mm of the first crowds out a true root
                 if len(got) == 2 and abs(got[1] - got[0]) <= 1e-6 and not is_first:
                     label = "second_column_repeats_first_root"
                     second_duplicate += 1
                 mechanisms[label] = mechanisms.get(label, 0) + 1
                 first_miss_big_chord += int(is_first and (chord is None or chord > 1e-3))
-                if len(examples) < 12:
+                keep = len(examples) < 12 or (
+                    label != "second_column_repeats_first_root"
+                    and sum(e.get("mechanism") != "second_column_repeats_first_root" for e in examples) < 12
+                )
+                if keep:
                     examples.append(
                         {
                             "kind": "miss",
@@ -369,6 +401,10 @@ def evaluate(name: str, surface, ext: Extent, n: int, rng) -> dict:
             "missed_first_root_chord_gt_1e-3": first_miss_big_chord,
             "mechanisms": mechanisms,
             "first_missed_plan_rule": first_miss_plan,
+            "fix_missed": fix_missed,
+            "fix_first_missed": fix_first,
+            "fix_extra": fix_extra,
+            "fix_examples": fix_examples,
             "first_missed_variant_always_bracket_16_64": first_miss_always,
             "first_missed_variant_always_bracket_256": first_miss_fine,
             "plan_rule_missed": plan_missed,
@@ -378,7 +414,7 @@ def evaluate(name: str, surface, ext: Extent, n: int, rng) -> dict:
                 for j in range(len(chord_bins))
                 if chord_bins[j][0]
             },
-            "examples": examples[:12],
+            "examples": examples[:24],
         }
     return result
 
@@ -473,7 +509,13 @@ def main() -> None:
             for fam, f in res["families"].items():
                 if f["rays"]:
                     line.append(
-                        f"{fam} {f['rays_with_roots']}/{f['rays']} miss {f['missed']}(first {f['missed_first_root']}, big {f['missed_first_root_chord_gt_1e-3']}) plan {f['plan_rule_missed']}(first {f['first_missed_plan_rule']}) always-bracket first {f['first_missed_variant_always_bracket_16_64']}/{f['first_missed_variant_always_bracket_256']} xtr {f['extra']} >2:{f['rays_gt2_roots']} {f['mechanisms'] or ''}"
+                        f"{fam} {f['rays_with_roots']}/{f['rays']} miss {f['missed']}"
+                        f"(first {f['missed_first_root']}, big {f['missed_first_root_chord_gt_1e-3']})"
+                        f" plan {f['plan_rule_missed']}(first {f['first_missed_plan_rule']})"
+                        f" always-bracket first {f['first_missed_variant_always_bracket_16_64']}"
+                        f"/{f['first_missed_variant_always_bracket_256']}"
+                        f" fix {f['fix_missed']}(first {f['fix_first_missed']}, xtr {f['fix_extra']})"
+                        f" xtr {f['extra']} >2:{f['rays_gt2_roots']} {f['mechanisms'] or ''}"
                     )
             print(name, "|", " | ".join(line), flush=True)
             OUT.with_suffix(f".{args.part}.json").write_text(json.dumps(out, indent=1), encoding="utf-8")

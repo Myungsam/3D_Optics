@@ -149,7 +149,7 @@ def removed_rays() -> dict:
             live = np.flatnonzero(eligible)
             seq_start, seq_along = pos[live], dirs[live]
             ex = None
-            for k, kind, position in table.sequence:
+            for k, kind, _ in table.sequence:
                 if kind == "row":
                     seq_start, seq_along = seq.pos[k, live], seq.dir[k, live]
                     continue
@@ -186,7 +186,8 @@ def main() -> None:
     print("dropped", res["removed"]["total_comparisons_dropped"], "sampled", len(rows))
     for r in sorted(rows, key=lambda v: -v["crossing"])[:40]:
         print(
-            f"{r['file']:22s} S{r['surface']} L={r['crossing']:9.1f} trace {r['trace_pos_err']:.2e} ns {r['nonseq_pos_err']:.2e}"
+            f"{r['file']:22s} S{r['surface']} L={r['crossing']:9.1f}"
+            f" trace {r['trace_pos_err']:.2e} ns {r['nonseq_pos_err']:.2e}"
             f" diff {r['trace_vs_nonseq_pos']:.2e} dirT {r['trace_dir_err']:.1e} dirN {r['nonseq_dir_err']:.1e}"
         )
     OUT.write_text(json.dumps(res, indent=1), encoding="utf-8")

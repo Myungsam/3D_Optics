@@ -1,6 +1,7 @@
 """E6 verifier p0-v-nonseq, check 08: the T_EPS self-root margin (plan line 164, F39) and what a false re-hit does.
 
-F39 says the surface's own root stays ≤ 3.9e-9 mm for cos i > 1e-5, and T_EPS = 1e-7 mm. The lane re-measured 5.08e-9. Here:
+F39 says the surface's own root stays ≤ 3.9e-9 mm for cos i > 1e-5, and T_EPS = 1e-7 mm. The lane re-measured 5.08e-9.
+Here:
 
 - every real surface of the copies, plus deep synthetic surfaces, three part poses (identity, the lane's pose, ten times
   farther), outgoing cos i from 1 to 1e-8, on the sag and at the apex of a cone;
@@ -206,11 +207,15 @@ def main() -> None:
             res["surfaces"].append(row)
             lane = row["poses"]["lane_500"]
             print(
-                f"{name:30s} rays {row['rays']:5d} identity {row['poses']['identity']['bins']['1e-5..1e-3']['max_self_root']:.2e}"
-                f" lane {lane['bins']['cos>=1e-3']['max_self_root']:.2e} {lane['bins']['1e-5..1e-3']['max_self_root']:.2e}"
+                f"{name:30s} rays {row['rays']:5d}"
+                f" identity {row['poses']['identity']['bins']['1e-5..1e-3']['max_self_root']:.2e}"
+                f" lane {lane['bins']['cos>=1e-3']['max_self_root']:.2e}"
+                f" {lane['bins']['1e-5..1e-3']['max_self_root']:.2e}"
                 f" exact {lane['exact_self_root_max_cos_ge_1e-5']:.2e}"
-                f" beyond@{[lane['bins'][b[2]]['beyond_t_eps'] for b in COS_BINS]} false@{[lane['bins'][b[2]]['false_root_within_1e-3'] for b in COS_BINS]}"
-                f" far {row['poses']['far_5000']['bins']['1e-5..1e-3']['max_self_root']:.2e} planted {row['planted_t_eps_1e-12_false_roots']}",
+                f" beyond@{[lane['bins'][b[2]]['beyond_t_eps'] for b in COS_BINS]}"
+                f" false@{[lane['bins'][b[2]]['false_root_within_1e-3'] for b in COS_BINS]}"
+                f" far {row['poses']['far_5000']['bins']['1e-5..1e-3']['max_self_root']:.2e}"
+                f" planted {row['planted_t_eps_1e-12_false_roots']}",
                 flush=True,
             )
         res["route"] = route_grazing(systems)

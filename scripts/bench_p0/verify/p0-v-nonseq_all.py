@@ -1,7 +1,7 @@
 """E6 verifier p0-v-nonseq: every check in one process tree under one CPU slot (preamble rule 8a, one run per lane).
 
-Children inherit the slot through ``common``'s environment variable, so they do not queue again. Each child writes its table
-to the system temp folder and its console lines to ``<temp>/p0-v-nonseq_all.<check>.log``.
+Children inherit the slot through ``common``'s environment variable, so they do not queue again. Each child writes its
+table to the system temp folder and its console lines to ``<temp>/p0-v-nonseq_all.<check>.log``.
 
 Run: uv run python scripts/bench_p0/verify/p0-v-nonseq_all.py [check ...]
 Checks: 11a 05 04real 04syn 04con 06 07 08 09 10 03 01 02
@@ -34,6 +34,19 @@ CHECKS = {
     "08": (MP, "p0-v-nonseq_08_teps.py", []),
     "09": (NO_MP, "p0-v-nonseq_09_speed.py", []),
     "10": (MP, "p0-v-nonseq_10_diverged.py", ["--n", "200000"]),
+    "04ax": (NO_MP, "p0-v-nonseq_04_roots.py", ["--part", "real", "--only", "AX2510", "--n", "800"]),
+    "13": (NO_MP, "p0-v-nonseq_13_gap_table.py", ["--part", "tjbg"]),
+    "14": (NO_MP, "p0-v-nonseq_14_rootfix.py", []),
+    "06fix": (NO_MP, "p0-v-nonseq_06_fullpath.py", ["--synthetic", "--fixed", "--n", "600"]),
+    "04fix": (NO_MP, "p0-v-nonseq_04_roots.py", ["--part", "synthetic", "--n", "800"]),
+    "04realfix": (NO_MP, "p0-v-nonseq_04_roots.py", ["--part", "real", "--n", "800"]),
+    "05cfg": (NO_MP, "p0-v-nonseq_05_filter.py", ["--part", "cfg", "--n", "100000"]),
+    "06syn": (NO_MP, "p0-v-nonseq_06_fullpath.py", ["--synthetic", "--n", "600"]),
+    "11de": (NO_MP, "p0-v-nonseq_11_lane_rays.py", ["--part", "de"]),
+    "12": (MP, "p0-v-nonseq_12_examples.py", []),
+    "01": (MP, "p0-v-nonseq_01_exact.py", []),
+    "02": (NO_MP, "p0-v-nonseq_02_truth.py", []),
+    "03": (MP, "p0-v-nonseq_03_cause.py", []),
 }
 
 

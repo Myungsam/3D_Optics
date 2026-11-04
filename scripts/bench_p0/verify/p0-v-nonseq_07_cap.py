@@ -3,10 +3,10 @@
 (a) ``trend``: the lane's near-parallel rays on ``plate_coordbrk20``, both tracers against the full exact trace from the
     launch, not against the exact crossing of the tree's own last segment (``e6_nonseq._exact_crossing``).
 (b) ``boundary``: on every file, rays selected from a dense launch so that a plane without extent is crossed in fixed
-    bins around the cap (500 to 1e5 mm). Per bin: |trace − tree| in f64, and both against exact on a sample. A jump at some
-    distance, or a difference that exact arithmetic cannot put down to rounding, is what the cap would hide.
-(c) ``planted``: a real defect on the far plane only (the probe moved 1e-8 mm along its normal). Rays within the cap must
-    catch it, rays beyond are blind to it by construction. Says what the cap costs.
+    bins around the cap (500 to 1e5 mm). Per bin: |trace − tree| in f64, and both against exact on a sample. A jump at
+    some distance, or a difference that exact arithmetic cannot put down to rounding, is what the cap would hide.
+(c) ``planted``: a real defect on the far plane only (the probe moved 1e-8 mm along its normal). Rays within the cap
+    must catch it, rays beyond are blind to it by construction. Says what the cap costs.
 (d) ``e6_exact``: the lane's own eligible rays, a sample biased to the extremes, tree and trace against exact, on real
     surfaces and within the cap. What "≤ 1e-9" means once the two tracers cannot share their rounding.
 
@@ -219,7 +219,7 @@ def part_planted(n: int) -> dict:
 
 
 def part_e6_exact(per_file: int) -> dict:
-    """The lane's rays, a sample biased to the extremes of each file, against exact on every compared row within the cap."""
+    """The lane's rays, a sample biased to the extremes of each file, against exact on every compared row in the cap."""
     out = {}
     for name in e6.loadable_files()[0]:
         system = e6.load_system(name)
