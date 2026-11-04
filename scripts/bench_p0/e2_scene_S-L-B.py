@@ -469,6 +469,37 @@ def f26_table(config: JobConfig, ckpt: common.Checkpoint) -> dict[str, Any]:
     )
 
 
+def l3_rule_job(config: JobConfig, ckpt: common.Checkpoint) -> dict[str, Any]:
+    """The final combination's grid under plan line 284 as the job runs it: L1 + L3 at one node with ``l3_rule``, what
+    the rule then did (``lut_rule``), and how that sum differs from the final combination's, bit for bit."""
+    asked = replace(config, levels=drv.LEVELS_POINT, n_env=1, l3_rule=True)
+    key = {"rev": REV, "l3_rule_job": asked.key(), "final": config.key()}
+    found = ckpt.get(key)
+    if found is not None:
+        return found
+    scene = bs.s_l_b()
+    ruled, plain = run_scene(scene, asked), run_scene(scene, config)
+    a, b = drv.Maps.of(ruled), drv.Maps.of(plain)
+    same = all(np.array_equal(x, y) for x, y in ((a.ia, b.ia), (a.ib, b.ib), (a.mutual, b.mutual)))
+    row = {
+        "asked": asked.key(),
+        "final": config.key(),
+        "lut_rule": ruled.lut_rule,
+        "n_nodes": ruled.n_nodes,
+        "n_builds": ruled.n_builds,
+        "n_nodes_final": plain.n_nodes,
+        "n_builds_final": plain.n_builds,
+        "bit_identical": same,
+        "wall_s": ruled.seconds["total"],
+        "wall_s_final": plain.seconds["total"],
+        "seconds": ruled.seconds,
+        "seconds_final": plain.seconds,
+        **drv.change_from(a, b),
+    }
+    print(f"  L3 rule on the final's grid: {ruled.lut_rule}, identical to the final: {same}", flush=True)
+    return ckpt.put(key, row)
+
+
 def l3_on_off(config: JobConfig, base_maps: drv.Maps, ckpt: common.Checkpoint) -> list[dict[str, Any]]:
     """L1 with L3 and without it, at N_env ∈ ladder + N_σ/2 (plan line 284: the rule's own end), against the base."""
     scene = bs.s_l_b()
@@ -690,6 +721,7 @@ def run_f26() -> None:
         table = f26_table(config, ckpt)
         base = _base_maps(case)
         rows = l3_on_off(config, base, ckpt)
+        rule_job = l3_rule_job(config, ckpt)
     full = mt.v_mutual(base.mutual, base.ia, base.ib)
     grids = []
     for n in DET_CHECK:
@@ -699,7 +731,8 @@ def run_f26() -> None:
                 {"det_n": n, "v_area_dev": abs(mt.v_mutual(coarse.mutual, coarse.ia, coarse.ib) - full) / full}
             )
     half_mm = bs.s_l_b().detector.half_width_mm
-    _store(f26=table, l3=rows, base_vs_ray=against_reference(base, RayReference(), half_mm), det_area=grids)
+    versus = against_reference(base, RayReference(), half_mm)
+    _store(f26=table, l3=rows, l3_rule_job=rule_job, base_vs_ray=versus, det_area=grids)
 
 
 def run_envelope() -> None:
@@ -849,6 +882,7 @@ def run_merge() -> None:
             "base_vs_ray": detail.get("base_vs_ray", {}),
             "det_area": detail.get("det_area", []),
             "f26_rows": detail.get("f26", {}).get("rows", []),
+            "l3_rule_job": detail.get("l3_rule_job", {}),
             "l3_rows": [
                 {k: r[k] for k in ("n_env", "l3", "i_rel_l2", "v_usage", "wall_s")} for r in detail.get("l3", [])
             ],
@@ -886,7 +920,8 @@ def notes_of(case: dict[str, Any]) -> list[str]:
     out = [
         "렌즈 팔에는 §6 기준이 없다. 세기의 합격은 기준점과 --brute 대비이고, '광선 기준'은 e2_scene_S-L-B.py의 "
         "독립 비교(광선 + 근축 Gaussian 빔 항)다. §6으로 확인된 수치가 아니다.",
-        "--scans는 이 장면에 없다. AC-36 포락선 FWHM은 e2_scene_S-L-B.py --envelope가 쟀다.",
+        "AC-36 포락선 FWHM: --scans가 필드 256²에서 브루트포스를 재고, e2_scene_S-L-B.py --envelope가 최종 조합을 재어 "
+        "그 브루트포스, 광선 기준, 축 위 §6.5 평판과 비교한다.",
     ]
     if "L1" not in case["final"]["levels"]:
         stop = next(row for row in case["table"] if row["factor"] == "n_env")
@@ -902,6 +937,22 @@ def notes_of(case: dict[str, Any]) -> list[str]:
         f"Nyquist({case['rule']['nyquist_px_per_fringe']:.1f} px/무늬, 하한 4)와 "
         "면적 V 합의 수렴(E2.S-L-B.envelope.json의 params.det_area)이다."
     )
+    rule_job = _load().get("l3_rule_job")
+    if rule_job and rule_job.get("lut_rule"):
+        rule = rule_job["lut_rule"]
+        off = rule["decision"] == "direct"
+        change = (
+            "값이 비트까지 같아 바뀐 것이 없다"
+            if rule_job["bit_identical"]
+            else f"|I| rel L2 {rule_job['i_rel_l2']:.2e} 차이"
+        )
+        out.append(
+            "L3 규칙(계획 284, 4215b1f): 최종 조합은 L0라 L3가 처음부터 없고 규칙도 걸리지 않는다. 같은 격자에서 "
+            f"L1 + L3, N_env = 1로 규칙을 켜면 {rule['excursion_given_rad']:.2f} rad(한도 {F26_LIMIT_RAD})으로 결정은 "
+            f"{rule['decision']}이고, L3는 {'꺼져 모든 σ를 빌드한다' if off else '켜져 있다'}"
+            f"(노드 {rule_job['n_nodes']}, 빌드 {rule_job['n_builds']}, 최종은 노드 {rule_job['n_nodes_final']}, "
+            f"빌드 {rule_job['n_builds_final']}). 최종과 비교하면 {change}."
+        )
     if _load().get("envelope_final", {}).get("rule_row_equals_brute"):
         out.append(
             "--scans의 '규칙' 행은 '브루트포스'와 값이 같다. 계획 284의 L3 규칙이 이 장면에서 L3를 끄고 모든 σ를 "
