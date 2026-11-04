@@ -338,7 +338,7 @@ def arm_maps(
     xi, eta = rel @ m[:3, 0], rel @ m[:3, 1]
     x_mid, x_half = 0.5 * (xi.min() + xi.max()), 0.5 * (xi.max() - xi.min())
     y_mid, y_half = 0.5 * (eta.min() + eta.max()), 0.5 * (eta.max() - eta.min())
-    span = 2.0 * max(x_half, y_half)
+    span = 2.0 * min(x_half, y_half)  # a line focus has no single-valued map either
     if span <= 2.0 * max(det.dx, det.dy):
         return Refused("T0", "near_caustic", f"광선이 검출면에서 {span:.3g} mm 안으로 모인다")
     x_half, y_half = max(x_half, 1e-9), max(y_half, 1e-9)
@@ -525,8 +525,9 @@ def temporal_mutual(
     sigma = np.linspace(band.sigma_lo, band.sigma_hi, 33)
     group = fits[0].group(sigma) - fits[1].group(sigma)
     delta_um = 1e3 * cp.opd_map(a, b)
-    lit = (intensities[0] >= LIT_REL * float(intensities[0].max())) & (
-        intensities[1] >= LIT_REL * float(intensities[1].max())
+    # strict: an arm that left the detector is 0 everywhere and lights nothing, whatever its polynomial says out there
+    lit = (intensities[0] > LIT_REL * float(intensities[0].max())) & (
+        intensities[1] > LIT_REL * float(intensities[1].max())
     )
     d_min, d_max = (float(delta_um[lit].min()), float(delta_um[lit].max())) if lit.any() else (0.0, 0.0)
     frame = sp.frame_d_max(band, group, d_min, d_max, sigma=sigma)
@@ -656,6 +657,8 @@ def preview_t1(
     det = scene_detector(scene)
     up = Upsample(det)
     arms = scene.arms_at(scene.detector.id)
+    if len(arms) != 2:
+        return Refused("T1", "arm_count", f"이 시제품은 두 팔만 합한다: {len(arms)}개")
     paths = [bridged(scene, arm) for arm in arms]
     t_bridge = time.perf_counter()
     for p in paths:
@@ -709,6 +712,8 @@ def preview_t0(scene: Scene, *, rays: int = T0_RAYS, defects: Defects = NO_DEFEC
     det = scene_detector(scene)
     up = Upsample(det)
     arms = scene.arms_at(scene.detector.id)
+    if len(arms) != 2:
+        return Refused("T0", "arm_count", f"이 시제품은 두 팔만 합한다: {len(arms)}개")
     badges = ["미리보기(광선 OPD)"]
     paths = []
     for arm in arms:

@@ -360,6 +360,30 @@ def test_t0_clip_follows_the_wave():
     assert p0 < 0.995 * float(free.arm_intensity[1].sum())
 
 
+@TIERS
+def test_an_arm_that_leaves_the_detector_lights_nothing_and_breaks_nothing(fn):
+    """A drag can throw one arm off the detector: the other arm's beam stays, and no LUT is sized from a polynomial
+    far outside its fit. M2 tilted 40 mrad: 12 mm off a ±6 mm detector, 3 w clear of its edge."""
+    base = s_t(0.0)
+    tilted = (0.0, math.sin(0.04), -math.cos(0.04))
+    moved = replace(base, parts=tuple(replace(p, normal=tilted) if p.id == "M2" else p for p in base.parts))
+    scene = resolved(moved)
+    preview = fn(scene)
+    ia, ib = preview.arm_intensity
+    assert float(ib.sum()) < 1e-3 * float(ia.sum())
+    assert float(np.abs(preview.mutual).max()) < 0.05 * float(ia.max())
+    assert np.all(np.isfinite(preview.intensity))
+
+
+def test_a_scene_without_two_arms_is_refused():
+    base = s_t(0.0)
+    scene = resolved(replace(base, arms=base.arms[:1]))
+    for fn in (e3.preview_t1, e3.preview_t0):
+        result = fn(scene)
+        assert isinstance(result, e3.Refused)
+        assert result.code == "arm_count"
+
+
 def test_fit_degree_defect_shows_in_the_residual():
     scene = resolved(s_l())
     coarse = e3.preview_t0(scene, defects=e3.Defects(fit_degrees=(2,)))
