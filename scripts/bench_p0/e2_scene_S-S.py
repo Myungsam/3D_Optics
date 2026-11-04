@@ -397,6 +397,26 @@ def l5_block(entry: dict[str, Any] | None) -> dict[str, Any] | None:
     }
 
 
+def _ladder_row(row: dict[str, Any]) -> dict[str, Any]:
+    """One rung of the protocol: refused by the tilt rule, a detector judged from the base map, or a job."""
+    head = {"factor": row["factor"], "value": row["value"]}
+    if "refused" in row:
+        return {**head, "refused": row["refused"]}
+    if row.get("no_job"):
+        return {**head, **{k: row[k] for k in ("det_n", "no_job", "kernel", "change", "other_kernels")}}
+    score = row["score"]
+    return {
+        **head,
+        "m": row["m"],
+        "det_n": row["det_n"],
+        "change": row["change"],
+        "v_pixel_usage": score["v_pixel_usage"],
+        "v_area_usage": score["v_area_usage"],
+        "i_rel_l2_ref": score["i_rel_l2_ref"],
+        "wall_s": row["wall_s"],
+    }
+
+
 def case_row(
     case: dict[str, Any], brute: dict[str, Any] | None, timed: dict[str, Any] | None, l5: dict[str, Any] | None
 ) -> dict[str, Any]:
@@ -409,26 +429,7 @@ def case_row(
     u = a_mm * scan["d_um"] * 1e-3 / (bs.LED_UM * 1e-3 * bs.COLLIMATOR_F_MM)
     usage = {"v_area": score["v_area_usage"], "v_pixel": score["v_pixel_usage"], "i": score["i_rel_l2_ref"] / LIMIT_I}
     worst = max(usage.values())
-    ladder = [
-        {
-            "factor": t["factor"],
-            "value": t["value"],
-            **(
-                {"refused": t["refused"]}
-                if "refused" in t
-                else {
-                    "m": t["m"],
-                    "det_n": t["det_n"],
-                    "change": t["change"],
-                    "v_pixel_usage": t["score"]["v_pixel_usage"],
-                    "v_area_usage": t["score"]["v_area_usage"],
-                    "i_rel_l2_ref": t["score"]["i_rel_l2_ref"],
-                    "wall_s": t["wall_s"],
-                }
-            ),
-        }
-        for t in case["table"]
-    ]
+    ladder = [_ladder_row(t) for t in case["table"]]
     return {
         "case": case["label"],
         "u": u,
@@ -454,6 +455,7 @@ def case_row(
         "brute_wall_s": None if brute is None else brute["brute_row"]["wall_s"],
         "chosen": case["chosen"],
         "ladder": ladder,
+        "det_controls": case.get("det_controls"),
         "l5": l5_block(l5),
     }
 
