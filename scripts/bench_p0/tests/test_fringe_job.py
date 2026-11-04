@@ -11,6 +11,7 @@ import math
 from dataclasses import replace
 
 import common
+import e2_samples as e2
 import numpy as np
 import pytest
 from proto import accel
@@ -18,7 +19,15 @@ from proto import compose as cmp
 from proto import metrics as mt
 from proto import references as rf
 from proto.bridge import emitter_input, pipeline, run_arm
-from proto.fringe_job import GridRuleViolation, JobConfig, detector_of, l5_validity, plan_job, run_scene
+from proto.fringe_job import (
+    GridRuleViolation,
+    JobConfig,
+    arm_coefficient,
+    detector_of,
+    l5_validity,
+    plan_job,
+    run_scene,
+)
 from proto.scene_path import arm_path, scene_led
 
 from optray.contracts.wave_types import GridSpec
@@ -218,6 +227,20 @@ def test_window_straddling_frame_and_its_negative_controls() -> None:
         >= 0.9
     )
     assert _at_opd(run_scene(bright, JobConfig(field_n=128, det_n=512, levels=BRUTE, **FAST)), bright, 49.0)[0] < 1e-3
+
+
+def test_demodulated_v_gates_the_job_and_not_the_estimators_bias() -> None:
+    """S-T at α = 2 mrad: V changes fast across the frame, and the low-pass alone misses the exact map by more than the
+    limit. The gate is job against reference, both through the estimator, and it can fail: on a frame whose centre sits
+    12 µm off, N = 14's alias at 31.8 µm reaches the lit pixels. At α = 2 with OPD 0 it would not reach them."""
+    scene = bs.s_t(2.0, 6.0)
+    reference = rf.UnfoldedScene(scene).pixel_maps(64)
+    grid = {"field_n": 128, "det_n": 512, "levels": BRUTE, **FAST}
+    good = e2.score(run_scene(scene, JobConfig(**grid)), scene, reference)
+    assert good["v_demod_usage"] < 0.25
+    assert good["v_demod_bias_usage"] > good["v_demod_usage"]
+    planted = e2.score(run_scene(scene, JobConfig(n_sigma=14, **grid)), scene, reference)
+    assert planted["v_demod_usage"] > 1.0
 
 
 def test_d_max_from_the_frame_centre_is_caught_by_the_pixels() -> None:
@@ -531,6 +554,47 @@ def test_emitter_fields_equal_point_field(n: int) -> None:
                 assert mt.rel_l2(np.asarray(mine.u), np.asarray(exact.u)) < 1.5e-6
                 assert (mine.dx, mine.n, mine.s_mm, mine.ref_R) == (exact.dx, exact.n, exact.s_mm, exact.ref_R)
                 assert mine.frame == exact.frame
+
+
+def test_emitter_fields_on_a_straight_twin_use_the_twin_distance() -> None:
+    """S-LI has no collimator first: the folded path enters at the splitter, 150 mm from the emitter, its straight twin
+    at the lens, 400 mm. The fast field is the sphere about the emitter from the plane it lies on, or the replay is
+    wrong."""
+    scene = bs.s_li()
+    plan = plan_job(scene, JobConfig(field_n=128, det_n=128, m=(3, 3), surface_model="straight"))
+    for arm, built in zip(plan.arms, plan.centre_arms, strict=True):
+        assert arm.twin is not None
+        straight = arm.twin.straight
+        assert straight.source.distance_mm == pytest.approx(400.0)
+        assert arm.fields.r0 == pytest.approx(400.0)
+        xy = (0.05, -0.03)
+        exact = emitter_input(straight, arm.plane, plan.led, scene.source.wl_um, xy, plan.na)[0]
+        assert mt.rel_l2(np.asarray(arm.fields.field(scene.source.wl_um, xy).u), np.asarray(exact.u)) < 1.5e-6
+        out = built.replay(exact)
+        assert not any(code == "energy_loss" for code, _ in built.cache.replay_warnings())
+        assert float(np.sum(np.abs(np.asarray(out.u)) ** 2)) > 0.0
+
+
+def test_arms_entering_on_different_planes_keep_the_source_between_them() -> None:
+    """A point source lights each arm's first operator at its own distance, 150 and 250 mm on S-LI's folded path. Each
+    field has peak 1 on its plane, so the job scales it by 1/r0: a balanced interferometer has equal arms and V = 1, the
+    folded and the straight paths the same intensity. Before: power ratio 2.78, V 0.882, folded vs straight 0.999."""
+    scene = bs.s_li()
+    grid = {"field_n": 128, "det_n": 128, "m": (3, 3)}
+    folded = run_scene(scene, JobConfig(surface_model="ray", **grid))
+    straight = run_scene(scene, JobConfig(surface_model="straight", **grid))
+    assert float(folded.arm_intensity[0].sum() / folded.arm_intensity[1].sum()) == pytest.approx(1.0, rel=2e-3)
+    assert mt.v_mutual(folded.mutual[(0, 1)], *folded.arm_intensity) == pytest.approx(1.0, abs=2e-3)
+    assert mt.v_mutual(straight.mutual[(0, 1)], *straight.arm_intensity) == pytest.approx(1.0, abs=2e-3)
+    assert mt.rel_l2(straight.intensity, folded.intensity) < 5e-3
+
+
+def test_arms_on_one_plane_keep_their_coefficients_exactly() -> None:
+    """With a collimator first both arms enter on its plane and nothing is scaled, down to the last bit."""
+    for scene in (bs.s_t(), bs.s_s(132.5), bs.s_ts(133.0), bs.s_d(2.0), bs.s_l_b()):
+        plan = plan_job(scene, JobConfig(field_n=128, det_n=128, surface_model="straight"))
+        for arm, tokens in zip(plan.arms, scene.arms_at(scene.detector.id), strict=True):
+            assert arm.coeff == arm_coefficient(scene, tokens.path)
 
 
 def test_emitter_fields_refuse_what_they_do_not_model() -> None:
