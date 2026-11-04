@@ -5,8 +5,8 @@ and commit). ``OPTRAY_BENCH_QUICK=1`` is a smoke test: two files, one pose, one 
 
 Gating (the plan's row): ``mirror_fold``, ``MPD124-M01``, ``PS810-A``, ``plate_coordbrk20``, ``45-089``, ``AL100200G``
 rebuilt through the bridge with ``extent_apertures=False``, laser 0.6328 µm, w0 = 1 mm (MPD124 2 mm, AL100200G 5 mm),
-waist at s = −20 mm. Original and bridge are compared at the **same s**, in front of and behind every surface, at the surface
-and at the end plane: frame ≤ 1e-11 mm, chief OPL ≤ 1e-9 mm, complex ``u`` rel L2 ≤ 1e-6. Each file runs in four rigid
+waist at s = −20 mm. Original and bridge are compared at the **same s**, in front of and behind every surface, at the
+surface and at the end plane: frame ≤ 1e-11 mm, chief OPL ≤ 1e-9 mm, complex ``u`` rel L2 ≤ 1e-6. Each file runs in four rigid
 poses (the part and the source moved together, plan line 313), on 256² (cap 512²) and on the default 512² (cap 2048²),
 through the analysis segment and through ``input_field``. The row names no pose or grid; these are this script's choice.
 
@@ -454,7 +454,7 @@ def f36_case(r_over_w: float, grid_name: str) -> dict[str, Any]:
 
 
 def intensity_rel_l2_any_grid(a: Field, b: Field) -> float:
-    """Intensity rel L2 of ``b`` against ``a`` on ``a``'s grid; ``b`` is interpolated (order-3 spline) if its differs."""
+    """Intensity rel L2 of ``b`` against ``a`` on ``a``'s grid; ``b`` is interpolated (order 3) if its grid differs."""
     ia = np.abs(a.u.astype(np.complex128)) ** 2
     ib = np.abs(b.u.astype(np.complex128)) ** 2
     if not same_grid(a, b):
