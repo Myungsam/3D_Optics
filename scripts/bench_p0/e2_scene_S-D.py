@@ -645,6 +645,8 @@ def case_notes() -> list[str]:
             if "change" in r and not e2.passes_quarter(r["change"])
         ]
         grids = f"필드 {case['final']['field_n']}, 검출 {row['det_n']}, N_env {row['n_nodes']}, N_σ {row['n_sigma']}"
+        rule = row.get("lut_rule") or {}
+        grids += f", L3 규칙 {rule.get('decision')} ({rule.get('excursion_given_rad', float('nan')):.1e} rad)"
         margin = f"V 사용률 {score['v_pixel_usage']:.4f}, 세기 rel L2 {score['i_rel_l2_ref']:.2e}"
         ladder = "; ".join(lost) or "없음 (바닥까지 통과)"
         notes.append(
@@ -664,10 +666,14 @@ def minus213_note(minus: dict[str, Any]) -> str:
     off = f"규칙 V {minus['window_off_rule']['v']:.4f}, 상한의 N V {minus['window_off_cap']['v']:.4f}"
     rule_v = minus["inside_rule"]["score"]["v_pixel_lit_max"]
     cap_v = minus["inside_cap"]["score"]["v_pixel_lit_max"]
+    usage_off = minus["window_off_rule"]["v"] / float(mt.v_tolerance(0.0))
     return (
         f"{NOTE_CASE} 계획 698, 779의 −213 µm: 창 {minus['rule']['window_um']:.2f} µm 밖이라 창을 켜면 어떤 표본에서도 "
         f"V = 0 ({on_n} 모두). 표본을 시험하는 프레임이 아니다. 창을 끄면 {off}, 참값 {minus['v_true']:.1e}. "
-        f"창을 켜고 상한이 보이는 프레임은 {INSIDE_WINDOW_UM:g} µm: 규칙 V {rule_v:.1e}, 상한 V {cap_v:.3f}."
+        f"창을 켜고 상한이 보이는 프레임은 {INSIDE_WINDOW_UM:g} µm: 규칙 V {rule_v:.1e}, 상한 V {cap_v:.3f}. "
+        f"창을 끈 규칙의 픽셀 허용치 사용률 {usage_off:.2f}가 1을 넘는 뜻: 규칙의 N_σ는 D_max 상한 2·spread + 6Δ로 창 "
+        f"안만 보장하고(F32), 그 밖은 창이 0으로 둔다는 전제다. 작업에는 창이 항상 있어 결함은 아니고, 창이 없으면 안 "
+        f"된다는 증거다. {PAST_WINDOW_UM:g} µm에서 창을 끄면 V {minus['window_off_past']['v']:.3f}."
     )
 
 
