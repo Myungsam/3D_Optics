@@ -496,6 +496,39 @@ def test_paraxial_focuses_at_plus_f_and_agrees_with_trace() -> None:
     assert np.all(t > 0.0)
 
 
+def test_the_worst_value_is_traced_to_trace_and_not_to_the_nonsequential_tracer() -> None:
+    """Plan line 410 wants a cause per file. On plate_coordbrk20 the exact crossing shows which tracer lost it."""
+    name = "plate_coordbrk20.zmx"
+    system = e6_nonseq.load_system(name)
+    table = build_table(system, system.wavelengths_um[system.primary_wl_index], GLASS)
+    pos, dirs, _ = e6_nonseq.launch_rays(system, table, np.random.default_rng(e6_nonseq.seed_of(name)))
+    case = e6_nonseq.compare(system, table, pos, dirs, GLASS)
+    assert case["surfaces"]["pos_max"] < 1e-12  # the real surfaces are not where the value comes from
+    assert case["near"]["pos_max"] < 1e-11
+    cause = e6_nonseq.cause_of(system, table, pos, dirs, GLASS, case)
+    assert cause["surface"] == 5 and cause["exact"]["t_mm"] > 1e4
+    assert cause["exact"]["trace_pos_err_mm"] == pytest.approx(case["pos_max"], rel=0.01)
+    assert cause["exact"]["nonseq_pos_err_mm"] < 1e-2 * cause["exact"]["trace_pos_err_mm"]
+
+
+def test_cause_reads_a_probe_before_the_first_real_surface() -> None:
+    """PS810-A's S1 dummy comes first: its crossing starts at the launch, not at the last surface of the table."""
+    system, table = table_of("PS810-A")
+    p, d = np.array([[0.0, 1.0, -20.0]]), unit([[0.0, 0.01, 1.0]])
+    case = {"worst": {"pos": {"ray": 0, "surface": 1, "value": 0.0}}}
+    exact = e6_nonseq.cause_of(system, table, p, d, GLASS, case)["exact"]
+    assert exact["t_mm"] == pytest.approx(20.0 / d[0, 2], rel=1e-12)
+    assert exact["trace_pos_err_mm"] < 1e-12 and exact["nonseq_pos_err_mm"] < 1e-12
+
+
+def test_near_parallel_trend_shows_traces_error_growing_and_the_trees_staying_small() -> None:
+    trend = e6_nonseq.near_parallel_trend(GLASS)
+    assert all(row["valid"] for row in trend)
+    errors = [row["trace_pos_err_mm"] for row in trend]
+    assert errors[-1] > 1e3 * errors[1] > 0.0
+    assert all(row["nonseq_pos_err_mm"] < 1e-14 * row["t_image_mm"] + 1e-12 for row in trend)
+
+
 def test_negative_controls_of_e6_catch_planted_defects() -> None:
     """Every planted defect must move its estimator past the limit (preamble rule 5)."""
     for control in e6_nonseq.planted_defects(GLASS, scale=0.02):

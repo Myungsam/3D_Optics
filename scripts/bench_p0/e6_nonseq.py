@@ -48,18 +48,19 @@ from proto.roots import BINS, BINS_ODDASPHE, T_EPS, Extent, RootStats, brute_roo
 from optray.contracts.glass_types import GlassProvider
 from optray.contracts.optics_types import RayBundle, RayFailure
 from optray.contracts.zmx_types import LensSystem, build_system, make_surface
+from optray.geometry.frames import surface_frames
 from optray.glass.catalog import default_glass_provider
 from optray.trace import tracer as T
 from optray.zmx.load import load_zmx
 
 EXP = "E6"
-REV = 7  # raise when the code behind a checkpointed value changes
+REV = 8  # raise when the code behind a checkpointed value changes
 EXPECTED_FILES = 21
 LIMIT_POS_MM = 1e-9
 LIMIT_DIR = 1e-12
 LIMIT_OPL_MM = 1e-9
 RECOVERY_MAX_MM = 1e-6
-ANGLE_BINS_DEG = ((0.0, 1.0, "le_1deg"), (1.0, 20.0, "le_20deg"), (20.0, 90.0, "gt_20deg"))
+ANGLE_BINS_DEG = ((0.0, 1.0, "le_1deg"), (1.0, 20.0, "le_20deg"), (20.0, 180.0, "gt_20deg"))
 LAUNCH_MM = 200.0
 NEAR_SEGMENT_MM = 2000.0
 SURVEY_FAMILIES = ("axial", "on_surface", "grazing", "chord", "tangent")
@@ -317,7 +318,7 @@ def cause_of(system: LensSystem, table: SurfaceTable, pos: np.ndarray, dirs: np.
     surface = case["worst"]["pos"]["surface"]
     p, d = pos[[ray]], dirs[[ray]]
     seq = T.trace(system, RayBundle(p, d, table.wl_um), glass)
-    frames = nonseq.surface_frames(system)
+    frames = surface_frames(system)
     rows = []
     for k in range(1, seq.pos.shape[0]):
         rot = np.array(frames[k].matrix)[:3, :3]
@@ -338,16 +339,18 @@ def cause_of(system: LensSystem, table: SurfaceTable, pos: np.ndarray, dirs: np.
         "input_theta_deg": float(np.degrees(np.arccos(d[0, 2]))),
         "rows": rows,
     }
-    kinds = {k: (kind, position) for k, kind, position in table.sequence}
-    kind, position = kinds[surface]
+    index = next(i for i, entry in enumerate(table.sequence) if entry[0] == surface)
+    _, kind, position = table.sequence[index]
     if kind == "probe" and table.probes[position].surface.curv == 0.0:
         chain = chains(trace_nonseq(table, p, d), 1)
-        level = len(table.rows) - 1
+        rows_before = [entry[2] for entry in table.sequence[:index] if entry[1] == "row"]
+        if rows_before:  # the segment that leads to the probe starts at the last real surface before it
+            start, along, opl = (getattr(chain, name)[rows_before[-1]] for name in ("pos", "dir", "opl"))
+        else:
+            start, along, opl = p, d, np.zeros(1)
         probe = table.probes[position]
-        exact, exact_opl, t = _exact_crossing(probe, chain.pos[level, 0], chain.dir[level, 0], chain.opl[level, 0])
-        here_pos, here_opl, _ = probe_crossing(
-            probe, chain.pos[level], chain.dir[level], chain.opl[level], probe.n_before
-        )
+        exact, exact_opl, t = _exact_crossing(probe, start[0], along[0], opl[0])
+        here_pos, here_opl, _ = probe_crossing(probe, start, along, opl, probe.n_before)
         with decimal.localcontext(prec=60):
             out["exact"] = {
                 "t_mm": float(t),
@@ -1091,6 +1094,7 @@ def main() -> None:
         ),
     ]
     clean = all(worst[key][key] == 0 for key in ("rim_absorbed", "medium_mismatch", "order_diverged"))
+    clean = clean and len(names) == EXPECTED_FILES and criteria[-1].passed  # only an error above its limit can recover
     verdict, recovery = verdict_of(criteria, worst_pos, worst_opl, clean)
 
     missed_rows = {}
@@ -1172,6 +1176,8 @@ def main() -> None:
         f"{max(r['missed_root_plan_rule_sequential'] for r in rows):.3g}.",
         "plan 158의 22-155 시험은 S1에 명시 구경(CLAP 2.7)이 있어 빔이 렌즈를 비켜 가는 경우로 읽었다: "
         "렌즈 옆 통과, 흡수 0.",
+        "plan에 없는 두 가지를 시제품에 더했다(M1에서 채택 여부 결정): 현을 따라 단조임이 보장되면 "
+        "보조 탐색을 건너뛰는 기울기 상한, 한 구간 안에 든 근 쌍을 찾는 극값 탐색.",
     ]
     common.write_result(
         EXP,
