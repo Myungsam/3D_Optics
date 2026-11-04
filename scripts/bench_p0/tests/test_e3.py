@@ -6,9 +6,12 @@ the scene grids. Nothing asserts on wall-clock speed: that is the experiment's, 
 
 from __future__ import annotations
 
+import json
 import math
+import shutil
 from dataclasses import replace
 
+import common
 import e3_preview as e3
 import numpy as np
 import pytest
@@ -330,6 +333,142 @@ def test_t0_refuses_an_image_plane_and_t1_still_answers():
     t1 = e3.preview_t1(scene)
     assert isinstance(t1, e3.Preview)
     assert "공간 대비 없음" in t1.badges
+
+
+def test_s_li_arms_carry_one_emitter_brightness():
+    """The defect p0-e2-extra found in the job: the arms enter 150 and 250 mm from the emitter, ``point_field`` sets
+    each plane's peak to 1, and the arms' power then differs by (250/150)², so balanced S-LI read V = 0.882."""
+    scene = resolved(s_li())
+    preview = e3.preview_t1(scene)
+    ia, ib = preview.arm_intensity
+    assert float(ib.sum()) / float(ia.sum()) == pytest.approx(1.0, abs=1e-3)
+    assert mt.v_mutual(preview.mutual, ia, ib) == pytest.approx(1.0, abs=2e-3)
+
+
+def test_t1_arm_powers_follow_t0_where_the_arms_enter_on_different_planes():
+    """T0 has one reference plane for every arm by construction, so it is the referee, arm by arm, in absolute power."""
+    scene = resolved(e3.s_li_defocused())
+    t0, t1 = e3.preview_t0(scene), e3.preview_t1(scene)
+    assert isinstance(t0, e3.Preview)
+    for arm in (0, 1):
+        assert float(t1.arm_intensity[arm].sum()) == pytest.approx(float(t0.arm_intensity[arm].sum()), rel=0.01)
+    assert e3.phase_compare(t0, t1)["phase_rms_waves"] <= 0.02
+
+
+def test_negative_control_each_plane_at_peak_one_restores_the_defect():
+    scene = resolved(s_li())
+    planted = e3.preview_t1(scene, defects=e3.Defects(per_plane_peak=True))
+    ia, ib = planted.arm_intensity
+    assert float(ib.sum()) / float(ia.sum()) == pytest.approx((250.0 / 150.0) ** 2, rel=1e-3)
+    assert mt.v_mutual(planted.mutual, ia, ib) == pytest.approx(2.0 * (5.0 / 3.0) / (1.0 + (5.0 / 3.0) ** 2), abs=1e-3)
+
+
+def test_the_arm_scale_touches_nothing_where_the_arms_share_a_plane():
+    """Every scene with a collimator first, and a laser: the scale is exactly 1, so their bits are as before."""
+    for scene0 in (s_t(2.0), s_mich_l(1.0)):
+        scene = resolved(scene0)
+        for arm in _arms(scene):
+            path = e3.bridged(scene, arm)
+            assert e3.emitter_scale(path, e3.t1_build(scene, path)) == 1.0
+    scene = resolved(s_t(2.0))
+    assert np.array_equal(
+        e3.preview_t1(scene).intensity, e3.preview_t1(scene, defects=e3.Defects(per_plane_peak=True)).intensity
+    )
+
+
+def test_s_li_arms_keep_their_power_and_focus_on_the_image_plane():
+    """The job's other S-LI defect, a sphere from the wrong distance, defocuses and loses power; T1 shows neither."""
+    row = e3.check_s_li()
+    assert [arm["r0_mm"] for arm in row["arms"]] == [150.0, 250.0]
+    for arm in row["arms"]:
+        assert arm["p_out_over_p_in"] == pytest.approx(1.0, abs=1e-3)
+    for w in row["spot_w_um"]:
+        assert w == pytest.approx(row["w_local_target_um"], rel=0.05)
+
+
+def test_the_scale_is_exactly_one_on_every_other_timed_case():
+    """What lets ``--s-li`` keep the other numbers: a plane-only check, so it holds without building anything."""
+    scales = e3.scale_on_timed_cases()
+    assert set(scales) == {label for label, _ in e3.TIMED_CASES}
+    assert all(value == 1.0 for rows in scales.values() for value in rows)
+
+
+def test_s_li_update_changes_s_li_only_and_says_where_the_rest_came_from(tmp_path, monkeypatch):
+    for name in ("E3.json", "E3.detail.json"):
+        shutil.copy(common.RESULTS / name, tmp_path / name)
+    monkeypatch.setenv("OPTRAY_BENCH_RESULTS_DIR", str(tmp_path))
+    before = common.read_result("E3")
+    keep = before["params"].get("full_run_commit") or before["env"]["git_commit"]
+    e3.update_s_li()
+    after = common.read_result("E3")
+    assert after["params"]["full_run_commit"] == keep
+    assert after["timing"] == before["timing"]
+    assert after["verdict"] == before["verdict"]
+    old_rows = {(c["name"], c["case"]): c["value"] for c in before["criteria"] if "S-LI 균형" not in c["name"]}
+    new_rows = {(c["name"], c["case"]): c["value"] for c in after["criteria"] if "S-LI 균형" not in c["name"]}
+    assert new_rows == old_rows
+    s_li_row = next(c for c in after["criteria"] if "S-LI 균형" in c["name"])
+    assert s_li_row["passed"]
+    assert sum(c["name"] == e3.S_LI_CONTROL for c in after["negative_controls"]) == 1
+    assert any(keep in note for note in after["notes_ko"])
+    assert after["params"]["accuracy"]["s_s"] == before["params"]["accuracy"]["s_s"]
+    e3.update_s_li()  # a second time: still one control, still the full run's commit
+    again = common.read_result("E3")
+    assert again["params"]["full_run_commit"] == keep
+    assert sum(c["name"] == e3.S_LI_CONTROL for c in again["negative_controls"]) == 1
+
+
+def _stored_full_run(tmp_path, monkeypatch, *, official):
+    """``main`` over stored numbers, nothing timed: the results folder a copy, ``run_timing`` handing back the table."""
+    for name in ("E3.json", "E3.detail.json"):
+        shutil.copy(common.RESULTS / name, tmp_path / name)
+    monkeypatch.setenv("OPTRAY_BENCH_RESULTS_DIR", str(tmp_path))
+    e3.update_s_li()  # a drain keeps the accuracy of the E3.json it finds: that one must hold S-LI's check
+    stored = common.read_result("E3")
+    detail = json.loads((tmp_path / "E3.detail.json").read_text(encoding="utf-8"))
+    timing = {
+        "table": detail["timing"],
+        "warm_t1": stored["timing"]["warm_t1"],
+        "calibration_ms": [1.0, 1.0],
+        "load_before": None,
+        "load_after": None,
+        "threads": "시험",
+    }
+    record = common.TimedRecord(official=official, gpu=False, power={})
+    monkeypatch.setattr(e3, "run_timing", lambda cases, runs: (timing, record))
+    return stored, detail
+
+
+def test_main_writes_a_full_run(tmp_path, monkeypatch):
+    stored, detail = _stored_full_run(tmp_path, monkeypatch, official=False)
+    monkeypatch.setattr(e3, "run_accuracy", lambda: stored["params"]["accuracy"])
+    monkeypatch.setattr(e3, "budget_probe", lambda cases: detail["budget_probe"])
+    e3.main([])
+    result = common.read_result("E3")
+    assert result["verdict"] == "복구"
+    assert result["timing"]["adopted"] == "T0"
+    assert result["timing"]["t1_worst"] == stored["timing"]["t1_worst"]
+    assert "full_run_commit" not in result["params"]
+    assert any("S-LI 결상면" in note and "팔 전력비" in note for note in result["notes_ko"])
+    assert any("한 팔 렌즈 5° 기움" in note for note in result["notes_ko"])
+
+
+def test_main_in_the_drain_keeps_the_accuracy_it_finds_and_times_again(tmp_path, monkeypatch):
+    """The drain's branch (``run_all.py --timed``), its clock replaced: no dense sum runs, S-LI's criterion comes along,
+    and the budget probe stays out."""
+    stored, _ = _stored_full_run(tmp_path, monkeypatch, official=True)
+    monkeypatch.setenv("OPTRAY_BENCH_OFFICIAL", "1")
+
+    def must_not_run():
+        raise AssertionError("the drain keeps the accuracy part")
+
+    monkeypatch.setattr(e3, "run_accuracy", must_not_run)
+    e3.main([])
+    result = common.read_result("E3")
+    assert result["timing"]["official"] is True
+    assert result["params"]["accuracy"]["s_s"] == stored["params"]["accuracy"]["s_s"]
+    assert any("S-LI 균형" in c["name"] and c["passed"] for c in result["criteria"])
+    assert any(stored["env"]["git_commit"] in note for note in result["notes_ko"])
 
 
 def test_t0_marks_a_beam_past_its_rayleigh_range():
