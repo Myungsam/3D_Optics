@@ -349,7 +349,12 @@
    256,
    512,
    1024,
+   1536,
    2048
+  ],
+  "n_max": [
+   2048,
+   4096
   ],
   "detector_n": [
    128,
@@ -2028,6 +2033,158 @@
     "wall_s_provisional": 9.333844299893826
    },
    {
+    "case": "S-L 필드 1536²",
+    "v": 0.9809172659609842,
+    "v_r1": 0.9844845836872885,
+    "v_r2": 0.9809173760825124,
+    "v_dev_rel_r1": 0.003623538433627201,
+    "v_dev_rel_r2": 1.1226381641777655e-07,
+    "v_pixel_dev_rel_r1": 2.3624237232984477e-05,
+    "v_pixel_dev_rel_r2": 7.399340470916581e-06,
+    "signal_rms_rad": 0.17589575230301951,
+    "r1_abs_rms_rad": 0.032510476649917026,
+    "r1_rms_rad": 0.019294617458247478,
+    "r1_flat_rms_rad": 0.03742238030498889,
+    "r2_abs_rms_rad": 0.0057555887694662215,
+    "r2_rms_rad": 0.0019239211554271276,
+    "r2_piston_rad": -0.00542451191370995,
+    "px_per_fringe_field_a_lit": 21.68721828155871,
+    "dx_field_a_mm": 0.07469977347633186,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19421,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 47.15703609993216
+   },
+   {
+    "case": "S-L 필드 2048², n_max 4096",
+    "v": 0.9808298691026257,
+    "v_r1": 0.9844845836872885,
+    "v_r2": 0.9809173760825124,
+    "v_dev_rel_r1": 0.003712312661082466,
+    "v_dev_rel_r2": 8.920932794173063e-05,
+    "v_pixel_dev_rel_r1": 2.352019781799107e-05,
+    "v_pixel_dev_rel_r2": 7.5033831136611135e-06,
+    "signal_rms_rad": 0.17585139607547803,
+    "r1_abs_rms_rad": 0.04157254608905208,
+    "r1_rms_rad": 0.0214342250769829,
+    "r1_flat_rms_rad": 0.03756151062617561,
+    "r2_abs_rms_rad": 0.016071840821885754,
+    "r2_rms_rad": 0.006078792266718846,
+    "r2_piston_rad": -0.014877919539587305,
+    "px_per_fringe_field_a_lit": 21.574440730471295,
+    "dx_field_a_mm": 0.07469977347633186,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19411,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 64.88189369998872
+   },
+   {
+    "case": "S-L 평면 마주봄 필드 2048²",
+    "v": 0.9976842437843063,
+    "v_r1": 0.9988486741218556,
+    "v_r2": 0.9977247880460016,
+    "v_dev_rel_r1": 0.0011657725216214884,
+    "v_dev_rel_r2": 4.063671884379245e-05,
+    "v_pixel_dev_rel_r1": 1.260401269316911e-05,
+    "v_pixel_dev_rel_r2": 1.09710178238085e-06,
+    "signal_rms_rad": 0.04388643765542725,
+    "r1_abs_rms_rad": 0.03127069276906476,
+    "r1_rms_rad": 0.020219409918289893,
+    "r1_flat_rms_rad": 0.04133597065741239,
+    "r2_abs_rms_rad": 0.003392599564175387,
+    "r2_rms_rad": 0.0011546919232704573,
+    "r2_piston_rad": -0.003190049977526789,
+    "px_per_fringe_field_a_lit": 122.50436707847574,
+    "dx_field_a_mm": 0.0690834306932231,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19757,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 58.995062900008634
+   },
+   {
+    "case": "S-L-AL 볼록 w0 3 필드 2048²",
+    "v": 0.9852450929273244,
+    "v_r1": 0.9866103184296154,
+    "v_r2": 0.9853414662706178,
+    "v_dev_rel_r1": 0.0013837535213132954,
+    "v_dev_rel_r2": 9.780705125314225e-05,
+    "v_pixel_dev_rel_r1": 1.4796815489924755e-07,
+    "v_pixel_dev_rel_r2": 3.2844505329094545e-07,
+    "signal_rms_rad": 0.1588203738287083,
+    "r1_abs_rms_rad": 0.02363556296689094,
+    "r1_rms_rad": 0.01131950734961271,
+    "r1_flat_rms_rad": 0.01978585452090286,
+    "r2_abs_rms_rad": 0.012563465135933023,
+    "r2_rms_rad": 0.005010425064172718,
+    "r2_piston_rad": -0.011521126893976137,
+    "px_per_fringe_field_a_lit": 22.137125448237423,
+    "dx_field_a_mm": 0.2226687761619412,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19789,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 46.592505900072865
+   },
+   {
     "case": "S-L w0 0.25",
     "v": 0.9559421347068877,
     "v_r1": 0.9999996170588448,
@@ -2783,6 +2940,38 @@
     "wall_s_provisional": 5.6952005999628454
    }
   ],
+  "route_summary": {
+   "debye": {
+    "cases": 34,
+    "worst_case": "S-L 필드 2048², n_max 4096",
+    "r2_rms_rad": 0.006078792266718846,
+    "r2_abs_rms_rad": 0.016071840821885754
+   },
+   "fresnel": {
+    "cases": 1,
+    "worst_case": "S-L w0 0.25",
+    "r2_rms_rad": 0.0022321895901242254,
+    "r2_abs_rms_rad": 0.008073052384384887
+   },
+   "fresnel2": {
+    "cases": 5,
+    "worst_case": "S-L w0 0.75",
+    "r2_rms_rad": 0.006461005621083353,
+    "r2_abs_rms_rad": 0.008077953631794787
+   },
+   "concentric": {
+    "cases": 6,
+    "worst_case": "S-L-AL 볼록 w0 7",
+    "r2_rms_rad": 0.04793283643689266,
+    "r2_abs_rms_rad": 0.06309746860616756
+   },
+   "debye_caustic": {
+    "cases": 1,
+    "worst_case": "S-L w0 2.5",
+    "r2_rms_rad": 0.0650383671792113,
+    "r2_abs_rms_rad": 0.09376529471733928
+   }
+  },
   "plane_walk": {
    "S-L": [
     {
@@ -3267,6 +3456,120 @@
      "r2_rms_rad": 0.0053642028009827855,
      "r2_piston_rad": -0.006319868041684869
     }
+   ],
+   "S-L 필드 2048²": [
+    {
+     "plane": "L1 뒤 5 mm",
+     "s_mm": 330.0086585330639,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      -45.023974607637,
+      -45.023974607637
+     ],
+     "dx_mm": 0.002636859158891661,
+     "routes": [
+      "asm",
+      "asm",
+      "concentric"
+     ],
+     "r1_rms_rad": 0.05844384433294734,
+     "r2_rms_rad": 0.00036556819819869474,
+     "r2_piston_rad": -0.00020587341237632525
+    },
+    {
+     "plane": "초점 앞 (간격 25 %)",
+     "s_mm": 350.00432926653195,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      -25.028303874168955,
+      -25.028303874168955
+     ],
+     "dx_mm": 0.0014657993408456603,
+     "routes": [
+      "asm",
+      "asm",
+      "concentric"
+     ],
+     "r1_rms_rad": 0.06543210792793823,
+     "r2_rms_rad": 0.00040092098222567143,
+     "r2_piston_rad": -0.000586229752372151
+    },
+    {
+     "plane": "초점 뒤 (간격 75 %)",
+     "s_mm": 399.99567073346816,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      24.963037593004287,
+      24.963037592530213
+     ],
+     "dx_mm": 0.037325489708277426,
+     "routes": [
+      "asm",
+      "asm",
+      "debye",
+      "asm",
+      "concentric"
+     ],
+     "r1_rms_rad": 0.03440795886494847,
+     "r2_rms_rad": 0.0012726823703692336,
+     "r2_piston_rad": 0.0003179574495206209
+    },
+    {
+     "plane": "L2 앞 1 mm",
+     "s_mm": 423.9913414669362,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      48.95870832647233,
+      48.95870832599826
+     ],
+     "dx_mm": 0.0732045431955932,
+     "routes": [
+      "asm",
+      "asm",
+      "debye",
+      "asm",
+      "concentric"
+     ],
+     "r1_rms_rad": 0.04198194850815569,
+     "r2_rms_rad": 0.0012495745257082738,
+     "r2_piston_rad": 0.00017984416023539626
+    },
+    {
+     "plane": "L2 뒤 1 mm",
+     "s_mm": 431.3313414669362,
+     "representation": "plane",
+     "ref_R_mm": null,
+     "dx_mm": 0.07469977347633186,
+     "routes": [
+      "asm",
+      "asm",
+      "debye",
+      "asm",
+      "concentric",
+      "asm"
+     ],
+     "r1_rms_rad": 0.042895248783200016,
+     "r2_rms_rad": 0.005734303052458021,
+     "r2_piston_rad": -0.01204311499209932
+    },
+    {
+     "plane": "L2 뒤 30 mm",
+     "s_mm": 460.3313414669362,
+     "representation": "plane",
+     "ref_R_mm": null,
+     "dx_mm": 0.07469977347633186,
+     "routes": [
+      "asm",
+      "asm",
+      "debye",
+      "asm",
+      "concentric",
+      "asm"
+     ],
+     "r1_rms_rad": 0.047319794383486075,
+     "r2_rms_rad": 0.005648139053888562,
+     "r2_piston_rad": -0.012344720005703582
+    }
    ]
   },
   "fresnel_model": [
@@ -3356,11 +3659,15 @@
   "R2 잔차가 생기는 곳 (S-L w0 2, 단일 팔, rad): L1 뒤 5 mm 0.00015, 초점 앞 (간격 25 %) 0.00150, 초점 뒤 (간격 75 %) 0.03132, L2 앞 1 mm 0.03198, L2 뒤 1 mm 0.03957, L2 뒤 30 mm 0.03986.",
   "R2 잔차가 생기는 곳 (S-L-AL, 단일 팔, rad): L1 뒤 5 mm 0.00009, 초점 앞 (간격 25 %) 0.00010, 초점 뒤 (간격 75 %) 0.00084, L2 앞 1 mm 0.00084, L2 뒤 1 mm 0.00090, L2 뒤 30 mm 0.00103.",
   "R2 잔차가 생기는 곳 (S-L-AL 볼록, 단일 팔, rad): L1 뒤 5 mm 0.00006, 초점 앞 (간격 25 %) 0.00004, 초점 뒤 (간격 75 %) 0.00465, L2 앞 1 mm 0.00465, L2 뒤 1 mm 0.00537, L2 뒤 30 mm 0.00536.",
-  "광선·파이프라인 없이 얇은 렌즈와 Fresnel 적분만으로 계산한 파동은 초점 뒤에서 R2와 rad 단위로 w 1 mm: 3.5e-04 (신호 0.17); w 1.5 mm: 3.4e-04 (신호 0.80); w 2 mm: 3.1e-04 (신호 2.29); w 2.5 mm: 2.6e-04 (신호 4.69); w 5 mm: 7.0e-05 (신호 1.27); w 7 mm: 7.3e-05 (신호 5.06) 차이다. 범위 표에서 파동의 R2 잔차 최대 0.437 rad. 그 차이는 회절로 설명되지 않으므로 초점 영역을 지나는 route의 수치 오차로 본다 (원인 후보: pop4._caustic_coupling이 설명하는 동심 구간의 기울기 이동, 미검증).",
+  "R2 잔차가 생기는 곳 (S-L 필드 2048², 단일 팔, rad): L1 뒤 5 mm 0.00037, 초점 앞 (간격 25 %) 0.00040, 초점 뒤 (간격 75 %) 0.00127, L2 앞 1 mm 0.00125, L2 뒤 1 mm 0.00573, L2 뒤 30 mm 0.00565.",
+  "RK1, 초점을 지나는 방식별 파동의 R2 잔차 최대 (rad): fresnel 1건, RMS 0.00223, piston 포함 0.00807 (S-L w0 0.25); debye 34건, RMS 0.00608, piston 포함 0.01607 (S-L 필드 2048², n_max 4096); fresnel2 5건, RMS 0.00646, piston 포함 0.00808 (S-L w0 0.75); concentric 6건, RMS 0.04793, piston 포함 0.06310 (S-L-AL 볼록 w0 7); debye_caustic 1건, RMS 0.06504, piston 포함 0.09377 (S-L w0 2.5).",
+  "광선·파이프라인 없이 얇은 렌즈와 Fresnel 적분만으로 계산한 파동은 초점 뒤에서 R2와 rad 단위로 w 1 mm: 3.5e-04 (신호 0.17); w 1.5 mm: 3.4e-04 (신호 0.80); w 2 mm: 3.1e-04 (신호 2.29); w 2.5 mm: 2.6e-04 (신호 4.69); w 5 mm: 7.0e-05 (신호 1.27); w 7 mm: 7.3e-05 (신호 5.06) 차이다. S-L의 R2 잔차 0.00041 rad는 이 바닥(0.00035 rad)과 같은 크기다. 수차가 커지면 파동의 R2 잔차만 늘어나므로 (위 표) 그 증가는 회절이 아니라 초점 영역을 지나는 route의 수치 오차로 본다 (L2 앞에서 이미 대부분 생김, 원인 후보: pop4._caustic_coupling이 설명하는 동심 구간의 기울기 이동, 미검증).",
+  "필드 격자를 키우면 S-L의 R2 잔차가 줄지 않고 오히려 커진다 (장면 격자 512²는 0.00041 rad): S-L 필드 256² 0.00044; S-L 필드 1024² 0.00051; S-L 필드 1536² 0.00192; S-L 필드 2048² 0.00555; S-L 필드 2048², n_max 4096 0.00608. n_max를 올려도 줄지 않으니 캡 때문은 아니다. 같은 격자의 다른 사례: S-L 평면 마주봄 필드 2048² 0.00115; S-L-AL 필드 2048² 0.00055; S-L-AL 볼록 w0 3 필드 2048² 0.00501. 원인은 찾지 않았다 (위치는 plane_walk의 'S-L 필드 2048²'). λ/31에 비하면 작지만 2048²를 기준 삼는 비교에서는 이 값을 알아야 한다.",
+  "a1 오라클 thin (주 경로 아님, 게이트 아님)은 S-L-AL에서 V 편차 0.073, RMS 0.439 rad로 한도 밖이고, S-L에서는 V 편차 0.0082, RMS 0.064 rad로 한도 안이다.",
   "범위 표의 route: ['asm', 'concentric', 'debye', 'debye_caustic', 'fresnel', 'fresnel2', 'skip']. 비게이트 사례 중 한도 밖: R1 기준 ['S-L-AL thin', 'S-L w0 0.25'] (R1은 zR ≫ 경로 가정), R2 기준 ['S-L-AL thin']. 실패한 사례: 없음."
  ],
  "env": {
-  "git_commit": "c6d638d7adca13de039f8349f0b8eb8f3331d1f5",
+  "git_commit": "9129f8591b50bf1db98c183ab61e26a52f208b12",
   "git_dirty": false,
   "python": "3.12.10",
   "numpy": "2.5.4",
@@ -3375,52 +3682,52 @@
   "cpu_logical": 8,
   "cpu_physical": 8,
   "ram_total_gb": 31.51043701171875,
-  "ram_available_gb": 12.420337677001953,
+  "ram_available_gb": 6.17266845703125,
   "power": {
    "source": "AC",
    "battery_percent": 77
   },
   "cpu_other": {
-   "others_pct": 81.40917594333598,
+   "others_pct": 83.76952187470131,
    "window_s": 0.5,
-   "n_processes": 1064,
-   "n_denied": 0,
+   "n_processes": 927,
+   "n_denied": 4,
    "top": [
     {
-     "pid": 8964,
+     "pid": 18328,
      "name": "python.exe",
-     "pct": 11.116999631989927
+     "pct": 14.356051078534843
     },
     {
-     "pid": 48672,
-     "name": "python.exe",
-     "pct": 11.041219368162517
+     "pid": 61260,
+     "name": "WmiPrvSE.exe",
+     "pct": 7.43416263562553
     },
     {
-     "pid": 42576,
+     "pid": 42940,
      "name": "python.exe",
-     "pct": 11.00720774343617
+     "pct": 5.208110587881958
     },
     {
-     "pid": 22688,
+     "pid": 1016,
      "name": "python.exe",
-     "pct": 10.97649664162476
+     "pct": 5.205436518970328
     },
     {
-     "pid": 56196,
+     "pid": 54464,
      "name": "python.exe",
-     "pct": 10.775981275152503
+     "pct": 4.979847917559319
     }
    ]
   },
   "quick": false,
   "official": false,
-  "time_utc": "2026-11-04T17:52:49+00:00",
+  "time_utc": "2026-11-04T20:24:37+00:00",
   "checkpoints": {
    "E1e.jsonl": {
-    "entries": 66,
-    "hits": 43,
-    "puts": 24,
+    "entries": 71,
+    "hits": 67,
+    "puts": 5,
     "hit_commits": [
      "c6d638d7adca13de039f8349f0b8eb8f3331d1f5"
     ]
