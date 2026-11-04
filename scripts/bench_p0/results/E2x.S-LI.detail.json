@@ -1,0 +1,1404 @@
+{
+ "cases": [
+  {
+   "label": "base",
+   "scan": {},
+   "rule": {
+    "m": [
+     18,
+     18
+    ],
+    "extent_mm": [
+     0.1,
+     0.1
+    ],
+    "rule": {
+     "x": {
+      "m": 18,
+      "u": 2.4090084454245154e-09,
+      "s_over_w": 5.926890771748882,
+      "m_quad": 15,
+      "m_coherence": 0,
+      "m_shift": 18,
+      "m_local": 12
+     },
+     "y": {
+      "m": 18,
+      "u": 5.705940420755398e-09,
+      "s_over_w": 5.926890771765804,
+      "m_quad": 15,
+      "m_coherence": 0,
+      "m_shift": 18,
+      "m_local": 12
+     },
+     "w_detector_mm": 0.016872252898039078
+    },
+    "n_sigma_rule": 1,
+    "frames": {},
+    "field_tilt_rad": 0.1764390940142831,
+    "det_n": 256,
+    "nyquist_px_per_fringe": 5956273193617104.0
+   },
+   "base": {
+    "field_n": 512,
+    "det_n": 1024,
+    "levels": [
+     "L2",
+     "L4"
+    ],
+    "delta_sigma_div": 1.0,
+    "n_sigma": null,
+    "n_env": null,
+    "m": [
+     31,
+     18
+    ],
+    "surface_model": "straight",
+    "promote": true,
+    "order": 3,
+    "defect": null,
+    "allow_tilt_violation": false,
+    "lut_per_fwhm": 64
+   },
+   "base_row": {
+    "config": {
+     "field_n": 512,
+     "det_n": 1024,
+     "levels": [
+      "L2",
+      "L4"
+     ],
+     "delta_sigma_div": 1.0,
+     "n_sigma": null,
+     "n_env": null,
+     "m": [
+      31,
+      18
+     ],
+     "surface_model": "straight",
+     "promote": true,
+     "order": 3,
+     "defect": null,
+     "allow_tilt_violation": false,
+     "lut_per_fwhm": 64
+    },
+    "det_n": 1024,
+    "n_sigma": 1,
+    "n_sigma_rule": 1,
+    "n_nodes": 1,
+    "m": [
+     31,
+     18
+    ],
+    "rule": {
+     "x": {
+      "m": 18,
+      "u": 2.4220700949328302e-09,
+      "s_over_w": 5.926889173124114,
+      "m_quad": 15,
+      "m_coherence": 0,
+      "m_shift": 18,
+      "m_local": 12
+     },
+     "y": {
+      "m": 18,
+      "u": 5.735697638147883e-09,
+      "s_over_w": 5.926889173141037,
+      "m_quad": 15,
+      "m_coherence": 0,
+      "m_shift": 18,
+      "m_local": 12
+     },
+     "w_detector_mm": 0.016872257448892078
+    },
+    "d_max": {},
+    "field_tilt_rad": 0.08821954700714155,
+    "field_dx_mm": 0.05953204641010106,
+    "n_replays": 1116,
+    "n_builds": 2,
+    "seconds": {
+     "plan_paths": 0.2175598000176251,
+     "build": 0.7936004999792203,
+     "trace": 75.69226759998128,
+     "nyquist": 1.7825661998940632,
+     "lut": 5.399924702942371e-06,
+     "input": 26.230535200680606,
+     "replay": 130.18206660135183,
+     "compose": 274.47816920268815,
+     "total": 535.4947482000571
+    },
+    "warnings": {},
+    "defects": [],
+    "rejected": [],
+    "zero_mutual": false,
+    "intensity_untrusted": false,
+    "interp_hits": 1116,
+    "interp_misses": 2,
+    "tau_residual_um": 0.004419063444925985,
+    "lut_rule": null,
+    "score": {},
+    "wall_s": 535.4947482000571
+   },
+   "chosen": {
+    "field_n": 128,
+    "det_n": 256
+   },
+   "final": {
+    "field_n": 128,
+    "det_n": 256,
+    "levels": [
+     "L2",
+     "L4"
+    ],
+    "delta_sigma_div": 1.0,
+    "n_sigma": null,
+    "n_env": null,
+    "m": null,
+    "surface_model": "straight",
+    "promote": true,
+    "order": 3,
+    "defect": null,
+    "allow_tilt_violation": false,
+    "lut_per_fwhm": 64
+   },
+   "final_row": {
+    "config": {
+     "field_n": 128,
+     "det_n": 256,
+     "levels": [
+      "L2",
+      "L4"
+     ],
+     "delta_sigma_div": 1.0,
+     "n_sigma": null,
+     "n_env": null,
+     "m": null,
+     "surface_model": "straight",
+     "promote": true,
+     "order": 3,
+     "defect": null,
+     "allow_tilt_violation": false,
+     "lut_per_fwhm": 64
+    },
+    "det_n": 256,
+    "n_sigma": 1,
+    "n_sigma_rule": 1,
+    "n_nodes": 1,
+    "m": [
+     18,
+     18
+    ],
+    "rule": {
+     "x": {
+      "m": 18,
+      "u": 2.355654488296898e-09,
+      "s_over_w": 5.926890718552891,
+      "m_quad": 15,
+      "m_coherence": 0,
+      "m_shift": 18,
+      "m_local": 12
+     },
+     "y": {
+      "m": 18,
+      "u": 5.5845375984739005e-09,
+      "s_over_w": 5.926890718569814,
+      "m_quad": 15,
+      "m_coherence": 0,
+      "m_shift": 18,
+      "m_local": 12
+     },
+     "w_detector_mm": 0.016872253049473658
+    },
+    "d_max": {},
+    "field_tilt_rad": 0.3528781880285662,
+    "field_dx_mm": 0.23812818564040425,
+    "n_replays": 648,
+    "n_builds": 2,
+    "seconds": {
+     "plan_paths": 0.045255100005306304,
+     "build": 0.035353300045244396,
+     "trace": 0.6128949001431465,
+     "nyquist": 0.06761790008749813,
+     "lut": 5.100038833916187e-06,
+     "input": 0.32342850137501955,
+     "replay": 3.2978536987211555,
+     "compose": 4.380773699260317,
+     "total": 9.499609200051054
+    },
+    "warnings": {},
+    "defects": [],
+    "rejected": [],
+    "zero_mutual": false,
+    "intensity_untrusted": false,
+    "interp_hits": 648,
+    "interp_misses": 2,
+    "tau_residual_um": 0.004418976044651631,
+    "lut_rule": null,
+    "score": {},
+    "wall_s": 9.499609200051054,
+    "change": {
+     "i_rel_l2": 0.001992785607547881,
+     "v_usage": 3.3306690738754715e-14,
+     "v_max_err": 6.661338147750939e-16
+    }
+   },
+   "table": [
+    {
+     "factor": "field_n",
+     "value": 256,
+     "config": {
+      "field_n": 256,
+      "det_n": 1024,
+      "levels": [
+       "L2",
+       "L4"
+      ],
+      "delta_sigma_div": 1.0,
+      "n_sigma": null,
+      "n_env": null,
+      "m": [
+       31,
+       18
+      ],
+      "surface_model": "straight",
+      "promote": true,
+      "order": 3,
+      "defect": null,
+      "allow_tilt_violation": false,
+      "lut_per_fwhm": 64
+     },
+     "det_n": 1024,
+     "n_sigma": 1,
+     "n_sigma_rule": 1,
+     "n_nodes": 1,
+     "m": [
+      31,
+      18
+     ],
+     "rule": {
+      "x": {
+       "m": 18,
+       "u": 2.4090084454245154e-09,
+       "s_over_w": 5.926889214453607,
+       "m_quad": 15,
+       "m_coherence": 0,
+       "m_shift": 18,
+       "m_local": 12
+      },
+      "y": {
+       "m": 18,
+       "u": 5.705940420755398e-09,
+       "s_over_w": 5.926889214470529,
+       "m_quad": 15,
+       "m_coherence": 0,
+       "m_shift": 18,
+       "m_local": 12
+      },
+      "w_detector_mm": 0.016872257331238143
+     },
+     "d_max": {},
+     "field_tilt_rad": 0.1764390940142831,
+     "field_dx_mm": 0.11906409282020212,
+     "n_replays": 1116,
+     "n_builds": 2,
+     "seconds": {
+      "plan_paths": 0.11598929995670915,
+      "build": 0.19000409997534007,
+      "trace": 79.59076500078663,
+      "nyquist": 0.38197230000514537,
+      "lut": 2.900022082030773e-06,
+      "input": 3.072983000194654,
+      "replay": 25.94166080071591,
+      "compose": 264.8713597963797,
+      "total": 402.81095959991217
+     },
+     "warnings": {},
+     "defects": [],
+     "rejected": [],
+     "zero_mutual": false,
+     "intensity_untrusted": false,
+     "interp_hits": 1116,
+     "interp_misses": 2,
+     "tau_residual_um": 0.004419063444925983,
+     "lut_rule": null,
+     "score": {},
+     "wall_s": 402.81095959991217,
+     "change": {
+      "i_rel_l2": 4.7511426281250995e-08,
+      "v_usage": 1.1102230246251584e-13,
+      "v_max_err": 2.220446049250313e-15
+     }
+    },
+    {
+     "factor": "field_n",
+     "value": 128,
+     "config": {
+      "field_n": 128,
+      "det_n": 1024,
+      "levels": [
+       "L2",
+       "L4"
+      ],
+      "delta_sigma_div": 1.0,
+      "n_sigma": null,
+      "n_env": null,
+      "m": [
+       31,
+       18
+      ],
+      "surface_model": "straight",
+      "promote": true,
+      "order": 3,
+      "defect": null,
+      "allow_tilt_violation": false,
+      "lut_per_fwhm": 64
+     },
+     "det_n": 1024,
+     "n_sigma": 1,
+     "n_sigma_rule": 1,
+     "n_nodes": 1,
+     "m": [
+      31,
+      18
+     ],
+     "rule": {
+      "x": {
+       "m": 18,
+       "u": 2.355654488296898e-09,
+       "s_over_w": 5.926889156463383,
+       "m_quad": 15,
+       "m_coherence": 0,
+       "m_shift": 18,
+       "m_local": 12
+      },
+      "y": {
+       "m": 18,
+       "u": 5.5845375984739005e-09,
+       "s_over_w": 5.926889156480305,
+       "m_quad": 15,
+       "m_coherence": 0,
+       "m_shift": 18,
+       "m_local": 12
+      },
+      "w_detector_mm": 0.016872257496320694
+     },
+     "d_max": {},
+     "field_tilt_rad": 0.3528781880285662,
+     "field_dx_mm": 0.23812818564040425,
+     "n_replays": 1116,
+     "n_builds": 2,
+     "seconds": {
+      "plan_paths": 0.06549199996516109,
+      "build": 0.09412539994809777,
+      "trace": 70.03485290019307,
+      "nyquist": 0.09655240003485233,
+      "lut": 1.500011421740055e-06,
+      "input": 0.5368499977048486,
+      "replay": 8.156161201302893,
+      "compose": 231.35923769930378,
+      "total": 333.6344621999888
+     },
+     "warnings": {},
+     "defects": [],
+     "rejected": [],
+     "zero_mutual": false,
+     "intensity_untrusted": false,
+     "interp_hits": 1116,
+     "interp_misses": 2,
+     "tau_residual_um": 0.004419063444925975,
+     "lut_rule": null,
+     "score": {},
+     "wall_s": 333.6344621999888,
+     "change": {
+      "i_rel_l2": 7.295706247131443e-08,
+      "v_usage": 9.992007221626419e-14,
+      "v_max_err": 1.9984014443252818e-15
+     }
+    },
+    {
+     "factor": "det_n",
+     "value": 512,
+     "det_n": 512,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
+     "change": {
+      "i_rel_l2": 2.2227566937099738e-07,
+      "v_usage": 9.436895709313843e-14,
+      "v_max_err": 1.887379141862766e-15,
+      "area_usage": 0.0
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.00010209573322291964,
+      "i_rel_l2_fourier": 2.9079196303564653e-07
+     }
+    },
+    {
+     "factor": "det_n",
+     "value": 256,
+     "det_n": 256,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
+     "change": {
+      "i_rel_l2": 2.2461753637953333e-06,
+      "v_usage": 1.0547118733939007e-13,
+      "v_max_err": 2.1094237467877974e-15,
+      "area_usage": 0.0
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.0004257198360144483,
+      "i_rel_l2_fourier": 1.5101036343157997e-06
+     }
+    },
+    {
+     "factor": "m_scale",
+     "value": 1.0,
+     "config": {
+      "field_n": 512,
+      "det_n": 1024,
+      "levels": [
+       "L2",
+       "L4"
+      ],
+      "delta_sigma_div": 1.0,
+      "n_sigma": null,
+      "n_env": null,
+      "m": [
+       18,
+       18
+      ],
+      "surface_model": "straight",
+      "promote": true,
+      "order": 3,
+      "defect": null,
+      "allow_tilt_violation": false,
+      "lut_per_fwhm": 64
+     },
+     "det_n": 1024,
+     "n_sigma": 1,
+     "n_sigma_rule": 1,
+     "n_nodes": 1,
+     "m": [
+      18,
+      18
+     ],
+     "rule": {
+      "x": {
+       "m": 18,
+       "u": 2.4220700949328302e-09,
+       "s_over_w": 5.926889173124114,
+       "m_quad": 15,
+       "m_coherence": 0,
+       "m_shift": 18,
+       "m_local": 12
+      },
+      "y": {
+       "m": 18,
+       "u": 5.735697638147883e-09,
+       "s_over_w": 5.926889173141037,
+       "m_quad": 15,
+       "m_coherence": 0,
+       "m_shift": 18,
+       "m_local": 12
+      },
+      "w_detector_mm": 0.016872257448892078
+     },
+     "d_max": {},
+     "field_tilt_rad": 0.08821954700714155,
+     "field_dx_mm": 0.05953204641010106,
+     "n_replays": 648,
+     "n_builds": 2,
+     "seconds": {
+      "plan_paths": 0.26157580001745373,
+      "build": 0.879831500002183,
+      "trace": 31.29575320042204,
+      "nyquist": 1.6556282000383362,
+      "lut": 1.500011421740055e-06,
+      "input": 10.901841901591979,
+      "replay": 57.09910679946188,
+      "compose": 114.43198599852622,
+      "total": 227.4648091000272
+     },
+     "warnings": {},
+     "defects": [],
+     "rejected": [],
+     "zero_mutual": false,
+     "intensity_untrusted": false,
+     "interp_hits": 648,
+     "interp_misses": 2,
+     "tau_residual_um": 0.004418976044651668,
+     "lut_rule": null,
+     "score": {},
+     "wall_s": 227.4648091000272,
+     "change": {
+      "i_rel_l2": 0.001992802314396669,
+      "v_usage": 1.0547118733938981e-13,
+      "v_max_err": 2.1094237467877974e-15
+     }
+    }
+   ],
+   "det_controls": [
+    {
+     "title": "16²",
+     "failed": true,
+     "det_n": 16,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
+     "change": {
+      "i_rel_l2": 0.04078834143894597,
+      "v_usage": 1.1102230246251583e-13,
+      "v_max_err": 2.220446049250313e-15,
+      "area_usage": 0.0
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.07838830179878775,
+      "i_rel_l2_fourier": 0.03848633712069547
+     }
+    }
+   ]
+  }
+ ],
+ "negatives": [
+  {
+   "name": "M = 3",
+   "expected": "M = 36 × 36 대비 세기에서 탈락",
+   "observed": "M = 36 × 36 대비 세기 rel L2 0.643, 해석식 대비 rel L2 0.583, 최대 오차 1.32",
+   "ok": true
+  },
+  {
+   "name": "빔 이동 끔",
+   "expected": "M = 36 × 36 대비 세기에서 탈락",
+   "observed": "M = 36 × 36 대비 세기 rel L2 3.49, 해석식 대비 rel L2 2.86, 최대 오차 17.3",
+   "ok": true
+  },
+  {
+   "name": "EmitterFields에 접힌 경로의 거리 (이 lane이 찾은 결함을 다시 심음)",
+   "expected": "해석식 대비에서 탈락. M = 36 대비는 둘 다 틀려서 통과",
+   "observed": "해석식 rel L2 1.41, M = 36 대비 0.00291, 경고 {'nyquist': 648}",
+   "ok": true
+  },
+  {
+   "name": "접힌 경로에서 팔의 1/r0 뺌 (이 lane이 찾은 결함을 다시 심음)",
+   "expected": "두 팔 전력비가 1에서 벗어남",
+   "observed": "전력비 2.778, V 0.882, 입력 평면 [150.0, 250.0] mm",
+   "ok": true
+  }
+ ],
+ "scans": [],
+ "brute": [
+  {
+   "label": "base",
+   "i_rel_l2": 4.016985843108475e-05,
+   "v_usage": 0.00014749880560633214,
+   "v_max_err": 2.9499674097932527e-06,
+   "brute_row": {
+    "config": {
+     "field_n": 128,
+     "det_n": 256,
+     "levels": [
+      "L2",
+      "L4"
+     ],
+     "delta_sigma_div": 1.0,
+     "n_sigma": null,
+     "n_env": null,
+     "m": null,
+     "surface_model": "ray",
+     "promote": true,
+     "order": 3,
+     "defect": null,
+     "allow_tilt_violation": false,
+     "lut_per_fwhm": 64
+    },
+    "det_n": 256,
+    "n_sigma": 1,
+    "n_sigma_rule": 1,
+    "n_nodes": 1,
+    "m": [
+     18,
+     18
+    ],
+    "rule": {
+     "x": {
+      "m": 18,
+      "u": 0.015298579539995102,
+      "s_over_w": 5.927555896140068,
+      "m_quad": 15,
+      "m_coherence": 0,
+      "m_shift": 18,
+      "m_local": 12
+     },
+     "y": {
+      "m": 18,
+      "u": 0.015298582072111554,
+      "s_over_w": 5.927555896156992,
+      "m_quad": 15,
+      "m_coherence": 0,
+      "m_shift": 18,
+      "m_local": 12
+     },
+     "w_detector_mm": 0.016870359681486865
+    },
+    "d_max": {},
+    "field_tilt_rad": 0.23270199121887838,
+    "field_dx_mm": 0.15703125,
+    "n_replays": 648,
+    "n_builds": 2,
+    "seconds": {
+     "plan_paths": 0.1333520000334829,
+     "build": 0.6403975000139326,
+     "trace": 1.0847619998967275,
+     "nyquist": 0.31728970003314316,
+     "lut": 5.600042641162872e-06,
+     "input": 0.5492900999961421,
+     "replay": 24.771880999673158,
+     "compose": 6.895249001332559,
+     "total": 35.22742840007413
+    },
+    "warnings": {},
+    "defects": [],
+    "rejected": [],
+    "zero_mutual": false,
+    "intensity_untrusted": false,
+    "interp_hits": 648,
+    "interp_misses": 2,
+    "tau_residual_um": 0.004418976063902273,
+    "lut_rule": null,
+    "score": {},
+    "wall_s": 35.22742840007413
+   },
+   "final_row": {
+    "config": {
+     "field_n": 128,
+     "det_n": 256,
+     "levels": [
+      "L2",
+      "L4"
+     ],
+     "delta_sigma_div": 1.0,
+     "n_sigma": null,
+     "n_env": null,
+     "m": null,
+     "surface_model": "straight",
+     "promote": true,
+     "order": 3,
+     "defect": null,
+     "allow_tilt_violation": false,
+     "lut_per_fwhm": 64
+    },
+    "det_n": 256,
+    "n_sigma": 1,
+    "n_sigma_rule": 1,
+    "n_nodes": 1,
+    "m": [
+     18,
+     18
+    ],
+    "rule": {
+     "x": {
+      "m": 18,
+      "u": 2.355654488296898e-09,
+      "s_over_w": 5.926890718552891,
+      "m_quad": 15,
+      "m_coherence": 0,
+      "m_shift": 18,
+      "m_local": 12
+     },
+     "y": {
+      "m": 18,
+      "u": 5.5845375984739005e-09,
+      "s_over_w": 5.926890718569814,
+      "m_quad": 15,
+      "m_coherence": 0,
+      "m_shift": 18,
+      "m_local": 12
+     },
+     "w_detector_mm": 0.016872253049473658
+    },
+    "d_max": {},
+    "field_tilt_rad": 0.3528781880285662,
+    "field_dx_mm": 0.23812818564040425,
+    "n_replays": 648,
+    "n_builds": 2,
+    "seconds": {
+     "plan_paths": 0.1058638000395149,
+     "build": 0.06950600002892315,
+     "trace": 0.6026867998298258,
+     "nyquist": 0.06026980001479387,
+     "lut": 2.600019797682762e-06,
+     "input": 0.2113253001589328,
+     "replay": 4.402372799580917,
+     "compose": 5.677661500754766,
+     "total": 11.837231499957852
+    },
+    "warnings": {},
+    "defects": [],
+    "rejected": [],
+    "zero_mutual": false,
+    "intensity_untrusted": false,
+    "interp_hits": 648,
+    "interp_misses": 2,
+    "tau_residual_um": 0.004418976044651631,
+    "lut_rule": null,
+    "score": {},
+    "wall_s": 11.837231499957852
+   }
+  }
+ ],
+ "direct": [],
+ "l5": {},
+ "extra": {
+  "table": {
+   "config": {
+    "field_n": 256,
+    "det_n": 256,
+    "levels": [
+     "L2",
+     "L4"
+    ],
+    "delta_sigma_div": 1.0,
+    "n_sigma": null,
+    "n_env": null,
+    "m": null,
+    "surface_model": "straight",
+    "promote": true,
+    "order": 3,
+    "defect": null,
+    "allow_tilt_violation": false,
+    "lut_per_fwhm": 64
+   },
+   "det_n": 256,
+   "n_sigma": 1,
+   "n_sigma_rule": 1,
+   "n_nodes": 1,
+   "m": [
+    18,
+    18
+   ],
+   "rule": {
+    "x": {
+     "m": 18,
+     "u": 2.4090084454245154e-09,
+     "s_over_w": 5.926890771748882,
+     "m_quad": 15,
+     "m_coherence": 0,
+     "m_shift": 18,
+     "m_local": 12
+    },
+    "y": {
+     "m": 18,
+     "u": 5.705940420755398e-09,
+     "s_over_w": 5.926890771765804,
+     "m_quad": 15,
+     "m_coherence": 0,
+     "m_shift": 18,
+     "m_local": 12
+    },
+    "w_detector_mm": 0.016872252898039078
+   },
+   "d_max": {},
+   "field_tilt_rad": 0.1764390940142831,
+   "field_dx_mm": 0.11906409282020212,
+   "n_replays": 648,
+   "n_builds": 2,
+   "seconds": {
+    "plan_paths": 0.1045594000024721,
+    "build": 0.24100319994613528,
+    "trace": 0.8023538008565083,
+    "nyquist": 0.2739169999258593,
+    "lut": 2.900022082030773e-06,
+    "input": 1.573229901958257,
+    "replay": 18.406009497120976,
+    "compose": 8.724629495642148,
+    "total": 30.963020600029267
+   },
+   "warnings": {},
+   "defects": [],
+   "rejected": [],
+   "zero_mutual": false,
+   "intensity_untrusted": false,
+   "interp_hits": 648,
+   "interp_misses": 2,
+   "tau_residual_um": 0.00441897604465166,
+   "lut_rule": null,
+   "score": {},
+   "wall_s": 30.963020600029267,
+   "tag": "table",
+   "vis": {
+    "v_area": 1.0,
+    "v_center": 1.0,
+    "v_weighted": 1.0
+   },
+   "power": [
+    643372.3361336321,
+    643372.3361336321
+   ],
+   "peak_rss_gb": 0.1396331787109375
+  },
+  "m3": {
+   "config": {
+    "field_n": 256,
+    "det_n": 256,
+    "levels": [
+     "L2",
+     "L4"
+    ],
+    "delta_sigma_div": 1.0,
+    "n_sigma": null,
+    "n_env": null,
+    "m": [
+     3,
+     3
+    ],
+    "surface_model": "straight",
+    "promote": true,
+    "order": 3,
+    "defect": null,
+    "allow_tilt_violation": false,
+    "lut_per_fwhm": 64
+   },
+   "det_n": 256,
+   "n_sigma": 1,
+   "n_sigma_rule": 1,
+   "n_nodes": 1,
+   "m": [
+    3,
+    3
+   ],
+   "rule": {
+    "x": {
+     "m": 18,
+     "u": 2.4090084454245154e-09,
+     "s_over_w": 5.926890771748882,
+     "m_quad": 15,
+     "m_coherence": 0,
+     "m_shift": 18,
+     "m_local": 12
+    },
+    "y": {
+     "m": 18,
+     "u": 5.705940420755398e-09,
+     "s_over_w": 5.926890771765804,
+     "m_quad": 15,
+     "m_coherence": 0,
+     "m_shift": 18,
+     "m_local": 12
+    },
+    "w_detector_mm": 0.016872252898039078
+   },
+   "d_max": {},
+   "field_tilt_rad": 0.1764390940142831,
+   "field_dx_mm": 0.11906409282020212,
+   "n_replays": 16,
+   "n_builds": 2,
+   "seconds": {
+    "plan_paths": 0.11056460009422153,
+    "build": 0.16940510005224496,
+    "trace": 0.03265309997368604,
+    "nyquist": 0.2700413999846205,
+    "lut": 6.300047971308231e-06,
+    "input": 0.03993580036330968,
+    "replay": 0.34819579985924065,
+    "compose": 0.14680100011173636,
+    "total": 1.1964091999689117
+   },
+   "warnings": {},
+   "defects": [],
+   "rejected": [],
+   "zero_mutual": false,
+   "intensity_untrusted": false,
+   "interp_hits": 18,
+   "interp_misses": 2,
+   "tau_residual_um": 0.004417220513940506,
+   "lut_rule": null,
+   "score": {},
+   "wall_s": 1.1964091999689117,
+   "tag": "M3",
+   "vis": {
+    "v_area": 1.0,
+    "v_center": 1.0000000000000002,
+    "v_weighted": 1.0
+   },
+   "power": [
+    643372.3215887418,
+    643372.3215887418
+   ],
+   "peak_rss_gb": 0.14119720458984375
+  },
+  "no_beam_shift": {
+   "config": {
+    "field_n": 256,
+    "det_n": 256,
+    "levels": [
+     "L2",
+     "L4"
+    ],
+    "delta_sigma_div": 1.0,
+    "n_sigma": null,
+    "n_env": null,
+    "m": null,
+    "surface_model": "straight",
+    "promote": true,
+    "order": 3,
+    "defect": "no_beam_shift",
+    "allow_tilt_violation": false,
+    "lut_per_fwhm": 64
+   },
+   "det_n": 256,
+   "n_sigma": 1,
+   "n_sigma_rule": 1,
+   "n_nodes": 1,
+   "m": [
+    18,
+    18
+   ],
+   "rule": {
+    "x": {
+     "m": 18,
+     "u": 2.4090084454245154e-09,
+     "s_over_w": 5.926890771748882,
+     "m_quad": 15,
+     "m_coherence": 0,
+     "m_shift": 18,
+     "m_local": 12
+    },
+    "y": {
+     "m": 18,
+     "u": 5.705940420755398e-09,
+     "s_over_w": 5.926890771765804,
+     "m_quad": 15,
+     "m_coherence": 0,
+     "m_shift": 18,
+     "m_local": 12
+    },
+    "w_detector_mm": 0.016872252898039078
+   },
+   "d_max": {},
+   "field_tilt_rad": 0.1764390940142831,
+   "field_dx_mm": 0.11906409282020212,
+   "n_replays": 0,
+   "n_builds": 2,
+   "seconds": {
+    "plan_paths": 0.0813398000318557,
+    "build": 0.1460024000843987,
+    "trace": 0.5227594005409628,
+    "nyquist": 0.3131117000011727,
+    "lut": 1.6998965293169022e-06,
+    "compose": 7.009216501144692,
+    "total": 10.957867500022985
+   },
+   "warnings": {},
+   "defects": [],
+   "rejected": [],
+   "zero_mutual": false,
+   "intensity_untrusted": false,
+   "interp_hits": 648,
+   "interp_misses": 2,
+   "tau_residual_um": 0.00441897604465166,
+   "lut_rule": null,
+   "score": {},
+   "wall_s": 10.957867500022985,
+   "tag": "no_beam_shift",
+   "vis": {
+    "v_area": 1.0,
+    "v_center": 0.9999999999999998,
+    "v_weighted": 1.0
+   },
+   "power": [
+    643372.6673537634,
+    643372.6673660837
+   ],
+   "peak_rss_gb": 0.14373397827148438
+  },
+  "brute36": {
+   "config": {
+    "field_n": 256,
+    "det_n": 256,
+    "levels": [
+     "L2",
+     "L4"
+    ],
+    "delta_sigma_div": 1.0,
+    "n_sigma": null,
+    "n_env": null,
+    "m": [
+     36,
+     36
+    ],
+    "surface_model": "straight",
+    "promote": true,
+    "order": 3,
+    "defect": null,
+    "allow_tilt_violation": false,
+    "lut_per_fwhm": 64
+   },
+   "det_n": 256,
+   "n_sigma": 1,
+   "n_sigma_rule": 1,
+   "n_nodes": 1,
+   "m": [
+    36,
+    36
+   ],
+   "rule": {
+    "x": {
+     "m": 18,
+     "u": 2.4090084454245154e-09,
+     "s_over_w": 5.926890771748882,
+     "m_quad": 15,
+     "m_coherence": 0,
+     "m_shift": 18,
+     "m_local": 12
+    },
+    "y": {
+     "m": 18,
+     "u": 5.705940420755398e-09,
+     "s_over_w": 5.926890771765804,
+     "m_quad": 15,
+     "m_coherence": 0,
+     "m_shift": 18,
+     "m_local": 12
+    },
+    "w_detector_mm": 0.016872252898039078
+   },
+   "d_max": {},
+   "field_tilt_rad": 0.1764390940142831,
+   "field_dx_mm": 0.11906409282020212,
+   "n_replays": 2592,
+   "n_builds": 2,
+   "seconds": {
+    "plan_paths": 0.15191740007139742,
+    "build": 0.23845710000023246,
+    "trace": 2.4866423988714814,
+    "nyquist": 0.4071708000265062,
+    "lut": 1.300009898841381e-06,
+    "input": 5.300939601031132,
+    "replay": 59.91432400152553,
+    "compose": 26.066417301655747,
+    "total": 97.5913942999905
+   },
+   "warnings": {},
+   "defects": [],
+   "rejected": [],
+   "zero_mutual": false,
+   "intensity_untrusted": false,
+   "interp_hits": 2592,
+   "interp_misses": 2,
+   "tau_residual_um": 0.0044191849258037605,
+   "lut_rule": null,
+   "score": {},
+   "wall_s": 97.5913942999905,
+   "tag": "brute36",
+   "vis": {
+    "v_area": 1.0,
+    "v_center": 0.9999999999999999,
+    "v_weighted": 1.0
+   },
+   "power": [
+    643372.3342185346,
+    643372.3342185346
+   ],
+   "peak_rss_gb": 0.19297409057617188
+  },
+  "li": {
+   "analytic_rel_l2": 0.003958506235193408,
+   "analytic_max_abs": 0.006173985776343982,
+   "w_local_um": 16.87042396774091,
+   "i_rel_l2_brute": 0.003344580590163117
+  },
+  "li_brute_analytic": {
+   "analytic_rel_l2": 0.0009448048950676292,
+   "analytic_max_abs": 0.0014577384457702403,
+   "w_local_um": 16.87042396774091
+  },
+  "li_m3": {
+   "analytic_rel_l2": 0.5829847548835847,
+   "analytic_max_abs": 1.31742049277862,
+   "w_local_um": 16.87042396774091,
+   "i_rel_l2_brute": 0.643100619488656
+  },
+  "li_no_beam_shift": {
+   "analytic_rel_l2": 2.8554727359970515,
+   "analytic_max_abs": 17.303241147649274,
+   "w_local_um": 16.87042396774091,
+   "i_rel_l2_brute": 3.4931681188960946
+  },
+  "li_folded": {
+   "wall_s": 62.19734780001454,
+   "m": [
+    18,
+    18
+   ],
+   "i_rel_l2_vs_straight": 4.016810976767539e-05,
+   "power_b_over_a": 0.9999777359591809
+  },
+  "arm_balance": {
+   "rows": [
+    {
+     "surface_model": "straight",
+     "planted": false,
+     "power_b_over_a": 1.0,
+     "plane_r_mm": [
+      400.0,
+      400.0
+     ],
+     "v_area": 1.0,
+     "v_center": 1.0000000000000002,
+     "v_weighted": 1.0
+    },
+    {
+     "surface_model": "thin",
+     "planted": false,
+     "power_b_over_a": 0.999977903913384,
+     "plane_r_mm": [
+      150.0,
+      250.0
+     ],
+     "v_area": 0.9999974693108856,
+     "v_center": 0.999999994338619,
+     "v_weighted": 0.9999999946386858
+    },
+    {
+     "surface_model": "ray",
+     "planted": false,
+     "power_b_over_a": 0.9999779177035875,
+     "plane_r_mm": [
+      150.0,
+      250.0
+     ],
+     "v_area": 0.9999974693124453,
+     "v_center": 0.99999999434774,
+     "v_weighted": 0.9999999946379255
+    },
+    {
+     "surface_model": "thin",
+     "planted": true,
+     "power_b_over_a": 2.777716399759401,
+     "plane_r_mm": [
+      150.0,
+      250.0
+     ],
+     "v_area": 0.8823552957012382,
+     "v_center": 0.8823971218405489,
+     "v_weighted": 0.8823575239432352
+    }
+   ]
+  },
+  "sign_check": {
+   "x_e_mm": 0.04,
+   "w_local_um": 16.87042396774091,
+   "image_x_mm": -0.04000534043570842,
+   "image_w_um": 16.870364900057385,
+   "ok": true
+  },
+  "rebuild": {
+   "rule_m": [
+    18,
+    18
+   ],
+   "rows": [
+    {
+     "control": null,
+     "n": 128,
+     "half_mm": 10.05,
+     "pitch_mm": 0.15703125,
+     "det_n": 256,
+     "n_emitters": 324,
+     "patch": true,
+     "freeze_opl": false,
+     "seconds": {
+      "build": 51.150314798927866,
+      "compose": 14.598691502469592,
+      "total": 65.9146096999757
+     },
+     "per_emitter_s": 0.20344015339498672,
+     "warnings": {},
+     "peak_rss_gb": 0.761260986328125,
+     "m": [
+      18,
+      18
+     ],
+     "vis": {
+      "v_area": 0.9998608068363625,
+      "v_center": 0.9999898846851619,
+      "v_weighted": 0.9999632155398896
+     },
+     "power": [
+      643390.5966382595,
+      643376.2493123318
+     ],
+     "li": {
+      "analytic_rel_l2": 0.003886470285241016,
+      "analytic_max_abs": 0.0060567574309792205,
+      "w_local_um": 16.87042396774091
+     }
+    },
+    {
+     "control": null,
+     "n": 256,
+     "half_mm": 10.05,
+     "pitch_mm": 0.078515625,
+     "det_n": 256,
+     "n_emitters": 324,
+     "patch": true,
+     "freeze_opl": false,
+     "seconds": {
+      "build": 116.78668919857591,
+      "compose": 10.693646600004286,
+      "total": 127.60554819996469
+     },
+     "per_emitter_s": 0.39384428456779225,
+     "warnings": {},
+     "peak_rss_gb": 0.761260986328125,
+     "m": [
+      18,
+      18
+     ],
+     "vis": {
+      "v_area": 0.9998608068293463,
+      "v_center": 0.9999898846572157,
+      "v_weighted": 0.9999632155492778
+     },
+     "power": [
+      643390.5980035192,
+      643376.2556255616
+     ],
+     "li": {
+      "analytic_rel_l2": 0.003886469452327434,
+      "analytic_max_abs": 0.0060567336080114,
+      "w_local_um": 16.87042396774091
+     }
+    },
+    {
+     "control": "M = 3",
+     "n": 256,
+     "half_mm": 10.05,
+     "pitch_mm": 0.078515625,
+     "det_n": 256,
+     "n_emitters": 9,
+     "patch": true,
+     "freeze_opl": false,
+     "seconds": {
+      "build": 3.303669799817726,
+      "compose": 0.31708159984555095,
+      "total": 3.707177300006151
+     },
+     "per_emitter_s": 0.4119085888895724,
+     "warnings": {},
+     "peak_rss_gb": 0.761260986328125,
+     "m": [
+      3,
+      3
+     ],
+     "vis": {
+      "v_area": 0.9999289242671778,
+      "v_center": 0.9999989913789936,
+      "v_weighted": 0.9999919221346396
+     },
+     "power": [
+      643390.6221775657,
+      643376.2528620735
+     ],
+     "li": {
+      "analytic_rel_l2": 0.5833093269574535,
+      "analytic_max_abs": 1.3182926822673844,
+      "w_local_um": 16.87042396774091
+     }
+    },
+    {
+     "control": "축 위 OPL 고정",
+     "n": 256,
+     "half_mm": 10.05,
+     "pitch_mm": 0.078515625,
+     "det_n": 256,
+     "n_emitters": 324,
+     "patch": true,
+     "freeze_opl": true,
+     "seconds": {
+      "build": 122.24009249988012,
+      "compose": 13.379851702251472,
+      "total": 135.69652480003424
+     },
+     "per_emitter_s": 0.41881643456800693,
+     "warnings": {},
+     "peak_rss_gb": 0.761260986328125,
+     "m": [
+      18,
+      18
+     ],
+     "vis": {
+      "v_area": 0.9998608068315082,
+      "v_center": 0.999989884657546,
+      "v_weighted": 0.9999632155498397
+     },
+     "power": [
+      643390.5980035192,
+      643376.2556255616
+     ],
+     "li": {
+      "analytic_rel_l2": 0.00388646945304409,
+      "analytic_max_abs": 0.006056733610218634,
+      "w_local_um": 16.87042396774091
+     }
+    },
+    {
+     "control": "v1.1 렌즈",
+     "n": 256,
+     "half_mm": 10.05,
+     "pitch_mm": 0.078515625,
+     "det_n": 256,
+     "n_emitters": 324,
+     "patch": false,
+     "freeze_opl": false,
+     "seconds": {
+      "build": 121.02553579956293,
+      "compose": 11.740838601486757,
+      "total": 132.90445219993126
+     },
+     "per_emitter_s": 0.4101989265429977,
+     "warnings": {},
+     "peak_rss_gb": 0.761260986328125,
+     "m": [
+      18,
+      18
+     ],
+     "vis": {
+      "v_area": 0.9999636493190782,
+      "v_center": 0.999999880168865,
+      "v_weighted": 0.9999962637571758
+     },
+     "power": [
+      305609.93475385115,
+      305605.3004580349
+     ],
+     "li": {
+      "analytic_rel_l2": 2.5465312154195003,
+      "analytic_max_abs": 1.1356128771998648,
+      "w_local_um": 16.87042396774091
+     }
+    }
+   ]
+  },
+  "same_m": {
+   "rebuild_n": 128,
+   "rebuild_s": 90.07197549997363,
+   "rebuild_vs_replay_i": 0.00018533761727141683,
+   "rebuild_vs_replay_mutual": 0.028137105261138842
+  },
+  "planted_fields": {
+   "analytic_rel_l2": 1.4126311842776074,
+   "analytic_max_abs": 0.751152547331971,
+   "w_local_um": 16.87042396774091,
+   "i_rel_l2_brute": 0.002911988398757878,
+   "warnings": {
+    "nyquist": 648
+   },
+   "defects": [
+    "nyquist: 648 replay(s)"
+   ],
+   "m": [
+    18,
+    18
+   ]
+  }
+ }
+}
