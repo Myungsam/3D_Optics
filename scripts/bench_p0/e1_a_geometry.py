@@ -459,15 +459,29 @@ def f36_case(r_over_w: float, grid_name: str) -> dict[str, Any]:
 # ---- [ac50].max_rel_l2_bridge candidates ---------------------------------------------------------------------------
 
 
+def resampled(data: np.ndarray, shape: tuple[int, int], ratio_y: float, ratio_x: float) -> np.ndarray:
+    """``data`` read at output pixels ``(i − n//2)·ratio + m//2`` by an order-3 spline, zero outside its window.
+
+    An index less than half a pixel outside is taken on the edge: with ``mode="constant"`` alone a pitch ratio of
+    1 + 1e-8 drops the outermost ring of pixels (2.6 % of the L2 norm on a field that fills its window)."""
+
+    def indices(n_out: int, n_in: int, ratio: float) -> np.ndarray:
+        c = (np.arange(n_out) - n_out // 2) * ratio + n_in // 2
+        edge = np.clip(c, 0.0, n_in - 1.0)
+        return np.where(np.abs(c - edge) < 0.5, edge, c)
+
+    ny, nx = shape
+    yy = indices(ny, data.shape[0], ratio_y)[:, None] * np.ones((1, nx))
+    xx = indices(nx, data.shape[1], ratio_x)[None, :] * np.ones((ny, 1))
+    return map_coordinates(data, [yy, xx], order=3, mode="constant", cval=0.0)
+
+
 def intensity_rel_l2_any_grid(a: Field, b: Field) -> float:
     """Intensity rel L2 of ``b`` against ``a`` on ``a``'s grid; ``b`` is interpolated (order 3) if its grid differs."""
     ia = np.abs(a.u.astype(np.complex128)) ** 2
     ib = np.abs(b.u.astype(np.complex128)) ** 2
     if not same_grid(a, b):
-        ny, nx = a.u.shape
-        yy = ((np.arange(ny) - ny // 2) * a.dy / b.dy + b.u.shape[0] // 2)[:, None] * np.ones((1, nx))
-        xx = ((np.arange(nx) - nx // 2) * a.dx / b.dx + b.u.shape[1] // 2)[None, :] * np.ones((ny, 1))
-        ib = map_coordinates(ib, [yy, xx], order=3, mode="constant", cval=0.0)
+        ib = resampled(ib, a.u.shape, a.dy / b.dy, a.dx / b.dx)
     return float(np.linalg.norm(ia - ib) / np.linalg.norm(ia))
 
 
@@ -503,6 +517,7 @@ def ac50_case(name: str, w0: float, waist: float, grid_name: str) -> dict[str, A
         other_grid_planes=other_grid,
         pitch_rel=abs(a.dx / b.dx - 1.0),
         interpolation_floor=interpolation_floor(a, b),
+        edge_over_peak=edge_over_peak(a),
     )
     return out
 
@@ -510,12 +525,16 @@ def ac50_case(name: str, w0: float, waist: float, grid_name: str) -> dict[str, A
 def interpolation_floor(a: Field, b: Field) -> float:
     """What the spline alone costs: ``a``'s own intensity taken to ``b``'s pitch and back, rel L2 against itself."""
     ia = np.abs(a.u.astype(np.complex128)) ** 2
-    ny, nx = ia.shape
-    yy, xx = np.indices(ia.shape, dtype=np.float64)
-    forth = a.dy / b.dy, a.dx / b.dx
-    there = map_coordinates(ia, [(yy - ny // 2) / forth[0] + ny // 2, (xx - nx // 2) / forth[1] + nx // 2], order=3)
-    back = map_coordinates(there, [(yy - ny // 2) * forth[0] + ny // 2, (xx - nx // 2) * forth[1] + nx // 2], order=3)
+    ry, rx = a.dy / b.dy, a.dx / b.dx
+    back = resampled(resampled(ia, ia.shape, 1.0 / ry, 1.0 / rx), ia.shape, ry, rx)
     return float(np.linalg.norm(ia - back) / np.linalg.norm(ia))
+
+
+def edge_over_peak(f: Field) -> float:
+    """Largest intensity on the outermost pixel ring over the peak: how much of the window the field fills."""
+    i = np.abs(f.u.astype(np.complex128)) ** 2
+    ring = max(float(i[0].max()), float(i[-1].max()), float(i[:, 0].max()), float(i[:, -1].max()))
+    return ring / float(i.max())
 
 
 def ac50_review_formula() -> list[dict[str, Any]]:
@@ -534,9 +553,7 @@ def ac50_review_formula() -> list[dict[str, Any]]:
             a, b = c0.at(s), c1.at(s)
             ia, ib = (np.abs(f.u.astype(np.complex128)) ** 2 for f in (a, b))
             ratio = a.dx / b.dx
-            yy, xx = np.indices(ia.shape)
-            c = ia.shape[0] // 2
-            moved = map_coordinates(ib, [(yy - c) * ratio + c, (xx - c) * ratio + c], order=3)
+            moved = resampled(ib, ia.shape, ratio, ratio)
             out.append(
                 {
                     "w0": w0,
@@ -1033,11 +1050,14 @@ def main() -> None:
         "이 파일들과 빔 크기에서 규칙 6이 넣은 구경은 params.ac50의 rule6_added 열에 있다.",
         "격자가 다른 평면의 세기 rel L2는 3차 스플라인 보간을 거친 값이다(other_grid_planes). "
         "보간만의 오차는 각 행의 interpolation_floor에 있다.",
+        "params.ac50의 edge_over_peak가 큰 행은 필드가 창을 채운 저표본 평면이다"
+        "(LA1131 w0 5, 상한 512², nyquist 경고). "
+        "상태 A와 B가 같은 v1.1 경로를 지나므로 이 비교는 유효하지만 그 평면의 세기 자체는 수렴값이 아니다.",
         "규칙 7 추가: 축 위 발광점의 축 광선이 접힌 경로의 stop 중심을 지나면 앵커를 stop으로 쓴다. "
         "같은 광선인데 조준 잔차가 없다(S-L-B에서 조준은 콜리메이터에 h = 9.6e-10 mm를 남겨 문턱 1e-12에 걸렸다). "
         "계획 문구와 다르므로 lead 확인 필요.",
         "규칙 6 해석: LED의 w는 파이프라인 pilot(원뿔 전체, 3θ·r)이 아니라 1/e² 반경 r·tan θ다. "
-        "그래야 5w로 만든 부품에 구경이 안 붙는다. 계획의 'pilot 1/e² 반경'과 문구가 다르므로 lead 확인 필요.",
+        "그래야 5w로 만든 부품에 구경이 안 붙는다(lead 결정, 2026-11-04).",
         f"장면 {scene_rows['arms']}개 팔의 주광선은 장면 시험의 독립 광선 코드와 일치한다: "
         f"위치 {scene_rows['q_mm']:.1e} mm, 방향 {scene_rows['d']:.1e}, OPL {scene_rows['opl_mm']:.1e} mm. "
         f"장면당 한 점은 run_arm까지 돌렸다({scene_rows['runs']}개 팔).",

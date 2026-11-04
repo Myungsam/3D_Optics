@@ -11,6 +11,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import common
+import e1_a_geometry as e1a
 import numpy as np
 import pytest
 from proto import bridge
@@ -41,9 +42,9 @@ from proto.bridge import (
 from proto.scene_path import arm_elements, arm_path, lens_values, resolved, scene_led, scene_source
 
 import optray.wave.pipeline as pl
-from optray.contracts.optics_types import RayBundle
+from optray.contracts.optics_types import Frame, RayBundle
 from optray.contracts.source_imaging_types import LaserSource, PlaneWaveSource, PointSource
-from optray.contracts.wave_types import GridSpec
+from optray.contracts.wave_types import Field, GridSpec
 from optray.contracts.zmx_types import Aperture, Decenter, build_system, make_surface
 from optray.geometry.frames import _rotation, decenter_transform, surface_frames
 from optray.trace.tracer import trace
@@ -94,6 +95,10 @@ def rel_l2(a, b) -> float:
     assert a.u.shape == b.u.shape and math.isclose(a.dx, b.dx, rel_tol=1e-9) and math.isclose(a.dy, b.dy, rel_tol=1e-9)
     ua, ub = a.u.astype(np.complex128), b.u.astype(np.complex128)
     return float(np.linalg.norm(ua - ub) / np.linalg.norm(ua))
+
+
+def as_tuple(m) -> tuple:
+    return tuple(tuple(float(v) for v in row) for row in m)
 
 
 def waist_frame(pose=None, s: float = -20.0):
@@ -932,6 +937,29 @@ def test_another_wavelength_changes_only_the_media() -> None:
     assert other.system is plate.system and other.source.wl_um == 0.50
     assert chief_opl_mm(other) == chief_opl_mm(plate, 0.50)
     assert chief_ray(other).wl_um == 0.50
+
+
+def _flat_field(n: int, dx: float, amplitude: float = 1.0) -> Field:
+    return Field(
+        np.full((n, n), amplitude, np.complex64), dx, dx, WL, 1.0, 0.0, "plane", None, None, Frame(as_tuple(np.eye(4)))
+    )
+
+
+@pytest.mark.parametrize("ratio", [1.0 + 1e-8, 1.0 - 1e-8, 1.0 + 1e-5, 1.0 - 1e-5])
+def test_the_ac50_estimator_keeps_the_edge_ring_of_a_field_that_fills_its_window(ratio: float) -> None:
+    """A pitch ratio just off 1 moves the outermost pixels a hair outside: they are the edge, not zero (2.6 % of the
+    L2 norm on LA1131 w0 5, 256²). Either sign. Red before ``resampled``: the floor read 0.024, true 1.3e-12."""
+    a, b = _flat_field(64, 0.01), _flat_field(64, 0.01 / ratio)
+    assert e1a.intensity_rel_l2_any_grid(a, b) <= 1e-9
+    assert e1a.interpolation_floor(a, b) <= 1e-9
+
+
+def test_the_ac50_estimator_counts_a_smaller_window_as_zero_outside_and_a_scale_error() -> None:
+    """Negative controls: the clamp is sub-pixel only, and a real difference still shows."""
+    a, small = _flat_field(64, 0.01), _flat_field(32, 0.01)
+    assert e1a.intensity_rel_l2_any_grid(a, small) > 0.5
+    assert e1a.intensity_rel_l2_any_grid(a, _flat_field(64, 0.01, 1.001)) == pytest.approx(2e-3, rel=0.01)
+    assert e1a.edge_over_peak(a) == 1.0
 
 
 def test_led_scene_runs_and_replays_an_off_axis_emitter_point() -> None:
