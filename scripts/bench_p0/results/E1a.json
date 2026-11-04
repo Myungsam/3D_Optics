@@ -1,0 +1,1068 @@
+{
+ "exp": "E1a",
+ "verdict": "합격",
+ "summary_ko": "브리지 재구성: frame 5.7e-14 mm, 주광선 OPL 2.8e-14 mm, 복소 u 1.7e-07 (한도 1e-11, 1e-9, 1e-6), AC-50b 후보 측정 3.85e-04",
+ "criteria": [
+  {
+   "name": "frame",
+   "case": "45-089",
+   "value": 5.684341886080802e-14,
+   "limit": 1e-11,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "면·필드, 경로·벤치 좌표"
+  },
+  {
+   "name": "주광선 OPL",
+   "case": "45-089",
+   "value": 1.4210854715202004e-14,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "복소 u rel L2",
+   "case": "45-089",
+   "value": 4.268023637330827e-09,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "frame",
+   "case": "AL100200G",
+   "value": 5.684341886080802e-14,
+   "limit": 1e-11,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "면·필드, 경로·벤치 좌표"
+  },
+  {
+   "name": "주광선 OPL",
+   "case": "AL100200G",
+   "value": 1.4210854715202004e-14,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "복소 u rel L2",
+   "case": "AL100200G",
+   "value": 3.4139001413822376e-09,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "frame",
+   "case": "MPD124-M01",
+   "value": 5.684341886080802e-14,
+   "limit": 1e-11,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "면·필드, 경로·벤치 좌표"
+  },
+  {
+   "name": "주광선 OPL",
+   "case": "MPD124-M01",
+   "value": 2.842170943040401e-14,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "복소 u rel L2",
+   "case": "MPD124-M01",
+   "value": 9.222508824474903e-09,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "frame",
+   "case": "PS810-A",
+   "value": 5.684341886080802e-14,
+   "limit": 1e-11,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "면·필드, 경로·벤치 좌표"
+  },
+  {
+   "name": "주광선 OPL",
+   "case": "PS810-A",
+   "value": 1.4210854715202004e-14,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "복소 u rel L2",
+   "case": "PS810-A",
+   "value": 1.4029044847594448e-07,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "frame",
+   "case": "mirror_fold",
+   "value": 5.748046730518937e-14,
+   "limit": 1e-11,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "면·필드, 경로·벤치 좌표"
+  },
+  {
+   "name": "주광선 OPL",
+   "case": "mirror_fold",
+   "value": 2.842170943040401e-14,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "복소 u rel L2",
+   "case": "mirror_fold",
+   "value": 1.36772155987845e-07,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "frame",
+   "case": "plate_coordbrk20",
+   "value": 5.684341886080802e-14,
+   "limit": 1e-11,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "면·필드, 경로·벤치 좌표"
+  },
+  {
+   "name": "주광선 OPL",
+   "case": "plate_coordbrk20",
+   "value": 1.4210854715202004e-14,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "복소 u rel L2",
+   "case": "plate_coordbrk20",
+   "value": 1.6523794935320632e-07,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "거부된 경우",
+   "case": "전체",
+   "value": 0,
+   "limit": 0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": "주광선 없는 경로로 거부되면 안 된다"
+  },
+  {
+   "name": "같은 s의 라벨 차",
+   "case": "전체",
+   "value": 1.0658141036401503e-14,
+   "limit": 1e-11,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "격자 다른 평면",
+   "case": "전체",
+   "value": 0,
+   "limit": 0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "표현 다른 평면",
+   "case": "전체",
+   "value": 0,
+   "limit": 0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "기준면 위상 차(창 모서리)",
+   "case": "전체",
+   "value": 1.2563249208828647e-11,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "chief_ray = 파이프라인 주광선(bit)",
+   "case": "전체",
+   "value": true,
+   "limit": true,
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "필드 frame 원점 vs chief_ray",
+   "case": "전체",
+   "value": 2.1316282072803006e-14,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "B′ 세기 rel L2",
+   "case": "전체",
+   "value": 1.6171284672563074e-07,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": "plan 311"
+  }
+ ],
+ "recovery": [],
+ "proposals": {
+  "ac50.max_rel_l2_bridge": 0.00058,
+  "ac50.max_rel_l2_bridge_measured": 0.00038549798648031166,
+  "ac50.max_rel_l2_bridge_without_hard_clip": 3.9e-05
+ },
+ "negative_controls": [
+  {
+   "name": "frame: 진입 면 before.dx에 1e-9 mm를 심음 (PS810-A)",
+   "expected": "frame > 1e-11 mm",
+   "observed": "frame 1.000e-09 mm",
+   "ok": true
+  },
+  {
+   "name": "chief OPL: 유리 간격에 2e-9 mm를 심음 (PS810-A)",
+   "expected": "OPL > 1e-09 mm",
+   "observed": "OPL 3.030e-09 mm",
+   "ok": true
+  },
+  {
+   "name": "복소 u: S1 곡률에 상대 오차 1e-8 ~ 1e-5를 심음 (45-089, w0 0.5 mm)",
+   "expected": "1e-6부터 u > 1e-06, 오차에 따라 증가",
+   "observed": "1e-08: 3.219e-08, 1e-07: 2.013e-07, 1e-06: 1.934e-06, 1e-05: 1.933e-05",
+   "ok": true
+  },
+  {
+   "name": "매질: N-BK7 면을 F_SILICA로 바꿈 (PS810-A)",
+   "expected": "OPL과 u가 모두 한도 초과",
+   "observed": "OPL 2.256e-01 mm, u 2.827e-04, grid_mismatch 0",
+   "ok": true
+  },
+  {
+   "name": "규칙 4: 역방향 구간이 파일의 유리 이름을 그대로 쓰게 함 (LA1131)",
+   "expected": "주광선 OPL이 한도 초과, s = 30에서 빔 폭이 달라짐",
+   "observed": "OPL 2.002e+01 mm, w 0.5057/1.3261 mm",
+   "ok": true
+  },
+  {
+   "name": "F10: 축 부호 오류 (검출면이 뒤쪽)",
+   "expected": "브리지는 negative_path, 순차 trace는 음의 OPL을 조용히 돌려줌",
+   "observed": "negative_path; trace valid=True, OPL -50.000 mm",
+   "ok": true
+  },
+  {
+   "name": "F37: MPD124-M01을 |ΔV| 배치로 만들고 같은 s = 119.5에서 비교",
+   "expected": "끝 s가 달라 같은 s에서 빔 폭이 크게 다름 (복사 규칙이 필요한 이유)",
+   "observed": "끝 s 119.561/127.603, w 0.0057/0.3192 mm",
+   "ok": true
+  },
+  {
+   "name": "Gouy(F5): 입력면이 waist에서 5 mm 떨어질 때 Gouy 위상을 뺌",
+   "expected": "waist 위상 0 ± 0.002 rad, 빼면 0.100 rad 어긋남",
+   "observed": "유지 +0.00001 rad, 제거 +0.10039 rad",
+   "ok": true
+  },
+  {
+   "name": "규칙 7: stop을 파일의 면 1 대신 면 2로 둠 (landscape, 점광원 (0, 10))",
+   "expected": "주광선 끝점이 달라짐",
+   "observed": "끝점 차이 0.163 mm",
+   "ok": true
+  },
+  {
+   "name": "F18: 1 mm 편심 이상 렌즈를 패치 없이 통과시켜 필드 frame과 주광선을 비교",
+   "expected": "차이 > 1e-09 mm (compose가 잡는다, 패치 전에는 브리지가 거부)",
+   "observed": "차이 5.000e-01 mm",
+   "ok": true
+  },
+  {
+   "name": "이상 렌즈 문턱: h = 1e-6 mm",
+   "expected": "paraxial_oblique",
+   "observed": "paraxial_oblique",
+   "ok": true
+  },
+  {
+   "name": "규칙 8: 주광선이 부품 범위 밖 (h = 20 > R = 15)",
+   "expected": "path_no_chief",
+   "observed": "path_no_chief",
+   "ok": true
+  },
+  {
+   "name": "AC-50 추정기: 세기에 격자 간격 비의 −2승을 곱함 (리뷰 스크립트의 인자, LA1131 w0 1, waist −100)",
+   "expected": "간격 차 2.03e-4의 두 배만큼 값이 커짐",
+   "observed": "s=25.00: 4.057e-04 (없으면 1.136e-06), s=49.54: 4.065e-04 (없으면 2.546e-05)",
+   "ok": true
+  }
+ ],
+ "checked_range": {
+  "rigid_pose": {
+   "small": "identity",
+   "mid": "ry90, rx180 + 120 mm",
+   "large": "rx 33°, ry 47°, rz −112°, |t| = 707 mm"
+  },
+  "grid": [
+   "256² (상한 512²)",
+   "512² (상한 2048²)"
+  ],
+  "w0_mm": [
+   1.0,
+   2.0,
+   5.0
+  ],
+  "ac50_waist_mm": [
+   0.0,
+   -10.0,
+   -20.0,
+   -100.0
+  ],
+  "recomposed": {
+   "split": "면마다 별도 요소, 256²",
+   "entry": {
+    "dx": 0.3,
+    "dy": -0.2,
+    "tx": 1.0,
+    "ty": -0.5,
+    "tz": 17.0
+   },
+   "reverse": "LA1131 w0 1, 3; 45-089 w0 1; AL100200G w0 5"
+  },
+  "rule6": {
+   "r_over_w": [
+    2.5,
+    3.0,
+    4.0,
+    5.0,
+    6.67,
+    7.5,
+    15.0
+   ],
+   "theta_deg": [
+    0.0,
+    45.0,
+    80.0
+   ],
+   "h_mm": [
+    0.0,
+    9.0
+   ]
+  },
+  "not_checked": [
+   "기울거나 축외인 PARAXIAL (E1g, 패치 전까지 거부)",
+   "cyl45 (E1i)",
+   "축외 발광점의 주광선 조준이 접힌 경로 깊은 곳의 stop을 지나는 경우 (축 위 발광점은 S-L-B로 확인, 접히지 않은 경로는 E1h)",
+   "거울을 포함한 왕복 경로의 파동 대조 (E1f)",
+   "0.6328 µm 밖의 파장",
+   "M² ≠ 1",
+   "LED·replay (E2)"
+  ]
+ },
+ "timing": null,
+ "params": {
+  "wl_um": 0.6328,
+  "waist_s_mm": -20.0,
+  "rev": "8e822139df0b9dafc157a8dd988d2932b1afdcb8",
+  "copy_cases": 96,
+  "copy_warning_differences": [],
+  "recomposed_worst": {
+   "split": {
+    "u_rel_l2": 3.763912462402247e-08,
+    "chief_opl_mm": 1.5631940186722204e-13,
+    "frame_bench_origin_mm": 1.1368683772161603e-13,
+    "frame_bench_axes": 1.0047518372857667e-14,
+    "grid_mismatch": 0,
+    "rejected": []
+   },
+   "entry": {
+    "u_rel_l2": 1.1394455215676004e-07,
+    "chief_opl_mm": 7.105427357601002e-14,
+    "frame_bench_origin_mm": 1.1368683772161603e-13,
+    "frame_bench_axes": 6.217248937900877e-15,
+    "grid_mismatch": 0,
+    "rejected": []
+   },
+   "reverse": {
+    "u_rel_l2": 1.4942296233981736e-07,
+    "chief_opl_mm": 5.684341886080802e-14,
+    "frame_bench_origin_mm": 1.1368683772161603e-13,
+    "frame_bench_axes": 8.548717289613705e-15,
+    "grid_mismatch": 0,
+    "rejected": []
+   },
+   "builtin": {
+    "u_rel_l2": 1.505445234724064e-14,
+    "chief_opl_mm": 1.1368683772161603e-13,
+    "frame_bench_origin_mm": 1.7053025658242404e-13,
+    "frame_bench_axes": 5.551115123125783e-17,
+    "grid_mismatch": 0,
+    "rejected": []
+   }
+  },
+  "f35": [
+   {
+    "offset_mm": 0.0,
+    "tilt_deg": 45.0,
+    "radius_mm": 15.0,
+    "w_mm": 1.0,
+    "r_over_w": 15.0,
+    "with_rule6": {
+     "power_rel": 0.9999997423632343,
+     "added": false
+    },
+    "without": {
+     "power_rel": 0.9999997423632343,
+     "added": false
+    },
+    "expected_integral": 1.0
+   },
+   {
+    "offset_mm": 9.0,
+    "tilt_deg": 45.0,
+    "radius_mm": 10.0,
+    "w_mm": 1.5,
+    "r_over_w": 6.666666666666667,
+    "with_rule6": {
+     "power_rel": 0.8177560055104407,
+     "added": true
+    },
+    "without": {
+     "power_rel": 0.9999997315562551,
+     "added": false
+    },
+    "expected_integral": 0.8200791757447312
+   },
+   {
+    "offset_mm": 0.0,
+    "tilt_deg": 80.0,
+    "radius_mm": 10.0,
+    "w_mm": 2.0,
+    "r_over_w": 5.0,
+    "with_rule6": {
+     "power_rel": 0.9138933328121541,
+     "added": true
+    },
+    "without": {
+     "power_rel": 0.9999997371230605,
+     "added": false
+    },
+    "expected_integral": 0.9159968240125237
+   },
+   {
+    "offset_mm": 0.0,
+    "tilt_deg": 0.0,
+    "radius_mm": 2.5,
+    "w_mm": 1.0,
+    "r_over_w": 2.5,
+    "with_rule6": {
+     "power_rel": 0.9999958126321836,
+     "added": true
+    },
+    "without": {
+     "power_rel": 0.9999996686074709,
+     "added": false
+    },
+    "expected_integral": 0.9999962742750458
+   }
+  ],
+  "f36": [
+   {
+    "r_over_w": 2.5,
+    "grid": "256",
+    "s=10.0": 3.845585364960564e-06,
+    "s=30.0": 1.3058765251912264e-05,
+    "s=46.3": 0.0003989119130810686
+   },
+   {
+    "r_over_w": 2.5,
+    "grid": "512",
+    "s=10.0": 3.967141468042228e-06,
+    "s=30.0": 5.4431598820747343e-05,
+    "s=46.3": 0.00042524311248027976
+   },
+   {
+    "r_over_w": 3.0,
+    "grid": "256",
+    "s=10.0": 2.3646664361462385e-08,
+    "s=30.0": 2.5930797098476803e-07,
+    "s=46.3": 2.493749662816059e-05
+   },
+   {
+    "r_over_w": 3.0,
+    "grid": "512",
+    "s=10.0": 5.663624545633189e-08,
+    "s=30.0": 1.1127293083305882e-06,
+    "s=46.3": 2.619449914096695e-05
+   },
+   {
+    "r_over_w": 4.0,
+    "grid": "256",
+    "s=10.0": 2.152091493029384e-14,
+    "s=30.0": 5.013390225149935e-12,
+    "s=46.3": 2.234500577913277e-08
+   },
+   {
+    "r_over_w": 4.0,
+    "grid": "512",
+    "s=10.0": 4.617996977139582e-14,
+    "s=30.0": 3.4199546167748366e-10,
+    "s=46.3": 2.8172349160749765e-08
+   },
+   {
+    "r_over_w": 5.0,
+    "grid": "256",
+    "s=10.0": 0.0,
+    "s=30.0": 0.0,
+    "s=46.3": 0.0
+   },
+   {
+    "r_over_w": 5.0,
+    "grid": "512",
+    "s=10.0": 0.0,
+    "s=30.0": 0.0,
+    "s=46.3": 0.0
+   }
+  ],
+  "ac50": [
+   {
+    "file": "LA1131",
+    "w0": 1.0,
+    "waist": -10.0,
+    "grid": "256",
+    "rule6_added": [],
+    "worst_i_rel_l2": 1.0015488512359865e-05,
+    "at_s": 48.54486329487,
+    "median_i_rel_l2": 2.1685272412115437e-07,
+    "planes": 13,
+    "other_grid_planes": 12,
+    "pitch_rel": 2.0286296065208376e-06,
+    "interpolation_floor": 1.6224771026117615e-14,
+    "edge_over_peak": 1.5802397172499637e-09
+   },
+   {
+    "file": "LA1131",
+    "w0": 1.0,
+    "waist": -10.0,
+    "grid": "512",
+    "rule6_added": [],
+    "worst_i_rel_l2": 9.82985582298459e-06,
+    "at_s": 48.54486329487,
+    "median_i_rel_l2": 1.9201080928808327e-07,
+    "planes": 13,
+    "other_grid_planes": 12,
+    "pitch_rel": 2.0286296065208376e-06,
+    "interpolation_floor": 3.854654918781811e-15,
+    "edge_over_peak": 1.3524333779273247e-09
+   },
+   {
+    "file": "LA1131",
+    "w0": 1.0,
+    "waist": -100.0,
+    "grid": "256",
+    "rule6_added": [],
+    "worst_i_rel_l2": 2.5464901125943794e-05,
+    "at_s": 49.54486329487,
+    "median_i_rel_l2": 5.578798062766513e-07,
+    "planes": 13,
+    "other_grid_planes": 12,
+    "pitch_rel": 0.00020284259384895087,
+    "interpolation_floor": 6.693449445981042e-11,
+    "edge_over_peak": 1.129850724044271e-09
+   },
+   {
+    "file": "LA1131",
+    "w0": 1.0,
+    "waist": -100.0,
+    "grid": "512",
+    "rule6_added": [],
+    "worst_i_rel_l2": 2.515188280268702e-05,
+    "at_s": 49.54486329487,
+    "median_i_rel_l2": 5.08983133587499e-06,
+    "planes": 13,
+    "other_grid_planes": 12,
+    "pitch_rel": 0.00020284259384895087,
+    "interpolation_floor": 2.6701038611302038e-11,
+    "edge_over_peak": 9.841602102481686e-10
+   },
+   {
+    "file": "LA1131",
+    "w0": 2.0,
+    "waist": 0.0,
+    "grid": "256",
+    "rule6_added": [],
+    "worst_i_rel_l2": 1.0330905694251683e-05,
+    "at_s": 49.54486329487,
+    "median_i_rel_l2": 2.034114277673664e-07,
+    "planes": 13,
+    "other_grid_planes": 12,
+    "pitch_rel": 1.2678945504607242e-07,
+    "interpolation_floor": 1.170469760663601e-15,
+    "edge_over_peak": 2.930682347288307e-10
+   },
+   {
+    "file": "LA1131",
+    "w0": 2.0,
+    "waist": 0.0,
+    "grid": "512",
+    "rule6_added": [],
+    "worst_i_rel_l2": 1.3899086948803663e-05,
+    "at_s": 48.54486329487,
+    "median_i_rel_l2": 1.8963882015135574e-07,
+    "planes": 13,
+    "other_grid_planes": 12,
+    "pitch_rel": 1.2678945493505012e-07,
+    "interpolation_floor": 2.4431936926348852e-15,
+    "edge_over_peak": 2.801374074032132e-10
+   },
+   {
+    "file": "LA1131",
+    "w0": 1.0,
+    "waist": -20.0,
+    "grid": "256",
+    "rule6_added": [],
+    "worst_i_rel_l2": 2.0100308008136202e-05,
+    "at_s": 48.54486329487,
+    "median_i_rel_l2": 2.1936084592520537e-07,
+    "planes": 13,
+    "other_grid_planes": 12,
+    "pitch_rel": 8.114493733835104e-06,
+    "interpolation_floor": 2.6170830256812694e-13,
+    "edge_over_peak": 1.5658475080597066e-09
+   },
+   {
+    "file": "LA1131",
+    "w0": 1.0,
+    "waist": -20.0,
+    "grid": "512",
+    "rule6_added": [],
+    "worst_i_rel_l2": 1.9478114161048865e-05,
+    "at_s": 48.54486329487,
+    "median_i_rel_l2": 1.9754602286288166e-07,
+    "planes": 13,
+    "other_grid_planes": 12,
+    "pitch_rel": 8.114493733835104e-06,
+    "interpolation_floor": 5.957456261488512e-14,
+    "edge_over_peak": 1.337091156278466e-09
+   },
+   {
+    "file": "LA1131",
+    "w0": 5.0,
+    "waist": -20.0,
+    "grid": "256",
+    "rule6_added": [],
+    "worst_i_rel_l2": 9.284853346154365e-07,
+    "at_s": 48.54486329487,
+    "median_i_rel_l2": 2.329194123154207e-07,
+    "planes": 14,
+    "other_grid_planes": 12,
+    "pitch_rel": 1.2022716711079795e-08,
+    "interpolation_floor": 1.5107786511674442e-12,
+    "edge_over_peak": 0.31298462196848015
+   },
+   {
+    "file": "LA1131",
+    "w0": 5.0,
+    "waist": -20.0,
+    "grid": "512",
+    "rule6_added": [],
+    "worst_i_rel_l2": 3.9136772847806244e-07,
+    "at_s": 48.54486329487,
+    "median_i_rel_l2": 1.9964676279302832e-07,
+    "planes": 14,
+    "other_grid_planes": 12,
+    "pitch_rel": 1.2024488627027097e-08,
+    "interpolation_floor": 5.739749880538684e-14,
+    "edge_over_peak": 4.826404617658111e-09
+   },
+   {
+    "file": "mirror_fold",
+    "w0": 1.0,
+    "waist": -20.0,
+    "grid": "256",
+    "rule6_added": [],
+    "worst_i_rel_l2": 8.039199831750783e-07,
+    "at_s": 90.0,
+    "median_i_rel_l2": 2.2892654974409888e-07,
+    "planes": 13,
+    "other_grid_planes": 12,
+    "pitch_rel": 9.9398011557561e-05,
+    "interpolation_floor": 3.665779725066234e-11,
+    "edge_over_peak": 1.5510256525081947e-09
+   },
+   {
+    "file": "mirror_fold",
+    "w0": 1.0,
+    "waist": -20.0,
+    "grid": "512",
+    "rule6_added": [],
+    "worst_i_rel_l2": 6.297001123246589e-06,
+    "at_s": 89.0,
+    "median_i_rel_l2": 2.7813213437400997e-07,
+    "planes": 13,
+    "other_grid_planes": 12,
+    "pitch_rel": 9.9398011557561e-05,
+    "interpolation_floor": 3.3550190829357035e-10,
+    "edge_over_peak": 1.4097939877616573e-09
+   },
+   {
+    "file": "MPD124-M01",
+    "w0": 2.0,
+    "waist": -20.0,
+    "grid": "256",
+    "rule6_added": [],
+    "worst_i_rel_l2": 2.1669665916237058e-05,
+    "at_s": 118.56051224213829,
+    "median_i_rel_l2": 2.1495112077592658e-07,
+    "planes": 13,
+    "other_grid_planes": 12,
+    "pitch_rel": 9.988968601826187e-06,
+    "interpolation_floor": 4.4314332403140267e-13,
+    "edge_over_peak": 8.149386642465328e-09
+   },
+   {
+    "file": "MPD124-M01",
+    "w0": 2.0,
+    "waist": -20.0,
+    "grid": "512",
+    "rule6_added": [],
+    "worst_i_rel_l2": 2.1126819802578565e-05,
+    "at_s": 118.56051224213829,
+    "median_i_rel_l2": 1.9381347613434747e-07,
+    "planes": 13,
+    "other_grid_planes": 12,
+    "pitch_rel": 9.988968601826187e-06,
+    "interpolation_floor": 1.0619400501504857e-13,
+    "edge_over_peak": 8.980220551133072e-09
+   },
+   {
+    "file": "PS810-A",
+    "w0": 1.0,
+    "waist": -20.0,
+    "grid": "256",
+    "rule6_added": [],
+    "worst_i_rel_l2": 3.1490727308115546e-07,
+    "at_s": 17.862088,
+    "median_i_rel_l2": 2.2726415589378842e-07,
+    "planes": 17,
+    "other_grid_planes": 16,
+    "pitch_rel": 1.2678867523652215e-05,
+    "interpolation_floor": 2.36096984579713e-13,
+    "edge_over_peak": 5.049179678002946e-10
+   },
+   {
+    "file": "PS810-A",
+    "w0": 1.0,
+    "waist": -20.0,
+    "grid": "512",
+    "rule6_added": [],
+    "worst_i_rel_l2": 3.1599948397418276e-07,
+    "at_s": 17.862088,
+    "median_i_rel_l2": 2.029902416174085e-07,
+    "planes": 17,
+    "other_grid_planes": 16,
+    "pitch_rel": 1.2678867523652215e-05,
+    "interpolation_floor": 6.539067534122715e-13,
+    "edge_over_peak": 4.64484922701574e-10
+   },
+   {
+    "file": "plate_coordbrk20",
+    "w0": 1.0,
+    "waist": -20.0,
+    "grid": "256",
+    "rule6_added": [],
+    "worst_i_rel_l2": 2.8088915643682715e-07,
+    "at_s": 1.0,
+    "median_i_rel_l2": 2.474855941119618e-07,
+    "planes": 13,
+    "other_grid_planes": 12,
+    "pitch_rel": 8.114493733835104e-06,
+    "interpolation_floor": 8.998457078328502e-14,
+    "edge_over_peak": 2.6480692807321206e-08
+   },
+   {
+    "file": "plate_coordbrk20",
+    "w0": 1.0,
+    "waist": -20.0,
+    "grid": "512",
+    "rule6_added": [],
+    "worst_i_rel_l2": 3.186303754151818e-07,
+    "at_s": 5.0,
+    "median_i_rel_l2": 2.7993105036427297e-07,
+    "planes": 13,
+    "other_grid_planes": 12,
+    "pitch_rel": 8.114493733835104e-06,
+    "interpolation_floor": 2.601086749565934e-13,
+    "edge_over_peak": 9.060456947202922e-09
+   },
+   {
+    "file": "45-089",
+    "w0": 1.0,
+    "waist": -20.0,
+    "grid": "256",
+    "rule6_added": [],
+    "worst_i_rel_l2": 0.00038549798648031166,
+    "at_s": 2.485,
+    "median_i_rel_l2": 7.5558767708678515e-06,
+    "planes": 17,
+    "other_grid_planes": 16,
+    "pitch_rel": 8.114493733835104e-06,
+    "interpolation_floor": 4.559577018920896e-09,
+    "edge_over_peak": 1.6038309893878313e-12
+   },
+   {
+    "file": "45-089",
+    "w0": 1.0,
+    "waist": -20.0,
+    "grid": "512",
+    "rule6_added": [],
+    "worst_i_rel_l2": 0.0003242501621585043,
+    "at_s": 6.910969533561491,
+    "median_i_rel_l2": 4.5571273865393e-05,
+    "planes": 17,
+    "other_grid_planes": 16,
+    "pitch_rel": 8.114493733835104e-06,
+    "interpolation_floor": 2.1040796957746026e-09,
+    "edge_over_peak": 5.760447220260808e-08
+   },
+   {
+    "file": "AL100200G",
+    "w0": 5.0,
+    "waist": -20.0,
+    "grid": "256",
+    "rule6_added": [],
+    "worst_i_rel_l2": 8.455859922953674e-07,
+    "at_s": 205.49632606588858,
+    "median_i_rel_l2": 2.1500522785022887e-07,
+    "planes": 13,
+    "other_grid_planes": 11,
+    "pitch_rel": 1.2983242703157316e-08,
+    "interpolation_floor": 6.833327627522488e-16,
+    "edge_over_peak": 4.59807951821829e-09
+   },
+   {
+    "file": "AL100200G",
+    "w0": 5.0,
+    "waist": -20.0,
+    "grid": "512",
+    "rule6_added": [],
+    "worst_i_rel_l2": 2.5922717852551278e-06,
+    "at_s": 205.49632606588858,
+    "median_i_rel_l2": 1.8241448784559964e-07,
+    "planes": 13,
+    "other_grid_planes": 11,
+    "pitch_rel": 1.2983242703157316e-08,
+    "interpolation_floor": 6.736220346857628e-16,
+    "edge_over_peak": 3.983469458624451e-09
+   }
+  ],
+  "ac50_review": [
+   {
+    "w0": 1.0,
+    "waist": -10.0,
+    "s": 25.0,
+    "pitch_rel": 2.0286296065208376e-06,
+    "with_ratio_factor": 4.231398285257021e-06,
+    "without_factor": 2.1089913561663586e-07,
+    "power_rel_diff": 1.7646012140382084e-07
+   },
+   {
+    "w0": 1.0,
+    "waist": -10.0,
+    "s": 49.54486329487,
+    "pitch_rel": 2.028629606298793e-06,
+    "with_ratio_factor": 1.0123731116398462e-05,
+    "without_factor": 9.201840935019179e-06,
+    "power_rel_diff": 1.738559560759967e-07
+   },
+   {
+    "w0": 1.0,
+    "waist": -100.0,
+    "s": 25.0,
+    "pitch_rel": 0.00020284259384917291,
+    "with_ratio_factor": 0.0004057100734908373,
+    "without_factor": 1.1355469059578204e-06,
+    "power_rel_diff": 1.4841793216646693e-07
+   },
+   {
+    "w0": 1.0,
+    "waist": -100.0,
+    "s": 49.54486329487,
+    "pitch_rel": 0.00020284259384895087,
+    "with_ratio_factor": 0.00040650411401178674,
+    "without_factor": 2.5464901125943794e-05,
+    "power_rel_diff": 1.4702849737702195e-07
+   },
+   {
+    "w0": 2.0,
+    "waist": 0.0,
+    "s": 25.0,
+    "pitch_rel": 1.2678945493505012e-07,
+    "with_ratio_factor": 1.8761905338609997e-07,
+    "without_factor": 1.962465325482186e-07,
+    "power_rel_diff": 1.3230850504086789e-07
+   },
+   {
+    "w0": 2.0,
+    "waist": 0.0,
+    "s": 49.54486329487,
+    "pitch_rel": 1.2678945504607242e-07,
+    "with_ratio_factor": 1.033078463658013e-05,
+    "without_factor": 1.0330905694247989e-05,
+    "power_rel_diff": 1.3067015247614222e-07
+   }
+  ],
+  "scenes_vs_kernel": {
+   "arms": 141,
+   "q_mm": 1.7163164780170975e-13,
+   "d": 1.1102230246251565e-15,
+   "opl_mm": 4.547473508864641e-13,
+   "chief_gap_mm": 1.1368683772161603e-13,
+   "rejected": [],
+   "runs": 47
+  },
+  "e1h_findings": {
+   "rule6_aim_target_mm": 0.0,
+   "rule6_aperture_first_mm": 0.5000000000005042,
+   "anchor_enpd_mm": 5.006261743217589,
+   "anchor_fan_spread_mm": 8.011625770973552,
+   "anchor_fan_spread_without_enpd_mm": 0.0,
+   "no_stop_file_mm": 0.0,
+   "no_stop_file_stop": "zmx",
+   "no_stop_file_with_anchor_mm": 1.7574394427880344
+  }
+ },
+ "notes_ko": [
+  "규칙 3이 정방향 구간을 복사하므로 판정 행은 거의 복사 시험이다. 재구성 배치(split, entry, reverse, builtin)를 같은 한도로 따로 쟀다(판정 밖): 모두 한도 안.",
+  "행이 자세와 격자를 정하지 않아 강체 자세 4개, 격자 256²(상한 512²)와 512²(상한 2048²), 분석 구간과 input_field를 모두 돌렸다.",
+  "규칙 6: 알려진 범위가 없는 면(§3.1의 3w 대체값)에는 구경을 넣지 않는다. 3w는 실제 가장자리가 아니기 때문이다(lead 결정, 2026-11-04).",
+  "계획 310의 AC-50b 수치 4.06e-4(LA1131 w0 1, waist −100)는 재현되지만 리뷰 스크립트의 ratio**-2 인자 때문이다(params.ac50_review). 그 인자 없이는 2.55e-05이고, |u|²는 이미 밀도라 인자가 필요 없다(전력 차 ≤ 3e-7). 계획 수치를 측정값으로 고쳐야 한다.",
+  "AC-50b 최악은 45-089(3.85e-04)이다. 1 mm 빔이 구경 r = 1.25 mm에 4.5 % 잘리는 hard edge가 격자 간격에 민감해서다. 이 경우를 빼면 2.55e-05. 제안은 측정 × 1.5.",
+  "AC-50b 후보는 extent_apertures=False 기준이다. 이 파일들과 빔 크기에서 규칙 6이 넣은 구경은 params.ac50의 rule6_added 열에 있다.",
+  "격자가 다른 평면의 세기 rel L2는 3차 스플라인 보간을 거친 값이다(other_grid_planes). 보간만의 오차는 각 행의 interpolation_floor에 있다.",
+  "params.ac50의 edge_over_peak가 큰 행은 필드가 창을 채운 저표본 평면이다(LA1131 w0 5, 상한 512², nyquist 경고). 상태 A와 B가 같은 v1.1 경로를 지나므로 이 비교는 유효하지만 그 평면의 세기 자체는 수렴값이 아니다.",
+  "규칙 7 추가: 축 위 발광점의 축 광선이 접힌 경로의 stop 중심을 지나면 앵커를 stop으로 쓴다. 같은 광선인데 조준 잔차가 없다(S-L-B에서 조준은 콜리메이터에 h = 9.6e-10 mm를 남겨 문턱 1e-12에 걸렸다). 계획 문구와 다르므로 lead 확인 필요.",
+  "규칙 6 해석: LED의 w는 파이프라인 pilot(원뿔 전체, 3θ·r)이 아니라 1/e² 반경 r·tan θ다. 그래야 5w로 만든 부품에 구경이 안 붙는다(lead 결정, 2026-11-04).",
+  "E1h가 찾은 브리지 결함 3건을 고쳤다(params.e1h_findings, 고치기 전 값을 함께 잰다): 규칙 6이 옮기던 조준점 0.500 → 0.0e+00 mm, 앵커 stop의 팬 폭 0 → 8.01 mm, STOP 없는 파일 1.757 → 0.0e+00 mm. E1h 스크립트의 'stop 플래그 제거' 대조 3개는 이 규칙에서 앵커를 만들지 않으므로 다시 심어야 한다.",
+  "장면 141개 팔의 주광선은 장면 시험의 독립 광선 코드와 일치한다: 위치 1.7e-13 mm, 방향 1.1e-15, OPL 4.5e-13 mm. 장면당 한 점은 run_arm까지 돌렸다(47개 팔)."
+ ],
+ "env": {
+  "git_commit": "8e822139df0b9dafc157a8dd988d2932b1afdcb8",
+  "git_dirty": false,
+  "python": "3.12.10",
+  "numpy": "2.5.4",
+  "scipy": "1.18.1",
+  "pygfx": "0.17.0",
+  "wgpu": "0.32.0",
+  "rendercanvas": "2.7.2",
+  "cadquery_ocp": "8.0.1.1.0",
+  "optray_file": "C:\\Users\\watqd\\AppData\\Local\\optray\\worktrees\\p0-bridge\\src\\optray\\__init__.py",
+  "optray_in_repo": true,
+  "cpu": "Intel(R) Core(TM) Ultra 7 258V",
+  "cpu_logical": 8,
+  "cpu_physical": 8,
+  "ram_total_gb": 31.51043701171875,
+  "ram_available_gb": 12.764427185058594,
+  "power": {
+   "source": "AC",
+   "battery_percent": 77
+  },
+  "cpu_other": {
+   "others_pct": 54.19061027868662,
+   "window_s": 0.5,
+   "n_processes": 780,
+   "n_denied": 1,
+   "top": [
+    {
+     "pid": 56488,
+     "name": "python.exe",
+     "pct": 13.697515289132173
+    },
+    {
+     "pid": 34164,
+     "name": "python.exe",
+     "pct": 12.148905803887066
+    },
+    {
+     "pid": 49420,
+     "name": "python.exe",
+     "pct": 11.809782489978769
+    },
+    {
+     "pid": 34184,
+     "name": "MsMpEng.exe",
+     "pct": 5.471163095557633
+    },
+    {
+     "pid": 4,
+     "name": "System",
+     "pct": 3.495082772955342
+    }
+   ]
+  },
+  "quick": false,
+  "official": false,
+  "time_utc": "2026-11-04T12:48:31+00:00",
+  "checkpoints": {
+   "E1a.jsonl": {
+    "entries": 654,
+    "hits": 0,
+    "puts": 167,
+    "hit_commits": []
+   }
+  }
+ }
+}
