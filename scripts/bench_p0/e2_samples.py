@@ -527,6 +527,40 @@ def scan_config(scene: Scene) -> JobConfig:
     return JobConfig(field_n=128, det_n=128, levels=_levels(scene), n_env=3, surface_model="straight", l3_rule=True)
 
 
+def four_step_frames(d_um: float, delta_um: float, offset: float) -> list[Scene]:
+    """Four S-TS frames, each a further λ/4 of OPD (Δ_t moves λ/8, the arm phase π/2). ``offset`` shifts the first frame
+    in steps of λ/4: −1.5 centres them on the frame's own OPD, so the coherence envelope's slope cancels, and 0 is the
+    off-centre set, whose frames sit up one side of it and bias V."""
+    step_mm = 0.53 / 8.0 * 1e-3
+    return [bs.s_ts(d_um, delta_t_for_opd_mm(delta_um, d_um) + step_mm * (k + offset)) for k in range(4)]
+
+
+def _four_step_v(area_intensities: list[float]) -> float:
+    return float(mt.four_step(*area_intensities).v)
+
+
+def _dense_area(scene: Scene) -> float:
+    return float(np.sum(rf.UnfoldedScene(scene).pixel_maps(REF_N).intensity))
+
+
+def four_step_row(d_um: float, delta_um: float, config: JobConfig) -> dict[str, Any]:
+    """§6.2's cross-check of ``mutual``: 4-step on area-integrated frames, job and dense integrals, centred and off
+    centre. The centred reading gates; the off-centre one is the planted control, the same estimator on frames that do
+    not straddle the OPD."""
+    base = Maps.of(run_scene(bs.s_ts(d_um, delta_t_for_opd_mm(delta_um, d_um)), config))
+    value = mt.v_mutual(base.mutual, base.ia, base.ib)
+    tolerance = 0.02 * max(value, 0.2)
+    out: dict[str, Any] = {"kind": "s_ts_four_step", "d_um": d_um, "opd_um": delta_um, "v_mutual": value}
+    for label, offset in (("", -1.5), ("_off_centre", 0.0)):
+        frames = four_step_frames(d_um, delta_um, offset)
+        job = _four_step_v([float(np.sum(Maps.of(run_scene(f, config)).intensity)) for f in frames])
+        dense = _four_step_v([_dense_area(f) for f in frames])
+        out[f"v_four_step{label}"] = job
+        out[f"v_four_step_dense{label}"] = dense
+        out[f"v_dev{label}"] = abs(job - value) / tolerance
+    return out
+
+
 def scans_of(name: str, ckpt: common.Checkpoint) -> list[dict[str, Any]]:
     """Plan AC-33: 41-point OPD scan and far frames. AC-35: Δ_peak, W, V_peak. S-TS: 4-step against ``mutual``."""
     rows: list[dict[str, Any]] = []
@@ -587,26 +621,17 @@ def scans_of(name: str, ckpt: common.Checkpoint) -> list[dict[str, Any]]:
     if name == "S-TS":
         for d_um, delta_um in ((133.0, 4.0), (400.0, 4.0)):
             config = replace(scan_config(bs.s_ts(d_um)), field_n=256, det_n=256)
-            key = {"rev": REV, "scan": "S-TS-4step", "d": d_um, "opd": delta_um, "config": config.key()}
+            key = {
+                "rev": REV,
+                "scan": "S-TS-4step",
+                "frames": "centred",
+                "d": d_um,
+                "opd": delta_um,
+                "config": config.key(),
+            }
 
             def run(d_um: float = d_um, delta_um: float = delta_um, config=config) -> dict[str, Any]:
-                base = bs.s_ts(d_um, delta_t_for_opd_mm(delta_um, d_um))
-                maps = Maps.of(run_scene(base, config))
-                images = []
-                for step in range(4):
-                    extra = 0.53 / 8.0 * 1e-3 * step  # Δ_t moves λ/8: OPD and arm phase step π/2
-                    scene = bs.s_ts(d_um, delta_t_for_opd_mm(delta_um, d_um) + extra)
-                    images.append(float(np.sum(Maps.of(run_scene(scene, config)).intensity)))
-                four = mt.four_step(*images)
-                value = mt.v_mutual(maps.mutual, maps.ia, maps.ib)
-                return {
-                    "kind": "s_ts_four_step",
-                    "d_um": d_um,
-                    "opd_um": delta_um,
-                    "v_four_step": float(four.v),
-                    "v_mutual": value,
-                    "v_dev": abs(float(four.v) - value) / (0.02 * max(value, 0.2)),
-                }
+                return four_step_row(d_um, delta_um, config)
 
             rows.append(ckpt.get(key) or ckpt.put(key, run()))
     if name == "S-L-B":
@@ -917,7 +942,7 @@ def write_scene_result(name: str, detail: dict[str, Any]) -> None:
         criteria_of(detail),
         recovery=_recovery(detail),
         proposals=proposals_of(name, cases),
-        negative_controls=[*detail["negatives"], *_l5_negatives(detail)],
+        negative_controls=[*detail["negatives"], *_l5_negatives(detail), *_scan_negatives(detail)],
         checked_range={"cases": [c["label"] for c in cases], "l5_cases": sorted(detail["l5"])},
         timing=timing,
         params={"cases": summary, "rev": REV},
@@ -1027,6 +1052,24 @@ L5_WRONG_J = (0.0, 0.5, 0.9, 1.1, -1.0)  # planted: 0 is no beam shift, −1 a s
 L5_MUST_CATCH = (0.0, 0.5)
 L5_FRACTIONS = (0.25, 0.5, 1.0)
 L5_FRACTIONS_OUTSIDE = (1.5, 2.0, 3.0, 4.0)  # on twice the field grid, so that the replay against it stays under π/2
+
+
+def _scan_negatives(detail: dict[str, Any]) -> list[dict[str, Any]]:
+    """Off-centre 4-step frames: the estimator's bias, which the centred reading must not have and this one must
+    show."""
+    rows = []
+    for row in detail["scans"]:
+        if row["kind"] == "s_ts_four_step":
+            observed = f"프레임 비대칭: 사용률 {row['v_dev_off_centre']:.2f}, 대칭: {row['v_dev']:.2f}"
+            rows.append(
+                {
+                    "name": f"4-step 프레임 비대칭, d = {row['d_um']:g}",
+                    "expected": "포락선 기울기로 V가 치우쳐 사용률 > 1",
+                    "observed": observed,
+                    "ok": row["v_dev_off_centre"] > 1.0,
+                }
+            )
+    return rows
 
 
 def _l5_negatives(detail: dict[str, Any]) -> list[dict[str, Any]]:

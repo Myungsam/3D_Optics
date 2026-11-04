@@ -316,6 +316,35 @@ def test_l3_rule_leaves_a_mirror_scene_alone() -> None:
     assert plan.uses_lut
 
 
+@pytest.mark.parametrize(("d_um", "centred_max"), [(133.0, 0.6), (400.0, 0.6)])
+def test_four_step_frames_must_straddle_the_opd(d_um: float, centred_max: float) -> None:
+    """Dense integrals alone, so no job in it: four frames up one side of the coherence envelope bias V past the limit
+    of §6.2; centred on the frame's OPD they do not."""
+    delta_um = 4.0
+    value = rf.v_shear(d_um, delta_um, 0.2, 100.0, 0.53, 0.03)
+    tolerance = 0.02 * max(value, 0.2)
+
+    def usage(offset: float) -> float:
+        frames = e2.four_step_frames(d_um, delta_um, offset)
+        dense = e2._four_step_v([e2._dense_area(f) for f in frames])
+        model = rf.UnfoldedScene(frames[0])
+        return abs(dense - value * math.exp(-((d_um * 1e-3) ** 2) / (2.0 * model.w_mm**2))) / tolerance
+
+    assert usage(-1.5) < centred_max
+    assert usage(0.0) > 1.0
+
+
+@pytest.mark.parametrize("d_um", [133.0, 400.0])
+def test_four_step_row_through_the_job(d_um: float) -> None:
+    """The scan's own row: the job's frames, centred under the limit and off centre over it, and beside each the dense
+    integrals' answer, so a change in either shows which one moved."""
+    row = e2.four_step_row(d_um, 4.0, JobConfig(field_n=128, det_n=128, levels=L1_PRIME, n_env=1, **FAST))
+    assert row["v_dev"] < 1.0
+    assert row["v_dev_off_centre"] > 1.0
+    assert row["v_four_step"] == pytest.approx(row["v_four_step_dense"], abs=2e-3)
+    assert row["v_four_step_off_centre"] == pytest.approx(row["v_four_step_dense_off_centre"], abs=2e-3)
+
+
 def test_half_integer_u_against_the_sinc() -> None:
     """§6.4: S-S at u = 1.5 with the rule's M, against the area integral, with the shear overlap removed."""
     d_um = bs.d_for_u_um(1.5, 0.2)
