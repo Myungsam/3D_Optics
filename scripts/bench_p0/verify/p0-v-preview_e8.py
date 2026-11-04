@@ -348,6 +348,155 @@ def child_measure(names, ladder):
     print("RESULT " + json.dumps(out))
 
 
+LANE_FILES = Path(os.environ["LOCALAPPDATA"]) / "optray" / "bench_p0" / "e8" / "p0-step" / "files"
+
+
+def child_lane():
+    """Five files of the lane read and meshed by this file's code: triangles and sag at the lane's settings. Then a
+    sphere against its closed form, and analytic parts through a STEP write and read, in mm and in m."""
+    import numpy as np
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Transform
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeSphere
+    from OCP.gp import gp_Ax1, gp_Dir, gp_Pnt, gp_Trsf, gp_Vec
+    from OCP.Interface import Interface_Static
+    from OCP.TopAbs import TopAbs_VERTEX
+    from OCP.TopExp import TopExp_Explorer
+    from OCP.TopLoc import TopLoc_Location
+    from OCP.TopoDS import TopoDS
+
+    plan = [
+        ("plates", 0.02, 0.2),
+        ("knobs", 0.02, 0.2),
+        ("screws", 0.02, 0.2),
+        ("mixed", 0.02, 0.2),
+        ("dense", 0.64, 1.0),
+    ]
+    for name, d, ang in plan:
+        path = LANE_FILES / f"{name}-2000000.step"
+        start = time.perf_counter()
+        shape = _read(path)
+        read_s = time.perf_counter() - start
+        faces = _faces(shape)
+        start = time.perf_counter()
+        BRepMesh_IncrementalMesh(shape, d, False, ang, False)
+        mesh_s = time.perf_counter() - start
+        nodes, tris, sag, _, n_sag = _mesh_arrays(faces)
+        cell = {
+            "bytes": path.stat().st_size,
+            "faces": len(faces),
+            "d": d,
+            "ang": ang,
+            "read_s": round(read_s, 2),
+            "mesh_s": round(mesh_s, 2),
+            "triangles": int(tris.shape[0]),
+            "sag_max_mm": round(sag, 4),
+            "sag_over_d": round(sag / d, 2),
+            "n_sampled": n_sag,
+        }
+        print(json.dumps({name: cell}), flush=True)
+    # sphere: R - |centroid| is exact, no surface evaluation in it
+    for r, d, ang in (
+        (20.0, 0.02, 0.2),
+        (20.0, 0.02, 1.0),
+        (20.0, 0.05, 1.0),
+        (20.0, 0.2, 1.0),
+        (20.0, 0.64, 1.0),
+        (5.0, 0.02, 1.0),
+        (5.0, 0.1, 1.0),
+    ):
+        sphere = BRepPrimAPI_MakeSphere(r).Shape()
+        BRepMesh_IncrementalMesh(sphere, d, False, ang, False)
+        worst, count = 0.0, 0
+        for face in _faces(sphere):
+            loc = TopLoc_Location()
+            tri = BRep_Tool.Triangulation_s(face, loc)
+            pts = np.array(
+                [[tri.Node(i + 1).X(), tri.Node(i + 1).Y(), tri.Node(i + 1).Z()] for i in range(tri.NbNodes())]
+            )
+            idx = np.array([[tri.Triangle(i + 1).Value(k + 1) - 1 for k in range(3)] for i in range(tri.NbTriangles())])
+            cen = pts[idx].mean(axis=1)
+            worst = max(worst, float((r - np.linalg.norm(cen, axis=1)).max()))
+            count += idx.shape[0]
+        cell = {
+            "r": r,
+            "d": d,
+            "ang": ang,
+            "triangles": count,
+            "centroid_sag_mm": round(worst, 5),
+            "sag_over_d": round(worst / d, 2),
+        }
+        print(json.dumps({"sphere": cell}), flush=True)
+    # analytic round trip: a box with known corners under a known pose, baked or located, in mm and in m
+    corners = np.array([[x, y, z] for x in (0.0, 30.0) for y in (0.0, 20.0) for z in (0.0, 10.0)])
+    angle, axis = math.radians(137.5), np.array([1.0, 2.0, 3.0]) / math.sqrt(14.0)
+    cross = np.array([[0, -axis[2], axis[1]], [axis[2], 0, -axis[0]], [-axis[1], axis[0], 0]])
+    rot = np.eye(3) + math.sin(angle) * cross + (1.0 - math.cos(angle)) * cross @ cross
+    offset = np.array([500.0, -300.0, 200.0])
+    exact = corners @ rot.T + offset
+    trsf = gp_Trsf()
+    trsf.SetRotation(gp_Ax1(gp_Pnt(0, 0, 0), gp_Dir(1.0, 2.0, 3.0)), angle)
+    move = gp_Trsf()
+    move.SetTranslation(gp_Vec(*offset))
+    trsf = move.Multiplied(trsf)
+    box = BRepPrimAPI_MakeBox(30.0, 20.0, 10.0).Shape()
+    shapes = {"baked": BRepBuilderAPI_Transform(box, trsf, True).Shape(), "located": box.Moved(TopLoc_Location(trsf))}
+    for unit in ("MM", "M"):
+        Interface_Static.SetCVal_s("write.step.unit", unit)
+        for label, shape in shapes.items():
+            path = OUT / f"rt_{label}_{unit}.step"
+            _write(shape, path)
+            back = _read(path)
+            ex = TopExp_Explorer(back, TopAbs_VERTEX)
+            pts = []
+            while ex.More():
+                q = BRep_Tool.Pnt_s(TopoDS.Vertex(ex.Current()))
+                pts.append((q.X(), q.Y(), q.Z()))
+                ex.Next()
+            pts = np.asarray(pts)
+            err = max(float(np.linalg.norm(pts - e, axis=1).min()) for e in exact)
+            planted = max(float(np.linalg.norm(pts + 1e-5 - e, axis=1).min()) for e in exact)
+            print(
+                json.dumps(
+                    {"roundtrip": {"unit": unit, "kind": label, "vertex_err_mm": err, "planted_1e-5_err_mm": planted}}
+                ),
+                flush=True,
+            )
+    Interface_Static.SetCVal_s("write.step.unit", "MM")
+    _write(hole_plate(19), OUT / "holes19.step")
+    print(json.dumps({"holes19_bytes": (OUT / "holes19.step").stat().st_size}), flush=True)
+
+
+def lane_importer_on_my_files():
+    """The code under test, parent side: its importer and budget on my families, cold, one mesh thread."""
+    import tempfile
+
+    from proto import step_child as sc
+
+    settings = sc.MeshSettings(linear_mm=0.02, angular_rad=0.2, budget=800_000)
+    for name in ("thread", "knurl", "knurl8", "blend", "holes19", "holes"):
+        path = OUT / f"{name}.step"
+        with tempfile.TemporaryDirectory(dir=OUT, ignore_cleanup_errors=True) as cache:
+            start = time.perf_counter()
+            mesh = sc.import_step(path, cache, settings, threads=1, timeout_s=300.0)
+            total = time.perf_counter() - start
+            start = time.perf_counter()
+            again = sc.import_step(path, cache, settings, threads=1, timeout_s=300.0)
+            hit = time.perf_counter() - start
+            report = mesh.report
+            row = {
+                "bytes": path.stat().st_size,
+                "first_s": round(total, 2),
+                "cache_ms": round(hit * 1e3, 1),
+                "triangles": int(mesh.triangles.shape[0]),
+                "same_on_hit": bool((again.vertices == mesh.vertices).all()),
+            }
+            row.update({k: report[k] for k in ("level", "budget_met", "linear_mm", "angular_rad") if k in report})
+            print(json.dumps({name: row}), flush=True)
+    print("parent has OCP:", "OCP" in sys.modules, flush=True)
+
+
 def run_child(mode, *args):
     env = dict(os.environ)
     return subprocess.run(
@@ -359,6 +508,8 @@ def main(argv):
     if argv and argv[0] == "--child":
         if argv[1] == "gen":
             child_gen()
+        elif argv[1] == "lane":
+            child_lane()
         else:
             child_measure(argv[2].split(","), [float(x) for x in argv[3].split(",")])
         return
@@ -376,6 +527,9 @@ def main(argv):
             run_child("gen")
         if what in ("measure", "all"):
             run_child("measure", names, ladder)
+        if what == "lane":  # after reading the lane's result: its files, its importer
+            run_child("lane")
+            lane_importer_on_my_files()
     print("parent has OCP:", "OCP" in sys.modules)
 
 
