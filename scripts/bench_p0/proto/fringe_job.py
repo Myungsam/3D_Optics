@@ -42,7 +42,9 @@ Rules this job enforces
 Sum (plan §3.3)
     ``I(P) = Σ_e w_e Σ_σ w_σ |Σ_a U_a|²``. The nodes run one after the other and each node's caches are dropped behind
     it; within a node the emitters run on the pool, or the nodes do when there is one emitter. Results are added in a
-    fixed order, so the worker count does not change a bit of the sum (``test_fringe_job``).
+    fixed order, so the worker count does not change a bit of the sum (``test_fringe_job``). An LED's arms that enter
+    on different planes (no collimator first: S-LI) take ``1/r0`` in ``c_a``, since each point field has peak 1 on its
+    plane.
 
 Not modelled: a spectrum other than a Gaussian (plan line 246), M² ≠ 1 in the coherent build, a frame that moves with
 the wavelength (the path's frame is taken per node, L2 then misses, nothing is interpolated between nodes). τ is fitted
@@ -102,6 +104,7 @@ SLOPE_STEP_OF_A = 1e-2  # emitter step of the rule's central difference, per emi
 SLOPE_PROBES = 17  # detector points per axis where the rule's u is taken
 LIT_RULE = 1e-3  # both arms at least this × their peak: the rule's pixels (plan line 268)
 PROGRESS_S = 60.0  # a long job says where it is at most this often
+PLANE_SAME_REL = 1e-12  # input planes this close are one plane: round-off of the path's s
 
 
 class GridRuleViolation(ValueError):
@@ -409,6 +412,20 @@ def _build_arm(
     return accel.straight_arm(twin, path, built.cache, built.input, built.warnings)
 
 
+def _plane_distance(plane: InputPlane, distance_mm: float) -> float:
+    """``r0`` of ``led_section.point_field``: the on-axis emitter point to the plane's origin."""
+    origin = np.asarray(plane.frame.matrix, dtype=np.float64)[:3, 3]
+    return float(np.linalg.norm(origin - np.array([0.0, 0.0, -distance_mm])))
+
+
+def _source_amplitude(plane: InputPlane, distance_mm: float, reference_mm: float) -> float:
+    """A point field has peak 1 on its own plane, wherever that lies. Arms that enter on different planes share the
+    source only through ``1/r0`` (a point source's amplitude), taken against the common ``reference_mm``. Exactly 1 when
+    the plane is the reference, so every arm with a collimator first keeps its coefficient to the bit."""
+    r0 = _plane_distance(plane, distance_mm)
+    return 1.0 if math.isclose(r0, reference_mm, rel_tol=PLANE_SAME_REL) else reference_mm / r0
+
+
 def _lit_mask(a: F64, b: F64) -> NDArray[np.bool_]:
     return (a >= LIT_RULE * float(a.max())) & (b >= LIT_RULE * float(b.max()))
 
@@ -511,10 +528,18 @@ def plan_job(scene_in: Scene, config: JobConfig) -> JobPlan:
         model = config.surface_model if config.surface_model in ("ray", "thin") else accel.surface_model_for(path)
         plane = pipeline(build_path, grid, model).input_plane() if src.kind == "led" else None
         fields = None
-        if plane is not None and accel.EmitterFields.supported(plane, led):
-            same = next((a.fields for a in arms if a.plane == plane), None)
-            fields = same or accel.EmitterFields(plane, led, na)
-        arms.append(_ArmPlan(k, label, path, arm_coefficient(scene, arm.path), model, plane, twin, fields))
+        coeff = arm_coefficient(scene, arm.path)
+        if plane is not None:
+            # The plane this arm's build enters on, from the emitter of the path it builds, folded or straight.
+            distance = float(build_path.source.distance_mm)
+            plane_led = replace(led, distance_mm=distance)
+            if accel.EmitterFields.supported(plane, plane_led):
+                r0 = _plane_distance(plane, distance)
+                same = next((a.fields for a in arms if a.plane == plane and a.fields and a.fields.r0 == r0), None)
+                fields = same or accel.EmitterFields(plane, plane_led, na)
+            reference_mm = float(arms[0].path.source.distance_mm if arms else path.source.distance_mm)
+            coeff = coeff * _source_amplitude(plane, distance, reference_mm)
+        arms.append(_ArmPlan(k, label, path, coeff, model, plane, twin, fields))
     _timed(seconds, "plan_paths", start)
     if not arms:
         raise ValueError(f"{scene.name}: every arm was rejected: {rejected}")
