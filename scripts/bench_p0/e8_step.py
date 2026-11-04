@@ -27,7 +27,9 @@ What each number is:
 
 Recovery, the row's 공차 조정: when ``DEFAULT`` misses a limit of the timed section, the same samples run at
 ``RECOVERY``, and the result says which deflection the limits were met at. No limit moves. A miss at both is 사용자 보고
-from an official run, and 미완료 from a provisional one, whose one thread on a shared PC cannot settle a time.
+from an official run, and 미완료 from a provisional one, whose one thread on a shared PC cannot settle a time. What the
+fallback gives up is measured in every run: the distance from the mesh to the true B-rep surface at both deflections
+(``surface_cost``, no plan limit, so reported and not judged).
 
 Negative controls are planted defects, each of which a criterion above must catch; see ``negative_controls``.
 Quick runs (``OPTRAY_BENCH_QUICK=1``) use one small file and always report ``미완료``.
@@ -62,10 +64,11 @@ LIMIT_TRIANGLES = 800_000
 LIMIT_CACHE_S = 0.2
 LIMIT_ROUND_TRIP_MM = 1e-6
 
-REV = 5  # in every checkpoint key and file manifest: raise it when the child or a measurement changes
+REV = 6  # in every checkpoint key and file manifest: raise it when the child or a measurement changes
 TIMED_THREADS = 4
 TARGET_BYTES = 2_000_000
 SCALE_BYTES = (200_000, 10_000_000, 50_000_000)
+SURFACE_POINTS = 12_000
 COLD_SAMPLES = 5
 WARM_SAMPLES = 20
 FRESH_SAMPLES = 5
@@ -852,8 +855,48 @@ def negative_controls(folder: Path) -> list[dict[str, Any]]:
         )
     )
 
+    controls.extend(_surface_controls(folder))
     controls.extend(_cache_controls(folder, good, parts, cache, settings))
     controls.extend(_child_controls(folder, good, cache, settings))
+    return controls
+
+
+def _surface_controls(folder: Path) -> list[dict[str, Any]]:
+    """The surface-error estimator against what is known exactly: a closed form, and a planted offset."""
+    controls = []
+    round_file = folder / "sphere.step"
+    radius = 40.0
+    centre = (70.0, -30.0, 15.0)
+    matrix = pose_matrix((1.0, 2.0, 3.0), 30.0, centre)
+    sc.build_step([{"kind": "sphere", "params": {"r": radius}, "matrix": matrix}], round_file, facts=False)
+    row = sc.surface_error(round_file, [DEFAULT], points=2000, with_points=True)[0]
+    closed = np.abs(np.linalg.norm(np.array(row["sample_points"]) - np.array(centre), axis=1) - radius)
+    worst = float(np.abs(closed - np.array(row["sample_distances"])).max())
+    controls.append(
+        _control(
+            "표면 오차 추정 vs 구의 해석해",
+            "차이 <= 1e-9 mm, 그리고 오차가 0이 아님",
+            {"difference_mm": worst, "max_error_mm": row["max_mm"], "points": row["points"]},
+            worst <= 1e-9 and row["max_mm"] > 1e-4,
+        )
+    )
+    flat_file = folder / "flat.step"
+    box = {
+        "kind": "box",
+        "params": {"a": 30.0, "b": 20.0, "c": 10.0},
+        "matrix": pose_matrix((0.0, 0.0, 1.0), 0.0, (0, 0, 0)),
+    }
+    sc.build_step([box], flat_file, facts=False)
+    plain = sc.surface_error(flat_file, [DEFAULT], points=2000)[0]
+    moved = sc.surface_error(flat_file, [DEFAULT], points=2000, plant={"offset_mm": 0.01})[0]
+    controls.append(
+        _control(
+            "표면 표본을 x로 0.01 mm 옮김 (평면뿐인 상자)",
+            "평소 오차 0, 옮기면 최대 0.01 mm",
+            {"plain_mm": plain["max_mm"], "moved_mm": moved["max_mm"]},
+            plain["max_mm"] <= 1e-9 and abs(moved["max_mm"] - 0.01) <= 1e-9,
+        )
+    )
     return controls
 
 
@@ -1250,6 +1293,36 @@ def sweep(files: dict[str, dict[str, Any]], folder: Path, threads: int) -> list[
     return rows
 
 
+def surface_cost(files: dict[str, dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Distance from the mesh to the true surface at both deflections: what the row's 공차 조정 gives up. Reported in
+    every run, whether or not the fallback is needed, because it is also the evidence for choosing between them."""
+    ckpt = common.checkpoint("E8")
+    out = {}
+    for family, entry in files.items():
+        params = {
+            "rev": REV,
+            "kind": "surface",
+            "sha256": entry["sha256"],
+            "settings": [DEFAULT.key(), RECOVERY.key()],
+            "points": SURFACE_POINTS,
+        }
+        row = ckpt.get(params)
+        if row is None:
+            row = ckpt.put(params, sc.surface_error(entry["path"], [DEFAULT, RECOVERY], points=SURFACE_POINTS))
+        out[family] = row
+    return out
+
+
+def surface_summary(surface: dict[str, list[dict[str, Any]]]) -> str:
+    """One line per family: fine setting then fallback."""
+    parts = [
+        f"{family} 최대 {fine['max_mm']:.2e} → {coarse['max_mm']:.2e} mm, "
+        f"RMS {fine['rms_mm']:.2e} → {coarse['rms_mm']:.2e} mm, 삼각형 {fine['triangles']:,} → {coarse['triangles']:,}"
+        for family, (fine, coarse) in surface.items()
+    ]
+    return "; ".join(parts)
+
+
 def scaling(folder: Path, threads: int) -> list[dict[str, Any]]:
     """The same mount-like family below and far above 2 MB: outside the limit, so reported and not judged."""
     ckpt = common.checkpoint("E8")
@@ -1584,6 +1657,7 @@ def main(argv: list[str] | None = None) -> int:
         family_determinism = determinism(work / "det-family", step, (1, 1, other_threads))
         ladder = level_independence(work / "det", small)
         paths = path_cases(work, small)
+        surface = surface_cost(files)
         sweep_rows = [] if quick or common.official() else sweep(files, work, threads)
         scale_rows = [] if quick else scaling(work, threads)
         real = None if args.real_mount is None else real_mount_row(args.real_mount, work, threads)
@@ -1626,6 +1700,10 @@ def main(argv: list[str] | None = None) -> int:
         quick=quick,
         official=common.official(),
     )
+    recovery_actions = [
+        f"{action}. 대가(표면 오차, 왼쪽이 원래 편차): {surface_summary(surface)}" if "공차 조정" in action else action
+        for action in recovery_actions
+    ]
     adopted = RECOVERY if recovered is not None and limits_met(recovered) else DEFAULT
 
     detail = {
@@ -1634,6 +1712,7 @@ def main(argv: list[str] | None = None) -> int:
         "accuracy": acc,
         "determinism": {"small": determinism_row, "family": family_determinism, "ladder": ladder},
         "paths": paths,
+        "surface_error": surface,
         "sweep": sweep_rows or _earlier_sweep(),
         "sweep_source": "this run" if sweep_rows else "earlier provisional run, if any",
         "scaling": scale_rows,
@@ -1672,6 +1751,7 @@ def main(argv: list[str] | None = None) -> int:
             family_determinism,
             ladder,
             paths,
+            surface,
             sweep_rows,
             scale_rows,
             disk,
@@ -1780,6 +1860,7 @@ def _notes(
     family_determinism: dict,
     ladder: dict,
     paths: dict,
+    surface: dict,
     sweep_rows: list,
     scale_rows: list,
     disk: dict,
@@ -1808,12 +1889,19 @@ def _notes(
     }
     if changed:
         notes.append(f"재내보내기는 삼각형 수를 보존하지 않는다: {changed}. AC-58은 부품 수와 위치로 판정해야 한다.")
+    notes.append(
+        f"표면 오차(판정 아님, 삼각형 중심과 모서리 중점에서 B-rep 곡면까지, 파일당 표본 {SURFACE_POINTS:,}점, "
+        f"{DEFAULT.linear_mm}/{DEFAULT.angular_rad} → {RECOVERY.linear_mm}/{RECOVERY.angular_rad}): "
+        f"{surface_summary(surface)}."
+    )
     rows = acc["round_trip"].values()
     worst_curved = max(row["mesh"]["curved_shortfall_mm"] for row in rows)
     chord = max(row["mesh"]["sphere_chord_mm"] / row["mesh"]["linear_mm_used"] for row in rows)
+    sampled = max(row["max_mm"] / row["linear_mm_used"] for pair in surface.values() for row in pair)
     notes.append(
-        f"OCC의 선형 편차는 상한이 아니다: 구에서 삼각형 중심의 곡면 거리가 요청 편차의 {chord:.2f}배까지 나온다. "
-        "계획에 이 한도는 없어 판정에 넣지 않았고, 메시 품질은 부피 오차로 본다. M5에서 편차를 공차처럼 쓰면 안 된다."
+        f"OCC의 선형 편차는 상한이 아니다: 구에서 삼각형 중심의 곡면 거리가 사용 편차의 {chord:.2f}배, 파일군 표본에서 "
+        f"최대 {sampled:.2f}배까지 나온다. 계획에 이 한도는 없어 판정에 넣지 않았고, 메시 품질은 부피 오차로 본다. "
+        "M5에서 편차를 공차처럼 쓰면 안 된다."
     )
     noise = max(row["before_writing"]["aabb_mm"] for row in rows)
     notes.append(

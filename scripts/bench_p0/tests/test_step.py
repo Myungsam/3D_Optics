@@ -647,6 +647,52 @@ def test_mirrored_bodies_keep_their_volume_and_winding(tmp_path):
     assert all(e8.signed_volume(*e8.part_mesh(mesh, i)) > 0.0 for i in range(len(parts)))
 
 
+def test_surface_error_agrees_with_the_closed_form_on_a_sphere(tmp_path):
+    step = tmp_path / "sphere.step"
+    centre = (70.0, -30.0, 15.0)
+    sc.build_step([sphere(40.0, e8.pose_matrix((1.0, 2.0, 3.0), 30.0, centre))], step, facts=False)
+    row = sc.surface_error(step, [sc.MeshSettings(0.05, 0.35)], points=800, with_points=True)[0]
+    assert row["points"] == 800 and row["failures"] == 0
+    closed = np.abs(np.linalg.norm(np.array(row["sample_points"]) - np.array(centre), axis=1) - 40.0)
+    assert np.abs(closed - np.array(row["sample_distances"])).max() <= 1e-9
+    assert row["max_mm"] > 1e-4, "a chord leaves a curved surface, so an error of zero would mean nothing was measured"
+
+
+def test_surface_error_reads_a_planted_offset_and_nothing_on_flat_faces(tmp_path):
+    step = tmp_path / "box.step"
+    sc.build_step([box()], step, facts=False)
+    assert sc.surface_error(step, [SMALL], points=200)[0]["max_mm"] <= 1e-9
+    moved = sc.surface_error(step, [SMALL], points=200, plant={"offset_mm": 0.01})[0]
+    assert moved["max_mm"] == pytest.approx(0.01, abs=1e-9)
+
+
+def test_surface_error_grows_with_the_deflection_also_on_helical_faces(tmp_path):
+    step = tmp_path / "screw.step"
+    sc.build_step(e8.family_parts("screws", 1), step, facts=False)
+    fine, coarse = sc.surface_error(step, [sc.MeshSettings(0.005, 0.1), sc.MeshSettings(0.05, 0.35)], points=400)
+    assert fine["failures"] == 0 and coarse["failures"] == 0
+    assert coarse["triangles"] < fine["triangles"]
+    assert coarse["rms_mm"] > fine["rms_mm"] > 0.0
+    assert coarse["level"] == 0 and fine["level"] == 0
+
+
+def test_surface_error_goes_through_the_budget_like_an_import(tmp_path):
+    step = tmp_path / "many.step"
+    sc.build_step(e8.family_parts("dense", 8), step, facts=False)
+    settings = sc.MeshSettings(0.02, 0.2, 3000)
+    row = sc.surface_error(step, [settings], points=200)[0]
+    mesh = sc.import_step(step, tmp_path / "cache", settings)
+    assert (row["level"], row["triangles"]) == (mesh.header["level"], len(mesh.triangles))
+    assert row["linear_mm_used"] == mesh.header["linear_mm_used"]
+
+
+def test_surface_summary_puts_the_fine_setting_first():
+    fine = {"max_mm": 1e-3, "rms_mm": 5e-4, "triangles": 2000}
+    coarse = {"max_mm": 4e-3, "rms_mm": 2e-3, "triangles": 1000}
+    text = e8.surface_summary({"plates": [fine, coarse]})
+    assert "plates" in text and "1.00e-03 → 4.00e-03" in text and "2,000 → 1,000" in text
+
+
 def test_every_part_kind_builds_with_the_volume_it_should_have(tmp_path):
     parts = e8.family_parts("mixed", 6) + e8.family_parts("dense", 2)
     report = sc.build_step(parts, tmp_path / "kinds.step")
@@ -749,6 +795,10 @@ def test_quick_run_writes_a_full_result_and_never_a_verdict(tmp_path, monkeypatc
     assert result["timing"]["recovery_samples_ms"] and result["timing"]["recovery_cache_samples_ms"]
     assert detail["timed_recovery"]["mixed"]["runs"][0]["linear_mm_used"] == e8.RECOVERY.linear_mm
     assert detail["accuracy"]["families_recovery"]["mixed"]["open_edges"] == 0
+    fine, coarse = detail["surface_error"]["mixed"]
+    assert fine["linear_mm"] == e8.DEFAULT.linear_mm and coarse["linear_mm"] == e8.RECOVERY.linear_mm
+    assert coarse["rms_mm"] > fine["rms_mm"] > 0.0
+    assert any("표면 오차" in note for note in result["notes_ko"])
 
 
 def test_this_test_process_never_loaded_ocp():

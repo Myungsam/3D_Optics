@@ -14,7 +14,8 @@ Parent side::
 reads what the child wrote. ``load_cached`` is the cache half alone. ``start_mesh_child`` returns the ``MeshJob`` behind
 it for a caller that wants to cancel: ``job.close()`` kills the child and removes its temporary files by name, so no
 folder is ever scanned (rule of ``tests/unit/infra/test_no_folder_scan.py`` for M5). ``build_step``, ``probe_step`` and
-``rewrite_step`` run the other child modes that make synthetic files and report their B-rep facts.
+``rewrite_step`` run the other child modes that make synthetic files and report their B-rep facts; ``surface_error``
+says how far a mesh lies from the true surface.
 
 Child side, ``python -P step_child.py <mode>``, the request as JSON on stdin (a command line holds only 32 kB, and a
 ``probe`` request carries a table per face), one JSON report written to ``request["report"]``:
@@ -23,6 +24,7 @@ Child side, ``python -P step_child.py <mode>``, the request as JSON on stdin (a 
 - ``build``: make solids from a part list (see ``KINDS``) and write them as STEP.
 - ``probe``: read a STEP file and report solids, volumes, vertices and surface samples.
 - ``rewrite``: read a STEP file and write it again.
+- ``surface``: triangulate at each given setting and report how far the mesh lies from the true surface.
 - ``load``: no OCP; the cache read as the first call of a new process, standing in for a restarted parent.
 
 Exit codes: 0 done, 2 the file was refused (the reason is the last line of stderr), 3 usage. OCC prints to stdout, so
@@ -374,6 +376,27 @@ def rewrite_step(step: str | Path, out: str | Path, *, unit: str = "MM", timeout
     return _run_child("rewrite", {"step": str(step), "out": str(out), "unit": unit}, timeout_s)
 
 
+def surface_error(
+    step: str | Path,
+    settings: list[MeshSettings],
+    *,
+    points: int = 12_000,
+    plant: dict[str, Any] | None = None,
+    with_points: bool = False,
+    timeout_s: float = 600.0,
+) -> list[dict[str, Any]]:
+    """How far the mesh of each setting lies from the true surface, one row per setting. Each setting goes through the
+    budget as a real import does. ``points`` is the sample size: a helical face costs about 600 us per point."""
+    request = {
+        "step": str(step),
+        "settings": [asdict(item) for item in settings],
+        "points": points,
+        "plant": plant or {},
+        "with_points": with_points,
+    }
+    return _run_child("surface", request, timeout_s)["rows"]
+
+
 def load_in_fresh_process(step: str | Path, cache_dir: str | Path, settings: MeshSettings) -> dict[str, Any]:
     """``load_cached`` as the first call of a new process that has numpy loaded: an app restart, not a warm repeat."""
     request = {"step": str(step), "cache_dir": str(cache_dir), "settings": asdict(settings)}
@@ -401,6 +424,7 @@ _OCP_NAMES = {
     "Geom": "Geom_CylindricalSurface",
     "Geom2d": "Geom2d_Line",
     "GProp": "GProp_GProps",
+    "GeomAPI": "GeomAPI_ProjectPointOnSurf",
     "gp": "gp_Ax1 gp_Ax2 gp_Ax3 gp_Circ gp_Dir gp_Dir2d gp_Pnt gp_Pnt2d gp_Trsf gp_Vec",
     "IFSelect": "IFSelect_RetDone",
     "Interface": "Interface_Static",
@@ -545,6 +569,12 @@ def _mesh_within_budget(shape: Any, faces: list[Any], settings: MeshSettings, th
     }
 
 
+def _location_matrix(location: Any) -> np.ndarray:
+    """A location as a 3 x 4 matrix."""
+    trsf = location.Transformation()
+    return np.array([[trsf.Value(i, j) for j in range(1, 5)] for i in range(1, 4)])
+
+
 def _face_arrays(face: Any, plant: dict[str, Any]) -> tuple[np.ndarray, np.ndarray] | None:
     """(nodes in the file frame, triangles wound outward) of one face, ``None`` if it has no triangulation."""
     ocp = _ocp()
@@ -560,8 +590,7 @@ def _face_arrays(face: Any, plant: dict[str, Any]) -> tuple[np.ndarray, np.ndarr
     triangles = np.fromiter(corners, dtype=np.int32, count=3 * n_triangles).reshape(n_triangles, 3) - 1
     mirrored = False
     if not location.IsIdentity() and not plant.get("no_location"):
-        trsf = location.Transformation()
-        matrix = np.array([[trsf.Value(i, j) for j in range(1, 5)] for i in range(1, 4)])
+        matrix = _location_matrix(location)
         nodes = nodes @ matrix[:, :3].T + matrix[:, 3]
         mirrored = bool(np.linalg.det(matrix[:, :3]) < 0.0)
     reversed_face = face.Orientation() == ocp.TopAbs_REVERSED and not plant.get("no_reverse")
@@ -939,6 +968,67 @@ def _mode_rewrite(request: dict[str, Any]) -> dict[str, Any]:
     return {"unit_names": unit_names}
 
 
+def _surface_sample(faces: list[Any], n_points: int, plant: dict[str, Any], with_points: bool) -> dict[str, Any]:
+    """Distance from sampled triangle centres and edge midpoints to the surface of their own face, where the mesh leaves
+    the surface most. The triangles are a fixed-seed sample of the whole file, so the maximum is a lower bound."""
+    ocp = _ocp()
+    meshed = []
+    for face in faces:
+        location = ocp.TopLoc_Location()
+        meshed.append((ocp.BRep_Tool.Triangulation_s(face, location), location))
+    counts = [0 if triangulation is None else triangulation.NbTriangles() for triangulation, _ in meshed]
+    starts = np.concatenate([[0], np.cumsum(counts)]).astype(np.int64)
+    picks = np.random.default_rng(0).choice(starts[-1], size=min(int(starts[-1]), n_points // 4), replace=False)
+    picks.sort()
+    moved = np.array([plant.get("offset_mm", 0.0), 0.0, 0.0])
+    distances, sampled, failures = [], [], 0
+    for index, face in enumerate(faces):
+        chosen = (
+            picks[np.searchsorted(picks, starts[index]) : np.searchsorted(picks, starts[index + 1])] - starts[index]
+        )
+        if not len(chosen):
+            continue
+        triangulation, location = meshed[index]
+        matrix = _location_matrix(location)
+        projector = ocp.GeomAPI_ProjectPointOnSurf()
+        projector.Init(ocp.BRep_Tool.Surface_s(face), *ocp.BRepTools.UVBounds_s(face))
+        for triangle in chosen:
+            ids = triangulation.Triangle(int(triangle) + 1).Get()
+            a, b, c = np.array([triangulation.Node(i).Coord() for i in ids]) @ matrix[:, :3].T + matrix[:, 3]
+            for point in ((a + b + c) / 3.0, (a + b) / 2.0, (b + c) / 2.0, (c + a) / 2.0):
+                point = point + moved
+                projector.Perform(ocp.gp_Pnt(*(float(x) for x in point)))
+                if projector.NbPoints() == 0:
+                    failures += 1
+                    continue
+                distances.append(projector.LowerDistance())
+                sampled.append(point.tolist())
+    found = np.array(distances)
+    row: dict[str, Any] = {
+        "points": len(found),
+        "failures": failures,
+        "max_mm": float(found.max()) if len(found) else None,
+        "p99_mm": float(np.percentile(found, 99)) if len(found) else None,
+        "rms_mm": float(np.sqrt(np.mean(found**2))) if len(found) else None,
+    }
+    if with_points:
+        row.update(sample_points=sampled, sample_distances=distances)
+    return row
+
+
+def _mode_surface(request: dict[str, Any]) -> dict[str, Any]:
+    ocp = _ocp()
+    shape, _ = _read_step(request["step"])
+    faces = [ocp.TopoDS.Face(face) for face in _explore(shape, ocp.TopAbs_FACE)]
+    rows = []
+    for item in request["settings"]:
+        settings = MeshSettings(**item)
+        used = _mesh_within_budget(shape, faces, settings, 1)
+        sample = _surface_sample(faces, request["points"], request["plant"], request["with_points"])
+        rows.append({**item, "triangles": _triangle_count(faces), **used, **sample})
+    return {"rows": rows}
+
+
 def _mode_load(request: dict[str, Any]) -> dict[str, Any]:
     """Not a worker: a stand-in for a restarted parent, so it stays free of OCP."""
     settings = MeshSettings(**request["settings"])
@@ -958,6 +1048,7 @@ MODES = {
     "build": _mode_build,
     "probe": _mode_probe,
     "rewrite": _mode_rewrite,
+    "surface": _mode_surface,
     "load": _mode_load,
 }
 
