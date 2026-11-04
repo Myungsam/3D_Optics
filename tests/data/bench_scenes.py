@@ -20,9 +20,11 @@ Each scene function takes its scan parameters and returns a ``Scene``:
   the detector). ``path`` also lists transmissive parts crossed, as ``"<id>:P"``, for the bridge.
 - ``v_kind``: V measurement words (``demod``, ``per_pixel``, ``area``, ``pixel``, ``intensity``, ``mutual``,
   ``mutual_area``, ``four_step``). ``targets``: reference numbers the plan quotes, plus reference values computed
-  by the test's ray kernel and pinned there (``v_ray``, the mutual V from ray OPDs at zero M_B tilt, is the V
-  reference of the lens arms; ``*_gaussian`` is the Gaussian beam model with each arm's walk and width). Never
-  measured wave results.
+  by the test's ray kernel and pinned there: ``v_ray``, the mutual V from ray OPDs at zero M_B tilt, is the V
+  reference of the lens arms; S-EV′'s ``v_area`` and ``v_pixel_*`` are the Gaussian beam model with each arm's walk
+  and width, ``v_area_phase_only`` its cross-check. Never measured wave results.
+- ``replay_runnable``: False when ``field_n`` cannot hold the §6.4 input-tilt rule on a window that holds the walked
+  beam, so the scene is data only (S-EV, S-W, see ``PLAN_GAPS["G22"]``).
 - ``open_items``: IDs in ``PLAN_GAPS`` that this scene depends on. **Read them**: each one is a value the plan
   does not state, filled with a visible assumption. ``RESOLVED_GAPS`` records the lead's decisions on plan numbers
   that were wrong; the data follows those decisions, not the plan's earlier number.
@@ -145,6 +147,7 @@ class Scene:
     rule: LensRule | None = None
     targets: dict[str, Any] = field(default_factory=dict)
     open_items: tuple[str, ...] = ()
+    replay_runnable: bool = True
 
     def part(self, part_id: str) -> Part:
         return next(p for p in self.parts if p.id == part_id)
@@ -632,6 +635,7 @@ def s_ev(m1_offset_mm: float = 0.6) -> Scene:
             "m": 25,
         },
         open_items=("G09", "G14", "G16", "G22"),
+        replay_runnable=False,
     )
 
 
@@ -650,7 +654,7 @@ def s_ev_lowtilt(m1_offset_mm: float = 9.6) -> Scene:
     """S-EV′: the S-EV phase and beam-shift numbers at a tilt a 256² field can hold (α_max = 0.005, S/w = 5).
 
     Emitter 1 × 0.01 mm, collimator f = 100, w = 0.4 mm, M1 +y by 9.6 mm: OPD 19.2 mm = 1.2 mm × (0.02/0.005)², so
-    k·OPD·α²/2 is S-EV's 2.845 rad.
+    k·OPD·α²/2 is S-EV's 2.845 rad. With S-W′, the expected AC-34 scene, pending p0-e2-extra's real-pipeline run.
     """
     return Scene(
         "S-EV-lowtilt",
@@ -662,10 +666,10 @@ def s_ev_lowtilt(m1_offset_mm: float = 9.6) -> Scene:
         _mich_arms(head=("COL:P",)),
         ("area", "pixel", "intensity"),
         targets={
-            "v_area": 0.6854,
-            "v_area_gaussian": 0.6812,
-            "v_pixel_center_gaussian": 0.9846,
-            "v_pixel_weighted_gaussian": 0.8803,
+            "v_area": 0.6812,
+            "v_area_phase_only": 0.6854,
+            "v_pixel_center": 0.9846,
+            "v_pixel_weighted": 0.8803,
             "beam_shift_S_mm": 2.0,
             "m": 25,
         },
@@ -856,17 +860,18 @@ PLAN_GAPS: dict[str, str] = {
     "mrad the tilted arm's chief lands 0.6 mm off centre.",
     "G17": "E1b: wavelength, waist distance, fold direction and detector N are not stated, and '≤ 0.1 px' needs N. "
     "Used 0.6328 µm, waist 50 mm before M1, staircase +z → +y → +z → +y, 256², field 256².",
-    "G21": "S-EV′, S-W′: radii are not given. Used COL 3, M 3, BS 4 (the 5 w ring needs 2.5, 2.3, 3.09). OPD is "
-    "exactly 19.2 mm = 1.2 × (0.02/0.005)², M1 +9.6, so the phase is S-EV's 2.8452 rad; 19.19 mm, from u rounded to "
-    "1.81, gives 2.8437 rad. M1's 9.6 mm walks that arm's beam by x_e·OPD/f, up to 0.096 mm = 0.24 w, and zR = 948 "
-    "mm grows w to 0.42 mm at D. So the phase-only V is 0.6854 as in S-EV, but the Gaussian beam model gives area V "
-    "0.681, pixel V 0.985 at the centre and 0.880 weighted (S-EV: 0.686, 0.988, 0.888). targets holds both; the area "
-    "V sits a third of §6.4's ±0.0137 from 0.6854.",
-    "G22": "S-EV, S-W at field 2048² still break k·α_max·dx ≤ π/2 on a window that holds the walked beam: 2.32 rad "
-    "at ±10.02 mm (S/2 + 2.5 w), which needs N ≥ 3027, so 4096² > GRID_N_MAX. The 1.39 rad behind the 2048² decision "
-    "is a ±3 w window, where an edge emitter's beam keeps only 0.49 w inside at D. §3.2 limit (ii) trips at any N: "
-    "ρ²θ²/(2f) = 1.44e-4 mm against λ/31 = 1.71e-5 mm at ρ = 3 w. S-EV′ and S-W′ pass both (0.97, 0.93 rad; 1.8e-7 "
-    "mm).",
+    "G21": "S-EV′, S-W′: radii COL 3, M 3, BS 4 (the 5 w ring needs 2.5, 2.3, 3.09). OPD is exactly 19.2 mm = 1.2 × "
+    "(0.02/0.005)², M1 +9.6, which keeps S-EV's phase, 2.8452 rad. M1's 9.6 mm walks that arm's beam by x_e·OPD/f, "
+    "up to 0.096 mm = 0.24 w, and zR = 948 mm grows w to 0.42 mm at D. So the AC reference for S-EV′ is the Gaussian "
+    "beam model with walk: area V 0.681, pixel V 0.985 at the centre and 0.880 weighted (targets v_area, v_pixel_*). "
+    "The phase-only 0.6854 (v_area_phase_only) stays a cross-check, a third of §6.4's ±0.0137 away. Stock S-EV's "
+    "walk is 0.012 w: its model gives 0.686, 0.988, 0.888.",
+    "G22": "S-EV, S-W at field 2048² are data only (replay_runnable False): they break k·α_max·dx ≤ π/2 on a window "
+    "that holds the walked beam, 2.32 rad at ±10.02 mm (S/2 + 2.5 w), which needs N ≥ 3027, so 4096² > GRID_N_MAX. "
+    "The 1.39 rad behind the 2048² decision is a ±3 w window, where an edge emitter's beam keeps only 0.49 w inside "
+    "at D. §3.2 limit (ii) trips at any N: ρ²θ²/(2f) = 1.44e-4 mm against λ/31 = 1.71e-5 mm at ρ = 3 w. S-EV′ and "
+    "S-W′ pass both (0.97, 0.93 rad; 1.8e-7 mm) and are the expected AC-34 scenes, pending p0-e2-extra's "
+    "real-pipeline run.",
 }
 
 # Decisions by the lead (2026-11-04) on plan numbers that were wrong or unstated. The data above follows them.
@@ -890,9 +895,9 @@ RESOLVED_GAPS: dict[str, str] = {
     "100, M = BS = 8, lens 12.7, decentre +x at (100 + h, 50, 0), so 100 mm to D1, 0.6328 µm (the 190 µm needs it).",
     "G19": "E1g single lens: (iii) keeps h and slope of opposite sign, which f/cos θ′ = 102.529 needs (same sign: "
     "100.794). Chosen: 0.6328 µm; (iv) mirror tilt θ/2 so θ ∈ {5, 10}°; (v) aperture radius 2 w centred on the "
-    "vertex. My choices on top, not in the decision: (iv) mirror 20 mm before the lens, unmoved lens, so h = 1.75, "
-    "3.53 mm of the slope's sign (focus 100.245, 100.990; h⁴/8f³ stays under λ/31); (v) cases (w, h) = (1, 1), (2, "
-    "1), (2, 5), since (1, 5) keeps 6e-10 of the power.",
+    "vertex. Also chosen and accepted: (iv) mirror 20 mm before the lens, unmoved lens, so h = 1.75, 3.53 mm of the "
+    "slope's sign (focus 100.245, 100.990; h⁴/8f³ stays under λ/31); (v) cases (w, h) = (1, 1), (2, 1), (2, 5), "
+    "since (1, 5) keeps 6e-10 of the power.",
     "G20": "S-EV, S-W field 2048² (plan 256²): at 256² k·α_max·dx is 11.1 rad on a ±3 w window against π/2. Low-tilt "
-    "equivalents S-EV′ and S-W′ added at 256². Which one serves AC-34 is decided after p0-e2-extra. See G21, G22.",
+    "equivalents S-EV′ and S-W′ added at 256²; they are the expected AC-34 scenes. See G21, G22.",
 }
