@@ -1209,6 +1209,11 @@ def test_v_reference_of_a_lens_arm_is_the_ray_estimate(factory):
     assert mutual_v_estimate(resolved(scene)) == pytest.approx(scene.targets["v_ray"], abs=1e-3)
 
 
+def test_v_reference_holds_at_zero_m_b_tilt_only():
+    assert "v_ray" not in s_l(m_b_tilt_mrad=1.0).targets
+    assert "v_ray" not in s_l_al(m_b_tilt_mrad=1.0).targets
+
+
 def test_s_ml_mirror_at_focus_returns_collimated():
     scene = resolved(s_ml())
     check_afocal(scene)
