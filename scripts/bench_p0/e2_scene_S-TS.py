@@ -30,9 +30,9 @@ Stages
                 bias; the dense integral gets the same number with no job. Centred frames, Δ ∓ λ/8, ∓ 3λ/8, are what is
                 judged. The control: a phase step of π/4 instead of π/2.
     ``det``     What a coarser detector really loses. The driver's ``det_n`` rows read 0 by construction: they compare
-                only the coarse grid's pixels, and a pixel is computed the same on any grid. Here the base map is sampled
-                at n², brought back to the base grid by a cubic spline and compared there (I, V per pixel), with area V
-                from the coarse sum: no job. The control: n = 16 must fail.
+                only the coarse grid's pixels, and a pixel is computed the same on any grid. Here the base map is
+                sampled at n², brought back to the base grid by a cubic spline and compared there (I, V per pixel), with
+                area V from the coarse sum: no job. The control: n = 16 must fail.
     ``bits``    sha256 of the three maps at each driver case's final combination, under the code of this commit. Run it
                 on two commits and the note says whether a bit moved (``--label`` names a checkout with no git). The
                 control: one more emitter along x must change the hash.
