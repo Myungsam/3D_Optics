@@ -3,6 +3,8 @@
 Re-run from a clean checkout, no other input: ``uv run python scripts/bench_p0/e3_preview.py``. ``OPTRAY_BENCH_QUICK=1``
 is a smoke test (few scenes, small dense sums, 2 runs per case). ``run_all.py --timed`` (the lead's drain) runs the same
 file: only the timed section, through ``common.timed_section``, keeping the accuracy part of the ``E3.json`` it finds.
+``--s-li`` re-measures S-LI's arms alone (seconds, deterministic, no slot) and keeps every other number of that
+``E3.json``, naming the commit they came from in ``params.full_run_commit`` and in the notes (``update_s_li``).
 
 The two tiers start from a resolved ``Scene`` (positions numeric, as a document holds them, lens files already loaded)
 and end in a ready display map:
@@ -11,6 +13,10 @@ and end in a ready display map:
   parallel within the caller's thread budget, then ``compose.evaluate_arm`` on the scene's detector grid. An arm whose
   surfaces are all flat takes ``thin`` (a1), which equals ``ray`` (a2) there to 1e-7 and skips its ray map and routing
   fit (``arm_surface_model``). The field is evaluated bilinearly (``order=1``): û is smooth at the centre emitter.
+  ``point_field`` sets an emitter's peak to 1 on each arm's own input plane, and arms can enter on different planes
+  (S-LI: a splitter comes first, 150 and 250 mm from the emitter), so each arm is scaled back to the first element's
+  plane, ``r_ref/r0`` (``emitter_scale``), which is T0's convention. Without it S-LI's arms differ by (250/150)² in
+  power, and its balanced V reads 0.882. Every other timed scene has the scale exactly 1 (``check_s_li``).
 - **T0** (``preview_t0``): 64² f64 rays per arm, inside the 3 w circle (a laser's waist positions, an LED's slopes up to
   3θ). Their hits fit polynomials over the detector plane (``arm_maps``): OPL, and the launch coordinate ``q(P)`` of the
   ray through each point. Amplitude = launch weight(q) × ray density |∂q/∂P|, so no fit of its own, and a fan cell whose
@@ -69,7 +75,9 @@ it), a real drag sequence: "cold" is the FFT layer cleared, the ZMX and glass ta
 
 from __future__ import annotations
 
+import argparse
 import contextlib
+import json
 import math
 import time
 from collections.abc import Callable, Sequence
@@ -673,6 +681,7 @@ class Defects:
     no_gouy: bool = False
     no_patch: bool = False
     neighbour_opl: bool = False
+    per_plane_peak: bool = False
 
 
 NO_DEFECT = Defects()
@@ -740,6 +749,24 @@ def arm_surface_model(path: PathSystem) -> SurfaceModel:
     return "thin"
 
 
+def t1_build(scene: Scene, path: PathSystem, model: SurfaceModel | None = None) -> Any:
+    """One arm on the preview tier at the centre emitter and wavelength: an ``ArmField``, or ``BridgeRejected``."""
+    surface_model = arm_surface_model(path) if model is None else model
+    given = None
+    if scene.source.kind == "led":
+        led = scene_led(scene, path)
+        plane = pipeline(path, T1_GRID, surface_model).input_plane(True)
+        given = emitter_input(path, plane, led, scene.source.wl_um, (0.0, 0.0), na=path.source.na)
+    return run_arm(path, T1_GRID, surface_model, preview=True, input_field=given)
+
+
+def emitter_scale(path: PathSystem, arm: Any) -> float:
+    """One emitter has one brightness: amplitude on axis ∝ 1/r, so an arm whose input plane lies ``r0`` from the
+    emitter, where ``point_field`` set its peak to 1, is scaled by ``r_ref/r0`` to the first element's plane (module
+    docstring). Exactly 1 where the first operator is that element, as in every scene with a collimator first."""
+    return path.source.distance_mm / arm.input[0].ref_R[0] if isinstance(path.source, PointSource) else 1.0
+
+
 def preview_t1(
     scene: Scene,
     *,
@@ -761,22 +788,16 @@ def preview_t1(
     paths, oblique = through
     t_bridge = time.perf_counter()
 
-    def build(path: PathSystem) -> Any:
-        surface_model = arm_surface_model(path) if model is None else model
-        given = None
-        if scene.source.kind == "led":
-            led = scene_led(scene, path)
-            plane = pipeline(path, T1_GRID, surface_model).input_plane(True)
-            given = emitter_input(path, plane, led, scene.source.wl_um, (0.0, 0.0), na=path.source.na)
-        return run_arm(path, T1_GRID, surface_model, preview=True, input_field=given)
-
     with paraxial_patch.patched() if oblique and not defects.no_patch else contextlib.nullcontext():
-        built = _parallel(build, paths)
+        built = _parallel(lambda path: t1_build(scene, path, model), paths)
     t_build = time.perf_counter()
     for arm in built:
         if isinstance(arm, BridgeRejected):
             return Refused("T1", arm.code, arm.reason)
-    coeffs = [arm_coeff(scene, arm) for arm in arms]
+    coeffs = [
+        arm_coeff(scene, arm) * (1.0 if defects.per_plane_peak else emitter_scale(path, one))
+        for arm, path, one in zip(arms, paths, built, strict=True)
+    ]
     at = _parallel(
         lambda i: cp.evaluate_arm(cp.Arm(built[i].field, built[i].opl_mm, coeffs[i]), det, order=order), (0, 1)
     )
@@ -1535,6 +1556,88 @@ def check_beam_walk() -> dict[str, Any]:
     return row
 
 
+def s_li_defocused() -> Scene:
+    """S-LI with its detector 150 mm before the image plane: the arms still enter on planes 150 and 250 mm from the
+    emitter, and T0 has an answer there to hold T1 against."""
+    base = s_li()
+    return replace(base, detectors=(replace(base.detector, position=(0.0, -300.0, 0.0), half_width_mm=6.0),))
+
+
+def _field_power(field: Any) -> float:
+    return float(np.sum(np.abs(np.asarray(field.u)) ** 2)) * field.dx * field.dy
+
+
+def _spot_w_um(intensity: F64, det: cp.Detector) -> float:
+    """The 1/e² radius from the second moment, the mean of the two axes."""
+    xs, ys = det.axes_xy()
+    total = float(intensity.sum())
+    moments = []
+    for axis, coords in ((0, xs), (1, ys)):
+        profile = intensity.sum(axis=axis)
+        mean = float(profile @ coords) / total
+        moments.append(float(profile @ (coords - mean) ** 2) / total)
+    return 1e3 * float(np.mean([2.0 * math.sqrt(m) for m in moments]))
+
+
+def scale_on_timed_cases() -> dict[str, list[float]]:
+    """``emitter_scale`` of each timed case's arms, from the input plane alone (no build): all exactly 1 means this fix
+    leaves those scenes' bits, and so the numbers measured before it, as they were."""
+    out = {}
+    for label, factory in _selected_cases():
+        scene = resolved(factory())
+        rows = []
+        for arm in scene.arms_at(scene.detector.id):
+            path = bridged(scene, arm, OBLIQUE_OK)
+            if not isinstance(path.source, PointSource):
+                rows.append(1.0)
+                continue
+            plane = pipeline(path, T1_GRID, arm_surface_model(path)).input_plane(True)
+            origin = np.asarray(plane.frame.matrix, dtype=np.float64)[:3, 3]
+            emitter = np.array([0.0, 0.0, -path.source.distance_mm])
+            rows.append(path.source.distance_mm / float(np.linalg.norm(origin - emitter)))
+        out[label] = rows
+    return out
+
+
+def check_s_li() -> dict[str, Any]:
+    """T1 on S-LI arm by arm. ``p_out_over_p_in``: the build keeps each arm's power, so the path and its input plane
+    agree (p0-e2-extra's sphere defect would show here). ``arm_power_ratio`` and ``v_mutual``: the arms are one
+    emitter's; a balanced Michelson has V = 1. Off the image plane T0 answers, and it holds T1's arm powers from
+    outside."""
+    scene = resolved(s_li())
+    det = scene_detector(scene)
+    arms = []
+    for arm in scene.arms_at(scene.detector.id):
+        path = bridged(scene, arm)
+        built = t1_build(scene, path)
+        arms.append(
+            {
+                "r0_mm": built.input[0].ref_R[0],
+                "scale": emitter_scale(path, built),
+                "p_out_over_p_in": _field_power(built.field) / _field_power(built.input[0]),
+            }
+        )
+    preview = preview_t1(scene)
+    planted = preview_t1(scene, defects=Defects(per_plane_peak=True))
+    ia, ib = preview.arm_intensity
+    defocused = resolved(s_li_defocused())
+    t0, t1 = preview_t0(defocused), preview_t1(defocused)
+    return {
+        "arms": arms,
+        "arm_power_ratio": float(ib.sum()) / float(ia.sum()),
+        "v_mutual": mt.v_mutual(preview.mutual, ia, ib),
+        "planted_arm_power_ratio": float(planted.arm_intensity[1].sum()) / float(planted.arm_intensity[0].sum()),
+        "planted_v_mutual": mt.v_mutual(planted.mutual, *planted.arm_intensity),
+        "spot_w_um": [_spot_w_um(ia, det), _spot_w_um(ib, det)],
+        "w_local_target_um": scene.targets["w_local_um"],
+        "defocused_t1_over_t0_power": [
+            float(t1.arm_intensity[k].sum()) / float(t0.arm_intensity[k].sum()) for k in (0, 1)
+        ],
+        "defocused_t0_vs_t1": phase_compare(t0, t1),
+        "scale_on_timed_cases": scale_on_timed_cases(),
+    }
+
+
 def check_refusals() -> dict[str, Any]:
     """S-LI's image plane has no ray map: T0 must refuse, T1 must still answer."""
     scene = resolved(s_li())
@@ -1599,6 +1702,27 @@ def sign_test(*, flip: bool = False) -> dict[str, float]:
         "focus_z_mm": 50.0 + float(steps[best]),
         "peak_at_focus": peaks[best],
         "peak_at_detector": float(np.abs(u).max() ** 2),
+    }
+
+
+S_LI_CONTROL = "T1 팔마다 입력면 피크 1로 두기, S-LI: 팔이 150, 250 mm에서 들어간다"
+
+
+def s_li_control() -> dict[str, Any]:
+    scene = resolved(s_li())
+    planted = preview_t1(scene, defects=Defects(per_plane_peak=True))
+    real = preview_t1(scene)
+    planted_v = mt.v_mutual(planted.mutual, *planted.arm_intensity)
+    real_v = mt.v_mutual(real.mutual, *real.arm_intensity)
+    return {
+        "name": S_LI_CONTROL,
+        "expected": f"균형 V가 1에서 {V_TOL} 넘게 벗어남, 팔 전력비 (250/150)²",
+        "observed": {
+            "planted_v": planted_v,
+            "planted_ratio": float(planted.arm_intensity[1].sum()) / float(planted.arm_intensity[0].sum()),
+            "real_v": real_v,
+        },
+        "ok": abs(planted_v - 1.0) > V_TOL >= abs(real_v - 1.0),
     }
 
 
@@ -1721,6 +1845,8 @@ def measure_negative_controls(rows_s_s: Sequence[dict[str, Any]]) -> list[dict[s
             "ok": isinstance(t0, Refused) and t0.code == "near_caustic" and isinstance(t1, Preview),
         }
     )
+
+    controls.append(s_li_control())
 
     good, flipped = sign_test(), sign_test(flip=True)
     controls.append(
@@ -1885,6 +2011,7 @@ def run_accuracy() -> dict[str, Any]:
             "even_opd": check_even_opd(),
             "beam_walk": check_beam_walk(),
             "refusals": check_refusals(),
+            "s_li": check_s_li(),
             "geometric_limit": check_geometric_limit(),
             "far_my": check_far_my(ckpt),
             "sign": sign_test(),
@@ -1925,6 +2052,17 @@ def _accuracy_criteria(accuracy: dict[str, Any]) -> list[common.Criterion]:
                     note=f"V {row[f'v_{tier}']:.4f}, 조밀 {row['v_dense']:.4f}, K {row[f'k_{tier}']}",
                 )
             )
+    s_li_row = accuracy["checks"]["s_li"]
+    out.append(
+        common.Criterion(
+            "S-LI 균형 V 편차 (행 밖, 팔 정규화 확인)",
+            abs(s_li_row["v_mutual"] - 1.0),
+            V_TOL,
+            "<=",
+            case="T1 S-LI 결상면",
+            note=f"V {s_li_row['v_mutual']:.4f}, 팔 전력비 {s_li_row['arm_power_ratio']:.4f}",
+        )
+    )
     return out
 
 
@@ -1965,21 +2103,23 @@ def decide(accuracy_ok: bool, t1_ok: bool, t0_ok: bool, *, official: bool) -> tu
     return ("사용자 보고" if official else "미완료"), []
 
 
-def main() -> None:
-    previous = common.read_result("E3") if common.official() else None
-    kept = (previous or {}).get("params", {}).get("accuracy")
-    accuracy = kept if kept else run_accuracy()
-    cases = _selected_cases()
-    timing, rec = run_timing(cases, 2 if common.quick() else RUNS)
-    probe = budget_probe([c for c in cases if c[0] in ("S-T α=2", "S-D L=10", "S-L", "시준기 5° 기움")])
-    table = timing["table"]
-
+def write_e3(
+    accuracy: dict[str, Any],
+    table: dict[str, Any],
+    probe: dict[str, Any],
+    *,
+    official: bool,
+    make_timing: Callable[[str, dict[str, tuple[float, str]]], dict[str, Any]],
+    extra_notes: Sequence[str] = (),
+    full_run_commit: str | None = None,
+) -> None:
+    """The verdict, the criteria and the notes from one set of numbers, and the two files."""
     accuracy_criteria = _accuracy_criteria(accuracy)
     timing_criteria = _timing_criteria(table)
     accuracy_ok = all(c.passed for c in accuracy_criteria)
     t1_ok = all(c.passed for c in timing_criteria if c.case.startswith("T1"))
     t0_ok = all(c.passed for c in timing_criteria if c.case.startswith("T0"))
-    verdict, recovery = decide(accuracy_ok, t1_ok, t0_ok, official=rec.official)
+    verdict, recovery = decide(accuracy_ok, t1_ok, t0_ok, official=official)
 
     p95 = {
         tier: max(
@@ -1988,7 +2128,7 @@ def main() -> None:
         for tier in ("T1", "T0")
     }
     worst_s_s = max(abs(row[f"v_{tier}"] - row["v_finished"]) for row in accuracy["s_s"] for tier in ("T1", "T0"))
-    kind = "공식" if rec.official else "임시"
+    kind = "공식" if official else "임시"
     summary = (
         f"{kind} p95 최악 T1 {p95['T1'][0]:.0f} ms({p95['T1'][1]}), T0 {p95['T0'][0]:.0f} ms({p95['T0'][1]}), "
         f"한도 200 ms; S-S 면적 V 편차 최악 {worst_s_s:.4f} (한도 0.05)"
@@ -2016,7 +2156,11 @@ def main() -> None:
         budget = f", 4 스레드 임시 중앙값 {float(np.median(probe[label]['T1'])):.0f} ms" if label in probe else ""
         notes.append(
             f"T0 채택이 덮지 않는 장면: {label}. 검출면에서 광선이 모여 T0는 near_caustic으로 거부하고 T1만 답한다. "
-            f"T1 p95 {table[label]['T1']['p95_ms']:.0f} ms{budget}, 한도 200 ms."
+            f"T1 p95 {table[label]['T1']['p95_ms']:.0f} ms{budget}, 한도 200 ms. 팔 전력비 "
+            f"{accuracy['checks']['s_li']['arm_power_ratio']:.4f}, 균형 V {accuracy['checks']['s_li']['v_mutual']:.4f} "
+            f"(입력면 150, 250 mm를 r_ref/r0로 맞춤; 안 맞추면 "
+            f"{accuracy['checks']['s_li']['planted_arm_power_ratio']:.2f}, "
+            f"{accuracy['checks']['s_li']['planted_v_mutual']:.3f})."
         )
     oblique_rows = [row for row in accuracy["checks"]["oblique"] if "phase_rms_waves" in row]
     if oblique_rows:
@@ -2029,8 +2173,7 @@ def main() -> None:
             f"{worst['phase_rms_waves']:.4f} 파장({worst['case']}), 이웃 광선 OPL을 읽으면 {planted:.3f} 파장."
         )
     notes.append("S-LI, S-EV′, S-W′와 T0의 '대략' 규칙은 사용자에게 G0 보고로 올린다 (lead 결정 2026-11-04).")
-    if kept:
-        notes.append(f"정확도 부분은 이전 E3.json(커밋 {previous['env']['git_commit']})을 그대로 둔다.")
+    notes.extend(extra_notes)
     common.write_detail(
         "E3",
         {"timing": table, "budget_probe": probe, "s_s": accuracy["s_s"], "checks": accuracy["checks"]},
@@ -2064,7 +2207,67 @@ def main() -> None:
             "not_checked": "두 검출면 동시, 세 팔 이상, 제외된 팔, M1의 실제 연산자(패치가 대신함), "
             "GUI 다시 그리기, 실제 끌기 연속",
         },
-        timing=rec.timing(
+        timing=make_timing(adopted, p95),
+        params={
+            "accuracy": {
+                "s_s": accuracy["s_s"],
+                "checks": accuracy["checks"],
+                "negative_controls": accuracy["negative_controls"],
+            },
+            **({"full_run_commit": full_run_commit} if full_run_commit else {}),
+        },
+        notes_ko=notes,
+    )
+    print(summary)
+    print(f"verdict {verdict}; {common.result_path('E3')}")
+
+
+def update_s_li() -> None:
+    """``--s-li``: S-LI's arm check and its control measured again, every other number kept from the ``E3.json`` in the
+    results folder. ``scale_on_timed_cases`` is what makes that sound: the fix does not touch the other scenes. A timing
+    of one scalar's cost is not worth a re-run at a machine's full load; the drain times S-LI anyway."""
+    if common.official():
+        raise ValueError("--s-li keeps provisional numbers; the drain runs the script without it")
+    previous = common.read_result("E3")
+    if previous is None:
+        raise ValueError(f"--s-li needs a full run's result in {common.results_dir()}")
+    detail = json.loads((common.results_dir() / "E3.detail.json").read_text(encoding="utf-8"))
+    accuracy = previous["params"]["accuracy"]
+    with wfft.fft_threads_scope(1):
+        accuracy["checks"]["s_li"] = check_s_li()
+        controls = [c for c in accuracy["negative_controls"] if c["name"] != S_LI_CONTROL]
+        accuracy["negative_controls"] = [*controls, s_li_control()]
+    origin = previous["params"].get("full_run_commit") or previous["env"]["git_commit"]
+    write_e3(
+        accuracy,
+        detail["timing"],
+        detail["budget_probe"],
+        official=False,
+        make_timing=lambda _adopted, _p95: previous["timing"],
+        extra_notes=[
+            f"S-LI의 팔 점검과 그 음성 대조만 이 커밋에서 다시 쟀다. 시간과 나머지 정확도는 전체 실행 커밋 {origin}의 "
+            "값이다: emitter_scale이 다른 시간 장면에서 정확히 1이므로 그 값들은 그대로다 (scale_on_timed_cases)."
+        ],
+        full_run_commit=origin,
+    )
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--s-li", action="store_true", help="re-measure S-LI's arms only, keep the other numbers")
+    if parser.parse_args(argv).s_li:
+        update_s_li()
+        return
+    previous = common.read_result("E3") if common.official() else None
+    kept = (previous or {}).get("params", {}).get("accuracy")
+    accuracy = kept if kept else run_accuracy()
+    cases = _selected_cases()
+    timing, rec = run_timing(cases, 2 if common.quick() else RUNS)
+    probe = budget_probe([c for c in cases if c[0] in ("S-T α=2", "S-D L=10", "S-L", "시준기 5° 기움")])
+    table = timing["table"]
+
+    def make_timing(adopted: str, p95: dict[str, tuple[float, str]]) -> dict[str, Any]:
+        return rec.timing(
             samples_ms=table[p95[adopted][1]][adopted]["samples_ms"],
             adopted=adopted,
             t1_worst=p95["T1"],
@@ -2074,18 +2277,10 @@ def main() -> None:
             load_before=timing["load_before"],
             load_after=timing["load_after"],
             threads=timing["threads"],
-        ),
-        params={
-            "accuracy": {
-                "s_s": accuracy["s_s"],
-                "checks": accuracy["checks"],
-                "negative_controls": accuracy["negative_controls"],
-            }
-        },
-        notes_ko=notes,
-    )
-    print(summary)
-    print(f"verdict {verdict}; {common.result_path('E3')}")
+        )
+
+    notes = [f"정확도 부분은 이전 E3.json(커밋 {previous['env']['git_commit']})을 그대로 둔다."] if kept else []
+    write_e3(accuracy, table, probe, official=rec.official, make_timing=make_timing, extra_notes=notes)
 
 
 if __name__ == "__main__":

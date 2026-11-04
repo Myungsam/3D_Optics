@@ -59,11 +59,12 @@ Limits (never relaxed; plan 276, 406, §6)
     (peak ``≤ 1 µm`` absolute, §6.5); completion ``≤ 60 s``, worst of 5 cold runs, exclusive (official only).
 
 Per scene (``scene.v_kind`` picks the metrics in ``score``)
-    S-T, S-D: V per pixel, spacing and demodulated V when fringes exist; ``--scans``: the OPD scan's FWHM, far frames,
-    Δ_peak, W, V_peak. S-S, S-TS: area V with the overlap removed, V per pixel, intensity; S-TS also 4-step. S-L-B:
-    ``--scans`` holds the envelope's FWHM against brute force.
-    S-L, S-L-AL, S-ML, S-L-B: ``mutual`` V against ``targets["v_ray"]`` where the scene has one. The §6 reference does
-    not cover a lens arm, so intensity there is judged against the base and ``--brute``; E1e owns the phase map.
+    S-T, S-D: V per pixel, spacing and demodulated V when fringes exist, the job against the dense reference through
+    the same estimator (``v_demod_usage``; the estimator's own bias is ``v_demod_bias_usage``, not gating); ``--scans``:
+    the OPD scan's FWHM, far frames, Δ_peak, W, V_peak. S-S, S-TS: area V with the overlap removed, V per pixel,
+    intensity; S-TS also 4-step. S-L-B: ``--scans`` holds the envelope's FWHM against brute force. S-L, S-L-AL, S-ML,
+    S-L-B: ``mutual`` V against ``targets["v_ray"]`` where the scene has one. The §6 reference does not cover a lens
+    arm, so intensity there is judged against the base and ``--brute``; E1e owns the phase map.
 
 A verdict from here is a proposal: ``미완료`` until a timed official run, then ``합격``, or ``복구`` when L1′ is in the
 final combination (plan row E2).
@@ -93,6 +94,7 @@ from tests.data import bench_scenes as bs
 from tests.data.bench_scenes import SCAN_CASES, Scene, delta_t_for_opd_mm
 
 REV = "e2-2"  # goes in every checkpoint key: a change to the job's numbers must change this
+REV_BY_SCENE = {"S-LI": "e2-3"}  # a scene whose numbers moved alone: EmitterFields' distance, 1/r0 between its arms
 EXTRAS = ("S-EV", "S-W", "S-LI", "S-EV-lowtilt", "S-W-lowtilt", "S-L-AL", "S-ML")
 REF_N = 64  # reference grid; every detector grid here is a multiple, so pixels coincide
 TIMED_RUNS = 5
@@ -252,20 +254,31 @@ def score(result: FringeResult, scene: Scene, reference: rf.ReferenceMaps | None
             out["v_mutual_dev"] = abs(out["v_mutual"] - target) / target
     alpha = float(scene.scan.get("alpha_mrad", 0.0)) * 1e-3
     if "demod" in scene.v_kind and alpha > 0.0 and reference is not None:
-        # §6.1, §6.2 through the intensity alone, with the mutual term's own answer beside it.
+        # §6.1, §6.2 through the intensity alone. The job and the reference go through the same estimator, because its
+        # low-pass has a bias of its own on a V that changes fast across the frame: that is ``v_demod_bias_usage``,
+        # the reference through the estimator against the reference, and it does not gate. Nor does
+        # ``v_demod_abs_usage``, the job through the estimator against the exact map.
         background = maps.ia + maps.ib
         if float(np.max(maps.v_map[background >= 0.1 * float(background.max())])) >= FRINGE_V_MIN:
             period = src.wl_um / (2.0 * math.sin(alpha))
-            estimate = mt.fringe_period(i_map, result.det.dx, result.det.dy, background)
-            carrier = (estimate.fx_per_mm, estimate.fy_per_mm)
-            demod = mt.demodulate(i_map, result.det.dx, result.det.dy, carrier, background)
-            stride = result.det.nx // reference.mutual.shape[0]
-            compare = mt.compare_v_pixels(demod.v_map[::stride, ::stride], reference.v_map, reference.intensity)
+            dx, dy = result.det.dx, result.det.dy
+            estimate = mt.fringe_period(i_map, dx, dy, background)
+            job = mt.demodulate(i_map, dx, dy, (estimate.fx_per_mm, estimate.fy_per_mm), background)
+            dense = rf.UnfoldedScene(scene).pixel_maps(result.det.nx)
+            dense_background = dense.arm_intensity[0] + dense.arm_intensity[1]
+            dense_estimate = mt.fringe_period(dense.intensity, dx, dy, dense_background)
+            carrier = (dense_estimate.fx_per_mm, dense_estimate.fy_per_mm)
+            through = mt.demodulate(dense.intensity, dx, dy, carrier, dense_background)
+            s = result.det.nx // reference.mutual.shape[0]
             out["fringe_period_um"] = estimate.period_um
             out["fringe_method"] = estimate.method
             out["fringe_period_ref_um"] = period
             out["fringe_period_dev"] = abs(estimate.period_um - period) / period
-            out["v_demod_usage"] = compare.max_usage
+            out["v_demod_usage"] = mt.compare_v_pixels(job.v_map, through.v_map, dense.intensity).max_usage
+            exact = reference.v_map
+            lit = reference.intensity
+            out["v_demod_abs_usage"] = mt.compare_v_pixels(job.v_map[::s, ::s], exact, lit).max_usage
+            out["v_demod_bias_usage"] = mt.compare_v_pixels(through.v_map[::s, ::s], exact, lit).max_usage
     return out
 
 
@@ -342,8 +355,12 @@ def rule_of(scene: Scene, config: JobConfig | None = None) -> tuple[tuple[int, i
     }
 
 
+def rev_of(name: str) -> str:
+    return REV_BY_SCENE.get(name, REV)
+
+
 def _key(scene: Scene, label: str, config: JobConfig, tag: str = "") -> dict[str, Any]:
-    return {"rev": REV, "scene": scene.name, "case": label, "tag": tag, "config": config.key()}
+    return {"rev": rev_of(scene.name), "scene": scene.name, "case": label, "tag": tag, "config": config.key()}
 
 
 def _row_line(row: dict[str, Any]) -> str:
@@ -452,7 +469,9 @@ def protocol_case(name: str, case: Case, ckpt: common.Checkpoint) -> dict[str, A
         walk("m_scale", lambda v: replace(base, m=(max(1, round(rule_m[0] * v)), max(1, round(rule_m[1] * v)))))
 
     final = final_config(scene, chosen)
-    final_row = _run_ckpt(ckpt, case, final, reference, base_maps, tag="final")
+    # Only what is scored changed for demodulated scenes (v_demod_*), so only their final row runs again.
+    tag = "final-demod2" if "demod" in scene.v_kind else "final"
+    final_row = _run_ckpt(ckpt, case, final, reference, base_maps, tag=tag)
     return {
         "label": case.label,
         "scan": scene.scan,
@@ -765,7 +784,7 @@ def run_negatives(name: str) -> list[dict[str, Any]]:
     ckpt = common.checkpoint(exp_name(name))
     rows = []
     for title, expected, control in negative_controls(name):
-        key = {"rev": REV, "negative": title, "scene": name}
+        key = {"rev": rev_of(name), "negative": title, "scene": name}
         found = ckpt.get(key)
         if found is None:
             caught, observed = control()
@@ -793,7 +812,7 @@ def criteria_of(detail: dict[str, Any]) -> list[common.Criterion]:
         ("i_rel_l2_ref", LIMIT_I, "세기 rel L2 (조밀 기준)"),
         ("v_mutual_dev", 0.02, "mutual V 편차 (광선 기준)"),
         ("fringe_period_dev", 0.01, "무늬 간격 편차"),
-        ("v_demod_usage", 1.0, "복조 V 허용치 사용률"),
+        ("v_demod_usage", 1.0, "복조 V 사용률 (작업 vs 기준, 같은 추정기)"),
     ):
         found = worst(key)
         if found is not None:
@@ -975,7 +994,14 @@ def direct_rows(case: Case, ckpt: common.Checkpoint, grids: list[tuple[int, int]
                 config = JobConfig(
                     field_n=field_n, det_n=det_n, levels=BRUTE_LEVELS, m=m, n_sigma=n_sigma, surface_model=model
                 )
-                key = {"rev": REV, "direct": label, "field": field_n, "det": det_n, "model": model, "case": case.label}
+                key = {
+                    "rev": rev_of(case.scene.name),
+                    "direct": label,
+                    "field": field_n,
+                    "det": det_n,
+                    "model": model,
+                    "case": case.label,
+                }
                 found = ckpt.get(key)
                 if found is None:
                     result = run_scene(case.scene, config)
@@ -1031,7 +1057,13 @@ def l5_case(name: str, case: Case, entry: dict[str, Any] | None, ckpt: common.Ch
     brute = replace(grid, levels=BRUTE_LEVELS, n_env=None, l3_rule=False)
     base_levels = _levels(scene) if scene.source.fwhm_um > 0.0 and grid.n_env is not None else BRUTE_LEVELS
     with_l5 = replace(grid, levels=base_levels | {"L5"})
-    key = {"rev": REV, "l5": case.label, "scene": scene.name, "brute": brute.key(), "l5_config": with_l5.key()}
+    key = {
+        "rev": rev_of(scene.name),
+        "l5": case.label,
+        "scene": scene.name,
+        "brute": brute.key(),
+        "l5_config": with_l5.key(),
+    }
     found = ckpt.get(key)
     if found is not None:
         return found
@@ -1268,7 +1300,7 @@ def run_proof() -> int:
                 criteria.append(common.Criterion("면적 V 사용률", s["v_area_usage"], 1.0, "<=", case=where))
             if case is straddle:
                 criteria.append(common.Criterion("창 걸침 프레임 V", s["v_pixel_lit_max"], 0.02, "<=", case=where))
-            if not row["defects"]:
+            if (case is half and title == "L0 펼침") or "L3" in title:  # what a run would use, not brute force
                 criteria.append(
                     common.Criterion(
                         "잠정 시간", row["wall_s"], LIMIT_S, "<=", case=where, unit="s", note="단일 스레드"
@@ -1312,7 +1344,14 @@ def run_proof() -> int:
             "rev": REV,
             "rows": [{k: r[k] for k in ("case", "title", "m", "n_sigma", "n_nodes", "wall_s")} for r in rows],
         },
-        notes_ko=["최종 수치는 T3 lane과 lead drain에서 나온다. 여기 수치는 잠정이다."],
+        notes_ko=[
+            "최종 수치는 T3 lane과 lead drain에서 나온다. 여기 수치는 잠정이다.",
+            "계획 관련 발견: (1) AC-33의 '49 µm에서 V ≥ 0.9'는 |γ|다. 그 픽셀의 V는 0.513이다(기운 팔의 빔이 0.6 mm "
+            "어긋남). 프레임 중심을 49 µm에 두면 밝은 픽셀에서 V = 0.995. (2) 프레임 중심 D_max 결함은 세기 ≥ 10 % "
+            "픽셀에서 안 잡히고(사용률 0.05) 문턱 1e-3에서 잡힌다(4.24). (3) L = 10 조밀 FT 봉우리는 §6.5 표의 "
+            "닫힌식보다 1.2 µm 작다.",
+            "L5 J×−1은 잡히지 않는다: 대칭 발광점 격자에서 J의 부호는 세기에 보이지 않는다.",
+        ],
     )
     return 0
 
