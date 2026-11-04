@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """p0-v-preview E3 checks C: the badge "대략" and T0's other limits, outside the lane's ``checked_range``.
 
 - ``tele``: a small-waist laser through a telescope. Rays leave the waist parallel, so A != 1 in the ABCD sense; the true
@@ -35,13 +36,13 @@ import e3_preview as e3  # noqa: E402
 import numpy as np  # noqa: E402
 from proto import metrics as mt  # noqa: E402
 from proto.scene_path import resolved  # noqa: E402
+
 from tests.data.bench_scenes import (  # noqa: E402
     Arm,
     Detector,
     Part,
     Scene,
     Source,
-    d_for_u_um,
     e1g_pair,
     s_d,
     s_l,
@@ -156,7 +157,9 @@ def run_tele():
             xs, ys = det.axes_xy()
             xx, yy = np.meshgrid(xs, ys)
             exact = np.exp(-2.0 * (xx**2 + yy**2) / w_true**2)
-            row[f"intensity_relL2_{tier}"] = round(float(np.linalg.norm(ia / ia.sum() - exact / exact.sum()) / np.linalg.norm(exact / exact.sum())), 3)
+            row[f"intensity_relL2_{tier}"] = round(
+                float(np.linalg.norm(ia / ia.sum() - exact / exact.sum()) / np.linalg.norm(exact / exact.sum())), 3
+            )
         rows.append(row)
     return rows
 
@@ -167,7 +170,9 @@ def run_free():
     for w0 in (2.0, 0.7, 0.6, 0.5, 0.45, 0.4, 0.35, 0.2, 0.1):
         base = s_mich_l(1.0)
         half = max(3.5 * w0 * math.sqrt(1.0 + (350.0 * 0.6328e-3 / (math.pi * w0 * w0)) ** 2), 2.0)
-        scene = resolved(replace(base, source=replace(base.source, w_mm=w0), detectors=(replace(base.detector, half_width_mm=half),)))
+        scene = resolved(
+            replace(base, source=replace(base.source, w_mm=w0), detectors=(replace(base.detector, half_width_mm=half),))
+        )
         det = e3.scene_detector(scene)
         xs, ys = det.axes_xy()
         xx, yy = np.meshgrid(xs, ys)
@@ -177,12 +182,19 @@ def run_free():
         exact = np.exp(-2.0 * (xx**2 + yy**2) / wz**2)
         t0, _ = timed(e3.preview_t0, scene)
         t1, _ = timed(e3.preview_t1, scene)
-        row = {"w0": w0, "L_over_zR_300": round(300.0 / zr, 3), "geometric": round(t0.geometric, 3), "badges_T0": list(t0.badges)}
+        row = {
+            "w0": w0,
+            "L_over_zR_300": round(300.0 / zr, 3),
+            "geometric": round(t0.geometric, 3),
+            "badges_T0": list(t0.badges),
+        }
         for tier, p in (("T0", t0), ("T1", t1)):
-            m = p.arm_intensity[0]
+            p.arm_intensity[0]
             # second arm is tilted: compare the arm that is not (M2) would change nothing; the tilted arm walks 0.3 mm
             m2 = p.arm_intensity[1]
-            row[f"relL2_exact_{tier}"] = round(float(np.linalg.norm(m2 / m2.sum() - exact / exact.sum()) / np.linalg.norm(exact / exact.sum())), 4)
+            row[f"relL2_exact_{tier}"] = round(
+                float(np.linalg.norm(m2 / m2.sum() - exact / exact.sum()) / np.linalg.norm(exact / exact.sum())), 4
+            )
             row[f"w_{tier}"] = round(beam_w_from_map(m2, det), 3)
         row["w_exact"] = round(wz, 3)
         rows.append(row)
@@ -206,7 +218,7 @@ def oblique_cases():
 
 def run_oblique(first: int = 0, last: int = 99):
     rows = []
-    for label, sc, h, theta in oblique_cases()[first:last]:
+    for label, sc, _h, _theta in oblique_cases()[first:last]:
         scene = resolved(sc)
         t0 = e3.preview_t0(scene)
         t1 = e3.preview_t1(scene)
@@ -236,7 +248,13 @@ def plane_in_tilted_lens_reference():
     """
     lam = 0.53e-3
     out = []
-    for f, theta_deg, half in ((100.0, 10.0, 2.0), (100.0, 20.0, 2.0), (100.0, 30.0, 2.0), (50.0, 20.0, 4.0), (1000.0, 30.0, 5.0)):
+    for f, theta_deg, half in (
+        (100.0, 10.0, 2.0),
+        (100.0, 20.0, 2.0),
+        (100.0, 30.0, 2.0),
+        (50.0, 20.0, 4.0),
+        (1000.0, 30.0, 5.0),
+    ):
         t0 = math.tan(math.radians(theta_deg))
         h = np.linspace(-half, half, 4001)
         slope = t0 - h / f
@@ -283,7 +301,8 @@ def run_alias():
     for alpha in (1.0, 2.0, 5.0, 10.0, 20.0, 50.0):
         base = s_mich_l(1.0)
         parts = tuple(
-            replace(q, normal=(0.0, -math.cos(alpha * 1e-3), -math.sin(alpha * 1e-3))) if q.id == "M1" else q for q in base.parts
+            replace(q, normal=(0.0, -math.cos(alpha * 1e-3), -math.sin(alpha * 1e-3))) if q.id == "M1" else q
+            for q in base.parts
         )
         scene = resolved(replace(base, parts=parts))
         det = e3.scene_detector(scene)
@@ -298,7 +317,9 @@ def run_alias():
             row[f"warnings_{tier}"] = list(p.warnings)
             ia, ib = p.arm_intensity
             try:
-                row[f"read_period_um_{tier}"] = round(mt.fringe_period(p.intensity, det.dx, det.dy, ia + ib).period_um, 2)
+                row[f"read_period_um_{tier}"] = round(
+                    mt.fringe_period(p.intensity, det.dx, det.dy, ia + ib).period_um, 2
+                )
             except mt.FringeNotFound:
                 row[f"read_period_um_{tier}"] = None
         rows.append(row)
@@ -315,7 +336,13 @@ def fold_scene(a: float, f4: float = 25.0):
     l1 = Part("F1", "lens_ideal", (100.0, 50.0 - 2.0 * f4 + f4, 0.0), Y, 19.0, {"f_mm": f4})
     l2 = Part("F2", "lens_ideal", (100.0, 50.0 + f4, 0.0), Y, 19.0, {"f_mm": f4})
     path = (*a_arm.path[:3], "F1:P", "F2:P", *a_arm.path[3:])
-    return replace(base, parts=(*base.parts, l1, l2), source=src, arms=(Arm("D1", a_arm.signature, path), b_arm), detectors=base.detectors[:1])
+    return replace(
+        base,
+        parts=(*base.parts, l1, l2),
+        source=src,
+        arms=(Arm("D1", a_arm.signature, path), b_arm),
+        detectors=base.detectors[:1],
+    )
 
 
 def fold_truth(a: float, det_pts, w: float = 2.0, m: int = 161, f: float = 100.0, lam: float = ref.LAM_G):
@@ -347,7 +374,13 @@ def run_fold():
         mu_x = np.exp(2j * k * np.outer(xs, em / 100.0)).mean(axis=1)
         mu_y = np.exp(2j * k * np.outer(ys, em / 100.0)).mean(axis=1)
         v_area_true = float(np.abs((np.outer(mu_y, mu_x) * envelope).sum()) / envelope.sum())
-        row = {"a_mm": a, "det_half": det.dx * det.nx / 2, "coarse_node_um": round(2 * 9.5 / 128 * 1e3, 1), "u_per_mm": round(a * 2.0 / (ref.LAM_G * 100.0), 2), "V_area_ref": round(v_area_true, 4)}
+        row = {
+            "a_mm": a,
+            "det_half": det.dx * det.nx / 2,
+            "coarse_node_um": round(2 * 9.5 / 128 * 1e3, 1),
+            "u_per_mm": round(a * 2.0 / (ref.LAM_G * 100.0), 2),
+            "V_area_ref": round(v_area_true, 4),
+        }
         lit = envelope >= 0.1 * envelope.max()
         for tier, fn in e3.TIERS:
             p = fn(scene)
@@ -383,7 +416,9 @@ def run_sli():
         "T1_warnings": list(p.warnings),
         "ms_one_thread": round(ms),
         "peak_ratio_preview_over_truth_same_power": round(float((i / i.sum()).max() / (truth / truth.sum()).max()), 2),
-        "intensity_relL2_same_power": round(float(np.linalg.norm(i / i.sum() - truth / truth.sum()) / np.linalg.norm(truth / truth.sum())), 3),
+        "intensity_relL2_same_power": round(
+            float(np.linalg.norm(i / i.sum() - truth / truth.sum()) / np.linalg.norm(truth / truth.sum())), 3
+        ),
         "spot_w_T1_um": round(1e3 * beam_w_from_map(i, det), 2),
         "truth_full_width_mm": 0.1,
         "t0": getattr(e3.preview_t0(scene), "code", "answered"),
@@ -405,7 +440,9 @@ def run_fit():
                 base,
                 source=replace(base.source, w_mm=w),
                 detectors=tuple(replace(d, half_width_mm=half, n_px=256) for d in base.detectors),
-                parts=tuple(replace(q, radius_mm=25.0) if q.id in ("BS1", "BS2", "M_A", "M_B") else q for q in base.parts),
+                parts=tuple(
+                    replace(q, radius_mm=25.0) if q.id in ("BS1", "BS2", "M_A", "M_B") else q for q in base.parts
+                ),
             )
         )
         row = {"w0": w, "V_own_rays": round(b.own_v_sl(w), 4)}
@@ -413,17 +450,33 @@ def run_fit():
         if isinstance(t0, e3.Refused):
             row["T0"] = f"refused {t0.code}: {t0.reason}"[:90]
         else:
-            row.update(V_T0=round(mt.v_mutual(t0.mutual, *t0.arm_intensity), 4), fit_rms=round(t0.fit_rms_waves, 4), degree=t0.degree, badges=list(t0.badges), ms=round(ms))
+            row.update(
+                V_T0=round(mt.v_mutual(t0.mutual, *t0.arm_intensity), 4),
+                fit_rms=round(t0.fit_rms_waves, 4),
+                degree=t0.degree,
+                badges=list(t0.badges),
+                ms=round(ms),
+            )
         rows.append(row)
     # the plan's non-gating stress and the two other lens scenes, for the record
-    for label, sc, target in (("S-L-AL convex facing", s_l_al(convex_facing=True), 0.8108), ("S-L-AL", s_l_al(), 1.0), ("S-ML", s_ml(), 0.9988)):
+    for label, sc, target in (
+        ("S-L-AL convex facing", s_l_al(convex_facing=True), 0.8108),
+        ("S-L-AL", s_l_al(), 1.0),
+        ("S-ML", s_ml(), 0.9988),
+    ):
         scene = resolved(sc)
         t0, ms = timed(e3.preview_t0, scene)
         row = {"case": label, "target": target}
         if isinstance(t0, e3.Refused):
             row["T0"] = f"refused {t0.code}: {t0.reason}"[:90]
         else:
-            row.update(V_T0=round(mt.v_mutual(t0.mutual, *t0.arm_intensity), 4), fit_rms=round(t0.fit_rms_waves, 4), degree=t0.degree, badges=list(t0.badges), ms=round(ms))
+            row.update(
+                V_T0=round(mt.v_mutual(t0.mutual, *t0.arm_intensity), 4),
+                fit_rms=round(t0.fit_rms_waves, 4),
+                degree=t0.degree,
+                badges=list(t0.badges),
+                ms=round(ms),
+            )
         rows.append(row)
     return rows
 
@@ -456,7 +509,9 @@ def run_focus():
         scene = resolved(focus_scene(dz, half)[0])
         row = {"dz_mm": dz}
         t0, ms0 = timed(e3.preview_t0, scene)
-        row["T0"] = f"refused {t0.code}" if isinstance(t0, e3.Refused) else {"badges": list(t0.badges), "ms": round(ms0)}
+        row["T0"] = (
+            f"refused {t0.code}" if isinstance(t0, e3.Refused) else {"badges": list(t0.badges), "ms": round(ms0)}
+        )
         for _ in range(2):
             t1, ms1 = timed(e3.preview_t1, scene)
         row["T1_ms_one_thread_second_run"] = round(ms1)
@@ -499,7 +554,9 @@ def main(argv):
     }
     with common._thread_limits(1) if short else common.cpu_slots(1):
         out = {what: table[what](*extra)}
-    json.dump(out, sys.stdout, indent=1, ensure_ascii=False, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o))
+    json.dump(
+        out, sys.stdout, indent=1, ensure_ascii=False, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o)
+    )
     sys.stdout.write("\n")
 
 

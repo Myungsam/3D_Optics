@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """p0-v-preview independent reference for E3 (plan 291, 407), written before reading the lane's code.
 
 Numbers come from the plan's scene parameters only (plan 744-764, 656-668, 669-684). This file imports numpy and the
@@ -128,7 +129,7 @@ def collimated_maps(
     """
     sigma = np.array([1.0 / LAM_G]) if sigma is None else np.asarray(sigma)
     w_sigma = np.ones_like(sigma) if w_sigma is None else np.asarray(w_sigma)
-    P, ex, ey, nd = det["P"], det["ex"], det["ey"], det["nd"]
+    P, _ex, _ey, nd = det["P"], det["ex"], det["ey"], det["nd"]
     d_point = P.reshape(-1, 3).mean(axis=0)
     ia = np.zeros(P.shape[:2])
     ib = np.zeros(P.shape[:2])
@@ -317,10 +318,7 @@ def s_li_reference(n: int = 256, half: float = 0.15, m: int = 36):
 
     a = 0.1
     analytic = np.array(
-        [
-            erf(math.sqrt(2) * (x + a / 2) / w_local) - erf(math.sqrt(2) * (x - a / 2) / w_local)
-            for x in xs
-        ]
+        [erf(math.sqrt(2) * (x + a / 2) / w_local) - erf(math.sqrt(2) * (x - a / 2) / w_local) for x in xs]
     )
     analytic *= w_local * math.sqrt(math.pi / 2) / (2 * a)
     i2d = np.outer(prof, prof)
@@ -333,9 +331,7 @@ def s_li_reference(n: int = 256, half: float = 0.15, m: int = 36):
         "V_area": 1.0,
         "V_pixel": 1.0,
         "peak_I_rect_over_point": float(prof.max() ** 2),
-        "centre_emitter_vs_rect_relL2_same_power": float(
-            np.linalg.norm(point_scaled - i2d) / np.linalg.norm(i2d)
-        ),
+        "centre_emitter_vs_rect_relL2_same_power": float(np.linalg.norm(point_scaled - i2d) / np.linalg.norm(i2d)),
         "i2d": i2d,
         "xs": xs,
     }
@@ -382,7 +378,11 @@ def main() -> None:
     out["S-EV"] = {"phase_only": round(phase_only_v(1.2, 2.0, 50.0), 5)}
     # temporal
     d = np.array([0.0, 2e-3, 4e-3, 8e-3, 16e-3, 24e-3])
-    out["S-T"] = {"|gamma| at Delta um": dict(zip((d * 1e3).round(1).astype(str).tolist(), np.abs(gamma_temporal(d)).round(4).tolist(), strict=True))}
+    out["S-T"] = {
+        "|gamma| at Delta um": dict(
+            zip((d * 1e3).round(1).astype(str).tolist(), np.abs(gamma_temporal(d)).round(4).tolist(), strict=True)
+        )
+    }
     # dispersion
     out["S-D"] = {}
     for gl in (1.0, 2.0, 5.0, 10.0):

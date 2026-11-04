@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """p0-v-preview independent E8 check (plan 412, AC-57, AC-58), written before reading the lane's E8 script and result.
 
 Own OCP code only: four families of about 2 MB that stress what a real mount has (helical threads, a diamond knurl of many
@@ -89,7 +90,9 @@ def screw(radius=3.0, pitch=1.0, turns=12.0):
     pipe.Add(poly.Wire())
     pipe.Build()
     pipe.MakeSolid()
-    core = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, -pitch), gp_Dir(0, 0, 1)), core_r, (turns + 2.0) * pitch).Shape()
+    core = BRepPrimAPI_MakeCylinder(
+        gp_Ax2(gp_Pnt(0, 0, -pitch), gp_Dir(0, 0, 1)), core_r, (turns + 2.0) * pitch
+    ).Shape()
     return _compound([core, pipe.Shape()])
 
 
@@ -121,16 +124,18 @@ def blended_block(n_holes=4):
     from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
     from OCP.GeomAbs import GeomAbs_CurveType
+    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
     from OCP.TopAbs import TopAbs_EDGE
     from OCP.TopExp import TopExp_Explorer
     from OCP.TopoDS import TopoDS
-    from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
 
     size = 12.0 * n_holes
     block = BRepPrimAPI_MakeBox(size, size, 10.0).Shape()
     for i in range(n_holes):
         for j in range(n_holes):
-            hole = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(6 + 12 * i, 6 + 12 * j, -1), gp_Dir(0, 0, 1)), 2.5, 12.0).Shape()
+            hole = BRepPrimAPI_MakeCylinder(
+                gp_Ax2(gp_Pnt(6 + 12 * i, 6 + 12 * j, -1), gp_Dir(0, 0, 1)), 2.5, 12.0
+            ).Shape()
             block = BRepAlgoAPI_Cut(block, hole).Shape()
     fillet = BRepFilletAPI_MakeFillet(block)
     seen = []
@@ -239,7 +244,9 @@ def _mesh_arrays(faces):
         if tri.HasUVNodes():
             surf = BRep_Tool.Surface_s(face)
             step = max(1, m // 400)  # at most 400 triangles of a face, always its largest
-            area = np.linalg.norm(np.cross(nodes[idx[:, 1]] - nodes[idx[:, 0]], nodes[idx[:, 2]] - nodes[idx[:, 0]]), axis=1)
+            area = np.linalg.norm(
+                np.cross(nodes[idx[:, 1]] - nodes[idx[:, 0]], nodes[idx[:, 2]] - nodes[idx[:, 0]]), axis=1
+            )
             order = np.argsort(-area)
             picks = np.unique(np.concatenate([order[:20], np.arange(0, m, step)]))
             for k in picks:
@@ -297,7 +304,14 @@ def child_measure(names, ladder):
             BRepMesh_IncrementalMesh(shape, d, False, ANGULAR, False)
             mesh_s = time.perf_counter() - start
             nodes, tris, sag, tris_in_face, n_sag = _mesh_arrays(faces)
-            cell = {"d": d, "mesh_s": round(mesh_s, 2), "triangles": int(tris.shape[0]), "sag_max_mm": round(sag, 4), "sag_over_d": round(sag / d, 2), "n_sampled": n_sag}
+            cell = {
+                "d": d,
+                "mesh_s": round(mesh_s, 2),
+                "triangles": int(tris.shape[0]),
+                "sag_max_mm": round(sag, 4),
+                "sag_over_d": round(sag / d, 2),
+                "n_sampled": n_sag,
+            }
             row["ladder"].append(cell)
             print(json.dumps({name: cell}), flush=True)
         # cache: save and load the finest mesh that holds 800k triangles, as flat arrays
@@ -336,7 +350,9 @@ def child_measure(names, ladder):
 
 def run_child(mode, *args):
     env = dict(os.environ)
-    return subprocess.run([sys.executable, __file__, "--child", mode, *args], env=env, text=True, encoding="utf-8", check=False)
+    return subprocess.run(
+        [sys.executable, __file__, "--child", mode, *args], env=env, text=True, encoding="utf-8", check=False
+    )
 
 
 def main(argv):

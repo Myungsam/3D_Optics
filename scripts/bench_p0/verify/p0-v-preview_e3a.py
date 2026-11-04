@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """p0-v-preview E3 checks A: T1 and T0 (the code under test) against p0-v-preview_ref.py on scenes the lane did not gate.
 
 Rectangular emitters (is the sinc on the right axis?), M² ≠ 1, even OPD, beam walk and pixel V, plus planted defects of
@@ -22,9 +23,10 @@ import common  # noqa: E402
 import e3_preview as e3  # noqa: E402
 import numpy as np  # noqa: E402
 from proto import metrics as mt  # noqa: E402
-from scipy import special  # noqa: E402
 from proto.scene_path import resolved  # noqa: E402
-from tests.data.bench_scenes import d_for_u_um, s_ev, s_ev_lowtilt, s_mich_l, s_mz_l, s_s, s_w_lowtilt  # noqa: E402
+from scipy import special  # noqa: E402
+
+from tests.data.bench_scenes import d_for_u_um, s_ev, s_ev_lowtilt, s_mich_l, s_mz_l, s_s  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("v_ref", Path(__file__).with_name("p0-v-preview_ref.py"))
 ref = importlib.util.module_from_spec(_spec)
@@ -89,7 +91,20 @@ def rect_truth(u, ax, ay, rot_deg, det, m=(81, 81)):
     e1 = np.array([0.0, math.cos(r), math.sin(r)])
     e2 = np.cross(np.array([1.0, 0.0, 0.0]), e1)
     ia, ib, mu = ref.collimated_maps(
-        ca, cb, (-50.0, 0.0, 0.0), (1, 0, 0), e1, e2, 100.0, ax, ay, m[0], m[1], 2.0, det, sigma=np.array([1.0 / ref.LAM_G])
+        ca,
+        cb,
+        (-50.0, 0.0, 0.0),
+        (1, 0, 0),
+        e1,
+        e2,
+        100.0,
+        ax,
+        ay,
+        m[0],
+        m[1],
+        2.0,
+        det,
+        sigma=np.array([1.0 / ref.LAM_G]),
     )
     return ref.v_area(ia, ib, mu, math.exp(-(d**2) / (2 * 2.0**2))), ref.v_pixel(ia, ib, mu), ia + ib
 
@@ -108,7 +123,9 @@ def run_rect():
         scene = resolved(rect_scene(u, ax, ay, rot))
         det, _, _ = lane_grid_points(scene)
         stride = 4
-        v_true, vp_true, tot = rect_truth(u, ax, ay, rot, thin(det, stride), m=(61 if ax > 0.1 else 3, 61 if ay > 0.1 else 3))
+        v_true, vp_true, tot = rect_truth(
+            u, ax, ay, rot, thin(det, stride), m=(61 if ax > 0.1 else 3, 61 if ay > 0.1 else 3)
+        )
         row = {"u": u, "a": (ax, ay), "rot_deg": rot, "V_area_ref": round(v_true, 4)}
         c = math.cos(math.radians(rot))
         s = math.sin(math.radians(rot))
@@ -165,7 +182,12 @@ def run_m2():
                 parts.append(q)
             scene = resolved(replace(base, parts=tuple(parts), source=replace(base.source, m2=m2)))
             d_mm = d_um * 1e-3
-            row = {"scene": "S-MZ-L no tilt, M_A +x by d", "m2": m2, "shear_mm": d_mm, "V_gsm": round(gsm_v(d_mm, 2.0, m2), 4)}
+            row = {
+                "scene": "S-MZ-L no tilt, M_A +x by d",
+                "m2": m2,
+                "shear_mm": d_mm,
+                "V_gsm": round(gsm_v(d_mm, 2.0, m2), 4),
+            }
             for tier, fn in e3.TIERS:
                 p = fn(scene)
                 row[f"V_{tier}"] = round(mt.v_area(p.mutual, *p.arm_intensity, shear_mm=d_mm, w_mm=2.0), 4)
@@ -182,7 +204,9 @@ def _fresnel_mean(phi: np.ndarray) -> np.ndarray:
     return (c - 1j * s) / x
 
 
-def even_v_true(opd_mm: float, ax: float, ay: float, f_mm: float, lam: float = ref.LAM_G, fwhm: float = 0.0, ns: int = 241):
+def even_v_true(
+    opd_mm: float, ax: float, ay: float, f_mm: float, lam: float = ref.LAM_G, fwhm: float = 0.0, ns: int = 241
+):
     """|sum_sigma S (1/a)int exp(i 2 pi sigma OPD cos alpha) dx dy|, small-angle in the two axes, no walk."""
     sig, w = ref.spectrum_gaussian(lam, fwhm, ns if fwhm else 1)
     phi = np.pi * sig * opd_mm * 0.25 / f_mm**2
@@ -200,16 +224,36 @@ def even_v_preview(opd_mm: float, lam: float = ref.LAM_G, fwhm: float = 0.0, ns:
 def run_even():
     out = {"edge_phase_table": [], "tiers": []}
     # lane's two tiers on the plan's own scenes
-    for label, sc in (("S-EV'", s_ev_lowtilt()), ("S-EV (T1 centre emitter only needs 256)", s_ev()), ("S-EV' OPD/4", s_ev_lowtilt(2.4))):
+    for label, sc in (
+        ("S-EV'", s_ev_lowtilt()),
+        ("S-EV (T1 centre emitter only needs 256)", s_ev()),
+        ("S-EV' OPD/4", s_ev_lowtilt(2.4)),
+    ):
         scene = resolved(sc)
         row = {"case": label}
         for tier, fn in e3.TIERS:
             p = fn(scene)
-            row[tier] = {"V_area": round(e3.preview_v_area(p, scene), 4), "badges": list(p.badges), "geometric": round(p.geometric, 4)}
-        row["V_ref_phase_only"] = round(ref.phase_only_v(2 * scene.scan["m1_offset_mm"], scene.source.emitter_mm[0], 100.0 if "S-EV'" in label else 50.0), 4)
+            row[tier] = {
+                "V_area": round(e3.preview_v_area(p, scene), 4),
+                "badges": list(p.badges),
+                "geometric": round(p.geometric, 4),
+            }
+        row["V_ref_phase_only"] = round(
+            ref.phase_only_v(
+                2 * scene.scan["m1_offset_mm"], scene.source.emitter_mm[0], 100.0 if "S-EV'" in label else 50.0
+            ),
+            4,
+        )
         out["tiers"].append(row)
     # the map: which sources meet it. V_true vs what a u = 0 preview shows, peak of the temporal envelope kept in view.
-    for a_axes, f in (((1.0, 1.0), 100.0), ((1.0, 1.0), 50.0), ((2.0, 2.0), 50.0), ((0.2, 0.2), 100.0), ((5.0, 5.0), 100.0), ((2.0, 0.01), 50.0)):
+    for a_axes, f in (
+        ((1.0, 1.0), 100.0),
+        ((1.0, 1.0), 50.0),
+        ((2.0, 2.0), 50.0),
+        ((0.2, 0.2), 100.0),
+        ((5.0, 5.0), 100.0),
+        ((2.0, 0.01), 50.0),
+    ):
         for fwhm_nm in (0.0, 0.1, 1.0, 10.0, 30.0):
             fwhm = fwhm_nm * 1e-6
             top = 200.0 if fwhm == 0.0 else min(200.0, 5.0 * 0.8825 * ref.LAM_G**2 / fwhm)
@@ -221,10 +265,23 @@ def run_even():
                 vp = even_v_preview(opd, fwhm=fwhm)
                 err = vp - vt
                 if err > best["err"]:
-                    best = {"err": round(float(err), 3), "opd_mm": round(float(opd), 3), "V_preview": round(float(vp), 3), "V_true": round(float(vt), 3)}
+                    best = {
+                        "err": round(float(err), 3),
+                        "opd_mm": round(float(opd), 3),
+                        "V_preview": round(float(vp), 3),
+                        "V_true": round(float(vt), 3),
+                    }
                 if first_below_09 is None and vp > 0.05 and vt / max(vp, 1e-9) < 0.9:
                     first_below_09 = round(float(opd), 3)
-            out["edge_phase_table"].append({"a_mm": a_axes, "f_mm": f, "fwhm_nm": fwhm_nm, "worst": best, "opd_where_ratio_below_0.9_mm": first_below_09})
+            out["edge_phase_table"].append(
+                {
+                    "a_mm": a_axes,
+                    "f_mm": f,
+                    "fwhm_nm": fwhm_nm,
+                    "worst": best,
+                    "opd_where_ratio_below_0.9_mm": first_below_09,
+                }
+            )
     return out
 
 
@@ -241,7 +298,16 @@ def walk_scene(u, a, w):
 
 def run_walk():
     rows = []
-    for a, w, u in ((0.2, 2.0, 1.5), (1.0, 2.0, 1.5), (1.0, 1.0, 1.5), (1.0, 0.5, 1.5), (1.0, 0.4, 1.5), (1.0, 2.0, 0.5), (1.0, 0.4, 0.5), (1.0, 0.4, 2.5)):
+    for a, w, u in (
+        (0.2, 2.0, 1.5),
+        (1.0, 2.0, 1.5),
+        (1.0, 1.0, 1.5),
+        (1.0, 0.5, 1.5),
+        (1.0, 0.4, 1.5),
+        (1.0, 2.0, 0.5),
+        (1.0, 0.4, 0.5),
+        (1.0, 0.4, 2.5),
+    ):
         scene = resolved(walk_scene(u, a, w))
         det, _, _ = lane_grid_points(scene)
         stride = 4
@@ -249,7 +315,20 @@ def run_walk():
         ca, cb = ref.mz_chains(d)
         m = max(41, int(6 * 2 * a / w) * 4 + 1, int(2 * u) * 8 + 1)
         ia, ib, mu = ref.collimated_maps(
-            ca, cb, (-50.0, 0.0, 0.0), (1, 0, 0), (0, 1, 0), (0, 0, 1), 100.0, a, a, m, 9, w, thin(det, stride), sigma=np.array([1.0 / ref.LAM_G])
+            ca,
+            cb,
+            (-50.0, 0.0, 0.0),
+            (1, 0, 0),
+            (0, 1, 0),
+            (0, 0, 1),
+            100.0,
+            a,
+            a,
+            m,
+            9,
+            w,
+            thin(det, stride),
+            sigma=np.array([1.0 / ref.LAM_G]),
         )
         vp = ref.v_pixel(ia, ib, mu)
         tot = ia + ib
@@ -267,7 +346,9 @@ def run_walk():
             row[f"V_area_{tier}"] = round(n["V_area"], 4)
             row[f"pixel_max_err_{tier}"] = round(float(np.abs(n["v"] - vp)[lit].max()), 4)
             im = n["intensity"]
-            row[f"intensity_relL2_same_power_{tier}"] = round(float(np.linalg.norm(im / im.sum() - i_true / i_true.sum()) / np.linalg.norm(i_true / i_true.sum())), 4)
+            row[f"intensity_relL2_same_power_{tier}"] = round(
+                float(np.linalg.norm(im / im.sum() - i_true / i_true.sum()) / np.linalg.norm(i_true / i_true.sum())), 4
+            )
             row[f"badges_{tier}"] = list(p.badges)
         rows.append(row)
     return rows
@@ -284,16 +365,43 @@ def run_defects():
     det, _, _ = lane_grid_points(good)
     v_true, _, _ = rect_truth(u, ax, ay, rot, thin(det, 4), m=(61, 3))
     v_bad = e3.preview_v_area(e3.preview_t0(bad), bad)
-    out.append({"name": "emitter axes swapped against my reference", "V_ref": round(v_true, 4), "V_swapped": round(v_bad, 4), "tripped": abs(v_bad - v_true) > 0.05})
+    out.append(
+        {
+            "name": "emitter axes swapped against my reference",
+            "V_ref": round(v_true, 4),
+            "V_swapped": round(v_bad, 4),
+            "tripped": abs(v_bad - v_true) > 0.05,
+        }
+    )
     # 2. my emitter sum at M = 3 at u = 1.5 must read far from sinc (a fixed low M is the plan's own defect)
     r = ref.s_s(1.5, a=0.2, n=48, m=3)
-    out.append({"name": "my S-S reference with M = 3, u = 1.5", "V": round(r["V_area"], 4), "sinc": round(r["sinc"], 4), "tripped": abs(r["V_area"] - r["sinc"]) > 0.05})
+    out.append(
+        {
+            "name": "my S-S reference with M = 3, u = 1.5",
+            "V": round(r["V_area"], 4),
+            "sinc": round(r["sinc"], 4),
+            "tripped": abs(r["V_area"] - r["sinc"]) > 0.05,
+        }
+    )
     # 3. walk reference: a planted no-walk truth must give a rel L2 near the plan's 1.39, and M = 3 near 0.27
     w5 = ref.walk_rel_l2(5.0)
-    out.append({"name": "walk estimator on S/w = 5 with the walk removed", "rel_l2": round(w5["rel_l2"], 3), "plan_F41": 1.39, "tripped": w5["rel_l2"] > 0.1})
+    out.append(
+        {
+            "name": "walk estimator on S/w = 5 with the walk removed",
+            "rel_l2": round(w5["rel_l2"], 3),
+            "plan_F41": 1.39,
+            "tripped": w5["rel_l2"] > 0.1,
+        }
+    )
     # 4. even-OPD estimator on an odd-phase planted scene: it must not read 1 either way
     vt = even_v_true(19.2, 1.0, 0.0, 100.0)
-    out.append({"name": "even-OPD estimator on S-EV' (1 x 0 mm), plan 0.6854", "V": round(vt, 4), "tripped": abs(vt - 0.6854) < 2e-3})
+    out.append(
+        {
+            "name": "even-OPD estimator on S-EV' (1 x 0 mm), plan 0.6854",
+            "V": round(vt, 4),
+            "tripped": abs(vt - 0.6854) < 2e-3,
+        }
+    )
     vt0 = even_v_true(19.2, 0.0, 0.0, 100.0)
     out.append({"name": "even-OPD estimator with a = 0 reads 1", "V": round(vt0, 6), "tripped": abs(vt0 - 1.0) < 1e-9})
     return out
@@ -310,7 +418,9 @@ def main(argv):
     with common._thread_limits(1) if short else common.cpu_slots(1):
         for name in names:
             out[name] = table[name]()
-    json.dump(out, sys.stdout, indent=1, ensure_ascii=False, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o))
+    json.dump(
+        out, sys.stdout, indent=1, ensure_ascii=False, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o)
+    )
     sys.stdout.write("\n")
 
 

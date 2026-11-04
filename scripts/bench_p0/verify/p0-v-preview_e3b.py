@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """p0-v-preview E3 checks B: lens arms against this file's own meridional ray tracer (no ``optray``, no ``proto``).
 
 S-L at the plan's w0 = 1 and past it, S-L-B at 530/30 nm past w = 1 (the preview takes the pixel OPD at the centre
@@ -10,7 +11,6 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import math
 import sys
 import time
 from dataclasses import replace
@@ -24,6 +24,7 @@ import e3_preview as e3  # noqa: E402
 import numpy as np  # noqa: E402
 from proto import metrics as mt  # noqa: E402
 from proto.scene_path import resolved  # noqa: E402
+
 from tests.data.bench_scenes import s_l, s_l_b  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("v_ref", Path(__file__).with_name("p0-v-preview_ref.py"))
@@ -84,7 +85,9 @@ def trace_4f(rho, n, lam_design_n, z_det=300.0, mid=125.0):
     return y + t * dy, opl + t
 
 
-def own_v_sl(w: float, lam: float = ref.LAM_R, n_rho: int = 20001, trim_rel: float = 1.0, wavefront_defect: float = 1.0):
+def own_v_sl(
+    w: float, lam: float = ref.LAM_R, n_rho: int = 20001, trim_rel: float = 1.0, wavefront_defect: float = 1.0
+):
     """Ray V of S-L: arm B free, arm A through the pair. ``wavefront_defect`` scales W (a planted defect at != 1)."""
     n = float(ref.nbk7(np.array(lam)))
     rho = np.linspace(1e-6, min(3.5 * w, 12.7), n_rho)
@@ -138,7 +141,9 @@ def run_sl(ws=(1.0, 1.5, 2.0, 3.0, 4.0)):
                 base,
                 source=replace(base.source, w_mm=w),
                 detectors=tuple(replace(d, half_width_mm=half, n_px=256) for d in base.detectors),
-                parts=tuple(replace(q, radius_mm=25.0) if q.id in ("BS1", "BS2", "M_A", "M_B") else q for q in base.parts),
+                parts=tuple(
+                    replace(q, radius_mm=25.0) if q.id in ("BS1", "BS2", "M_A", "M_B") else q for q in base.parts
+                ),
             )
         )
         row = {"w0_mm": w, "V_own_rays": round(own_v_sl(w), 4)}
@@ -147,7 +152,9 @@ def run_sl(ws=(1.0, 1.5, 2.0, 3.0, 4.0)):
     return rows
 
 
-def own_v_slb(w: float, fwhm: float, delta_t_mm: float, n_sigma: int = 121, n_rho: int = 6001, centre_only: bool = False):
+def own_v_slb(
+    w: float, fwhm: float, delta_t_mm: float, n_sigma: int = 121, n_rho: int = 6001, centre_only: bool = False
+):
     """Ray V of S-L-B over the spectrum, arm B air with 2 delta_t more path and arm A through the pair at n(sigma).
 
     The 4f gap is set at 0.53 um, as the plan's scene (LED_UM). ``centre_only`` keeps each pixel's OPD at the centre
@@ -189,7 +196,9 @@ def run_slb(ws=(1.0, 1.5, 2.0, 3.0)):
                 base0,
                 source=replace(base0.source, w_mm=w, theta_rad=w / 100.0),
                 detectors=tuple(replace(d, half_width_mm=half, n_px=256) for d in base0.detectors),
-                parts=tuple(replace(q, radius_mm=25.0) if q.kind == "mirror" or q.kind == "splitter" else q for q in base0.parts),
+                parts=tuple(
+                    replace(q, radius_mm=25.0) if q.kind == "mirror" or q.kind == "splitter" else q for q in base0.parts
+                ),
             )
         )
         row = {
@@ -206,13 +215,29 @@ def run_defects():
     out = []
     v = own_v_sl(1.0)
     planted = own_v_sl(1.0, wavefront_defect=3.0)
-    out.append({"name": "own S-L rays with W x 3", "V_real": round(v, 4), "V_planted": round(planted, 4), "pinned_v_ray": 0.9845, "tripped": abs(planted - v) > 0.02})
+    out.append(
+        {
+            "name": "own S-L rays with W x 3",
+            "V_real": round(v, 4),
+            "V_planted": round(planted, 4),
+            "pinned_v_ray": 0.9845,
+            "tripped": abs(planted - v) > 0.02,
+        }
+    )
     # dispersion off in the arm: n fixed at the centre wavelength must lose the group OPD and read about 0
     n_d = float(ref.nbk7(np.array(ref.LAM_G)))
     delta = s_l_b().scan["delta_t_mm"]
     sig, wt = ref.spectrum_gaussian(ref.LAM_G, 30e-6, 121)
-    no_gd = abs(sum(ws * np.exp(-2j * np.pi * s * (2 * TC_MM * (n_d - 1.0) - 2 * delta)) for s, ws in zip(sig, wt, strict=True)))
-    out.append({"name": "S-L-B with arm A's n frozen (no group OPD left to cancel)", "V": round(float(no_gd), 4), "tripped": no_gd < 0.05})
+    no_gd = abs(
+        sum(ws * np.exp(-2j * np.pi * s * (2 * TC_MM * (n_d - 1.0) - 2 * delta)) for s, ws in zip(sig, wt, strict=True))
+    )
+    out.append(
+        {
+            "name": "S-L-B with arm A's n frozen (no group OPD left to cancel)",
+            "V": round(float(no_gd), 4),
+            "tripped": no_gd < 0.05,
+        }
+    )
     return out
 
 
@@ -225,7 +250,9 @@ def main(argv):
     with common._thread_limits(1) if short else common.cpu_slots(1):
         for name in [what] if what != "all" else list(table):
             out[name] = table[name]()
-    json.dump(out, sys.stdout, indent=1, ensure_ascii=False, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o))
+    json.dump(
+        out, sys.stdout, indent=1, ensure_ascii=False, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o)
+    )
     sys.stdout.write("\n")
 
 

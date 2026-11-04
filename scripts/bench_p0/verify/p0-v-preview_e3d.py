@@ -1,3 +1,4 @@
+# ruff: noqa: E501
 """p0-v-preview E3 checks D: T0 and T1 on an oblique ideal lens against the stigmatic sphere, and absolute fringe maps.
 
 The authoritative ray model of plan 197: a point (or a collimated beam) through an ideal lens has one image point in
@@ -24,6 +25,7 @@ import common  # noqa: E402
 import e3_preview as e3  # noqa: E402
 import numpy as np  # noqa: E402
 from proto.scene_path import resolved  # noqa: E402
+
 from tests.data.bench_scenes import e1g_pair, s_d, s_t  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("v_ref", Path(__file__).with_name("p0-v-preview_ref.py"))
@@ -89,7 +91,11 @@ def gouy_pair(f, lam=ref.LAM_R, w0=1.0):
     zr = math.pi * w0**2 / lam
     q0 = 1j * zr
     m_b = np.array([[1.0, 300.0], [0.0, 1.0]])
-    m_a = np.array([[1.0, 100.0], [0.0, 1.0]]) @ np.array([[1.0, 0.0], [-1.0 / f, 1.0]]) @ np.array([[1.0, 200.0], [0.0, 1.0]])
+    m_a = (
+        np.array([[1.0, 100.0], [0.0, 1.0]])
+        @ np.array([[1.0, 0.0], [-1.0 / f, 1.0]])
+        @ np.array([[1.0, 200.0], [0.0, 1.0]])
+    )
     psi = [-2.0 * np.angle(m[0, 0] + m[0, 1] / q0) * 0.5 * 2.0 for m in (m_a, m_b)]
     return (psi[0] - psi[1]) / (2.0 * math.pi)
 
@@ -111,7 +117,9 @@ def run_pair(first=0, last=99):
             row[tier] = compare(p, delta, ref.LAM_R)
             row[f"badges_{tier}"] = list(p.badges)
             if kind == "tilt":  # a radius of f, not f/cos theta: the estimator must see it
-                row[f"{tier}_planted_R_f"] = compare(p, pair_delta(pts, 1000.0, h, theta, math.cos(theta)), ref.LAM_R)["phase_rms_waves"]
+                row[f"{tier}_planted_R_f"] = compare(p, pair_delta(pts, 1000.0, h, theta, math.cos(theta)), ref.LAM_R)[
+                    "phase_rms_waves"
+                ]
         rows.append(row)
     return rows
 
@@ -135,7 +143,9 @@ def collimator_image(theta: float, h: float, f: float = 100.0):
 
 
 def st_chains(alpha_mrad: float, offset_um: float):
-    chain_a, chain_b = ref.mich_chains(m1_y=100.0 + offset_um * 1e-3, tilt_rad=alpha_mrad * 1e-3, tilt_axis=(1.0, 0.0, 0.0))
+    chain_a, chain_b = ref.mich_chains(
+        m1_y=100.0 + offset_um * 1e-3, tilt_rad=alpha_mrad * 1e-3, tilt_axis=(1.0, 0.0, 0.0)
+    )
     return chain_a, chain_b
 
 
@@ -179,7 +189,9 @@ def compare_spectral(preview, delta_mm, stride=8):
     lit = (ia > 0.01 * ia.max()) & (ib > 0.01 * ib.max())
     amp = np.sqrt(ia * ib)
     # both arms have the same splitter product, so c_a c_b* > 0
-    scale = np.abs(preview.at[0].coeff * np.conj(preview.at[1].coeff)) / max(np.abs(preview.at[0].coeff * np.conj(preview.at[1].coeff)), 1e-30)
+    scale = np.abs(preview.at[0].coeff * np.conj(preview.at[1].coeff)) / max(
+        np.abs(preview.at[0].coeff * np.conj(preview.at[1].coeff)), 1e-30
+    )
     v_err = np.abs(np.abs(mu) / np.maximum(amp, 1e-30) - np.abs(g))[lit]
     ratio = mu[lit] * np.conj(g[lit])
     keep = np.abs(g[lit]) > 0.05
@@ -230,11 +242,26 @@ def run_st():
 def run_sd():
     """S-D frames against my own Sellmeier at the chief, with my own group OPD for the mirror's place."""
     rows = []
-    for length, offset in ((1.0, 0.0), (2.0, 0.0), (2.0, -15.0), (5.0, 0.0), (10.0, 0.0), (10.0, -30.0), (10.0, 60.0), (10.0, -120.0), (10.0, -213.0)):
+    for length, offset in (
+        (1.0, 0.0),
+        (2.0, 0.0),
+        (2.0, -15.0),
+        (5.0, 0.0),
+        (10.0, 0.0),
+        (10.0, -30.0),
+        (10.0, 60.0),
+        (10.0, -120.0),
+        (10.0, -213.0),
+    ):
         scene = resolved(s_d(length, 0.0, offset))
         m1_offset_mm = scene.part("M1").position[1] - 100.0
         own_peak = ref.group_opd(ref.LAM_G, length)
-        row = {"L": length, "offset_um": offset, "scene_d_peak_um": round(scene.targets["delta_peak_um"], 3), "own_d_peak_um": round(own_peak * 1e3, 3)}
+        row = {
+            "L": length,
+            "offset_um": offset,
+            "scene_d_peak_um": round(scene.targets["delta_peak_um"], 3),
+            "own_d_peak_um": round(own_peak * 1e3, 3),
+        }
         # OPD M1 arm minus M2 arm: 2 m1_offset - (n - 1) L in the air-plate sense
         v_own = abs(ref.gamma_temporal(2.0 * m1_offset_mm, glass_l=length)[0])
         row["V_own"] = round(float(v_own), 5)
@@ -254,16 +281,31 @@ def run_defects():
     delta = st_delta(pts, 0.0, 0.0, 2.0, 0.0)
     p = e3.preview_t0(scene)
     good, bad = compare_spectral(p, delta), compare_spectral(p, -delta)
-    out.append({"name": "S-T a=2: my Delta with its sign flipped", "real_rms": good["phase_rms_waves"], "planted_rms": bad["phase_rms_waves"], "tripped": bad["phase_rms_waves"] > 0.05 > good["phase_rms_waves"]})
+    out.append(
+        {
+            "name": "S-T a=2: my Delta with its sign flipped",
+            "real_rms": good["phase_rms_waves"],
+            "planted_rms": bad["phase_rms_waves"],
+            "tripped": bad["phase_rms_waves"] > 0.05 > good["phase_rms_waves"],
+        }
+    )
     # the tilt about z instead of x must be seen
     chain_a, chain_b = ref.mich_chains(tilt_rad=2e-3, tilt_axis=(0.0, 0.0, 1.0))
     image_d = np.array([0.0, 0.0, 1.0])
     o = []
     for chain in (chain_a, chain_b):
-        p0, t, opl = ref.trace_chain(np.array([0.0, 0.0, -50.0]), image_d, chain, pts.reshape(-1, 3).mean(axis=0), (0.0, 1.0, 0.0))
+        p0, t, opl = ref.trace_chain(
+            np.array([0.0, 0.0, -50.0]), image_d, chain, pts.reshape(-1, 3).mean(axis=0), (0.0, 1.0, 0.0)
+        )
         o.append(opl + (pts - p0) @ t)
     wrong = compare_spectral(p, o[0] - o[1])
-    out.append({"name": "S-T a=2: my M1 tilted about z, not x", "planted_rms": wrong["phase_rms_waves"], "tripped": wrong["phase_rms_waves"] > 0.05})
+    out.append(
+        {
+            "name": "S-T a=2: my M1 tilted about z, not x",
+            "planted_rms": wrong["phase_rms_waves"],
+            "tripped": wrong["phase_rms_waves"] > 0.05,
+        }
+    )
     return out
 
 
@@ -274,7 +316,9 @@ def main(argv):
     table = {"pair": run_pair, "collim": run_collim, "st": run_st, "sd": run_sd, "defects": run_defects}
     with common._thread_limits(1) if short else common.cpu_slots(1):
         out = {what: table[what](*extra)}
-    json.dump(out, sys.stdout, indent=1, ensure_ascii=False, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o))
+    json.dump(
+        out, sys.stdout, indent=1, ensure_ascii=False, default=lambda o: o.tolist() if hasattr(o, "tolist") else str(o)
+    )
     sys.stdout.write("\n")
 
 
