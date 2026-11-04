@@ -1,6 +1,6 @@
 """E1c: does the wave engine keep absolute phase across propagation routes? (plan row E1c, line 399; RK1, lines 333-336)
 
-Run from a clean checkout, nothing else needed: ``uv run python scripts/bench_p0/e1_c_phase_closure.py``, about 40
+Run from a clean checkout, nothing else needed: ``uv run python scripts/bench_p0/e1_c_phase_closure.py``, about 90
 minutes in one CPU slot, checkpointed. ``--fresh`` forgets the checkpoints. ``OPTRAY_BENCH_QUICK=1`` is the smoke test.
 Writes ``results/E1c.json`` and ``results/E1c.detail.json`` (every case).
 
@@ -71,7 +71,7 @@ import numpy as np
 import scipy.fft
 from numpy.typing import NDArray
 
-from optray.contracts.optics_types import IDENTITY_FRAME, Frame, RayBundle
+from optray.contracts.optics_types import IDENTITY_FRAME, Frame, RayBundle, RayFailure
 from optray.contracts.source_imaging_types import LaserSource, PlaneWaveSource
 from optray.contracts.wave_types import (
     FIELD_DTYPE,
@@ -411,38 +411,53 @@ def ray_axis_value(
     s_mm: float,
     a_mm: float,
     w_mm: float | None = None,
-    nodes: int = 8000,
-) -> complex:
+    nodes: int = 2000,
+) -> tuple[complex, dict[str, Any]]:
     """The Rayleigh-Sommerfeld axis value at ``s_mm`` behind a collimated beam through a lens with a flat exit surface
     ``k_exit``, from traced rays alone: each annulus enters with the phase ``−k0·(OPL − OPL_chief)`` and the amplitude
     ``a(h)·√(dA_in/dA_out)`` a ray map gives (a2's own definition), no FFT and no wave code. Its argument is the ABCD
-    Gouy phase plus the lens's aberration piston, which ABCD does not know."""
+    Gouy phase plus the lens's aberration piston, which ABCD does not know.
+
+    A ray an aperture of the system blocks carries no light here, as it carries none in the wave field, which the same
+    aperture cuts. Returned with the value, so that it is on record: ``blocked_area_fraction`` of the fan,
+    ``last_ray_mm`` where it stops, ``blocked_at_surfaces``. Any other failure raises: the reference would not know what
+    it means."""
 
     def rays(h: NDArray[np.float64]) -> Any:
         pos = np.stack((np.zeros_like(h), h, np.full_like(h, -1.0)), axis=1)
         direction = np.tile(np.array([0.0, 0.0, 1.0]), (h.size, 1))
-        res = trace(system, RayBundle(pos=pos, dir=direction, wl_um=wl_um), GLASS)
-        if not bool(np.all(res.valid)):
-            raise ValueError("a ray of the fan failed")
-        return res.pos[k_exit], res.opl[k_exit]
+        return trace(system, RayBundle(pos=pos, dir=direction, wl_um=wl_um), GLASS)
 
     x, weights = np.polynomial.legendre.leggauss(nodes)
-    h = 0.5 * a_mm * (x + 1.0)
-    dh = 0.5 * a_mm * weights
-    p, opl = rays(h)
-    p_in, _ = rays(h * (1.0 - 1e-6))  # inward: the marginal ray is the last one the exit surface passes
-    _, opl_chief = rays(np.array([1e-9]))
+    h_all = 0.5 * a_mm * (x + 1.0)
+    dh_all = 0.5 * a_mm * weights
+    fan = rays(h_all)
+    blocked = ~fan.valid
+    reasons = {RayFailure(int(code)) for code in fan.fail_reason[blocked]}
+    if reasons - {RayFailure.VIGNETTED}:
+        raise ValueError(f"a ray of the fan failed: {sorted(r.name for r in reasons)}")
+    h, dh = h_all[fan.valid], dh_all[fan.valid]
+    p, opl = fan.pos[k_exit][fan.valid], fan.opl[k_exit][fan.valid]
+    inner = rays(h * (1.0 - 1e-6))  # inward: the marginal ray can be the last one the exit aperture passes
+    chief = rays(np.array([1e-9]))
+    if not (bool(np.all(inner.valid)) and bool(np.all(chief.valid))):
+        raise ValueError("a ray inside the fan's unblocked part failed")
     h_out = p[:, 1]
-    jac = (h_out - p_in[:, 1]) / (1e-6 * h)
-    z_exit = float(p[0, 2])
-    d = s_mm - z_exit
+    jac = (h_out - inner.pos[k_exit][:, 1]) / (1e-6 * h)
+    d = s_mm - float(p[0, 2])
     k = 2.0 * math.pi / (wl_um * 1e-3)
     rho = np.sqrt(h_out * h_out + d * d)
     excess = h_out * h_out / (rho + d)
     amp = np.ones_like(h) if w_mm is None else np.exp(-h * h / (w_mm * w_mm))
-    phase = -k * (opl - float(opl_chief[0]) + excess)
+    phase = -k * (opl - float(chief.opl[k_exit][0]) + excess)
     kernel = (d / rho) * (1j * k + 1.0 / rho) / rho
-    return complex(np.sum(amp * np.sqrt(np.abs(h * h_out * jac)) * np.exp(1j * phase) * kernel * dh))
+    value = complex(np.sum(amp * np.sqrt(np.abs(h * h_out * jac)) * np.exp(1j * phase) * kernel * dh))
+    return value, {
+        "a_mm": a_mm,
+        "blocked_area_fraction": float(np.sum((h_all * dh_all)[blocked]) / np.sum(h_all * dh_all)),
+        "last_ray_mm": float(h.max()),
+        "blocked_at_surfaces": sorted({int(k_s) for k_s in fan.fail_surface[blocked]}),
+    }
 
 
 # ---- walking a segment ---------------------------------------------------------------------------------------------
@@ -855,9 +870,8 @@ def lens_segment(
     half = half_mm if half_mm is not None else 3.0 * 0.61 * field.wl0_mm / na
     ray = None
     if rs_points and system.surfaces[k_exit].curv == 0.0 and name == "AL100200G.zmx":
-        reach = 0.5 * ENPD_AL100200G_MM  # rays past the ZMX's ENPD are vignetted at the exit; a Gaussian has 1e-4 left
-        a = 0.5 * float(enpd_mm) if enpd_mm is not None else min(SUPPORT_OVER_W * float(w_fill_mm), reach)
-        ray = ray_axis_value(system, k_exit, wl_um, plane, a, w_fill_mm)
+        a = 0.5 * float(enpd_mm) if enpd_mm is not None else SUPPORT_OVER_W * float(w_fill_mm)
+        ray, facts["ray_fan"] = ray_axis_value(system, k_exit, wl_um, plane, a, w_fill_mm)
     others = {"at": cache.at(plane)} if plane <= cache.s_range()[1] else {}
     return (
         Segment(field, pilot, length, seg.medium, prop, (half, half), start, end, rs_points, others, ray),
@@ -1142,7 +1156,7 @@ def run_lens_gaussian(ckpt: Any, sizes: Sequence[int], quick: bool) -> list[dict
                 {"at": cache.at(seg.lo + length)},
             )
             rec = ckpt.put(key, {**rec, **measure(segment)})
-        records.append({"name": f"a2_la1131_w{w0:g}", "group": "plan+", "route": "a2", "n": sizes[-1], **rec})
+        records.append({"name": f"a2_la1131_w{w0:g}", "group": "a2", "route": "a2", "w0_mm": w0, "n": sizes[-1], **rec})
     return records
 
 
@@ -2117,7 +2131,7 @@ def build_criteria(
     disc: Sequence[dict[str, Any]],
     continuity: dict[str, list[dict[str, Any]]],
 ) -> list[common.Criterion]:
-    gated = [r for r in gauss if r["group"] != "ideal_split"]
+    gated = [r for r in gauss if r["group"] not in ("ideal_split", "a2")]
     ideal = [r for r in gauss if r["group"] == "ideal_split"]
     criteria: list[common.Criterion] = []
     for route in ("ASM", "Fresnel", "concentric"):
@@ -2171,11 +2185,19 @@ def build_criteria(
         (wrap(r["splits"]["1"]["axis_rad"] - r["facts"]["literal_abcd_axis_rad"]), f"{r['name']} k1 [û − ABCD]")
         for r in focus
     ]
-    rays = []
-    for r in disc:
-        one = r["splits"]["1"]
-        if "vs_ray_axis" in one:
-            rays.append((one["vs_ray_axis"], f"{r['name']} k1 [{one['legs']}]"))
+    rays = [(r["splits"]["1"]["vs_ray_axis"], f"{r['name']} k1 [{r['splits']['1']['legs']}]") for r in focus]
+    for rec in (r for r in gauss if r["group"] == "a2"):
+        criteria.append(
+            common.Criterion(
+                f"a2가 유리 안 Gouy를 버림: LA1131 w0 = {rec['w0_mm']:g} mm, 렌즈 뒤 면의 arg û vs ABCD",
+                abs(rec["a2_axis_error_at_exit_rad"]),
+                LIMIT_RAD,
+                "<=",
+                case=f"B = {rec['glass_B_reduced_mm']:.3f} mm",
+                unit="rad",
+                note="a2는 유리를 광선으로 옮겨 그 구간의 회절이 없다. 오차 ≈ B/zR",
+            )
+        )
     criteria += [
         _criterion(
             "계획 Debye(원판): 초점의 arg û vs ABCD Gouy, 계획 문구 그대로",
@@ -2183,7 +2205,7 @@ def build_criteria(
             "렌즈 자체의 수차 piston이라 route 오차가 아니다: 광선 OPD 합산 행과 비교",
         ),
         _criterion(
-            "계획 Debye(원판): arg û vs ABCD Gouy + 광선 OPD piston",
+            "계획 Debye(원판): 초점의 arg û vs ABCD Gouy + 광선 OPD piston",
             rays,
             "광선만으로 계산한 축 위 값(FFT, 파동 코드 없음). 기준 변경이므로 보고",
         ),
@@ -2240,7 +2262,7 @@ def session_note(rows: Sequence[dict[str, Any]]) -> str:
         f"경고는 {', '.join(codes) or '없음'}{'뿐이라 사용자는 알 수 없다' if silent else ''}. "
         f"같은 원뿔의 가우시안 대조군은 최대 {worst_control:.3f}. "
         f"판독 화소가 최소 {min((r['section_pixels'] for r in disc), default=0)}개까지 줄어드니 값은 크기로만 본다. "
-        "기존 AC는 원판을 초점 평면에서만 봐서 이 평면들이 시험된 적이 없다."
+        "AC-9의 원판 시험은 초점과 초점 심도 ±1배의 범위 안 평면만 읽는다(그 평면들은 여기서도 맞다)."
     )
 
 
@@ -2338,6 +2360,95 @@ def boundary_note(rows: Sequence[dict[str, Any]]) -> str:
     )
 
 
+def a2_note(rows: Sequence[dict[str, Any]]) -> str:
+    """The a2 operator's axis error against the glass's own B/zR, width by width."""
+    if not rows:
+        return "a2 유리 안 Gouy: 이 실행에 없음."
+    cells = ", ".join(
+        f"w0 {r['w0_mm']:g} mm {abs(r['a2_axis_error_at_exit_rad']):.1e} "
+        f"(B/zR {r['glass_B_reduced_mm'] / (math.pi * r['w0_mm'] ** 2 / (WL_HENE_UM * 1e-3)):.1e})"
+        for r in rows
+    )
+    return (
+        "a2 piston(RK1): a2는 유리를 광선으로 옮겨 유리 안 회절이 "
+        "없으므로 그 구간의 Gouy를 버린다. LA1131 뒤 면의 arg û "
+        f"오차: {cells} rad. 한도 0.05 rad는 w0 ≈ 0.12 mm이고, 게이트 장면(S-L, S-ML의 w0 1 mm)에서는 "
+        "약 65배 아래다. 좁은 빔을 두꺼운 렌즈에 넣는 장면만 해당한다."
+    )
+
+
+def end_plane_note(rows: Sequence[dict[str, Any]]) -> str:
+    """A hop from the lens exit is what a pipeline ending on that plane returns: not a construction of this script."""
+    if not rows:
+        return "구간 끝 평면 확인: 이 실행에 없음."
+    identical = all(r["same_grid"] and r["end_vs_one_hop"]["rms"] < 1e-9 for r in rows)
+    worst = max(r["end_vs_rs"]["rms"] for r in rows)
+    return (
+        "구간 끝 평면 확인: 범위 끝을 초점 뒤 평면에 둔 파이프라인의 at(s_end)는 렌즈 출구에서 한 번에 간 hop과 "
+        + ("같은 필드다(같은 격자, RMS 차 1e-9 미만)" if identical else "다르다(detail 참조)")
+        + f". 그 필드의 직접 적분 대비 RMS는 최대 {worst:.3f} rad. 브리지의 검출면이 이 경로를 탄다."
+    )
+
+
+def map_note(rows: Sequence[dict[str, Any]]) -> str:
+    """The real lens, phase against the direct integral, by plane: the hop as built and the query inside the range."""
+    if not rows:
+        return "실제 렌즈 평면 지도: 이 실행에 없음."
+    direct = _um(rows, lambda r: r["splits"]["1"]["vs_rs"]["rms"])
+    inside = _um([r for r in rows if "at" in r["others"]], lambda r: r["others"]["at"]["vs_rs"]["rms"])
+    return (
+        f"실제 렌즈(AL100200G, ENPD 85)의 위상 RMS, 직접 적분 대비. 렌즈 출구에서 한 번에: {direct}. "
+        f"범위 안 at(s): {inside}."
+    )
+
+
+def truth_note(rows: Sequence[dict[str, Any]]) -> str:
+    """The same failure with no lens and no a2, against the exact integral: worst past and before the focus by cone."""
+    if not rows:
+        return "정확해 대조: 이 실행에 없음."
+    cells = []
+    for name in dict.fromkeys(r["name"] for r in rows):
+        same = [r for r in rows if r["name"] == name]
+        past = max((r["pop4_vs_exact"]["rms"] for r in same if r["dz_um"] > 0.0), default=math.nan)
+        before = max((r["pop4_vs_exact"]["rms"] for r in same if r["dz_um"] < 0.0), default=math.nan)
+        cells.append(f"{name.split('_')[0]}: 초점 뒤 {past:.3f}, 앞 {before:.3f}")
+    reference = max(r["rs_vs_exact"]["rms"] for r in rows if r["rs_step_rad_per_px"] <= RS_STEP_OK_RAD)
+    return (
+        "렌즈와 a2 없이 참 원판의 정확한 적분과 대조해도 같다(최악 RMS): "
+        + "; ".join(cells)
+        + f". 2차원 직접 적분은 이 정확해와 RMS {reference:.1e} 안에서 맞아 기준으로 쓸 수 있다."
+    )
+
+
+def compact(obj: Any) -> Any:
+    """``obj`` with its floats at five significant digits: the sidecar holds every case and must stay under 1 MB."""
+    if isinstance(obj, np.generic):
+        obj = obj.item()
+    if isinstance(obj, float):
+        return float(f"{obj:.5g}") if math.isfinite(obj) else obj
+    if isinstance(obj, dict):
+        return {key: compact(value) for key, value in obj.items()}
+    if isinstance(obj, list | tuple):
+        return [compact(value) for value in obj]
+    return obj
+
+
+def vignette_note(disc: Sequence[dict[str, Any]]) -> list[str]:
+    """Where the ray-only reference lost rays to an aperture of the lens, and what that means for it."""
+    notes = []
+    for wl in dict.fromkeys(r["wl_um"] for r in disc):
+        fan = next(r["facts"]["ray_fan"] for r in disc if r["wl_um"] == wl)
+        if fan["blocked_area_fraction"] > 0.0:
+            notes.append(
+                f"광선 기준의 범위: {wl:g} µm, ENPD 85에서 h > {fan['last_ray_mm']:.3f} mm의 광선(면적 "
+                f"{fan['blocked_area_fraction']:.2%})이 면 "
+                f"{fan['blocked_at_surfaces']}의 구경에 막힌다. 이 구경 반경은 "
+                "설계 파장 0.532 µm의 주변 광선 높이와 같다. 파동 a2도 같은 구경으로 자르므로 광선 기준에서도 "
+                "뺐다. 그 파장에서 원판의 가장자리는 광원이 아니라 이 구경이다."
+            )
+    return notes
+
+
 def _worst(rec: dict[str, Any], field: str) -> float:
     return max(abs(s["closure"][field]) for s in rec["splits"].values() if "closure" in s)
 
@@ -2384,6 +2495,7 @@ def main() -> None:
     gaussian_gated_ok = not [c for c in failed if "가우시안" in c.name]
     literal = next(c for c in criteria if "계획 문구 그대로" in c.name)
     rayed = next(c for c in criteria if "광선 OPD piston" in c.name)
+    a2_rows = [r for r in gauss if r["group"] == "a2"]
     jump = next(c for c in criteria if c.name == "원판: 파장 연속성 arg û 점프")
     jump_rms = next(c for c in criteria if c.name == "원판: 파장 연속성 RMS")
     soft_worst = max(r["pop4_vs_exact"]["rms"] for r in soft)
@@ -2426,16 +2538,22 @@ def main() -> None:
             "빛이 안쪽에 모여 있어 한도 안이다."
         ),
         (
-            f"계획 문구 그대로의 '절대 arg û vs ABCD Gouy'는 ENPD 85 초점에서 {literal.value:.3f} rad로 한도를 넘지만 "
+            "계획 문구 그대로의 '절대 arg û vs ABCD Gouy'는 ENPD 85 "
+            f"초점에서 최대 {literal.value:.3f} rad로 한도를 넘지만 "
             "렌즈 자체의 수차 piston이다: 광선만으로 계산한 축 위 값과는 "
             f"{rayed.value:.1e} rad 차이다. 기준을 바꾼 것이므로 "
             "보고한다. 수차가 있는 렌즈의 기준은 ABCD Gouy + 광선 OPD piston이어야 한다."
         ),
+        a2_note(a2_rows),
+        end_plane_note(end_plane),
+        map_note(disc_map),
+        truth_note(truth),
         (
             "이상 렌즈 틈을 hop으로 나누면 포물면 위상의 정확한 전파와 Fresnel 정의가 섞여 w⁴/f³에 비례해 벌어진다"
             f"(k = 2, 5 최악): {ideal_rows}. 1구간과 at(s)는 ABCD와 맞으므로 "
             "수렴 빔 안에 면이 끼어 틈이 나뉠 때만 생길 수 있다(거울로는 시험하지 않았다)."
         ),
+        *vignette_note(disc),
         "전역 위상 복구는 해당 없음: 원판의 실패는 piston을 빼도 RMS가 남고 세기도 틀린다.",
         (
             "사용자 결정 필요: (1) v1.1에서 평면파·하드 에지 빔의 "
@@ -2450,7 +2568,8 @@ def main() -> None:
         else "가우시안에서도 위상 한도 초과가 있음(criteria 참조)"
     )
     summary += (
-        ", 평면파 원판은 초점 앞뒤 평면과 Fresnel/Debye 경계에서 초과(세기도 틀림, v1.1 결함 가능성): 사용자 결정 필요"
+        ", a2는 좁은 빔(w0 0.1 mm)에서 유리 안 Gouy로 초과, 평면파 원판은 초점 앞뒤 평면과 Fresnel/Debye 경계에서 초과"
+        "(세기도 틀림, v1.1 결함 가능성): 사용자 결정 필요"
     )
     checked_range = {
         "lambda_um": [0.4, 1.7],
@@ -2473,22 +2592,24 @@ def main() -> None:
     verdict = "합격" if not failed else "사용자 보고"
     common.write_detail(
         "E1c",
-        {
-            "gaussian": gauss,
-            "debye_disc_plan": disc,
-            "end_plane_check": end_plane,
-            "disc_map_real_lens": disc_map,
-            "disc_truth": truth,
-            "route_option": option,
-            "mechanism": mechanism,
-            "clipped_gaussian": clipped,
-            "soft_cone": soft,
-            "ideal_lens_iris": iris,
-            "session_path": session_path,
-            "continuity": continuity,
-            "pipeline_checks": pipeline,
-            "asm_axis_identity": identity,
-        },
+        compact(
+            {
+                "gaussian": gauss,
+                "debye_disc_plan": disc,
+                "end_plane_check": end_plane,
+                "disc_map_real_lens": disc_map,
+                "disc_truth": truth,
+                "route_option": option,
+                "mechanism": mechanism,
+                "clipped_gaussian": clipped,
+                "soft_cone": soft,
+                "ideal_lens_iris": iris,
+                "session_path": session_path,
+                "continuity": continuity,
+                "pipeline_checks": pipeline,
+                "asm_axis_identity": identity,
+            }
+        ),
     )
     common.write_result(
         "E1c",

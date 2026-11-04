@@ -286,3 +286,24 @@ def test_ray_axis_value_is_the_abcd_gouy_phase_plus_the_lens_aberration_piston()
     u0 = np.angle(e1c.axis_value(end))
     assert abs(e1c.wrap(u0 - np.angle(seg.ray_axis))) <= 2e-3
     assert abs(e1c.wrap(u0 - facts["literal_abcd_axis_rad"])) > LIMIT
+
+
+def test_ray_reference_leaves_out_what_the_exit_aperture_blocks_and_says_so():
+    # AL100200G's exit aperture is the marginal ray's height at 0.532 µm. At 0.6328 µm the marginal rays land past it
+    # and are blocked, in the fan as in the wave field: the reference says so instead of failing or hiding it.
+    system = e1c.load_lens("AL100200G.zmx")
+    _, design = e1c.ray_axis_value(system, 2, 0.532, 206.0, 42.5, nodes=1000)
+    assert design["blocked_area_fraction"] == 0.0 and design["blocked_at_surfaces"] == []
+    _, red = e1c.ray_axis_value(system, 2, 0.6328, 206.0, 42.5, nodes=4000)
+    assert 0.0 < red["blocked_area_fraction"] < 2e-3
+    assert red["blocked_at_surfaces"] == [2]
+    assert red["last_ray_mm"] == pytest.approx(42.492, abs=2e-3)
+
+
+def test_ray_reference_refuses_a_failure_that_is_not_an_aperture():
+    # A planted failure of another kind: with the apertures gone the fan runs off the steep asphere. The reference
+    # cannot say what such a ray means, so it must not drop it silently.
+    system = e1c.load_lens("AL100200G.zmx")
+    free = dataclasses.replace(system, surfaces=tuple(dataclasses.replace(s, apertures=()) for s in system.surfaces))
+    with pytest.raises(ValueError, match="a ray of the fan failed"):
+        e1c.ray_axis_value(free, 2, 0.532, 206.0, 2000.0, nodes=200)
