@@ -1,7 +1,7 @@
 # p0-v-time: temporal coherence, independent check (S-T, S-D, the driver)
 
 Tree: `lane/p0-v-time`, merged up to `int/bench` 9f4d864. The checks ran on c7d3ed1 and 16184ff. `proto/` job code did not
-change between them or up to 9f4d864 (only `proto/vector_field.py` was added). Lane results read: `E2.S-T*` (cb9b8c2 run,
+change between them or up to 9f4d864 (only `proto/vector_field.py` was added). Lane results read: `E2.S-T*` (14eb11e run,
 merged), `E2.S-D*` (e606dd8 run, merged), other lanes' worktree files for the census only.
 
 **Nothing here invalidates a merged number or S-TS's running jobs.** The job is right wherever I could rebuild it. What fails
@@ -40,7 +40,7 @@ against L0, so the rule's direct is safe but not needed at the 10 % gate.
 |---|---|---|---|
 | Balanced, V = 1 for anything | S-T α = 0 | N_σ = 3 | V 2.8e-14, I 1.6e-7: no row can fail |
 | same, emitters | S-S d = 0, S-TS d = 0 (S-W, S-LI per census) | M = (1, 1) | V ≤ 8e-12; I 9e-3, 1.5e-2 can fail |
-| Window empties the lit pixels | S-T (2, 33), S-D −213 | N_σ = 3, field 32 | V exactly 0, I ≤ 1.7e-4: no row can fail |
+| Window empties the lit pixels | S-T (2, 33), S-D −213 | N_σ = 3, field 32 | V exactly 0, I ≤ 1.8e-4: no row can fail |
 | Self-comparison | `m_scale = 1.0` when rule M ≥ 31 (S-S d = 1457.5, far 2199.5) | | 0.0 exactly: base against itself |
 | Self-comparison | `final` when only the detector differs (S-S far 2199.5) | | 0.0 exactly |
 | V criteria on S-W, S-W-lowtilt | criteria 1e-13 to 1e-16 | | V ≡ 1, only I tests anything there |
@@ -51,14 +51,14 @@ no information. Suggest `not_applicable`, as `det_controls` already does. Contro
 S-T α = 2 N_σ = 3 usage 193, offset 6 249, S-D x = 0 72, S-TS d = 133 M (1, 1) 28, S-S u = 1.5 187.
 
 Two more with the same shape, which I closed: L2 is on both sides of every comparison, and on against off is **bit identical**
-(S-T, S-T L1 + L3, S-D, S-L-B). `i_rel_l2_ref` fits out the scale, so a global factor would read 0; own maps without a fit read 1e-5.
+(S-T, S-T L1 + L3, S-D, S-L-B). `i_rel_l2_ref` fits out the scale, so a global factor would read 0; own maps without a fit read ≤ 2.2e-5.
 
 **R4. The same-estimator demod gate is fair to the job but cannot test the estimator, and it did not need to replace the absolute gate.**
 - Fair: a real V error reads the same as pixel V (M × 0.98: 1.000 both). It adds what pixel V cannot see: 0.5 rad phase ripple,
   period 1 mm, reads 1.82 against pixel V 0.000.
 - Blind: `v_map` planted × 1.3 reads 0.020 to 0.046, while the absolute value reads 13.8 to 18.5.
 - Blind like the 10 % gate: N = 15 reads 0.19, N = 16 0.043 (rule 26), piston and carrier ≤ 0.5 % read ≤ 0.043. `I` rel L2 catches
-  those phase errors above about 3e-3.
+  piston 0.5 rad (2.2e-2) and carrier +0.5 % (1.5e-2), not carrier +0.1 % (3.1e-3).
 - Width 0.4 with the background removed passes the **absolute** gate: worst 0.744 on S-T, 0.514 on S-D (own demod = `metrics`
   to all printed digits). Lane table: planted N = 14 reads 1.855 there. Suggest gating absolute at 0.4 as well.
 - Leaving the gate after failure is not in E2's recovery list (plan 406); it is the lead's recorded decision.
@@ -130,7 +130,7 @@ own FT: −0.44 % at D = 6, −1.25 % at D = 10.
 | 38 | L1′ + L3 against L0 | S-TS 0.006 to 0.014 | d 133, 1391, 3000, OPD 0 to 8, a 0.2 and 0.4: env 1 ≤ 0.014, env 3 ≤ 0.002 | 확인, past range | `ts frames` |
 | 39 | L1 without τ fails | 2.18 at d 3000 | 2.13; a 0.4: 1.48, 1.62 | 확인 | `ts frames` |
 | 40 | §6.4b table | 35 cells | all to 4 decimals, usage ≤ 0.012 | 확인 | `ts table` |
-| 41 | Job on other bands, 2 to 150 nm, 400 to 1060 nm | not checked by lanes | usage ≤ 0.24 at 10 %; S-D ≤ 0.028 | 확인, past range | `jobs bands` |
+| 41 | Job on other bands, 2 to 150 nm, 400 to 1060 nm | not checked by lanes | usage ≤ 0.24 at 10 %; at 1e-3 up to 1.27 (L0, 100 nm, against `gauss`, the r⁴ gap not separated there); S-D ≤ 0.028 | 확인, past range | `jobs bands` |
 | 42 | S-L-B direct bit identical | | True, 4 runs | 확인; R2 | `levels direct` |
 | 43 | Every S-T and S-D negative control runs the code it names | | read in code; 5 rerun | 확인 | `gates alias` |
 | 44 | `프레임 중심 D_max` control `ok` | true | Caught only by `v_pixel_usage_dim`, not a criterion. Criteria pass the defect (0.05) | verdict logic, known G0 item | code, `gates alias` |
@@ -155,13 +155,13 @@ At S-T (2, 6), through `e2_samples.score` (`gates plants`). Gate reads are V at 
 | Centre +3 nm | 1.70 | 1.74e-2 | yes |
 | FWHM +3 % | 4.18 | 4.02e-3 | yes |
 | FWHM +10 % | 12.9 | 1.13e-2 | yes |
-| L3 carrier e = 2e-4 (α = 2) | blind | 3.64e-3 | **passes** |
-| L3 carrier e = 1e-3 | blind | 1.44e-2 | yes, I only |
+| L3 carrier e = 2e-4 (α = 2, offset 0) | blind | 3.64e-3 | **passes** |
+| L3 carrier e = 1e-3 (α = 2, offset 0) | blind | 1.44e-2 | yes, I only |
 
 S-D at α = 0, L = 10 (`gates sd`), usage over 17 frames:
-- `D_spread` halved: 0.146, **passes and is harmless**, N falls from 112 to 73 at most; the window and cap carry a margin of 2.
+- `D_spread` halved: 0.146, **passes and is harmless**, N falls from 112 to 73 at most; on these frames the window and cap carry a margin of 2.
 - OPL fit K = 2: 24.1. K = 3: 1.14. K = 4: 0.064, with `opl_chebyshev` warning 17 times, which no gate reads.
-- GVD off 1 %, 3 %, 10 %: 0.175, 0.545, 1.815. The W ±2 % gate is what catches 3 %.
+- GVD off 1 %, 3 %, 10 %: 0.175, 0.545, 1.815. The W ±2 % gate should catch 3 % (inferred, not run).
 - Group delay +1 µm: 2.56. +3 µm: 7.46.
 
 ## Ranges tried
