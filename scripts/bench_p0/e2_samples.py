@@ -93,6 +93,7 @@ from tests.data import bench_scenes as bs
 from tests.data.bench_scenes import SCAN_CASES, Scene, delta_t_for_opd_mm
 
 REV = "e2-2"  # goes in every checkpoint key: a change to the job's numbers must change this
+REV_BY_SCENE = {"S-LI": "e2-3"}  # a scene whose numbers moved alone: EmitterFields' distance, 1/r0 between its arms
 EXTRAS = ("S-EV", "S-W", "S-LI", "S-EV-lowtilt", "S-W-lowtilt", "S-L-AL", "S-ML")
 REF_N = 64  # reference grid; every detector grid here is a multiple, so pixels coincide
 TIMED_RUNS = 5
@@ -342,8 +343,12 @@ def rule_of(scene: Scene, config: JobConfig | None = None) -> tuple[tuple[int, i
     }
 
 
+def rev_of(name: str) -> str:
+    return REV_BY_SCENE.get(name, REV)
+
+
 def _key(scene: Scene, label: str, config: JobConfig, tag: str = "") -> dict[str, Any]:
-    return {"rev": REV, "scene": scene.name, "case": label, "tag": tag, "config": config.key()}
+    return {"rev": rev_of(scene.name), "scene": scene.name, "case": label, "tag": tag, "config": config.key()}
 
 
 def _row_line(row: dict[str, Any]) -> str:
@@ -765,7 +770,7 @@ def run_negatives(name: str) -> list[dict[str, Any]]:
     ckpt = common.checkpoint(exp_name(name))
     rows = []
     for title, expected, control in negative_controls(name):
-        key = {"rev": REV, "negative": title, "scene": name}
+        key = {"rev": rev_of(name), "negative": title, "scene": name}
         found = ckpt.get(key)
         if found is None:
             caught, observed = control()
@@ -975,7 +980,14 @@ def direct_rows(case: Case, ckpt: common.Checkpoint, grids: list[tuple[int, int]
                 config = JobConfig(
                     field_n=field_n, det_n=det_n, levels=BRUTE_LEVELS, m=m, n_sigma=n_sigma, surface_model=model
                 )
-                key = {"rev": REV, "direct": label, "field": field_n, "det": det_n, "model": model, "case": case.label}
+                key = {
+                    "rev": rev_of(case.scene.name),
+                    "direct": label,
+                    "field": field_n,
+                    "det": det_n,
+                    "model": model,
+                    "case": case.label,
+                }
                 found = ckpt.get(key)
                 if found is None:
                     result = run_scene(case.scene, config)
@@ -1031,7 +1043,13 @@ def l5_case(name: str, case: Case, entry: dict[str, Any] | None, ckpt: common.Ch
     brute = replace(grid, levels=BRUTE_LEVELS, n_env=None, l3_rule=False)
     base_levels = _levels(scene) if scene.source.fwhm_um > 0.0 and grid.n_env is not None else BRUTE_LEVELS
     with_l5 = replace(grid, levels=base_levels | {"L5"})
-    key = {"rev": REV, "l5": case.label, "scene": scene.name, "brute": brute.key(), "l5_config": with_l5.key()}
+    key = {
+        "rev": rev_of(scene.name),
+        "l5": case.label,
+        "scene": scene.name,
+        "brute": brute.key(),
+        "l5_config": with_l5.key(),
+    }
     found = ckpt.get(key)
     if found is not None:
         return found
