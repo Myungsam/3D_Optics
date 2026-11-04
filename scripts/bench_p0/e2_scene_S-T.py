@@ -30,17 +30,17 @@ Sections (``results/E2.S-T.extra.detail.json``)
     The cone is widened by a monkeypatch in this process only. This is what limits how far plan line 664's threshold can
     come down.
 
-    ``demod``: the driver's demodulated V (§6.2) misses its limit on every fringe frame, at every grid and N. Here the
-    same estimator runs on the dense reference's exact intensity, so its own bias is measured, and the job is compared
-    with the reference through the same estimator, at the filter widths in ``DEMOD_WIDTHS``. A planted low N must fail
-    that comparison. ``metrics.demodulate`` keeps its default; the limit stays and the failure stays in the result.
+    ``demod``: the driver gates demodulated V (§6.2) on the job against the reference through the same estimator. Here
+    that comparison and the estimator's own bias on the reference's exact intensity, at the filter widths in
+    ``DEMOD_WIDTHS``, for G0 and M1; the driver's score at L0 beside them. A planted low N must fail the comparison.
+    ``metrics.demodulate`` keeps its default.
 
     ``common``: one setting for all frames, the largest of the frames' final grids and envelope nodes, against each
     frame's base maps. A program does not pick grids frame by frame from a table it has never seen.
 
-Fold: the criteria and negative controls of the straddling frame and of the demodulation comparison, the notes and the
-one setting's proposal go in ``results/E2.S-T.json``. Times here are provisional and single-threaded. Nothing here sets
-``OPTRAY_BENCH_OFFICIAL``.
+Fold: the straddling frame's criterion and negative control, the demodulation gate's negative control, the notes and
+the one setting's proposal go in ``results/E2.S-T.json``. Times here are provisional and single-threaded. Nothing here
+sets ``OPTRAY_BENCH_OFFICIAL``.
 """
 
 from __future__ import annotations
@@ -76,8 +76,6 @@ LIMIT_STRADDLE_V = 0.02  # plan line 653
 STRADDLE_GATE = "I>=1e-08"  # the source's 3θ cone ends at exp(−18) = 1.5e-8 of the peak: the frame's whole OPD range
 STRADDLE_NAME = "창 걸침 프레임 V"
 STRADDLE_CONTROL = "창 걸침 프레임, 고정 N = 21"
-DRIVER_DEMOD = "복조 V 허용치 사용률"
-DEMOD_NAME = "복조 V, 같은 추정기로 작업 vs 기준"
 DEMOD_CONTROL = "복조 V 작업 vs 기준, 심은 N = 14"
 BEAM_W_MM = 2.0  # θ·f of the scene
 THRESHOLDS = (
@@ -125,6 +123,7 @@ DEMOD_FRAMES: tuple[tuple[float, float], ...] = ((0.25, 0.0), (0.5, 0.0), (1.0, 
 DEMOD_WIDTHS = (0.2, 0.3, 0.4)  # σ_f/|f|; 0.2 is the default. Without the DC lobe 0.4 leaks as little: exp(−12.5)
 DEMOD_GATES = (0.5, 0.2, 0.1)
 DEMOD_PLANTED_N = 14  # (2, 6): half the rule's N, which the driver's δσ ladder shows failing on the mutual term
+DEMOD_SCORES = ("v_demod_usage", "v_demod_abs_usage", "v_demod_bias_usage")
 FLOOR_CASES: tuple[tuple[float, float, float, float, int], ...] = (  # alpha, offset, f_mm, cone widths, field_n
     (2.0, 6.0, 100.0, 3.0, 128),
     (2.0, 6.0, 100.0, 3.0, 256),
@@ -553,8 +552,19 @@ def demod(ckpt: common.Checkpoint) -> dict[str, Any]:
             found = ckpt.put(key, {"frame": label(alpha, offset), "n_sigma": result.n_sigma, "rows": rows})
         frames.append(found)
         print(f"  demod {found['frame']}: {found['rows'][2]}", flush=True)
+    full = replace(base, levels=e2.BRUTE_LEVELS, n_env=None)
+    driver = []
+    for alpha, offset in DEMOD_FRAMES:
+        key = {"rev": REV, "section": "demod_driver", "frame": label(alpha, offset), "cfg": full.key()}
+        found = ckpt.get(key)
+        if found is None:
+            scene = bs.s_t(alpha, offset)
+            score = e2.score(run_scene(scene, full), scene, e2.reference_maps(scene))
+            found = ckpt.put(key, {"frame": label(alpha, offset), **{k: score[k] for k in DEMOD_SCORES}})
+        driver.append(found)
+        print(f"  demod L0 {found}", flush=True)
     scene = bs.s_t(2.0, 6.0)
-    planted = replace(base, levels=e2.BRUTE_LEVELS, n_env=None, n_sigma=DEMOD_PLANTED_N)
+    planted = replace(full, n_sigma=DEMOD_PLANTED_N)
     key = {"rev": REV, "section": "demod", "planted": DEMOD_PLANTED_N, "cfg": planted.key()}
     control = ckpt.get(key)
     if control is None:
@@ -562,7 +572,13 @@ def demod(ckpt: common.Checkpoint) -> dict[str, Any]:
         rows = _demod_rows(e2.Maps.of(result), Reference(scene, result.det.nx), result.det.dx)
         control = ckpt.put(key, {"frame": label(2.0, 6.0), "n_sigma": DEMOD_PLANTED_N, "rows": rows})
     print(f"  demod planted N = {DEMOD_PLANTED_N}: {control['rows'][2]}", flush=True)
-    return {"frames": frames, "planted": control}
+    key = {"rev": REV, "section": "demod_driver", "planted": DEMOD_PLANTED_N, "cfg": planted.key()}
+    score = ckpt.get(key)
+    if score is None:
+        whole = e2.score(run_scene(scene, planted), scene, e2.reference_maps(scene))
+        score = ckpt.put(key, {k: whole[k] for k in DEMOD_SCORES})
+    print(f"  demod L0 planted N = {DEMOD_PLANTED_N}: {score}", flush=True)
+    return {"frames": frames, "planted": control, "driver_l0": driver, "driver_l0_planted": score}
 
 
 # --- one setting for all frames -------------------------------------------------------------------------------------
@@ -658,7 +674,7 @@ def _note_straddle(by: dict[tuple[str, str], dict[str, Any]], extra: dict[str, A
         f"{deeper['v_max']:.3f}(1e-11), 전 픽셀 {every['v_max']:.3f}(세기 {every['worst']['i_of_peak']:.1e}; "
         f"N = 21은 {n21_every['v_max']:.3f})로 0.02를 넘는다. 전 픽셀 값은 원뿔을 4θ로 넓히면 {wide:.3f}, "
         f"잔차 위상까지 줄여도(f = 800 mm) {far:.3f}로 남는다. 표본과 무관하며 복소 단정도 필드의 바닥으로 본다. "
-        "판정 문턱은 이 lane의 선택이고 lead가 확인할 일이다.",
+        "lead 결정: 이 프레임은 세기 ≥ 1e-8로 판정한다. 세기 ≥ 10 %와 1e-3은 전부 창 밖이라 시험이 되지 않는다.",
     ]
 
 
@@ -706,7 +722,10 @@ def _note_candidates(by: dict[tuple[str, str], dict[str, Any]]) -> str:
             f"문턱 {t:g}: 맞는 작업 최악 L0 {l0:.3f}, L1 + L3 {l1:.3f}; 심은 결함 α = 2 중심 0 {plants[0]:.3g}, "
             f"중심 12 {plants[1]:.3g}, 창 걸침 N = 21 {plants[2]:.3g}"
         )
-    return "S-T 추가, 문턱 후보(계획 664행은 바꾸지 않았다, lead 결정): " + "; ".join(rows) + "."
+    return (
+        "S-T 추가, G0 안건(계획의 약점): lead 결정으로 판정 문턱은 계획 664행대로 세기 ≥ 10 %다. "
+        "이 문턱은 심은 결함 둘을 놓친다. 문턱별 값: " + "; ".join(rows) + ". AC-33의 문턱을 바꿀지는 G0가 정한다."
+    )
 
 
 def _note_rule(by: dict[tuple[str, str], dict[str, Any]], extra: dict[str, Any]) -> str:
@@ -787,8 +806,18 @@ def _demod_at(rows: list[dict[str, Any]], width: float, gate: float) -> dict[str
     return next(r for r in rows if r["width"] == width and r["gate"] == gate)
 
 
-def _note_demod(extra: dict[str, Any]) -> str:
+def _note_demod(extra: dict[str, Any], detail: dict[str, Any]) -> str:
     frames = extra["demod"]["frames"]
+    scores = [(c["final_row"]["score"], c["label"]) for c in detail["cases"]]
+    scored = [(s, name) for s, name in scores if "v_demod_usage" in s]
+    gate, gate_case = max(((s["v_demod_usage"], name) for s, name in scored), default=(0.0, ""))
+    bias, bias_case = max(((s["v_demod_bias_usage"], name) for s, name in scored), default=(0.0, ""))
+    absolute = max((s["v_demod_abs_usage"] for s, _ in scored), default=0.0)
+    full = ", ".join(
+        f"{r['frame']} {r['v_demod_usage']:.3f}(편향 {r['v_demod_bias_usage']:.2f})"
+        for r in extra["demod"]["driver_l0"]
+    )
+    full_planted = extra["demod"]["driver_l0_planted"]["v_demod_usage"]
     worst = {
         width: {
             kind: max(_demod_at(f["rows"], width, 0.1)[kind] for f in frames)
@@ -803,12 +832,12 @@ def _note_demod(extra: dict[str, Any]) -> str:
         for w, u in worst.items()
     )
     return (
-        "S-T 추가, 드라이버의 복조 V 항목을 추정기와 작업으로 나눠 측정했다. "
-        "조밀 기준의 정확한 세기에 같은 추정기를 돌린 값이 '추정기 자체'다. "
-        f"세기 ≥ 10 %, 프레임 최악 사용률: {by_width}. "
-        f"대조: N = {DEMOD_PLANTED_N} 심은 결함은 같은 추정기로 작업 vs 기준 "
-        f"{planted['job_vs_reference']:.2f}. 기준(0.02·max(V, 0.2))은 바꾸지 않았고 드라이버 항목은 그대로 남겼다. "
-        "추정기 변경 여부는 lead 결정."
+        "S-T 추가, 복조 V(lead 결정): 판정은 같은 추정기로 작업 vs 기준이다(v_demod_usage). "
+        f"최종 조합 최악 {gate:.3f}({gate_case}). 정확한 지도 대비 값은 추정기의 편향이라 판정에 넣지 않고 "
+        f"이 폭 표와 함께 G0와 M1로 넘긴다: 편향 최악 {bias:.2f}({bias_case}), 작업 {absolute:.2f}. "
+        f"같은 비교를 L0로: {full}. 전 픽셀, 세기 ≥ 10 %, 프레임 최악 사용률, L1 + L3: {by_width}. "
+        f"대조: N = {DEMOD_PLANTED_N} 심은 결함은 같은 추정기로 작업 vs 기준 {planted['job_vs_reference']:.2f}"
+        f"(드라이버 점수 {full_planted:.2f}). 허용치(0.02·max(V, 0.2))는 바꾸지 않았다."
     )
 
 
@@ -840,7 +869,7 @@ def notes_of(extra: dict[str, Any], detail: dict[str, Any]) -> list[str]:
     )
     notes.append(_note_rule(by, extra))
     notes.append(_note_floor(extra))
-    notes.append(_note_demod(extra))
+    notes.append(_note_demod(extra, detail))
     notes.append(_note_forbidden(extra["forbidden"]))
     one = extra["common"]
     notes.append(
@@ -874,7 +903,7 @@ def notes_of(extra: dict[str, Any], detail: dict[str, Any]) -> list[str]:
 
 
 def fold(extra: dict[str, Any]) -> None:
-    """The straddling frame's criterion and control, and the notes, into ``E2.S-T.json``."""
+    """The straddling frame's criterion and control, the demodulation gate's control and the notes, into the result."""
     prior = common.read_result(EXP)
     if prior is None:
         raise SystemExit("S-T: no result yet: run the driver first")
@@ -885,15 +914,7 @@ def fold(extra: dict[str, Any]) -> None:
     n21_cone = _row(by[(straddle, "n21")]["rows"], STRADDLE_GATE)
     n21_lit = _row(by[(straddle, "n21")]["rows"], "I>=0.1")
     fields = ("name", "value", "limit", "op", "case", "unit", "note")
-    own = (STRADDLE_NAME, DEMOD_NAME)
-    criteria = [common.Criterion(**{k: c[k] for k in fields}) for c in prior["criteria"] if c["name"] not in own]
-    bias = max(_demod_at(f["rows"], DEMOD_WIDTHS[0], 0.1)["estimator_on_reference"] for f in extra["demod"]["frames"])
-    criteria = [
-        replace(c, note=f"정확한 기준 세기에 같은 추정기를 돌려도 {bias:.2f}: 추정기 편향(notes_ko)")
-        if c.name == DRIVER_DEMOD
-        else c
-        for c in criteria
-    ]
+    criteria = [common.Criterion(**{k: c[k] for k in fields}) for c in prior["criteria"] if c["name"] != STRADDLE_NAME]
     criteria.append(
         common.Criterion(
             STRADDLE_NAME,
@@ -904,26 +925,12 @@ def fold(extra: dict[str, Any]) -> None:
             note=f"창 안 픽셀 {cone['n'] - cone['n_blank']}개. 세기 ≥ 10 %는 전부 창 밖이라 시험이 안 된다(notes_ko)",
         )
     )
-    demod_rows = [
-        (_demod_at(f["rows"], DEMOD_WIDTHS[0], 0.1)["job_vs_reference"], f["frame"]) for f in extra["demod"]["frames"]
-    ]
-    demod_worst, demod_frame = max(demod_rows)
-    criteria.append(
-        common.Criterion(
-            DEMOD_NAME,
-            demod_worst,
-            1.0,
-            "<=",
-            case=demod_frame,
-            note="세기 ≥ 10 %, 전 픽셀, 필터 폭 0.2. 드라이버의 복조 V 항목을 대신하지 않는다(notes_ko)",
-        )
-    )
     planted = _demod_at(extra["demod"]["planted"]["rows"], DEMOD_WIDTHS[0], 0.1)
     controls = [c for c in prior["negative_controls"] if c["name"] not in (STRADDLE_CONTROL, DEMOD_CONTROL)]
     controls.append(
         {
             "name": DEMOD_CONTROL,
-            "expected": "규칙 N = 26의 절반쯤인 N = 14에서 같은 추정기 비교가 허용치를 넘는다",
+            "expected": "드라이버의 복조 V 판정이 잡힌다: 규칙 N = 26의 절반쯤인 N = 14에서 사용률 > 1",
             "observed": f"사용률 {planted['job_vs_reference']:.2f}",
             "ok": bool(planted["job_vs_reference"] > 1.0),
         }
