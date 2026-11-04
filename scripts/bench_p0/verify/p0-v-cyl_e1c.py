@@ -5,6 +5,9 @@ Plan line 399. From the worktree root::
     uv run python scripts/bench_p0/verify/p0-v-cyl_e1c.py check
     uv run python scripts/bench_p0/verify/p0-v-cyl_e1c.py ideal
     uv run python scripts/bench_p0/verify/p0-v-cyl_e1c.py lens
+    uv run python scripts/bench_p0/verify/p0-v-cyl_e1c.py truth
+    uv run python scripts/bench_p0/verify/p0-v-cyl_e1c.py clipped
+    uv run python scripts/bench_p0/verify/p0-v-cyl_e1c.py window
 
 ``check`` needs no ``optray``: it runs the reference against closed forms and plants defects in it. ``ideal`` is the
 rigorous case: a PARAXIAL lens with a disc, where the boundary data is exact, hard edge included. ``lens`` is AL100200G,
@@ -215,7 +218,158 @@ def sec_lens() -> None:
     session.close()
 
 
-SECTIONS = {"check": sec_check, "ideal": sec_ideal, "lens": sec_lens}
+def sphere_setup(u, dx: float, radius: float, wl: float, w_pilot: float):
+    """A field on an exact sphere converging ``radius`` downstream, with the Gaussian pilot of width ``w_pilot``."""
+    from optray.contracts.optics_types import Frame
+    from optray.contracts.wave_types import Field, PilotState
+
+    frame = Frame(tuple(tuple(float(v) for v in row) for row in np.eye(4)))
+    field = Field(u.astype(np.complex64), dx, dx, wl, 1.0, 0.0, "sphere_exact", None, (-radius, -radius), frame)
+    q_inv = 1.0 / -radius - 1j * (wl * 1e-3) / (math.pi * w_pilot * w_pilot)
+    return field, PilotState(np.diag([1.0 / q_inv, 1.0 / q_inv]), 0.0, 1.0, wl, frame)
+
+
+def pop4_for(n_grid: int):
+    from optray.contracts.wave_types import GridSpec
+    from optray.wave.propagators.pop4 import Pop4
+
+    return Pop4(grid=GridSpec(n=n_grid, preview_n=n_grid))
+
+
+def hard_edge(n_grid: int, dx: float, a: float, amp=None):
+    """A disc with its edge antialiased over one pixel, as a sampled hard edge has to be; ``amp`` of the radius."""
+    c = (np.arange(n_grid) - n_grid // 2) * dx
+    r = np.hypot(*np.meshgrid(c, c))
+    disc = np.clip(0.5 + (a - r) / dx, 0.0, 1.0)
+    return disc if amp is None else disc * amp(r)
+
+
+def sec_truth() -> None:
+    """A true hard disc on an exact sphere, no lens, no a2: v1.1's pop4 against RS on the +x row. The lane's cones."""
+    from optray.contracts.wave_types import Medium
+
+    print("NA a R wl N dz_um | rep N dx | I rel L2, phase RMS rad, piston rad, power scale | warnings")
+    cases = (
+        (41.0568, 187.4957, 0.532, 1024, (-1000.0, -300.0, -50.0, 0.0, 15.0, 50.0, 300.0, 1000.0)),
+        (5.0, 100.0, 0.5876, 512, (-10000.0, -1000.0, 0.0, 300.0, 1000.0, 10000.0)),
+        (1.25, 100.0, 0.6328, 512, (-10000.0, 0.0, 3000.0, 10000.0)),
+    )
+    for a, radius, wl, n_grid, planes in cases:
+        na = a / math.hypot(a, radius)
+        dx = 2.0 * a / (0.8 * n_grid)
+        k = 2.0 * math.pi / (wl * 1e-3)
+        field, pilot = sphere_setup(hard_edge(n_grid, dx, a), dx, radius, wl, a)
+        plane = D.plane_sphere(a, radius, k)
+        pop = pop4_for(n_grid)
+        for dz_um in planes:
+            z = radius + dz_um * 1e-3
+            res = pop(field, pilot, z, Medium(1.0, None))
+            reach = 1.2 * na / math.sqrt(1.0 - na * na) * abs(dz_um * 1e-3) + 2.0 * 0.61 * wl * 1e-3 / na
+            i_err, rms, scale, piston, n_pts = compare(res.field, plane, z, reach, n_points=60)
+            warn = sorted({w[0] for w in res.warnings})
+            cells = row_cells(res.field, i_err, rms, piston, scale, n_pts)
+            print(f" {na:.4f} {a} {radius} {wl} {n_grid} {dz_um:9.0f} | {cells} | {warn}", flush=True)
+
+
+def sec_clipped() -> None:
+    """A Gaussian cut by a hard edge at r/w on the fast cone, on the sphere, at planes m zR: the lane's table of worst
+    RMS over the planes (0.123 at r/w 1, 0.040 at 1.5, 0.010 at 2, 0.004 at 3), with RS as the truth."""
+    from optray.contracts.wave_types import Medium
+
+    a_max, radius, wl, n_grid = 41.0568, 187.4957, 0.532, 1024
+    k = 2.0 * math.pi / (wl * 1e-3)
+    pop = pop4_for(n_grid)
+    print("r/w w a | worst phase RMS, worst I rel L2 over m = +-1.5, +-3, +-10, +-30 zR | per plane: m RMS")
+    for clip in (1.0, 1.5, 2.0, 3.0):
+        w = a_max / max(clip, 1.5)
+        a = clip * w
+        half = max(1.25 * clip, 3.0) * w
+        dx = 2.0 * half / n_grid
+        field, pilot = sphere_setup(hard_edge(n_grid, dx, a, lambda r, w=w: np.exp(-((r / w) ** 2))), dx, radius, wl, w)
+        plane = D.plane_sphere(a, radius, k, amp=lambda r, w=w: np.exp(-((r / w) ** 2)))
+        z_r = (wl * 1e-3) / math.pi * (radius / w) ** 2
+        na = a / math.hypot(a, radius)
+        rows = []
+        for m in (1.5, 3.0, 10.0, 30.0, -1.5, -3.0, -10.0, -30.0):
+            z = radius + m * z_r
+            res = pop(field, pilot, z, Medium(1.0, None))
+            reach = 1.2 * na / math.sqrt(1.0 - na * na) * abs(m * z_r) + 2.0 * 0.61 * wl * 1e-3 / na
+            i_err, rms, _, _, _ = compare(res.field, plane, z, reach, n_points=40)
+            rows.append((m, rms, i_err))
+        per_plane = " ".join(f"{m:+.1f}:{rms:.4f}" for m, rms, _ in rows)
+        worst_rms, worst_i = max(r[1] for r in rows), max(r[2] for r in rows)
+        print(f" {clip:3.1f} {w:7.3f} {a:7.3f} | {worst_rms:.4f} {worst_i:.4f} | {per_plane}", flush=True)
+
+
+def table_plane(half, rho, amp, phase, k: float):
+    """Boundary data from a radial table of amplitude and unwrapped phase."""
+    grad = np.gradient(phase, rho)
+    return D.DiscPlane(
+        half,
+        lambda s: np.interp(s, rho, amp),
+        lambda s: np.interp(s, rho, phase),
+        lambda s: np.interp(s, rho, grad),
+        k,
+    )
+
+
+def sec_window() -> None:
+    """Does cutting the steep light cure the leg? My own version of the lane's claim, without its helpers: the field at
+    the plane where the concentric leg starts (focus + zR of the disc's pilot), by RS; cut or not above sin(theta_ref) =
+    0.3; v1.1's pop4 from that plane; judged against RS from the same cut field. The lane's numbers on this cone: 0.106
+    to 0.040 at +1000 um, 0.203 to 0.016 at +10000 um."""
+    from optray.contracts.optics_types import Frame
+    from optray.contracts.wave_types import Field, Medium, PilotState
+
+    a, radius, wl, n_grid = 5.0, 100.0, 0.5876, 512
+    k = 2.0 * math.pi / (wl * 1e-3)
+    na = a / math.hypot(a, radius)
+    z_r = (wl * 1e-3) / math.pi * (radius / a) ** 2
+    r_h = z_r
+    z0 = radius + r_h
+    r_c = 0.3 * r_h / math.sqrt(1.0 - 0.09)
+    hw = 4.0 * r_c
+    rho = np.linspace(0.0, hw, 2001)
+    u = D.rs_disc(D.plane_sphere(a, radius, k), rho, z0)
+    amp, phase = np.abs(u), np.unwrap(np.angle(u)) + k * z0
+    dx = 2.0 * hw / n_grid
+    c = (np.arange(n_grid) - n_grid // 2) * dx
+    r = np.hypot(*np.meshgrid(c, c))
+    grid_u = np.interp(r, rho, amp, right=0.0) * np.exp(1j * np.interp(r, rho, phase))
+    frame = Frame(tuple(tuple(float(v) for v in row) for row in np.eye(4)))
+    q_inv = 1.0 / complex(r_h, z_r)
+    pilot = PilotState(np.diag([1.0 / q_inv, 1.0 / q_inv]), 0.0, 1.0, wl, frame)
+    print(
+        f"a {a} R {radius} wl {wl} NA {na:.3f}: start at focus + zR = {z_r * 1e3:.1f} um, r_c {r_c:.4f}, half {hw:.4f}"
+    )
+    print("end_um cut | rep N dx | I rel L2, phase RMS rad, piston rad, power scale | warnings")
+    for dz_end_um in (1000.0, 10000.0):
+        d = radius + dz_end_um * 1e-3 - z0
+        for tag, cut_at in (("uncut", math.inf), ("cut", r_c)):
+            finite = math.isfinite(cut_at)
+            t = np.clip((r - cut_at) / (0.25 * cut_at), 0.0, 1.0) if finite else np.zeros_like(r)
+            field_u = grid_u * (0.5 * (1.0 + np.cos(np.pi * t)))
+            field = Field(field_u.astype(np.complex64), dx, dx, wl, 1.0, 0.0, "plane", None, None, frame)
+            res = pop4_for(n_grid)(field, pilot, d, Medium(1.0, None))
+            tt = np.clip((rho - cut_at) / (0.25 * cut_at), 0.0, 1.0) if finite else np.zeros_like(rho)
+            start_plane = table_plane(hw, rho, amp * (0.5 * (1.0 + np.cos(np.pi * tt))), phase, k)
+            reach = 1.2 * na / math.sqrt(1.0 - na * na) * abs(dz_end_um * 1e-3) + 2.0 * 0.61 * wl * 1e-3 / na
+            i_err, rms, scale, piston, n_pts = compare(res.field, start_plane, d, reach, n_points=40)
+            warn = sorted({w[0] for w in res.warnings})
+            print(
+                f"  {dz_end_um:8.0f} {tag:6s} | {row_cells(res.field, i_err, rms, piston, scale, n_pts)} | {warn}",
+                flush=True,
+            )
+
+
+SECTIONS = {
+    "check": sec_check,
+    "ideal": sec_ideal,
+    "lens": sec_lens,
+    "truth": sec_truth,
+    "clipped": sec_clipped,
+    "window": sec_window,
+}
 
 
 def main() -> None:
