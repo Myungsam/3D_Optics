@@ -21,6 +21,7 @@ from optray.contracts.zmx_types import Aperture
 from optray.geometry.frames import surface_frames
 from optray.optics.paraxial_element import _aperture_mask
 from optray.trace.tracer import trace
+from tests.data.bench_scenes import E1G_IDEAL_LENS, e1g_pair
 
 GRID = e1g.COARSE_GRID
 PLANES = 9
@@ -376,6 +377,62 @@ def test_pair_phase_passes_and_the_controls_fail() -> None:
     assert v11["rms_rad"] > limit and v11["v_pixel_err"] > e1g.MAX_V
     without = e1g.pair_case(1.0, e1g.PAIR_GRID, chief_piston=False)
     assert without["rms_rad"] > limit
+
+
+def test_pair_through_the_bridge_is_the_same_wave() -> None:
+    row = e1g.pair_bridge_case(5.0, e1g.PAIR_GRID)
+    assert row["rms_rad"] <= 2.0 * math.pi * e1g.MAX_RMS_WAVES
+    assert row["v_pixel_err"] <= e1g.MAX_V
+    assert row["chief_gap_mm"] <= 1e-9
+
+
+def test_cases_are_the_scene_table() -> None:
+    table = E1G_IDEAL_LENS
+    assert table["f_mm"] == e1g.F_MM and table["wl_um"] == e1g.WL_UM and table["w_mm"] == e1g.W_MM
+    scenes = e1g.plan_scenes()
+    for row, cases in table["cases"].items():
+        found = [scene for scene in scenes if scene.row == row]
+        assert len(found) == len(cases)
+        for scene, (h, theta) in zip(found, cases, strict=True):
+            assert scene.h_mm == pytest.approx(h)
+            assert math.degrees(scene.theta_in) == pytest.approx(abs(theta))
+    for (h, theta), focus in table["focus_ref_mm"].items():
+        assert e1g.lens_scene("t", "t", (h, 0.0), (0.0, abs(theta))).focus_mm == pytest.approx(focus, abs=5e-3)
+    iv = table["iv"]
+    assert iv["mirror_to_lens_mm"] == e1g.MIRROR_TO_LENS_MM
+    for theta, h, focus in zip(iv["theta_deg"], iv["h_mm"], iv["focus_ref_mm"], strict=True):
+        scene = e1g.mirror_scene("t", "t", theta)
+        assert scene.h_mm == pytest.approx(h, abs=1e-4)
+        assert scene.focus_mm == pytest.approx(focus, abs=1e-3)
+    v = table["v"]
+    assert v["aperture_radius_over_w"] == 2.0
+    for (w, h), kept in zip(v["cases"], v["kept_power"], strict=True):
+        assert (w, h, 0.0) in e1g.APERTURE_CASES
+        assert e1g.clip_reference(w, h, 0.0, 2.0 * w)["kept"] == pytest.approx(kept, abs=1e-4)
+    pair = e1g_pair(5.0)
+    assert pair.detector.n_px == e1g.PAIR_N and pair.detector.half_width_mm == e1g.PAIR_HALF_MM
+    assert pair.part("L").params["f_mm"] == e1g.PAIR_F_MM and pair.source.w_mm == e1g.PAIR_W_MM
+
+
+def test_clipped_beam_is_the_same_on_v11s_own_path() -> None:
+    """Row (v): the strongly clipped beam's numbers come from the mask, not from the patch's geometry."""
+    new, old = e1g.aperture_case(2.0, 5.0, 0.0, GRID), e1g.aperture_old_path_case(2.0, 5.0, GRID)
+    assert new["kept"] == pytest.approx(old["kept"], rel=1e-5)
+    assert new["centroid_mm"] == pytest.approx(old["centroid_mm"], abs=1e-5)
+    assert old["kept_rel"] <= e1g.MAX_CLIP_REL
+
+
+def test_fan_offset_is_the_second_order_term_of_the_ray_map() -> None:
+    """The non-gating centroid value: its size against the formula in the result's notes, at the scan's ends."""
+    w, zr = 2.0, e1g.zr_out(2.0)
+    scene = e1g.lens_scene("fan", "t", tilt_deg=(0.0, 20.0))
+    row = e1g.scan(scene, w, GRID, PLANES)
+    c, s = math.cos(scene.theta_out), math.sin(scene.theta_out)
+    delta2 = (w * w / 4.0) / math.cos(scene.theta_in) ** 2
+    offset_mm = (c * c * 2.0 * zr / e1g.F_MM) * (c * s / e1g.F_MM) * delta2
+    assert row["centroid_fan_um"] == pytest.approx(offset_mm * 1e3, rel=0.05)
+    assert row["centroid_px"] <= 1e-3  # the wave stays on the chief
+    assert row["centroid_fan_px"] > 10.0 * row["centroid_px"]
 
 
 def test_pair_estimator_reads_a_planted_piston() -> None:
