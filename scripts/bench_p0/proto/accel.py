@@ -9,10 +9,18 @@ L1′ ``EmitterRays``: the emitter tilt taken out before the sum,
     ``û_{a,e}(σ) = û_{a,e}(σ_K)·exp(−i2π(σ − σ_K)τ_{a,e})``, with ``τ_{a,e}(ξ, η)`` the f64 ray path of emitter e
     against the reference, fitted linear + quadratic.
 L2  ``compose.InterpCache``: ``LockedInterpCache`` here for a thread pool, keeping a product map as a ``SeparableMap``.
-L3  ``pair_luts`` + ``lut_term``: one carrier-free LUT per N_env node and pair. ``lut_decision`` is the F26 test.
+L3  ``pair_luts`` + ``lut_term``: one carrier-free LUT per N_env node and pair. ``lut_decision`` is the F26 test: more
+    nodes, or L3 off once they reach N_σ/2 (a job with a glass or lens arm, ``JobConfig.l3_rule``).
 L4  ``axis_counts``: the per-axis M of ``sampling.m_rule``, floors 3 and 5 included.
-L5  ``l5_equiplanar``, L6 ``l6_coarse_detector``: stubs that raise. A scene lane asks the lead when one is needed
-    (lane sheet T3: the recovery order is L1′, L5, L6).
+L5  ``l5_arm``, ``ShiftedEnvelope``: the isoplanatic approximation ``û_{a,e}(x) ≈ û_{a,0}(x − J·x_e)`` with an analytic
+    tilt, no replay per emitter, for a path of flat mirrors and ideal lenses whose field is ``plane`` at the detector. J
+    is measured as ``led_section.measure_j_eff`` does it, from the ``|U|²`` centroids of two replays. The tilt is the
+    plane wave of the emitter's beam ray (f64 ``trace``). On such a path it is exact to ``k·L·α⁴/8``: a sphere about a
+    point behind an ideal lens is the on-axis one shifted, times a linear phase, and free space keeps that. What breaks
+    it is a fixed edge: the field window or an iris (``l5_validity`` in ``fringe_job`` maps this over the emitter
+    range). Taken only after measurement, ``e2_samples.py --l5``.
+L6  ``l6_coarse_detector``: a stub that raises. A scene lane asks the lead when it is needed (lane sheet T3: the
+    recovery order is L1′, L5, L6).
 
 Not in the plan's list; no physics changes in any of them, and each is measured on its own, because together they set
 the budget of every mirror path:
@@ -30,7 +38,7 @@ from __future__ import annotations
 
 import math
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -42,7 +50,7 @@ from optray.contracts.source_imaging_types import LedSource
 from optray.contracts.wave_types import FIELD_DTYPE, Field, InputPlane
 from optray.contracts.zmx_types import PARAXIAL_FOCAL_PARM
 from optray.paraxial.parabasal import tangent_bases
-from optray.sources.led_section import CONE_TAPER
+from optray.sources.led_section import CONE_TAPER, DELTA_PER_PATCH, centroid
 from optray.trace.tracer import trace
 from proto import compose as cmp
 from proto.bridge import (
@@ -75,12 +83,7 @@ TAU_FIT_RCOND = 1e-6  # relative singular value below which the fit of τ leaves
 
 
 class LevelNotAvailable(NotImplementedError):
-    """L5, L6: stubs until a scene lane needs them."""
-
-
-def l5_equiplanar(*_args: object, **_kwargs: object) -> None:
-    """L5: ``û_{a,e}(x) ≈ û_{a,0}(x − J·x_e)`` with an analytic tilt."""
-    raise LevelNotAvailable("L5 is a stub: ask the lead (lane sheet T3, recovery order L1′, L5, L6)")
+    """L6 until a scene lane needs it; L5 on a path it does not model."""
 
 
 def l6_coarse_detector(*_args: object, **_kwargs: object) -> None:
@@ -396,6 +399,25 @@ class EmitterRays:
         path = cmp.reference_path(self.field, local[..., 0], local[..., 1], zeta, quad_ray_map=False)
         return 1e3 * (self.opl_mm + self.field.n * np.asarray(path.g_mm))
 
+    def beam(self, xy_mm: F64, wl_um: float | None = None) -> tuple[F64, F64, F64]:
+        """L5: the ray that leaves each emitter along the source axis, on the frame plane: ``(hit, slopes, opl_mm)``,
+        ``slopes = dx/dz, dy/dz`` of the ray in the frame. Behind an ideal lens that is the wave's direction cosine: the
+        wave's screen is ``exp(+ik·r²/2f)``, so its plane wave has ``sin α = x_e/f`` where the tracer's ray has
+        ``tan α = x_e/f`` (the difference, ``k·α³·ξ/2``, is 7e-4 rel L2 at the S-S far edge)."""
+        wl = self.field.wl0_um if wl_um is None else wl_um
+        points = np.asarray(xy_mm, dtype=np.float64)
+        pos = np.empty((points.shape[0], 3))
+        pos[:, :2] = points
+        pos[:, 2] = self.s0
+        direction = np.zeros_like(pos)
+        direction[:, 2] = 1.0
+        result = trace(self.free, RayBundle(pos, direction, wl), self.path.glass)
+        if not bool(np.all(result.valid)):
+            first = int(np.flatnonzero(~result.valid)[0])
+            raise ValueError(f"emitter beam ray failed at surface {int(result.fail_surface[first])}")
+        local, opl = self._to_plane(result.pos[-1], result.dir[-1], result.opl[-1])
+        return local, (result.dir[-1] @ self.rot[:, :2]) / (result.dir[-1] @ self.rot[:, 2])[:, None], opl
+
     def fit(self, xy_mm: F64, wl_um: float | None = None) -> TauFit:
         """τ per emitter. ``xy_mm`` is ``(n, 2)`` in the source frame; all fans go through one ``trace`` call."""
         wl = self.field.wl0_um if wl_um is None else wl_um
@@ -443,6 +465,117 @@ def tau_values(coeffs: F64, xi: F64, eta: F64) -> F64:
     return c[0] + xi * (c[1] + c[3] * xi + c[4] * eta) + eta * (c[2] + c[5] * eta)
 
 
+# --- L5 -------------------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, eq=False)
+class L5Arm:
+    """One arm's isoplanatic data. ``tilt_um``: per emitter ``(t0, tx, ty)``, ``τ(ξ′, η′) = t0 + tx·ξ′ + ty·η′`` in µm,
+    the emitter's plane wave against the reference, through the beam ray's hit and direction. ``shift_mm`` is ``J·x_e``
+    times the planted ``j_scale``, per emitter, in the arm's frame."""
+
+    j: F64  # (2, 2): ∂(ξ, η)/∂(x_e, y_e), from the |U|² centroids
+    j_rays: F64  # the same from the beam rays, the cross-check
+    shift_mm: F64
+    tilt_um: F64
+
+
+def l5_arm(
+    built,
+    rays: EmitterRays,
+    emitters: F64,
+    extent_mm: tuple[float, float],
+    make_input: Callable[[tuple[float, float]], Field],
+    j_scale: float = 1.0,
+) -> L5Arm:
+    """``built`` is the arm's on-axis build (``ArmField`` or ``StraightArm``), ``make_input(xy)`` an emitter's input
+    field. ``LevelNotAvailable`` for a field that is not ``plane`` at the detector: the on-axis reference would not stay
+    with the shifted beam."""
+    if built.field.representation != "plane":
+        raise LevelNotAvailable(f"L5: the field is {built.field.representation} at the detector, not plane")
+    c0 = centroid(built.field)
+    j = np.zeros((2, 2))
+    j_rays = np.zeros((2, 2))
+    for axis in (0, 1):
+        delta = DELTA_PER_PATCH * extent_mm[axis]
+        if delta <= 0.0 or c0 is None:
+            continue
+        xy = (delta, 0.0) if axis == 0 else (0.0, delta)
+        c1 = centroid(built.replay(make_input(xy)))
+        if c1 is not None:
+            j[:, axis] = ((c1[0] - c0[0]) / delta, (c1[1] - c0[1]) / delta)
+        hits = rays.beam(np.array([[-xy[0], -xy[1]], [xy[0], xy[1]]]))[0]
+        j_rays[:, axis] = (hits[1] - hits[0]) / (2.0 * delta)
+    hit, slopes, opl = rays.beam(emitters)
+    n = built.field.n
+    t0 = 1e3 * (opl - rays.opl_mm - n * np.sum(slopes * hit, axis=1))
+    tilt = np.column_stack([t0, 1e3 * n * slopes[:, 0], 1e3 * n * slopes[:, 1]])
+    return L5Arm(j, j_rays, j_scale * (emitters @ j.T), tilt)
+
+
+def tilt_values(tilt: F64, xi: F64, eta: F64) -> F64:
+    """One emitter's L5 ``τ`` (µm) at the points ``(ξ′, η′)``."""
+    return tilt[0] + tilt[1] * xi + tilt[2] * eta
+
+
+def _cubic_weights(t: F64) -> NDArray[np.float32]:
+    t2, t3 = t * t, t * t * t
+    return np.stack(
+        [
+            (1.0 - t) ** 3 / 6.0,
+            (3.0 * t3 - 6.0 * t2 + 4.0) / 6.0,
+            (-3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0) / 6.0,
+            t3 / 6.0,
+        ]
+    ).astype(np.float32)
+
+
+class ShiftedEnvelope:
+    """One arm's on-axis ``û`` at one node, prefiltered once, sampled at the detector's points minus an emitter's shift:
+    the cubic B-spline of ``compose.InterpMap`` in two passes. ``xi``, ``eta`` are the detector's ``(ξ′, η′)``. Refuses
+    (``LevelNotAvailable``) a detector not along the field's axes."""
+
+    PAD = 2
+
+    def __init__(self, field: Field, xi: F64, eta: F64, scale: float = 1.0) -> None:
+        tol = SEPARABLE_TOL * field.dx
+        if float(np.max(np.ptp(xi, axis=0))) > tol or float(np.max(np.ptp(eta, axis=1))) > tol:
+            raise LevelNotAvailable("L5: the detector is not along the field's axes")
+        u = np.asarray(field.u)
+        coeff = np.empty(u.shape, FIELD_DTYPE)
+        coeff.real = ndimage.spline_filter(u.real, order=3, mode="mirror", output=np.float32)
+        coeff.imag = ndimage.spline_filter(u.imag, order=3, mode="mirror", output=np.float32)
+        self.padded = np.pad(coeff, self.PAD, mode="reflect")
+        self.dx, self.dy = field.dx, field.dy
+        self.ny, self.nx = u.shape
+        self.xi1, self.eta1 = np.asarray(xi[0, :]), np.asarray(eta[:, 0])
+        self.scale = np.float32(scale)
+
+    def at(self, cx: float, cy: float) -> NDArray[np.complex64]:
+        """``û_{a,0}(ξ′ − cx, η′ − cy)`` on the detector's grid, 0 outside the field's window."""
+        fx = (self.xi1 - cx) / self.dx + self.nx // 2
+        fy = (self.eta1 - cy) / self.dy + self.ny // 2
+        x_in = (fx >= 0.0) & (fx <= self.nx - 1)
+        y_in = (fy >= 0.0) & (fy <= self.ny - 1)
+        ix = np.floor(np.where(x_in, fx, 0.0)).astype(np.int64)
+        iy = np.floor(np.where(y_in, fy, 0.0)).astype(np.int64)
+        wx = _cubic_weights(np.where(x_in, fx - ix, 0.0))
+        wy = _cubic_weights(np.where(y_in, fy - iy, 0.0))
+        cols = ix + self.PAD - 1
+        rows = iy + self.PAD - 1
+        low, high = int(rows.min()), int(rows.max()) + 4
+        band = self.padded[low:high]
+        along_x = wx[0][None, :] * band.take(cols, axis=1)
+        for tap in range(1, 4):
+            along_x += wx[tap][None, :] * band.take(cols + tap, axis=1)
+        out = wy[0][:, None] * along_x.take(rows - low, axis=0)
+        for tap in range(1, 4):
+            out += wy[tap][:, None] * along_x.take(rows - low + tap, axis=0)
+        out[~y_in, :] = 0.0
+        out[:, ~x_in] = 0.0
+        return self.scale * out
+
+
 # --- L3 ------------------------------------------------------------------------------------------------------------
 
 
@@ -475,10 +608,12 @@ def lut_term(
     lut: cmp.CarrierFreeLUT,
     sigma_k: float,
     tau_ab_um: F64 | None,
+    *,
+    residual_holds_tau: bool = True,
 ) -> NDArray[np.complex128]:
     """``amp_a·amp_b*·e^{+i2πσ_K τ_ab}·Γ_K(Δ_ab + τ_ab)``: the residuals hold ``−2πσ_K τ``, ``Γ`` puts it back per σ.
-    With ``tau_ab_um = None`` this is plain L1, ``amp_a·amp_b*·Γ_K(Δ_ab)``. ``c_a c_b*`` and ``OPL_ab`` are inside the
-    LUT."""
+    With ``tau_ab_um = None`` this is plain L1, ``amp_a·amp_b*·Γ_K(Δ_ab)``; L5's envelopes hold no τ at all
+    (``residual_holds_tau=False``). ``c_a c_b*`` and ``OPL_ab`` are inside the LUT."""
     delta_um = 1e3 * cmp.opd_map(a, b)
     if tau_ab_um is not None:
         delta_um = delta_um + tau_ab_um
@@ -487,22 +622,42 @@ def lut_term(
 
     def fill(r: slice) -> None:
         out[r] = a.amp[r].astype(np.complex128) * np.conj(b.amp[r].astype(np.complex128)) * lut(delta_um[r])
-        if tau_ab_um is not None:
+        if tau_ab_um is not None and residual_holds_tau:
             out[r] *= np.exp(1j * two_pi_sigma * tau_ab_um[r])
 
     cmp.wfft.map_rows(delta_um.shape[0], fill)
     return out
 
 
+def nodes_reach(band: Band, n_env: int) -> float:
+    """How far from its nearest node a σ of the band can lie, for the nodes of ``envelope_nodes``."""
+    nodes = envelope_nodes(band, n_env)
+    half_spacing = 0.5 * float(np.max(np.diff(nodes))) if nodes.size > 1 else 0.0
+    return max(half_spacing, band.sigma_hi - float(nodes[-1]), float(nodes[0]) - band.sigma_lo)
+
+
 def lut_decision(
-    sigma_max: float, delta_nodes_um: Sequence[F64], lit: NDArray[np.bool_], n_nodes: int, n_sigma_points: int
-) -> tuple[str, float]:
-    """L3's test of plan line 284 on one pair: how far ``Δ_ab(P; σ)`` moves between neighbouring nodes on lit pixels.
-    The hats sit half a spacing away from a node at most, so half the difference is the excursion."""
-    excursion = 0.0
-    for left, right in zip(delta_nodes_um, delta_nodes_um[1:], strict=False):
-        excursion = max(excursion, 0.5 * cmp.opd_excursion_rad(sigma_max, left[lit], right[lit]))
-    return lut_nodes_decision(excursion, n_nodes, n_sigma_points), excursion
+    band: Band, delta_lo_um: F64, delta_hi_um: F64, lit: NDArray[np.bool_], n_env: int, n_sigma_points: int
+) -> dict[str, float | int | str]:
+    """L3's test of plan line 284 on one pair: ``Δ_ab(P; σ)`` taken linear in σ from the band's edges, how far it moves
+    between a σ and its node on the lit pixels. Returns the nodes the test asks for at ``n_env`` or more, and
+    ``"direct"`` (L3 off) once they reach N_σ/2. The excursion at one node, F26's 1.8 rad, is what the first node has to
+    answer."""
+    span = band.sigma_hi - band.sigma_lo
+    slope = float(np.max(np.abs(delta_hi_um - delta_lo_um)[lit])) / span if lit.any() else 0.0
+
+    def excursion(count: int) -> float:
+        return 2.0 * math.pi * band.sigma_hi * slope * nodes_reach(band, count)
+
+    count = max(1, n_env)
+    while lut_nodes_decision(excursion(count), count, n_sigma_points) == "more_nodes":
+        count = count + 1 if count < 3 else 2 * count - 1
+    return {
+        "decision": lut_nodes_decision(excursion(count), count, n_sigma_points),
+        "n_env": count,
+        "excursion_rad": excursion(count),
+        "excursion_given_rad": excursion(max(1, n_env)),
+    }
 
 
 # --- L4 ------------------------------------------------------------------------------------------------------------

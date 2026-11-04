@@ -18,7 +18,7 @@ from proto import compose as cmp
 from proto import metrics as mt
 from proto import references as rf
 from proto.bridge import emitter_input, pipeline, run_arm
-from proto.fringe_job import GridRuleViolation, JobConfig, detector_of, plan_job, run_scene
+from proto.fringe_job import GridRuleViolation, JobConfig, detector_of, l5_validity, plan_job, run_scene
 from proto.scene_path import arm_path, scene_led
 
 from optray.contracts.wave_types import GridSpec
@@ -272,6 +272,27 @@ def test_lut_equals_the_direct_sum_within_its_interpolation_error() -> None:
     assert np.array_equal(lut.arm_intensity[0], direct.arm_intensity[0])
 
 
+def test_l3_rule_on_a_lens_arm_turns_the_lut_off() -> None:
+    """Plan line 284, F26: LA1131's colour moves Δ_ab by more than 0.05 rad at one node, and the nodes the test asks for
+    pass N_σ/2. Direct then, every σ built; with the rule off the job takes the single node it was given."""
+    scene = bs.s_l_b()
+    kwargs = {"field_n": 128, "det_n": 128, "levels": L1_RAW, "n_env": 1, **FAST}
+    ruled = plan_job(scene, JobConfig(l3_rule=True, **kwargs))
+    assert ruled.lut_rule["excursion_given_rad"] > 0.05
+    assert ruled.l3_off
+    assert ruled.node_sigma.size == ruled.spectrum.n
+    free = plan_job(scene, JobConfig(**kwargs))
+    assert free.lut_rule is None
+    assert not free.l3_off
+    assert free.node_sigma.size == 1
+
+
+def test_l3_rule_leaves_a_mirror_scene_alone() -> None:
+    plan = plan_job(bs.s_ts(133.0), JobConfig(field_n=128, det_n=128, levels=L1_PRIME, n_env=1, l3_rule=True, **FAST))
+    assert plan.lut_rule is None
+    assert plan.uses_lut
+
+
 def test_half_integer_u_against_the_sinc() -> None:
     """§6.4: S-S at u = 1.5 with the rule's M, against the area integral, with the shear overlap removed."""
     d_um = bs.d_for_u_um(1.5, 0.2)
@@ -342,6 +363,17 @@ def test_the_rule_on_an_image_plane_sees_the_shift_and_no_slope() -> None:
     assert plan.m == (18, 18)
     assert plan.rule.rule_x.u < 1e-3
     assert not plan.zero_mutual
+
+
+def test_past_the_cap_the_interference_term_goes_and_says_so() -> None:
+    """Plan line 262, AC-34: u > 80 needs more than m_cap = 161. The axis keeps the points intensity needs, the mutual
+    term is 0, and the warning records it; a job that summed it would bring back a false contrast."""
+    scene = bs.s_s(bs.d_for_u_um(90.0, 1.0), far=True)
+    plan = plan_job(scene, JobConfig(surface_model="straight"))
+    assert plan.zero_mutual
+    assert plan.warnings["coherence_undersampled"] == 1
+    assert plan.rule.rule_x.u > 80.0
+    assert plan.m == (15, 15)
 
 
 def test_nyquist_promotes_the_detector_and_records_it() -> None:
@@ -553,11 +585,80 @@ def test_envelope_nodes_and_their_hats() -> None:
     assert accel.envelope_nodes(accel.Band(0.53), 5).tolist() == [1.0 / 0.53]
 
 
-def test_l5_and_l6_are_stubs_until_asked_for() -> None:
-    with pytest.raises(accel.LevelNotAvailable):
-        accel.l5_equiplanar()
+def test_l6_is_a_stub_until_asked_for() -> None:
     with pytest.raises(accel.LevelNotAvailable):
         accel.l6_coarse_detector()
+
+
+L5_MONO = frozenset({"L2", "L4", "L5"})
+
+
+def test_l5_per_emitter_is_the_replay_shifted_and_tilted() -> None:
+    """Complex, so the tilt's sign and piston count too. Over the scene's emitter range; a planted tan-for-sin tilt is
+    what set the far S-S edge at 7e-4 before (``EmitterRays.beam``)."""
+    scene = bs.s_ts(133.0)
+    plan = plan_job(scene, JobConfig(field_n=128, det_n=128, levels=L5_MONO, surface_model="straight"))
+    assert plan.field_tilt_rad <= bs.INPUT_TILT_LIMIT
+    for arm in plan.arms:
+        assert np.max(np.abs(arm.l5.j - arm.l5.j_rays)) < 1e-3  # centroids against rays, J = 1 − L/f = −2.6
+        assert arm.l5.j[0, 0] == pytest.approx(1.0 - 360.0 / 100.0, abs=2e-3)
+    rows = l5_validity(plan, (0.5, 1.0))
+    assert len(rows) == 6
+    assert max(r["rel_l2"] for r in rows) < 1e-4
+    assert not any(r["nyquist"] for r in rows)
+
+
+def test_l5_job_against_brute_force() -> None:
+    """S-S at u = 1.5, the rule's M. No replay at all, and the sum agrees with every emitter replayed."""
+    scene = bs.s_s(bs.d_for_u_um(1.5, 0.2))
+    grid = {"field_n": 128, "det_n": 128, "m": (23, 3), "surface_model": "straight"}
+    brute = run_scene(scene, JobConfig(**grid))
+    fast = run_scene(scene, JobConfig(levels=L5_MONO, **grid))
+    assert fast.n_replays == 0
+    assert brute.n_replays == 2 * (23 * 3 - 1)
+    assert mt.rel_l2(fast.intensity, brute.intensity) < 2e-4
+    assert mt.rel_l2(fast.mutual[(0, 1)], brute.mutual[(0, 1)]) < 2e-3
+
+
+def test_l5_with_the_spectrum() -> None:
+    """S-TS: L5 on L1 + L3 and on L0, against L0, at the rule's N_σ and a shear where τ_ab matters."""
+    scene = bs.s_ts(400.0, bs.delta_t_for_opd_mm(4.0, 400.0))
+    grid = {"field_n": 128, "det_n": 128, "m": (9, 3), "surface_model": "straight"}
+    brute = run_scene(scene, JobConfig(**grid))
+    on_l0 = run_scene(scene, JobConfig(levels=L5_MONO, **grid))
+    on_lut = run_scene(scene, JobConfig(levels=L1_RAW | {"L5"}, n_env=1, **grid))
+    assert mt.rel_l2(on_l0.mutual[(0, 1)], brute.mutual[(0, 1)]) < 2e-3
+    assert mt.rel_l2(on_lut.intensity, brute.intensity) < 5e-3
+
+
+def test_l5_with_a_wrong_j_is_caught() -> None:
+    """Plan line 286's control on the balanced scene, where area V is 1 for all of them: the walked beam shows in the
+    intensity. J × 0 is F41's defect of no beam shift; with J × 0.5 half of it."""
+    scene = bs.s_w_lowtilt()
+    grid = {"field_n": 256, "det_n": 256, "surface_model": "straight", "levels": L5_MONO}
+    brute = run_scene(scene, JobConfig(field_n=256, det_n=256, surface_model="straight"))
+    good = run_scene(scene, JobConfig(**grid))
+    assert good.n_replays == 0
+    assert mt.rel_l2(good.intensity, brute.intensity) < 1e-3
+    assert mt.rel_l2(run_scene(scene, JobConfig(l5_j_scale=0.5, **grid)).intensity, brute.intensity) > 5e-3
+    assert mt.rel_l2(run_scene(scene, JobConfig(l5_j_scale=0.0, **grid)).intensity, brute.intensity) > 5e-3
+
+
+def test_l5_refuses_a_path_it_does_not_model() -> None:
+    scene = bs.s_ts(133.0)
+    narrowed = replace(scene, parts=tuple(replace(p, radius_mm=6.0) if p.id == "Ta2" else p for p in scene.parts))
+    with pytest.raises(accel.LevelNotAvailable, match="iris"):
+        plan_job(narrowed, JobConfig(field_n=128, det_n=128, m=(3, 3), levels=L5_MONO, surface_model="straight"))
+
+
+def test_l5_stays_out_of_every_other_jobs_key() -> None:
+    """A checkpoint keyed before L5 existed stays valid: the key of a job without it did not change."""
+    plain = JobConfig(field_n=256, det_n=256, surface_model="straight").key()
+    assert "l5_j_scale" not in plain
+    assert "l3_rule" not in plain
+    with_l5 = JobConfig(field_n=256, det_n=256, surface_model="straight", levels=L5_MONO, l5_j_scale=0.5).key()
+    assert with_l5["l5_j_scale"] == 0.5
+    assert "L5" in with_l5["levels"]
 
 
 def test_unknown_levels_and_defects_are_refused() -> None:
@@ -565,6 +666,11 @@ def test_unknown_levels_and_defects_are_refused() -> None:
         JobConfig(levels=frozenset({"L9"}))
     with pytest.raises(ValueError, match="unknown defect"):
         JobConfig(defect="nope")
+    with pytest.raises(ValueError, match="unknown defect"):
+        JobConfig(defect="no_window+nope")
+    both = JobConfig(defect="d_max_spread_cap+no_window")
+    assert both.has_defect("no_window") and both.has_defect("d_max_spread_cap")
+    assert not JobConfig().has_defect("no_window")
     with pytest.raises(ValueError, match="sit on top of L1"):
         JobConfig(levels=frozenset({"L3"}))
 
