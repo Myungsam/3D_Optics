@@ -18,8 +18,9 @@ the file. ``reverse``: the file walked backwards against the flipped prescriptio
 ``mirror_fold`` from ``Mirror`` and ``Detector``.
 
 Also measured: F35 and F36 again (rule 6), the ``[ac50].max_rel_l2_bridge`` candidates (``input_field`` against the
-analysis segment, plan line 310), and the negative controls. A failure of a recomposed placement is a note, not this
-row's verdict.
+analysis segment, plan line 310), the negative controls, and every arm of every scene of ``tests/data/bench_scenes.py``
+against that scene test's own ray kernel, with one scan point per scene run through ``run_arm``. A failure of a
+recomposed placement or a scene is a note, not this row's verdict.
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ from proto.bridge import (
     PathSystem,
     ZmxSpan,
     build_path_system,
+    chief_opl_mm,
     chief_ray,
     default_glass,
     frame_at,
@@ -51,6 +53,7 @@ from proto.bridge import (
     run_arm,
     whole_file,
 )
+from proto.scene_path import arm_path, resolved
 from scipy.ndimage import map_coordinates
 
 import optray.wave.pipeline as pl
@@ -62,6 +65,8 @@ from optray.geometry.frames import decenter_transform, surface_frames
 from optray.sources.gsm_pipeline import _gauss_mode
 from optray.trace.tracer import trace
 from optray.zmx.load import load_zmx
+from tests.data.bench_scenes import all_cases
+from tests.unit.infra.test_bench_scenes import chief_leaf
 
 WL = 0.6328
 WAIST_S = -20.0
@@ -554,6 +559,54 @@ def ac50_cases() -> list[dict[str, Any]]:
     return [{"file": n, "w0": w, "waist": sw, "grid": g} for n, w, sw in cases for g in grids]
 
 
+# ---- every arm of every scene against the scene test's ray kernel ------------------------------------------------
+
+
+def scenes_against_kernel() -> dict[str, Any]:
+    """Chief ray of the bridge against the scene test's own kernel, in the bench; one scan point per scene also runs."""
+    worst_q, worst_d, worst_opl, arms = 0.0, 0.0, 0.0, 0
+    worst_gap = 0.0
+    rejected, runs = [], []
+    seen: set[str] = set()
+    for label, raw in all_cases():
+        scene = resolved(raw)
+        oblique = label.startswith("E1g-pair")
+        for arm in scene.arms:
+            arms += 1
+            path = arm_path(scene, arm, BenchOptions(allow_oblique_paraxial=oblique))
+            if isinstance(path, BridgeRejected):
+                rejected.append({"scene": label, "arm": list(arm.path), "code": path.code, "reason": path.reason})
+                continue
+            chief = chief_ray(path)
+            leaf = chief_leaf(scene, arm)
+            hit = (path.T_path @ np.array([*chief.pos[-1, 0], 1.0]))[:3]
+            worst_q = max(worst_q, float(np.abs(hit - np.asarray(leaf.q)).max()))
+            worst_d = max(worst_d, float(np.abs(path.T_path[:3, :3] @ chief.dir[-1, 0] - np.asarray(leaf.d)).max()))
+            if not oblique:
+                worst_opl = max(worst_opl, abs(chief_opl_mm(path) - leaf.opl))
+            if scene.name in seen:
+                continue
+            run = run_arm(path, GridSpec(n=128, preview_n=128, n_max=256))
+            if isinstance(run, BridgeRejected):
+                rejected.append({"scene": label, "arm": list(arm.path), "code": run.code, "reason": run.reason})
+            else:
+                if not oblique:
+                    worst_gap = max(worst_gap, run.chief_gap_mm)
+                runs.append(
+                    {"scene": label, "n": run.field.u.shape[0], "warnings": sorted({c for c, _ in run.warnings})}
+                )
+        seen.add(scene.name)
+    return {
+        "arms": arms,
+        "q_mm": worst_q,
+        "d": worst_d,
+        "opl_mm": worst_opl,
+        "chief_gap_mm": worst_gap,
+        "rejected": rejected,
+        "runs": len(runs),
+    }
+
+
 # ---- negative controls ---------------------------------------------------------------------------------------------
 
 
@@ -859,6 +912,8 @@ def main() -> None:
         ]
         review_rows = cached("ac50_review", {}, lambda: {"rows": ac50_review_formula()})["rows"]
         print("ac50 done", flush=True)
+        scene_rows = cached("scenes", {}, scenes_against_kernel)
+        print("scenes done", flush=True)
         negative = controls()
 
     rejected = [r for r in copy_rows if "rejected" in r]
@@ -977,7 +1032,15 @@ def main() -> None:
         "AC-50b 후보는 extent_apertures=False 기준이다. "
         "이 파일들과 빔 크기에서 규칙 6이 넣은 구경은 params.ac50의 rule6_added 열에 있다.",
         "격자가 다른 평면의 세기 rel L2는 3차 스플라인 보간을 거친 값이다(other_grid_planes). "
-        "초점 근처 값은 보간 오차를 포함할 수 있다.",
+        "보간만의 오차는 각 행의 interpolation_floor에 있다.",
+        "규칙 7 추가: 축 위 발광점의 축 광선이 접힌 경로의 stop 중심을 지나면 앵커를 stop으로 쓴다. "
+        "같은 광선인데 조준 잔차가 없다(S-L-B에서 조준은 콜리메이터에 h = 9.6e-10 mm를 남겨 문턱 1e-12에 걸렸다). "
+        "계획 문구와 다르므로 lead 확인 필요.",
+        "규칙 6 해석: LED의 w는 파이프라인 pilot(원뿔 전체, 3θ·r)이 아니라 1/e² 반경 r·tan θ다. "
+        "그래야 5w로 만든 부품에 구경이 안 붙는다. 계획의 'pilot 1/e² 반경'과 문구가 다르므로 lead 확인 필요.",
+        f"장면 {scene_rows['arms']}개 팔의 주광선은 장면 시험의 독립 광선 코드와 일치한다: "
+        f"위치 {scene_rows['q_mm']:.1e} mm, 방향 {scene_rows['d']:.1e}, OPL {scene_rows['opl_mm']:.1e} mm. "
+        f"장면당 한 점은 run_arm까지 돌렸다({scene_rows['runs']}개 팔).",
     ]
     checked = {
         "rigid_pose": {
@@ -1024,6 +1087,7 @@ def main() -> None:
         "f36": f36_rows,
         "ac50": ac50_rows,
         "ac50_review": review_rows,
+        "scenes_vs_kernel": scene_rows,
     }
     common.write_result(
         "E1a",
@@ -1045,7 +1109,8 @@ def main() -> None:
     print("recomposed", recomposed_worst)
     print("f35", f35_rows)
     print("f36", f36_rows)
-    print("ac50 worst", measured, "proposal", proposed)
+    print("ac50 worst", measured, "proposal", proposed, "without the hard clip", unclipped)
+    print("scenes", scene_rows)
 
 
 if __name__ == "__main__":
