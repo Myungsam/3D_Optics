@@ -18,11 +18,16 @@ What each number is:
   processes; the slower of the two decides. ``cold_disk`` adds the time to read the same bytes past the file cache,
   which a first run after a reboot pays and no run here can reproduce.
 - Round trip: a part list with closed-form vertices, centroids and volumes (``analytic_part``, numpy only), written and
-  read back by OCP in other processes. ``noise`` is the same comparison before writing: what the estimator gives with
-  no file involved. The rewrite case reads a file and writes it again, on every family, and compares both generations.
+  read back by OCP in other processes. ``before_writing`` is the same comparison with no file involved: what the
+  estimator gives by itself. The rewrite case reads a file and writes it again, on every family, and compares both
+  generations.
 - Mesh: signed volume against ``|dV| <= deflection x area``, what a mesh within the deflection everywhere would meet;
   bounds against closed forms; welded edges; and on spheres the distance of vertices from the true surface and the
   direction of the normals. How far triangle centres leave a sphere is reported only: the plan sets no limit on it.
+
+Recovery, the row's 공차 조정: when ``DEFAULT`` misses a limit of the timed section, the same samples run at
+``RECOVERY``, and the result says which deflection the limits were met at. No limit moves. A miss at both is 사용자 보고
+from an official run, and 미완료 from a provisional one, whose one thread on a shared PC cannot settle a time.
 
 Negative controls are planted defects, each of which a criterion above must catch; see ``negative_controls``.
 Quick runs (``OPTRAY_BENCH_QUICK=1``) use one small file and always report ``미완료``.
@@ -57,7 +62,7 @@ LIMIT_TRIANGLES = 800_000
 LIMIT_CACHE_S = 0.2
 LIMIT_ROUND_TRIP_MM = 1e-6
 
-REV = 4  # in every checkpoint key and file manifest: raise it when the child or a measurement changes
+REV = 5  # in every checkpoint key and file manifest: raise it when the child or a measurement changes
 TIMED_THREADS = 4
 TARGET_BYTES = 2_000_000
 SCALE_BYTES = (200_000, 10_000_000, 50_000_000)
@@ -65,6 +70,9 @@ COLD_SAMPLES = 5
 WARM_SAMPLES = 20
 FRESH_SAMPLES = 5
 DEFAULT = sc.MeshSettings(linear_mm=0.02, angular_rad=0.2, budget=LIMIT_TRIANGLES)
+RECOVERY = sc.MeshSettings(linear_mm=0.05, angular_rad=0.35, budget=LIMIT_TRIANGLES)
+RECOVERY_SUFFIX = " (공차 조정)"
+PLAN_TIMING = ("2 MB STEP 첫 가져오기", "삼각형 수", "예산을 넘긴 가져오기 수", "캐시 적중")
 SWEEP = ((0.1, 0.5), (0.05, 0.35), (0.02, 0.2), (0.01, 0.1), (0.002, 0.05))
 IMPORT_TIMEOUT_S = 600.0
 CYCLES = {
@@ -1311,7 +1319,9 @@ def cold_disk(cache_file: Path, report_binaries: list[str]) -> dict[str, Any]:
     return out
 
 
-def timed_rows(files: dict[str, dict[str, Any]], folder: Path, threads: int, samples: int) -> tuple[dict, list, list]:
+def timed_rows(
+    files: dict[str, dict[str, Any]], folder: Path, threads: int, samples: int, settings: sc.MeshSettings
+) -> tuple[dict, list, list]:
     """The clocks the limits judge. Runs inside ``timed_section``; other work stays out of it."""
     rows: dict[str, Any] = {}
     all_import_ms: list[float] = []
@@ -1319,12 +1329,96 @@ def timed_rows(files: dict[str, dict[str, Any]], folder: Path, threads: int, sam
     cache = folder / "timed-cache"
     for family, entry in files.items():
         path = Path(entry["path"])
-        runs = [cold_import(path, cache, DEFAULT, threads) for _ in range(samples)]
-        hit = cache_hits(path, cache, DEFAULT, WARM_SAMPLES, 1 if common.quick() else FRESH_SAMPLES)
+        runs = [cold_import(path, cache, settings, threads) for _ in range(samples)]
+        hit = cache_hits(path, cache, settings, WARM_SAMPLES, 1 if common.quick() else FRESH_SAMPLES)
         all_import_ms += [run["wall_s"] * 1e3 for run in runs]
         all_cache_ms += [value * 1e3 for value in hit["warm_s"] + hit["fresh_s"]]
         rows[family] = {"bytes": entry["bytes"], "n_parts": entry["n"], "runs": runs, "hit": hit}
     return rows, all_import_ms, all_cache_ms
+
+
+def limits_met(rows: dict[str, Any]) -> bool:
+    """Whether these rows of ``timed_rows`` meet every limit of the plan row that has a clock or a count."""
+    runs = [run for row in rows.values() for run in row["runs"]]
+    return (
+        max(run["wall_s"] for run in runs) <= LIMIT_IMPORT_S
+        and max(run["triangles"] for run in runs) <= LIMIT_TRIANGLES
+        and all(run["budget_met"] for run in runs)
+        and max(row["hit"]["max_s"] for row in rows.values()) <= LIMIT_CACHE_S
+    )
+
+
+def _timing_criteria(
+    rows: dict[str, Any], settings: sc.MeshSettings, threads: int, suffix: str
+) -> list[common.Criterion]:
+    C = common.Criterion
+    slowest = max(rows, key=lambda f: max(run["wall_s"] for run in rows[f]["runs"]))
+    densest = max(rows, key=lambda f: max(run["triangles"] for run in rows[f]["runs"]))
+    slowest_hit = max(rows, key=lambda f: rows[f]["hit"]["max_s"])
+    mode = "official" if common.official() else "provisional"
+    over_budget = sum(not run["budget_met"] for row in rows.values() for run in row["runs"])
+    return [
+        C(
+            PLAN_TIMING[0] + suffix,
+            max(run["wall_s"] for run in rows[slowest]["runs"]),
+            LIMIT_IMPORT_S,
+            "<=",
+            case=slowest,
+            unit="s",
+            note=f"{mode}, 메시 스레드 {threads}, 자식 시작 포함, 파일군 전체의 최댓값",
+        ),
+        C(
+            PLAN_TIMING[1] + suffix,
+            max(run["triangles"] for run in rows[densest]["runs"]),
+            LIMIT_TRIANGLES,
+            "<=",
+            case=densest,
+            unit="개",
+            note=f"요청 편차 {settings.linear_mm} mm, {settings.angular_rad} rad; 넘으면 예산 단계가 키운다",
+        ),
+        C(PLAN_TIMING[2] + suffix, over_budget, 0, "=="),
+        C(
+            PLAN_TIMING[3] + suffix,
+            rows[slowest_hit]["hit"]["max_s"],
+            LIMIT_CACHE_S,
+            "<=",
+            case=slowest_hit,
+            unit="s",
+            note=f"{mode}, 같은 프로세스 반복과 새 프로세스 첫 호출의 최댓값",
+        ),
+    ]
+
+
+def _verdict(
+    criteria: list[common.Criterion],
+    controls_ok: bool,
+    *,
+    recovered: bool,
+    real_given: bool,
+    quick: bool,
+    official: bool,
+) -> tuple[str, list[str]]:
+    """The proposed verdict and the recovery actions taken: see the module docstring and plan line 412."""
+    actions = [] if real_given else ["실물 마운트 없음: 합성 파일만 측정, step_real_mount = 미검증 (계획 412, 864행)"]
+    planned = [c for c in criteria if c.name in PLAN_TIMING]
+    adjusted = [c for c in criteria if c.name.endswith(RECOVERY_SUFFIX)]
+    others = [c for c in criteria if c not in planned and c not in adjusted and c.name != "step_real_mount"]
+    plan_met = all(c.passed for c in planned)
+    adjusted_met = recovered and all(c.passed for c in adjusted)
+    if not plan_met and adjusted_met:
+        actions.append(
+            f"공차 조정: 편차 {DEFAULT.linear_mm} mm, {DEFAULT.angular_rad} rad에서 한도를 넘어 "
+            f"{RECOVERY.linear_mm} mm, {RECOVERY.angular_rad} rad로 측정 (계획 412)"
+        )
+    if quick:
+        return "미완료", actions
+    if not all(c.passed for c in others) or not controls_ok:
+        return "사용자 보고", actions
+    if not plan_met and not adjusted_met:
+        return ("사용자 보고" if official else "미완료"), actions
+    if real_given and not next(c for c in criteria if c.name == "step_real_mount").passed:
+        return "사용자 보고", actions
+    return ("복구" if actions else "합격"), actions
 
 
 def _criteria(
@@ -1334,12 +1428,9 @@ def _criteria(
     parent_ocp: list[str],
     threads: int,
     real: dict[str, Any] | None,
+    recovered: dict[str, Any] | None = None,
 ) -> list[common.Criterion]:
     C = common.Criterion
-    slowest = max(timed, key=lambda f: max(run["wall_s"] for run in timed[f]["runs"]))
-    densest = max(timed, key=lambda f: max(run["triangles"] for run in timed[f]["runs"]))
-    slowest_hit = max(timed, key=lambda f: timed[f]["hit"]["max_s"])
-    mode = "official" if common.official() else "provisional"
     rt = acc["round_trip"]
     fam = acc["families"]
     file_rows = {name: row["file"] for name, row in rt.items()}
@@ -1351,42 +1442,18 @@ def _criteria(
     worst_mesh = max(rt, key=lambda n: rt[n]["mesh"]["prismatic_aabb_mm"])
     all_volume = [rt[n]["mesh"]["volume_over_bound"] for n in rt] + [fam[f]["mesh"]["volume_over_bound"] for f in fam]
     all_open = [rt[n]["mesh"]["open_edges"] for n in rt] + [fam[f]["mesh"]["open_edges"] for f in fam]
+    for row in acc.get("families_recovery", {}).values():
+        all_volume.append(row["volume_over_bound"])
+        all_open.append(row["open_edges"])
     counts = [row["part_count_error"] for row in (*file_rows.values(), *rewrite_rows.values())]
     for row in fam.values():
         for generation in (row["generations"], row["generations_rewrite"]):
             counts += [generation["part_count_error"], generation["face_count_error"]]
     spheres = [row["mesh"] for row in rt.values()]
     mismatches = [f"{family}: {name}" for family, row in fam.items() for name in row["array_mismatches"]]
-    over_budget = sum(not run["budget_met"] for row in timed.values() for run in row["runs"])
     criteria = [
-        C(
-            "2 MB STEP 첫 가져오기",
-            max(run["wall_s"] for run in timed[slowest]["runs"]),
-            LIMIT_IMPORT_S,
-            "<=",
-            case=slowest,
-            unit="s",
-            note=f"{mode}, 메시 스레드 {threads}, 자식 시작 포함, 파일군 전체의 최댓값",
-        ),
-        C(
-            "삼각형 수",
-            max(run["triangles"] for run in timed[densest]["runs"]),
-            LIMIT_TRIANGLES,
-            "<=",
-            case=densest,
-            unit="개",
-            note=f"요청 편차 {DEFAULT.linear_mm} mm, {DEFAULT.angular_rad} rad; 넘으면 예산 단계가 키운다",
-        ),
-        C("예산을 넘긴 가져오기 수", over_budget, 0, "=="),
-        C(
-            "캐시 적중",
-            timed[slowest_hit]["hit"]["max_s"],
-            LIMIT_CACHE_S,
-            "<=",
-            case=slowest_hit,
-            unit="s",
-            note=f"{mode}, 같은 프로세스 반복과 새 프로세스 첫 호출의 최댓값",
-        ),
+        *_timing_criteria(timed, DEFAULT, threads, ""),
+        *([] if recovered is None else _timing_criteria(recovered, RECOVERY, threads, RECOVERY_SUFFIX)),
         C("왕복 부품 수와 면 수 차이", max(counts), 0, "==", note="해석 장면과 파일군, 쓰기와 재내보내기 모두"),
         C(
             "왕복 위치: 꼭짓점 vs 해석해",
@@ -1521,42 +1588,49 @@ def main(argv: list[str] | None = None) -> int:
         scale_rows = [] if quick else scaling(work, threads)
         real = None if args.real_mount is None else real_mount_row(args.real_mount, work, threads)
 
+    recovered = None
+    recovery_ms: list[float] = []
+    recovery_cache_ms: list[float] = []
     with common.timed_section() as record:
         with common.cpu_slots(1):
-            timed, import_ms, cache_ms = timed_rows(files, work, threads, samples)
+            timed, import_ms, cache_ms = timed_rows(files, work, threads, samples, DEFAULT)
+            if not limits_met(timed):
+                recovered, recovery_ms, recovery_cache_ms = timed_rows(files, work, threads, samples, RECOVERY)
     timing = record.timing(
         samples_ms=import_ms,
         cache_samples_ms=cache_ms,
         cache_max_ms=max(cache_ms),
         threads=threads,
+        recovery_samples_ms=recovery_ms,
+        recovery_cache_samples_ms=recovery_cache_ms,
     )
-    dense = max(timed, key=lambda f: timed[f]["hit"]["triangles"])
-    disk = cold_disk(
-        sc.cache_file(work / "timed-cache", sc.file_sha256(files[dense]["path"]), DEFAULT),
-        _ocp_binaries(small, work / "binaries"),
-    )
+    with common.cpu_slots(1):
+        if recovered is not None:
+            acc["families_recovery"] = {
+                family: mesh_vs_facts(fresh_import(Path(entry["path"]), work / "recovery", RECOVERY, 1), entry["gen0"])
+                for family, entry in files.items()
+            }
+        dense = max(timed, key=lambda f: timed[f]["hit"]["triangles"])
+        disk = cold_disk(
+            sc.cache_file(work / "timed-cache", sc.file_sha256(files[dense]["path"]), DEFAULT),
+            _ocp_binaries(small, work / "binaries"),
+        )
 
     parent_ocp = sc.ocp_in_process()
-    criteria = _criteria(timed, acc, [determinism_row, family_determinism], parent_ocp, threads, real)
-    hard_passed = all(c.passed for c in criteria if c.name != "step_real_mount")
-    controls_passed = all(control["ok"] for control in controls)
-    if quick:
-        verdict = "미완료"
-    elif not hard_passed or not controls_passed:
-        verdict = "사용자 보고"
-    elif real is None:
-        verdict = "복구"
-    else:
-        verdict = "합격" if next(c for c in criteria if c.name == "step_real_mount").passed else "사용자 보고"
+    criteria = _criteria(timed, acc, [determinism_row, family_determinism], parent_ocp, threads, real, recovered)
+    verdict, recovery_actions = _verdict(
+        criteria,
+        all(control["ok"] for control in controls),
+        recovered=recovered is not None,
+        real_given=real is not None,
+        quick=quick,
+        official=common.official(),
+    )
+    adopted = RECOVERY if recovered is not None and limits_met(recovered) else DEFAULT
 
     detail = {
-        "timed": {
-            family: {
-                **{key: value for key, value in row.items() if key != "hit"},
-                "hit": {key: value for key, value in row["hit"].items()},
-            }
-            for family, row in timed.items()
-        },
+        "timed": timed,
+        "timed_recovery": recovered,
         "accuracy": acc,
         "determinism": {"small": determinism_row, "family": family_determinism, "ladder": ladder},
         "paths": paths,
@@ -1567,16 +1641,13 @@ def main(argv: list[str] | None = None) -> int:
         "real_mount": real,
     }
     common.write_detail("E8", detail)
-    slowest = max(timed, key=lambda f: max(run["wall_s"] for run in timed[f]["runs"]))
     common.write_result(
         "E8",
         verdict,
-        _summary(timed, slowest, criteria, verdict, threads),
+        _summary(timed, recovered, criteria, verdict, threads),
         criteria,
-        recovery=[]
-        if real is not None
-        else ["실물 마운트 없음: 합성 파일만 측정, step_real_mount = 미검증 (계획 412, 864행)"],
-        proposals=_proposals(),
+        recovery=recovery_actions,
+        proposals=_proposals(adopted),
         negative_controls=controls,
         checked_range=_checked_range(files, timed, acc, paths, scale_rows, threads),
         timing=timing,
@@ -1586,13 +1657,25 @@ def main(argv: list[str] | None = None) -> int:
                 "angular_rad": DEFAULT.angular_rad,
                 "budget": DEFAULT.budget,
             },
+            "recovery_settings": {"linear_mm": RECOVERY.linear_mm, "angular_rad": RECOVERY.angular_rad},
+            "recovery_measured": recovered is not None,
             "files": {f: {"bytes": e["bytes"], "n_parts": e["n"], "sha256": e["sha256"]} for f, e in files.items()},
             "samples": {"cold": samples, "warm": WARM_SAMPLES, "fresh": 1 if quick else FRESH_SAMPLES},
             "real_mount": None if args.real_mount is None else str(args.real_mount),
             "work_dir": str(work),
         },
         notes_ko=_notes(
-            timed, acc, determinism_row, family_determinism, ladder, paths, sweep_rows, scale_rows, disk, threads
+            timed,
+            recovered,
+            acc,
+            determinism_row,
+            family_determinism,
+            ladder,
+            paths,
+            sweep_rows,
+            scale_rows,
+            disk,
+            threads,
         ),
     )
     leaked = sc.ocp_in_process()
@@ -1613,28 +1696,34 @@ def _earlier_sweep() -> list[dict[str, Any]]:
     return json.loads(path.read_text(encoding="utf-8")).get("sweep", [])
 
 
-def _summary(timed: dict, slowest: str, criteria: list, verdict: str, threads: int) -> str:
-    wall = max(run["wall_s"] for run in timed[slowest]["runs"])
-    triangles = max(run["triangles"] for row in timed.values() for run in row["runs"])
-    hit = max(row["hit"]["max_s"] for row in timed.values())
+def _measured(rows: dict) -> str:
+    wall = max(run["wall_s"] for row in rows.values() for run in row["runs"])
+    triangles = max(run["triangles"] for row in rows.values() for run in row["runs"])
+    hit = max(row["hit"]["max_s"] for row in rows.values())
+    return f"첫 가져오기 최대 {wall:.2f} s, 삼각형 최대 {triangles:,}, 캐시 적중 최대 {hit * 1e3:.1f} ms"
+
+
+def _summary(timed: dict, recovered: dict | None, criteria: list, verdict: str, threads: int) -> str:
     failed = [c.name for c in criteria if not c.passed and c.name != "step_real_mount"]
     state = "합성 파일 한도 모두 통과" if not failed else f"불합격: {', '.join(failed)}"
+    mode = "공식" if common.official() else "잠정"
+    adjusted = "" if recovered is None else f"; {RECOVERY.linear_mm}/{RECOVERY.angular_rad}: {_measured(recovered)}"
     return (
-        f"{state}: 2 MB 첫 가져오기 최대 {wall:.2f} s (한도 {LIMIT_IMPORT_S:g}, 메시 스레드 {threads}), "
-        f"삼각형 최대 {triangles:,} (한도 {LIMIT_TRIANGLES:,}), "
-        f"캐시 적중 최대 {hit * 1e3:.1f} ms (한도 {LIMIT_CACHE_S * 1e3:g}); 판정 {verdict}"
+        f"{state}. {mode}, 메시 스레드 {threads}, 2 MB, "
+        f"{DEFAULT.linear_mm}/{DEFAULT.angular_rad}: {_measured(timed)}{adjusted} "
+        f"(한도 {LIMIT_IMPORT_S:g} s, {LIMIT_TRIANGLES:,}, {LIMIT_CACHE_S * 1e3:g} ms); 판정 {verdict}"
     )
 
 
-def _proposals() -> dict[str, Any]:
+def _proposals(adopted: sc.MeshSettings) -> dict[str, Any]:
     return {
         "ac57.max_import_s": LIMIT_IMPORT_S,
         "ac57.max_triangles": LIMIT_TRIANGLES,
         "ac57.max_cache_s": LIMIT_CACHE_S,
         "ac57.max_bbox_mm": LIMIT_ROUND_TRIP_MM,
         "ac58.max_pos_mm": LIMIT_ROUND_TRIP_MM,
-        "ac57.linear_deflection_mm": DEFAULT.linear_mm,
-        "ac57.angular_deflection_rad": DEFAULT.angular_rad,
+        "ac57.linear_deflection_mm": adopted.linear_mm,
+        "ac57.angular_deflection_rad": adopted.angular_rad,
         "ac57.child_threads": TIMED_THREADS,
         "ac57.step_real_mount": "미검증",
     }
@@ -1665,8 +1754,27 @@ def _checked_range(files: dict, timed: dict, acc: dict, paths: dict, scale_rows:
     }
 
 
+def _family_notes(rows: dict, settings: sc.MeshSettings) -> list[str]:
+    notes = []
+    for family, row in rows.items():
+        wall = [run["wall_s"] for run in row["runs"]]
+        last = row["runs"][-1]
+        phases = last["phases"]
+        meshed = sum(last["level_counts"].values())
+        notes.append(
+            f"{family} ({settings.linear_mm}/{settings.angular_rad}): {row['bytes'] / 1e6:.2f} MB, "
+            f"첫 가져오기 최대 {max(wall):.2f} s, 삼각형 {last['triangles']:,}, 단계 {last['level']}, "
+            f"메시 {phases['triangulate_s']:.2f} s (만든 삼각형 / 남긴 삼각형 {meshed / last['triangles']:.2f}), "
+            f"모으기 {phases['collect_s']:.2f} s, 읽기 {phases['read_transfer_s']:.2f} s, "
+            f"import OCP {phases['import_ocp_s']:.2f} s, 캐시 적중 최대 {row['hit']['max_s'] * 1e3:.1f} ms "
+            f"({row['hit']['cache_bytes'] / 1e6:.1f} MB)"
+        )
+    return notes
+
+
 def _notes(
     timed: dict,
+    recovered: dict | None,
     acc: dict,
     determinism_row: dict,
     family_determinism: dict,
@@ -1677,19 +1785,29 @@ def _notes(
     disk: dict,
     threads: int,
 ) -> list[str]:
-    notes = []
-    for family, row in timed.items():
-        wall = [run["wall_s"] for run in row["runs"]]
-        phases = row["runs"][-1]["phases"]
-        last = row["runs"][-1]
-        notes.append(
-            f"{family}: {row['bytes'] / 1e6:.2f} MB, 첫 가져오기 최대 {max(wall):.2f} s, "
-            f"삼각형 {last['triangles']:,}, 단계 {last['level']}, 메시 {phases['triangulate_s']:.2f} s, "
-            f"읽기 {phases['read_transfer_s']:.2f} s, import OCP {phases['import_ocp_s']:.2f} s, "
-            f"캐시 적중 최대 {row['hit']['max_s'] * 1e3:.1f} ms ({row['hit']['cache_bytes'] / 1e6:.1f} MB)"
-        )
+    notes = _family_notes(timed, DEFAULT)
+    if recovered is not None:
+        notes += _family_notes(recovered, RECOVERY)
     if threads == 1:
         notes.append("시간은 공유 PC에서 메시 스레드 1개로 잰 잠정값이다. 공식 값은 lead의 drain(스레드 4)에서 나온다.")
+    notes.append(
+        "예산 단계 수정: be0a9cf(코드 4ee4d62)에서 dense 첫 가져오기가 25.71 s, 그중 메시가 20.00 s였다. 첫 시도가 "
+        "너무 촘촘해 삼각형 2,023,074 + 1,012,770 + 585,944개를 만들고 마지막 것만 남겼다. 첫 시도를 약 1 mm로 "
+        "바꿨다. 같은 단계면 메시가 같고(비트 동일 시험), 판정 한도와 요청 편차는 바꾸지 않았다."
+    )
+    most = max(run["triangles"] for row in timed.values() for run in row["runs"])
+    notes.append(
+        f"M5 판단 필요: 2 MB 파일 하나가 삼각형 {most:,}개까지 된다. E8의 80만은 파일당이고 AC-53의 80만은 장면 "
+        "전체이므로, 마운트가 둘만 돼도 AC-53이 잰 장면을 넘을 수 있다. 장면 단위 예산이나 더 작은 파일당 예산이 "
+        "필요하다."
+    )
+    changed = {
+        family: {"triangles": row["rewritten_triangles"], "bounds_mm": row["rewritten_bounds_mm"]}
+        for family, row in acc["families"].items()
+        if len(set(row["rewritten_triangles"])) > 1
+    }
+    if changed:
+        notes.append(f"재내보내기는 삼각형 수를 보존하지 않는다: {changed}. AC-58은 부품 수와 위치로 판정해야 한다.")
     rows = acc["round_trip"].values()
     worst_curved = max(row["mesh"]["curved_shortfall_mm"] for row in rows)
     chord = max(row["mesh"]["sphere_chord_mm"] / row["mesh"]["linear_mm_used"] for row in rows)

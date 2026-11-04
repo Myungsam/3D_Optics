@@ -105,18 +105,129 @@ def test_vertex_normals_follow_the_winding():
     assert np.allclose(sc.vertex_normals(vertices, triangles[:, [0, 2, 1]]), (0.0, 0.0, -1.0))
 
 
+def test_first_level_is_about_one_millimetre_whatever_was_asked():
+    assert sc.first_level(sc.MeshSettings(0.02, 0.2, 1)) == 6
+    assert sc.first_level(sc.MeshSettings(0.002, 0.05, 1)) == 9
+    assert sc.first_level(sc.MeshSettings(1.0, 0.5, 1)) == 0
+    assert sc.first_level(sc.MeshSettings(5.0, 0.5, 1)) == 0
+    for linear in (0.002, 0.02, 0.05, 0.1, 0.5):
+        settings = sc.MeshSettings(linear, 0.2, 1)
+        assert 1.0 <= sc.level_deflection(settings, sc.first_level(settings))[0] < 2.0
+
+
 @pytest.mark.parametrize(
-    ("at_probe", "below", "budget", "expected"),
+    ("level", "count", "budget", "expected"),
     [
-        (10, None, 800_000, 0),  # far under the budget even at the fastest growth
-        (20_000, None, 800_000, None),  # might not fit: measure the growth first
-        (20_000, 40_000, 800_000, 0),  # growth 2: level 0 predicted 160,000
-        (200_000, 400_000, 800_000, 1),  # growth 2: level 0 predicted 1,600,000, level 1 800,000
-        (300_000, 600_000, 800_000, 2),  # growth 2: level 1 predicted 1,200,000; stay on the probe below
+        (6, 10, 800_000, 0),  # far under the budget: straight to the level asked for
+        (6, 30_000, 800_000, 2),  # 480,000 predicted at level 2, 960,000 at level 1
+        (5, 400_000, 800_000, 4),  # exactly at the budget still fits
+        (5, 400_001, 800_000, 5),  # one more and it stays
+        (0, 10, 800_000, 0),  # nothing finer exists
     ],
 )
-def test_choose_start_level(at_probe, below, budget, expected):
-    assert sc.choose_start_level(at_probe, below, budget) == expected
+def test_next_finer_level(level, count, budget, expected):
+    assert sc.next_finer_level(level, count, budget) == expected
+
+
+def walk(counts: dict[int, int], start: int, budget: int) -> tuple[int, list[int]]:
+    calls: list[int] = []
+
+    def mesh_at(level: int) -> int:
+        calls.append(level)
+        return counts[level]
+
+    return sc.walk_levels(start, budget, mesh_at), calls
+
+
+@pytest.mark.parametrize(
+    ("counts", "start", "budget", "kept", "tried"),
+    [
+        ({6: 1_562, 0: 100_000}, 6, 800_000, 0, [6, 0]),  # the usual file: one cheap try, then the level asked for
+        ({6: 250_000, 5: 500_000}, 6, 800_000, 5, [6, 5]),  # the dense file of be0a9cf: never the 2M levels
+        ({6: 1_000_000, 7: 500_000}, 6, 800_000, 7, [6, 7]),  # over at once: only coarser from there
+        ({6: 100_000, 3: 2_700_000, 4: 900_000, 5: 300_000}, 6, 800_000, 5, [6, 3, 4, 5]),  # grew 3x, walks back
+        ({6: 390_000, 5: 801_000}, 6, 800_000, 6, [6, 5, 6]),  # just misses: back to the level that fit, meshed again
+        ({6: 10_000, 0: 900_000, 1: 500_000}, 6, 800_000, 1, [6, 0, 1]),  # the long jump overshoots by one level
+        ({6: 10_000, 0: 500_000}, 6, 800_000, 0, [6, 0]),
+        ({0: 500_000}, 0, 800_000, 0, [0]),  # nothing finer to try
+    ],
+)
+def test_walk_levels(counts, start, budget, kept, tried):
+    level, calls = walk(counts, start, budget)
+    assert (level, calls) == (kept, tried)
+    assert calls[-1] == level, "the shape must be left holding the triangulation of the level returned"
+    assert counts[level] <= budget
+
+
+def test_walk_levels_stops_at_the_last_level_when_nothing_fits():
+    level, calls = walk(dict.fromkeys(range(sc.MAX_LEVEL + 1), 1000), 6, 1)
+    assert level == sc.MAX_LEVEL and calls[-1] == sc.MAX_LEVEL
+
+
+def timed_row(wall_s: float = 1.0, triangles: int = 1000, budget_met: bool = True, hit_s: float = 0.01) -> dict:
+    return {"runs": [{"wall_s": wall_s, "triangles": triangles, "budget_met": budget_met}], "hit": {"max_s": hit_s}}
+
+
+@pytest.mark.parametrize(
+    ("changed", "met"),
+    [
+        ({}, True),
+        ({"wall_s": e8.LIMIT_IMPORT_S}, True),
+        ({"wall_s": e8.LIMIT_IMPORT_S + 0.01}, False),
+        ({"triangles": e8.LIMIT_TRIANGLES + 1}, False),
+        ({"budget_met": False}, False),
+        ({"hit_s": e8.LIMIT_CACHE_S + 0.001}, False),
+    ],
+)
+def test_limits_met_looks_at_every_family(changed, met):
+    assert e8.limits_met({"a": timed_row(), "b": timed_row(**changed)}) is met
+
+
+C = common.Criterion
+PLAN_OK = [C(name, 1, 2, "<=") for name in e8.PLAN_TIMING]
+PLAN_SLOW = [C(e8.PLAN_TIMING[0], 11.0, 10.0, "<="), *PLAN_OK[1:]]
+ADJUSTED_OK = [C(name + e8.RECOVERY_SUFFIX, 1, 2, "<=") for name in e8.PLAN_TIMING]
+ADJUSTED_SLOW = [C(e8.PLAN_TIMING[0] + e8.RECOVERY_SUFFIX, 11.0, 10.0, "<="), *ADJUSTED_OK[1:]]
+OTHER_OK = C("왕복", 0, 0, "==")
+OTHER_BAD = C("왕복", 1, 0, "==")
+NO_MOUNT = C("step_real_mount", "미검증", "검증", "==")
+MOUNT_OK = C("step_real_mount", "검증", "검증", "==")
+MOUNT_BAD = C("step_real_mount", "불합격", "검증", "==")
+
+
+@pytest.mark.parametrize(
+    ("criteria", "kwargs", "verdict", "adjusted"),
+    [
+        ([*PLAN_OK, OTHER_OK, NO_MOUNT], {}, "복구", False),  # only the real mount is missing
+        ([*PLAN_OK, OTHER_OK, MOUNT_OK], {"real_given": True}, "합격", False),
+        ([*PLAN_OK, OTHER_OK, MOUNT_BAD], {"real_given": True}, "사용자 보고", False),
+        ([*PLAN_SLOW, *ADJUSTED_OK, OTHER_OK, NO_MOUNT], {"recovered": True}, "복구", True),
+        ([*PLAN_SLOW, *ADJUSTED_OK, OTHER_OK, MOUNT_OK], {"recovered": True, "real_given": True}, "복구", True),
+        (
+            [*PLAN_SLOW, *ADJUSTED_SLOW, OTHER_OK, NO_MOUNT],
+            {"recovered": True},
+            "미완료",
+            False,
+        ),  # one thread decides no time
+        ([*PLAN_SLOW, *ADJUSTED_SLOW, OTHER_OK, NO_MOUNT], {"recovered": True, "official": True}, "사용자 보고", False),
+        ([*PLAN_OK, OTHER_BAD, NO_MOUNT], {}, "사용자 보고", False),  # never rescued by a tolerance
+        ([*PLAN_SLOW, *ADJUSTED_OK, OTHER_BAD, NO_MOUNT], {"recovered": True}, "사용자 보고", True),
+        ([*PLAN_OK, OTHER_OK, NO_MOUNT], {"quick": True}, "미완료", False),
+    ],
+)
+def test_verdict(criteria, kwargs, verdict, adjusted):
+    options = {"recovered": False, "real_given": False, "quick": False, "official": False, **kwargs}
+    found, actions = e8._verdict(criteria, True, **options)
+    assert found == verdict
+    assert any("공차 조정" in action for action in actions) is adjusted
+    assert any("실물" in action for action in actions) is not options["real_given"]
+    if found == "복구":
+        assert actions
+
+
+def test_a_failed_negative_control_is_never_a_pass():
+    options = {"recovered": False, "real_given": True, "quick": False, "official": False}
+    assert e8._verdict([*PLAN_OK, OTHER_OK, MOUNT_OK], False, **options)[0] == "사용자 보고"
 
 
 def test_level_deflection_grows_both_and_caps_the_angle():
@@ -481,6 +592,16 @@ def test_budget_is_met_by_a_coarser_level_and_reached_the_same_way_as_directly(s
     assert np.array_equal(held.vertices, same.vertices) and np.array_equal(held.triangles, same.triangles)
 
 
+def test_a_file_over_budget_does_not_mesh_far_more_than_it_keeps(tmp_path):
+    """E8 at be0a9cf: the dense family meshed 3.6M triangles to keep 586k, because the first try was too fine."""
+    step = tmp_path / "dense.step"
+    sc.build_step(e8.family_parts("dense", 40), step, facts=False)
+    mesh = sc.import_step(step, tmp_path / "cache", sc.MeshSettings(0.02, 0.2, 25_000))
+    assert mesh.header["budget_met"] and mesh.header["level"] > 0
+    meshed = sum(mesh.header["level_counts"].values())
+    assert meshed <= 2.5 * len(mesh.triangles), mesh.header["level_counts"]
+
+
 def test_an_impossible_budget_is_reported_not_hidden(step_file, tmp_path):
     mesh = sc.import_step(step_file, tmp_path / "cache", sc.MeshSettings(0.05, 0.35, 1))
     assert len(mesh.triangles) > 1
@@ -597,25 +718,19 @@ def _real_criteria(real: dict) -> common.Criterion:
 
 
 @pytest.mark.slow
-def test_quick_run_writes_a_full_result_and_never_a_verdict(tmp_path):
+def test_quick_run_writes_a_full_result_and_never_a_verdict(tmp_path, monkeypatch):
     results = tmp_path / "results"
-    env = {
-        **os.environ,
-        "OPTRAY_BENCH_QUICK": "1",
-        "OPTRAY_BENCH_RESULTS_DIR": str(results),
-        "OPTRAY_BENCH_CKPT_DIR": str(tmp_path / "ckpt"),
-        "OPTRAY_E8_WORK": str(tmp_path / "work"),
-    }
+    monkeypatch.setenv("OPTRAY_BENCH_QUICK", "1")
+    monkeypatch.setenv("OPTRAY_BENCH_RESULTS_DIR", str(results))
+    monkeypatch.setenv("OPTRAY_BENCH_CKPT_DIR", str(tmp_path / "ckpt"))
+    monkeypatch.setenv("OPTRAY_E8_WORK", str(tmp_path / "work"))
+    monkeypatch.setattr(common, "_checkpoints", {})
+    # As if DEFAULT had missed a limit, so that this also runs the branch a real miss would take.
+    monkeypatch.setattr(e8, "limits_met", lambda rows: False)
     mount = tmp_path / "mount.step"
     sc.build_step([box()], mount, facts=False)
-    done = subprocess.run(
-        [sys.executable, str(common.BENCH_P0 / "e8_step.py"), "--real-mount", str(mount)],
-        capture_output=True,
-        encoding="utf-8",
-        env=env,
-        timeout=900,
-    )
-    assert done.returncode == 0, done.stderr[-2000:]
+    assert e8.main(["--real-mount", str(mount)]) == 0
+
     result = json.loads((results / "E8.json").read_text(encoding="utf-8"))
     assert result["verdict"] == "미완료"
     assert result["timing"]["official"] is False
@@ -628,6 +743,12 @@ def test_quick_run_writes_a_full_result_and_never_a_verdict(tmp_path):
     assert result["env"]["cadquery_ocp"] == "8.0.1.1.0"
     detail = json.loads((results / "E8.detail.json").read_text(encoding="utf-8"))
     assert detail["real_mount"]["bytes"] == mount.stat().st_size
+
+    assert result["params"]["recovery_measured"] is True
+    assert {name + e8.RECOVERY_SUFFIX for name in e8.PLAN_TIMING} <= names
+    assert result["timing"]["recovery_samples_ms"] and result["timing"]["recovery_cache_samples_ms"]
+    assert detail["timed_recovery"]["mixed"]["runs"][0]["linear_mm_used"] == e8.RECOVERY.linear_mm
+    assert detail["accuracy"]["families_recovery"]["mixed"]["open_edges"] == 0
 
 
 def test_this_test_process_never_loaded_ocp():

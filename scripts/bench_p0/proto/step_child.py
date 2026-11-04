@@ -35,9 +35,12 @@ normals stay sharp at face edges. ``header`` is JSON with the version, the sha25
 triangulation really used. A damaged or mismatched file counts as a miss, is removed and gets rebuilt; the zip CRC
 catches changed bytes while the arrays are read.
 
-Triangle budget: level ``k`` uses ``linear_mm * 2**k`` and ``min(angular_rad * 1.5**k, 1.0)``, both growing together. A
-coarse probe predicts the count, so a level far over budget is never started. The triangulation is cleaned before each
-level, so the result depends only on the final level and not on the way there.
+Triangle budget: level ``k`` uses ``linear_mm * 2**k`` and ``min(angular_rad * 1.5**k, 1.0)``, both growing together.
+The first try is at about 1 mm whatever was asked for, so it is cheap on any file. From there the child goes straight to
+the finest level predicted to fit, taking the count to double per level, and predicts again from what it finds. The
+result stays within the budget and, unless level 0 is reached, normally at half of it or more; it can be fewer when the
+count grows more slowly than that. The triangulation is cleaned before each level, so the result depends only on the
+final level and not on the way there.
 """
 
 from __future__ import annotations
@@ -56,6 +59,7 @@ import time
 import types
 import uuid
 import zipfile
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from itertools import chain
 from pathlib import Path
@@ -70,9 +74,11 @@ EXIT_OK, EXIT_REFUSED, EXIT_USAGE = 0, 2, 3
 LEVEL_LINEAR = 2.0
 LEVEL_ANGULAR = 1.5
 ANGULAR_CAP_RAD = 1.0
-PROBE_LEVEL = 3
+FIRST_LINEAR_MM = 1.0
+LEVEL_GROWTH = (
+    2.0  # triangles per level once the deflection decides them: a curved surface's count goes as 1 / deflection
+)
 MAX_LEVEL = 16
-MAX_GROWTH = 4.0  # triangles per level, the most a level is assumed to add before the second probe measures it
 
 SURFACE_SAMPLES = 3  # per face, per parameter direction
 _CHILD_FILE = str(Path(__file__).resolve())
@@ -480,21 +486,44 @@ def _triangle_count(faces: list[Any]) -> int:
     return total
 
 
-def choose_start_level(count_at_probe: int, count_below_probe: int | None, budget: int) -> int | None:
-    """Level to try after the probes, or ``None`` when the second probe is needed first. Pure, so tests can reach it."""
-    if count_below_probe is None:
-        if count_at_probe * MAX_GROWTH**PROBE_LEVEL <= budget:
-            return 0
-        return None
-    growth = min(max(count_below_probe / max(count_at_probe, 1), 1.0), MAX_GROWTH)
-    for level in range(PROBE_LEVEL - 1):
-        if count_below_probe * growth ** (PROBE_LEVEL - 1 - level) <= budget:
-            return level
-    return PROBE_LEVEL - 1
+def first_level(settings: MeshSettings) -> int:
+    """The level whose linear deflection first reaches ``FIRST_LINEAR_MM``."""
+    if settings.linear_mm >= FIRST_LINEAR_MM:
+        return 0
+    return min(MAX_LEVEL, math.ceil(math.log(FIRST_LINEAR_MM / settings.linear_mm, LEVEL_LINEAR)))
+
+
+def next_finer_level(level: int, count: int, budget: int) -> int:
+    """The finest level below ``level`` predicted to fit, or ``level`` itself when none is."""
+    while level > 0 and count * LEVEL_GROWTH <= budget:
+        level -= 1
+        count *= LEVEL_GROWTH
+    return level
+
+
+def walk_levels(start: int, budget: int, mesh_at: Callable[[int], int]) -> int:
+    """The level to keep, trying levels from ``start`` with ``mesh_at(level) -> triangles``. The last call is always at
+    the level returned, so the shape is left holding that triangulation. Only coarser when ``start`` is over budget."""
+    level, count = start, mesh_at(start)
+    if count > budget:
+        while count > budget and level < MAX_LEVEL:
+            level += 1
+            count = mesh_at(level)
+        return level
+    while (finer := next_finer_level(level, count, budget)) != level:
+        finer_count = mesh_at(finer)
+        if finer_count <= budget:
+            level, count = finer, finer_count
+            continue
+        # It grew faster than predicted: the finest level between that fits, and the last one tried always does.
+        for back in range(finer + 1, level + 1):
+            if mesh_at(back) <= budget:
+                return back
+    return level
 
 
 def _mesh_within_budget(shape: Any, faces: list[Any], settings: MeshSettings, threads: int) -> dict[str, Any]:
-    """Leave on ``shape`` the triangulation of the finest budget level that fits; see the module docstring."""
+    """Leave on ``shape`` the triangulation of the level ``walk_levels`` keeps; see the module docstring."""
     ocp = _ocp()
     counts: dict[int, int] = {}
 
@@ -505,22 +534,7 @@ def _mesh_within_budget(shape: Any, faces: list[Any], settings: MeshSettings, th
         counts[level] = _triangle_count(faces)
         return counts[level]
 
-    level = PROBE_LEVEL
-    if mesh_at(level) > settings.budget:
-        while counts[level] > settings.budget and level < MAX_LEVEL:
-            level += 1
-            mesh_at(level)
-    else:
-        start = choose_start_level(counts[PROBE_LEVEL], None, settings.budget)
-        if start is None:
-            mesh_at(PROBE_LEVEL - 1)
-            start = choose_start_level(counts[PROBE_LEVEL], counts[PROBE_LEVEL - 1], settings.budget)
-        level = start
-        if level != PROBE_LEVEL - 1 or PROBE_LEVEL - 1 not in counts:
-            mesh_at(level)
-        while counts[level] > settings.budget and level < MAX_LEVEL:
-            level += 1
-            mesh_at(level)
+    level = walk_levels(first_level(settings), settings.budget, mesh_at)
     linear, angular = level_deflection(settings, level)
     return {
         "level": level,
