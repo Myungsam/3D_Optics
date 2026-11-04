@@ -114,6 +114,27 @@ def test_soak_blocks_show_a_late_slowdown():
     assert e4.soak_blocks([]) == []
 
 
+def test_history_note_shows_the_slowest_run_of_the_commit():
+    def entry(commit, interval, verdict):
+        return {
+            "git_commit": commit,
+            "interval_p95_ms": interval,
+            "gpu_p95_ms": interval - 2.0,
+            "fence_p95_ms": None,
+            "verdict": verdict,
+        }
+
+    history = [entry("old", 99.0, "사용자 보고"), entry("new", 13.0, "합격"), entry("new", 16.0, "사용자 보고")]
+    note = e4.history_note(history, "new")
+    assert "2회" in note
+    assert "간격 p95 13.0~16.0 ms" in note
+    assert "GPU p95 11.0~14.0 ms" in note
+    assert "99" not in note
+    assert "펜스" not in note  # nothing measured, nothing said
+    assert "합격 1회" in note
+    assert "사용자 보고 1회" in note
+
+
 def test_percentiles_of_nothing_is_none():
     assert e4.percentiles([]) is None
     assert e4.percentiles([1.0, 2.0, 3.0])["max"] == 3.0

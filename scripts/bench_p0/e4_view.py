@@ -50,6 +50,7 @@ from __future__ import annotations
 import argparse
 import ast
 import contextlib
+import json
 import math
 import os
 import threading
@@ -1430,6 +1431,56 @@ def run_all(
     return summaries, skipped, final
 
 
+def history_entry(
+    env: dict[str, Any],
+    verdict: str,
+    main_run: dict[str, Any],
+    fence: dict[str, Any] | None,
+    vsync: dict[str, Any] | None,
+    record: common.TimedRecord,
+    other: dict[str, Any],
+) -> dict[str, Any]:
+    """One line about this run for ``<EXP>.history``."""
+    return {
+        "time_utc": env["time_utc"],
+        "git_commit": env["git_commit"],
+        "git_dirty": env["git_dirty"],
+        "official": record.official,
+        "verdict": verdict,
+        "interval_p95_ms": main_run["interval_ms"]["p95"],
+        "gpu_p95_ms": main_run["gpu_busy_ms"]["p95"],
+        "fence_p95_ms": fence["fence_ms"]["p95"] if fence else None,
+        "vsync_fps": vsync["fps"] if vsync else None,
+        "vsync_missed": vsync["missed_vblanks"] if vsync else None,
+        "other_cpu_pct": other["others_pct"],
+    }
+
+
+def read_history() -> list[dict[str, Any]]:
+    """Every earlier real run of this experiment that left a line, so a result cannot hide a slower one."""
+    try:
+        text = (common.results_dir() / f"{EXP}.history.detail.json").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return []
+    return list(json.loads(text)["runs"])
+
+
+def history_note(history: list[dict[str, Any]], commit: str) -> str:
+    """The spread over the runs of one commit, this one included."""
+    same = [entry for entry in history if entry["git_commit"] == commit]
+    parts = []
+    for title, key in (("간격", "interval_p95_ms"), ("GPU", "gpu_p95_ms"), ("펜스", "fence_p95_ms")):
+        values = [entry[key] for entry in same if entry[key] is not None]
+        if values:
+            parts.append(f"{title} p95 {min(values):.1f}~{max(values):.1f} ms")
+    verdicts = ", ".join(f"{word} {n}회" for word, n in Counter(entry["verdict"] for entry in same).items())
+    return (
+        f"같은 커밋의 실제 창 실행 {len(same)}회(잠정, 다른 lane 부하에 따라 다름): "
+        + ", ".join(parts)
+        + f"; {verdicts}."
+    )
+
+
 def soak_blocks(intervals_ms: Any, block_s: float = SOAK_BLOCK_S) -> list[dict[str, float]]:
     """Interval statistics per ``block_s`` of a long drag: a machine that throttles shows it in the later blocks."""
     array = np.asarray(intervals_ms, dtype=float)
@@ -1497,11 +1548,13 @@ def main(argv: list[str] | None = None) -> None:
         period = timestamp_period_ns(device)
         bench = Bench(device, period["period_ns"])
         window = BenchWindow()
+        window_opened = time.perf_counter()
         try:
             summaries, skipped, final_raw = run_all(runs, bench, window)
             screen = window.screen_info()
         finally:
             window.close()
+        screen["window_seconds"] = time.perf_counter() - window_opened
         table, part = bench.scene("demo")
         zero_gap = zero_gap_control(bench)
         capacity = capacity_control(bench)
@@ -1546,6 +1599,10 @@ def main(argv: list[str] | None = None) -> None:
         verdict = "미완료"
     else:
         verdict = "합격" if passed else "사용자 보고"
+    env = common.env_info()
+    entry = history_entry(env, verdict, main_run, summaries.get("fence"), summaries.get("vsync"), record, other_before)
+    history = [*read_history(), entry]
+    notes.append(history_note(history, env["git_commit"]))
     summary_ko = (
         f"실제 창 끌기 {main_run['frames']}프레임: 간격 p95 {main_run['interval_ms']['p95']:.1f} ms, "
         f"GPU p95 {main_run['gpu_busy_ms']['p95']:.1f} ms(타임스탬프), 읽기 {main_run['reads']}회, "
@@ -1566,6 +1623,7 @@ def main(argv: list[str] | None = None) -> None:
         cpu_other_lane_after=other_after,
     )
     run_table = {name: _strip(summary) for name, summary in summaries.items()}
+    common.write_detail(f"{EXP}.history", {"runs": history})
     common.write_detail(
         EXP,
         {
