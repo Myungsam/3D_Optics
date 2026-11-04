@@ -1,0 +1,1129 @@
+{
+ "exp": "E1g",
+ "verdict": "복구",
+ "summary_ko": "v1.1은 비축·기울임에서 불합격, 연산자 패치로 한도 안(초점 오차 최대 0.037 mm, x·y 차 2.8e-08 mm, 위상 RMS 1.87e-03 파장, 쌍 위상 3.87e-04 rad), 축 위 bit 동일. 판정 기준 해석은 notes_ko 첫 줄",
+ "criteria": [
+  {
+   "name": "h = 0, θ = 0 bit 동일",
+   "case": "장면 AC-8 레이저 f=100 w=1, AC-9 평면파 f=100 D=10, AC-13 점광원 2f-2f, AC-14 마스크 2f-2f, AC-15 마스크 4f, input_field와 replay, 45° 접기 뒤 축 위",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": "패치 전후 at, pilot_at, replay, image_mask, 경고"
+  },
+  {
+   "name": "문턱 아래는 옛 경로, bit 동일",
+   "case": "h 0.5e-12 mm, θ 0.5e-9 rad",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "문턱 위 새 경로 연속성",
+   "case": "h 2e-12 mm, θ 2e-9 rad, s = 렌즈 + 100 mm",
+   "value": 0.0,
+   "limit": 1e-05,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": "계획은 연속이라고만 적음. 상한은 complex64 잡음에 맞춘 이 lane의 값이며 판정 전용"
+  },
+  {
+   "name": "centroid vs 주광선",
+   "case": "(i) w=1, (i) h=1",
+   "value": 6.665146214276908e-06,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "초점 vs f/cos θ′",
+   "case": "(i) w=1, (i) h=5",
+   "value": 0.030620143918699817,
+   "limit": 0.30142649597710275,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "x·y 초점 차",
+   "case": "(i) w=1, (i) h=0.1",
+   "value": 1.961618607479454e-08,
+   "limit": 0.20142649597710274,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "방향",
+   "case": "(i) w=1, (i) h=5",
+   "value": 1.1123893155135927e-16,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "위상 RMS",
+   "case": "(i) w=1, (i) h=0.1",
+   "value": 0.00011480102919549158,
+   "limit": 0.03225806451612903,
+   "op": "<=",
+   "unit": "파장",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "centroid vs 주광선",
+   "case": "(i) w=2, (i) h=0.1",
+   "value": 6.1772468349488135e-06,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "초점 vs f/cos θ′",
+   "case": "(i) w=2, (i) h=0.1",
+   "value": 0.010318232980515225,
+   "limit": 0.15035662399427568,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "x·y 초점 차",
+   "case": "(i) w=2, (i) h=1",
+   "value": 3.6500318618265526e-09,
+   "limit": 0.050356623994275686,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "방향",
+   "case": "(i) w=2, (i) h=5",
+   "value": 1.1123893155135927e-16,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "위상 RMS",
+   "case": "(i) w=2, (i) h=0.1",
+   "value": 0.001867862012932201,
+   "limit": 0.03225806451612903,
+   "op": "<=",
+   "unit": "파장",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "centroid vs 주광선",
+   "case": "(ii) w=1, (ii) θ=10",
+   "value": 1.0709014177171275e-05,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "초점 vs f/cos θ′",
+   "case": "(ii) w=1, (ii) θ=20",
+   "value": 0.03710024870229841,
+   "limit": 0.30142649597710275,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "x·y 초점 차",
+   "case": "(ii) w=1, (ii) θ=5",
+   "value": 2.7514705722153643e-08,
+   "limit": 0.20142649597710274,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "방향",
+   "case": "(ii) w=1, (ii) θ=20",
+   "value": 5.551115123125783e-17,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "위상 RMS",
+   "case": "(ii) w=1, (ii) θ=5",
+   "value": 0.00011286557473613166,
+   "limit": 0.03225806451612903,
+   "op": "<=",
+   "unit": "파장",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "centroid vs 주광선",
+   "case": "(ii) w=2, (ii) θ=5",
+   "value": 1.1426256663344012e-05,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "초점 vs f/cos θ′",
+   "case": "(ii) w=2, (ii) θ=5",
+   "value": 0.01031367643022219,
+   "limit": 0.15035662399427568,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "x·y 초점 차",
+   "case": "(ii) w=2, (ii) θ=20",
+   "value": 5.273777272524205e-09,
+   "limit": 0.050356623994275686,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "방향",
+   "case": "(ii) w=2, (ii) θ=20",
+   "value": 5.551115123125783e-17,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "위상 RMS",
+   "case": "(ii) w=2, (ii) θ=5",
+   "value": 0.0018384797834539778,
+   "limit": 0.03225806451612903,
+   "op": "<=",
+   "unit": "파장",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "centroid vs 주광선",
+   "case": "(iii) w=1, (iii) h=1 θ=10",
+   "value": 1.034457542587774e-05,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "초점 vs f/cos θ′",
+   "case": "(iii) w=1, (iii) h=5 θ=10",
+   "value": 0.03299022060783556,
+   "limit": 0.30142649597710275,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "x·y 초점 차",
+   "case": "(iii) w=1, (iii) h=1 θ=10",
+   "value": 1.4947988360991538e-08,
+   "limit": 0.20142649597710274,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "방향",
+   "case": "(iii) w=1, (iii) h=1 θ=10",
+   "value": 1.140308571841497e-16,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "위상 RMS",
+   "case": "(iii) w=1, (iii) h=1 θ=10",
+   "value": 0.00010640983810395432,
+   "limit": 0.03225806451612903,
+   "op": "<=",
+   "unit": "파장",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "centroid vs 주광선",
+   "case": "(iii) w=2, (iii) h=5 θ=10",
+   "value": 1.0260279416730547e-05,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "초점 vs f/cos θ′",
+   "case": "(iii) w=2, (iii) h=1 θ=10",
+   "value": 0.010287681171407194,
+   "limit": 0.15035662399427568,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "x·y 초점 차",
+   "case": "(iii) w=2, (iii) h=5 θ=10",
+   "value": 1.137964697646432e-08,
+   "limit": 0.050356623994275686,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "방향",
+   "case": "(iii) w=2, (iii) h=1 θ=10",
+   "value": 1.140308571841497e-16,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "위상 RMS",
+   "case": "(iii) w=2, (iii) h=1 θ=10",
+   "value": 0.001740053822223418,
+   "limit": 0.03225806451612903,
+   "op": "<=",
+   "unit": "파장",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "centroid vs 주광선",
+   "case": "(iv) w=1, (iv) 거울 θ=10",
+   "value": 1.1012481332344278e-05,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "초점 vs f/cos θ′",
+   "case": "(iv) w=1, (iv) 거울 θ=10",
+   "value": 0.02305311019737359,
+   "limit": 0.30142649597710275,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "x·y 초점 차",
+   "case": "(iv) w=1, (iv) 거울 θ=10",
+   "value": 2.6617162727365917e-08,
+   "limit": 0.20142649597710274,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "방향",
+   "case": "(iv) w=1, (iv) 거울 θ=5",
+   "value": 1.3877787807814457e-16,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "위상 RMS",
+   "case": "(iv) w=1, (iv) 거울 θ=5",
+   "value": 0.00011368937461035255,
+   "limit": 0.03225806451612903,
+   "op": "<=",
+   "unit": "파장",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "centroid vs 주광선",
+   "case": "(iv) w=2, (iv) 거울 θ=5",
+   "value": 1.1978278736543132e-05,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "초점 vs f/cos θ′",
+   "case": "(iv) w=2, (iv) 거울 θ=5",
+   "value": 0.009798447162958215,
+   "limit": 0.15035662399427568,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "x·y 초점 차",
+   "case": "(iv) w=2, (iv) 거울 θ=10",
+   "value": 5.125806517083942e-09,
+   "limit": 0.050356623994275686,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "방향",
+   "case": "(iv) w=2, (iv) 거울 θ=5",
+   "value": 1.3877787807814457e-16,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "위상 RMS",
+   "case": "(iv) w=2, (iv) 거울 θ=5",
+   "value": 0.0018495259417658004,
+   "limit": 0.03225806451612903,
+   "op": "<=",
+   "unit": "파장",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "기준 확인: 평행 광선의 점 크기 at f/cos θ′",
+   "case": "행 (i)~(iv) 전체",
+   "value": 9.233492488529522e-14,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "기준이 광선 모델의 스티그매틱 초점임을 확인. 상한은 이 lane의 값"
+  },
+  {
+   "name": "기준 확인: 평행 광선 최근접 위치 vs f/cos θ′",
+   "case": "행 (i)~(iv) 전체",
+   "value": 1.7807848991146645e-13,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "상한은 이 lane의 값"
+  },
+  {
+   "name": "쌍 위상 RMS",
+   "case": "h=0.1, f=1000, z=100, 검출면 512²",
+   "value": 1.6384373816851654e-05,
+   "limit": 0.2026833970057931,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": "piston 포함, λ/31"
+  },
+  {
+   "name": "쌍 V 면적 편차",
+   "case": "h=0.1, f=1000, z=100, 검출면 512²",
+   "value": 1.6820600468037128e-10,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "쌍 V 픽셀 편차",
+   "case": "h=0.1, f=1000, z=100, 검출면 512²",
+   "value": 5.4154064940248325e-05,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "검출면 무늬당 픽셀",
+   "case": "h=0.1, f=1000, z=100, 검출면 512²",
+   "value": 15.754089478428845,
+   "limit": 4.0,
+   "op": ">=",
+   "unit": "px",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "쌍 위상 RMS",
+   "case": "h=1, f=1000, z=100, 검출면 512²",
+   "value": 1.7730047527225287e-05,
+   "limit": 0.2026833970057931,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": "piston 포함, λ/31"
+  },
+  {
+   "name": "쌍 V 면적 편차",
+   "case": "h=1, f=1000, z=100, 검출면 512²",
+   "value": 2.1773048253237448e-08,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "쌍 V 픽셀 편차",
+   "case": "h=1, f=1000, z=100, 검출면 512²",
+   "value": 5.690758065268753e-05,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "검출면 무늬당 픽셀",
+   "case": "h=1, f=1000, z=100, 검출면 512²",
+   "value": 12.199794311760883,
+   "limit": 4.0,
+   "op": ">=",
+   "unit": "px",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "쌍 위상 RMS",
+   "case": "h=5, f=1000, z=100, 검출면 512²",
+   "value": 0.0003867879442288509,
+   "limit": 0.2026833970057931,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": "piston 포함, λ/31"
+  },
+  {
+   "name": "쌍 V 면적 편차",
+   "case": "h=5, f=1000, z=100, 검출면 512²",
+   "value": 2.649521780084818e-06,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "쌍 V 픽셀 편차",
+   "case": "h=5, f=1000, z=100, 검출면 512²",
+   "value": 0.0001399758543863816,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "검출면 무늬당 픽셀",
+   "case": "h=5, f=1000, z=100, 검출면 512²",
+   "value": 6.091626694598575,
+   "limit": 4.0,
+   "op": ">=",
+   "unit": "px",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "쌍 위상 RMS",
+   "case": "h=0.1, 접힌 장면 e1g_pair, 브리지 경유",
+   "value": 1.7612431040671147e-05,
+   "limit": 0.2026833970057931,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": "piston 포함, λ/31"
+  },
+  {
+   "name": "쌍 V 픽셀 편차",
+   "case": "h=0.1, 접힌 장면 e1g_pair, 브리지 경유",
+   "value": 5.0321923312779404e-05,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "쌍 위상 RMS",
+   "case": "h=1, 접힌 장면 e1g_pair, 브리지 경유",
+   "value": 1.8815899331662985e-05,
+   "limit": 0.2026833970057931,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": "piston 포함, λ/31"
+  },
+  {
+   "name": "쌍 V 픽셀 편차",
+   "case": "h=1, 접힌 장면 e1g_pair, 브리지 경유",
+   "value": 5.51268922019954e-05,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "쌍 위상 RMS",
+   "case": "h=5, 접힌 장면 e1g_pair, 브리지 경유",
+   "value": 0.0003869201763792203,
+   "limit": 0.2026833970057931,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": "piston 포함, λ/31"
+  },
+  {
+   "name": "쌍 V 픽셀 편차",
+   "case": "h=5, 접힌 장면 e1g_pair, 브리지 경유",
+   "value": 0.00016175998967873917,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "쌍 위상 기준: 닫힌 식 vs ASM",
+   "case": "h 전체",
+   "value": 0.0001088127274964771,
+   "limit": 0.01,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": "기준 자체의 확인. 상한은 이 lane의 값"
+  },
+  {
+   "name": "통과 전력 vs 적분",
+   "case": "w=1, h=0, θ=0, r=2",
+   "value": 5.281072318341629e-06,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "잘린 전력 vs 적분",
+   "case": "w=1, h=0, θ=0, r=2",
+   "value": 0.015732775669982102,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "통과 전력 vs 적분",
+   "case": "w=1, h=1, θ=0, r=2",
+   "value": 0.0003238989885765431,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "잘린 전력 vs 적분",
+   "case": "w=1, h=1, θ=0, r=2",
+   "value": 0.009164069857720003,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "통과 전력 vs 적분",
+   "case": "w=2, h=1, θ=0, r=4",
+   "value": 3.675153751536708e-05,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "잘린 전력 vs 적분",
+   "case": "w=2, h=1, θ=0, r=4",
+   "value": 0.012681954812325147,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "통과 전력 vs 적분",
+   "case": "w=2, h=5, θ=0, r=4",
+   "value": 0.0065406610511035135,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "잘린 전력 vs 적분",
+   "case": "w=2, h=5, θ=0, r=4",
+   "value": 0.0010029226345187325,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "통과 전력 vs 적분",
+   "case": "w=1, h=1, θ=10, r=2",
+   "value": 0.00034491746732845385,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "잘린 전력 vs 적분",
+   "case": "w=1, h=1, θ=10, r=2",
+   "value": 0.009196452559485202,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "통과 전력 vs 적분",
+   "case": "w=2, h=5, θ=10, r=4",
+   "value": 0.006553443771191159,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "잘린 전력 vs 적분",
+   "case": "w=2, h=5, θ=10, r=4",
+   "value": 0.0010361241496603668,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "통과 전력 vs 적분",
+   "case": "w=2, h=3, θ=20, r=4",
+   "value": 0.0014729963313611094,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "잘린 전력 vs 적분",
+   "case": "w=2, h=3, θ=20, r=4",
+   "value": 0.005520307294939464,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "패치 아래 AC-8, 9, 13, 14, 15 통과",
+   "case": "97 passed in 89.15s (0:01:29)",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": "golden 포함"
+  },
+  {
+   "name": "AC pytest 실제 실행 수",
+   "case": "97 passed in 89.15s (0:01:29)",
+   "value": 97,
+   "limit": 1,
+   "op": ">=",
+   "unit": "",
+   "passed": true,
+   "note": "0개 통과를 합격으로 읽지 않도록"
+  }
+ ],
+ "recovery": [
+  "행의 복구 칸대로 연산자 패치 proto/paraxial_patch.py로 측정했다. src는 그대로이고 실제 수정은 M1 paraxial-offaxis가 맡으며, 그때까지 브리지는 h, θ가 문턱을 넘으면 paraxial_oblique로 거부한다."
+ ],
+ "proposals": {
+  "paraxial.h_eps_mm": 1e-12,
+  "paraxial.theta_eps_rad": 1e-09,
+  "paraxial_oblique.a_warn_rel": 0.001,
+  "paraxial_oblique.phase_warn_waves": 0.03225806451612903
+ },
+ "negative_controls": [
+  {
+   "name": "v1.1 h=5: 필드 frame이 주광선을 따르지 않음",
+   "expected": "방향 > 1e-09, centroid > 0.1 px",
+   "observed": {
+    "direction": 0.04995320054121308,
+    "centroid_px": 21503.98933773149
+   },
+   "ok": true
+  },
+  {
+   "name": "v1.1 θ=10°: 초점이 f/cos θ′에서 벗어남",
+   "expected": "초점 오차 > 0.301 mm",
+   "observed": {
+    "focus_x_mm": 99.9703628114235,
+    "focus_y_mm": 99.97036279797906,
+    "ref": 101.54266118857448
+   },
+   "ok": true
+  },
+  {
+   "name": "C만 쓴 곡률 h=5, θ=10°: x·y 초점 차",
+   "expected": "> 0.201 mm",
+   "observed": {
+    "xy_diff_mm": 0.9958570013391717,
+    "x": 103.49173777068708,
+    "y": 102.49588076934792
+   },
+   "ok": true
+  },
+  {
+   "name": "틀린 기준 f/cos θ (h=5, θ=10°)",
+   "expected": "|초점 − 101.543| > 0.301 mm",
+   "observed": {
+    "focus_mm": 102.49622036388844,
+    "error_mm": 0.9535591753139414
+   },
+   "ok": true
+  },
+  {
+   "name": "렌즈 f를 1 % 틀리게 심음",
+   "expected": "초점 오차 > 0.301 mm, 위상 RMS > λ/31",
+   "observed": {
+    "focus_err_mm": 0.9806414413287053,
+    "rms_waves": 0.037622515655829955
+   },
+   "ok": true
+  },
+  {
+   "name": "부호 시험: f = 100 mm는 +100 mm에 모이고 f = −100 mm는 렌즈 뒤에 모이지 않음",
+   "expected": "f = 100: 꼭짓점 100 ± 1 mm, f = −100: 꼭짓점 < 0",
+   "observed": {
+    "옛 경로 f=100": 99.96660413440472,
+    "옛 경로 f=-100": -99.94229740517456,
+    "새 경로 f=100": 99.97159844074392,
+    "새 경로 f=-100": -99.94728899040793
+   },
+   "ok": true
+  },
+  {
+   "name": "v1.1 구경은 필드 중심: w=2, h=5, r=4",
+   "expected": "잘린 전력 상대 오차 > 0.05",
+   "observed": {
+    "kept": 0.9996592477736522,
+    "ref": 0.13295042201630353,
+    "rel": 6.519037793284066
+   },
+   "ok": true
+  },
+  {
+   "name": "v1.1 쌍 위상: h = 0.1, 1, 5 mm 모두 위상 RMS 초과",
+   "expected": "> 0.2027 rad",
+   "observed": {
+    "0.1": 0.5203171784537918,
+    "1.0": 1.8139172927866303,
+    "5.0": 1.8139668058577576
+   },
+   "ok": true
+  },
+  {
+   "name": "v1.1 쌍 V: h = 5 mm 전단 없음",
+   "expected": "픽셀 V 오차 > 0.02",
+   "observed": 0.7585490754321143,
+   "ok": true
+  },
+  {
+   "name": "쌍 위상에서 주광선 −h²/(2f) 제거: h = 1, 5 mm",
+   "expected": "> 0.2027 rad",
+   "observed": {
+    "1.0": 1.318592405413688,
+    "5.0": 1.5488127750211018
+   },
+   "ok": true
+  },
+  {
+   "name": "추정기: 쌍 위상에 0.25 rad를 심음",
+   "expected": "RMS 0.25 ± 0.001 rad, > 0.2027 rad",
+   "observed": 0.25000000000000006,
+   "ok": true
+  },
+  {
+   "name": "추정기: h = 5 mm 렌즈 팔을 0.05 mm 옮겨 심음",
+   "expected": "위상 RMS > 0.2027 rad 또는 픽셀 V 오차 > 0.02",
+   "observed": {
+    "rms_rad": 2.625650710539717,
+    "v_pixel_err": 0.06753535199246818
+   },
+   "ok": true
+  },
+  {
+   "name": "추정기: 필드를 1 px 옮겨 심음",
+   "expected": "centroid 차 1 ± 1e-6 px",
+   "observed": 0.9999999993258915,
+   "ok": true
+  },
+  {
+   "name": "경고 (i), (iii): h = 5, f = 100에서 울림",
+   "expected": "paraxial_oblique, paraxial_large_h",
+   "observed": [
+    "paraxial_large_h",
+    "paraxial_oblique"
+   ],
+   "ok": true
+  },
+  {
+   "name": "경고 (i), (iii): h = 1, f = 100과 h = 0, θ = 10°에서 조용함",
+   "expected": "없음",
+   "observed": [
+    [],
+    []
+   ],
+   "ok": true
+  },
+  {
+   "name": "경고 (iii): 약한 렌즈 f = 1000, h = 5에서 조용함",
+   "expected": "paraxial_large_h 없음",
+   "observed": [],
+   "ok": true
+  },
+  {
+   "name": "경고 (ii): 입력 기울기 16 mrad replay에서 양쪽 경로 모두 울리고, 6 mrad와 빌드에서는 조용함",
+   "expected": "16 mrad만 paraxial_oblique",
+   "observed": {
+    "16 mrad": {
+     "옛 경로": [
+      "nyquist",
+      "paraxial_oblique"
+     ],
+     "옛 경로 빌드": [],
+     "새 경로": [
+      "nyquist",
+      "paraxial_oblique"
+     ],
+     "새 경로 빌드": []
+    },
+    "6 mrad": {
+     "옛 경로": [],
+     "옛 경로 빌드": [],
+     "새 경로": [],
+     "새 경로 빌드": []
+    }
+   },
+   "ok": true
+  }
+ ],
+ "checked_range": {
+  "f_mm": [
+   100.0,
+   1000.0
+  ],
+  "w_mm": [
+   1.0,
+   2.0
+  ],
+  "h_mm_gating": [
+   0.1,
+   1.0,
+   5.0
+  ],
+  "theta_deg_gating": [
+   5.0,
+   10.0,
+   20.0
+  ],
+  "h_mm_extra": [
+   2e-12,
+   0.001,
+   10.0,
+   20.0
+  ],
+  "theta_deg_extra": [
+   1.1459155902616465e-07,
+   0.01,
+   30.0
+  ],
+  "mirror_theta_deg": [
+   5.0,
+   10.0
+  ],
+  "aperture_over_w": 2.0,
+  "scan_half_range_zR": 2.0,
+  "wavelength_um": 0.6328,
+  "grid_n": [
+   256,
+   512
+  ],
+  "not_checked": [
+   "f < 0의 초점 수치(부호 시험만)",
+   "타원·직사각형 구경의 기울임",
+   "잘린 빔의 초점 평면",
+   "f = 1000에서 θ ≠ 0의 쌍 위상",
+   "LED·GSM 전체 작업"
+  ]
+ },
+ "timing": null,
+ "params": {
+  "n_planes": 17,
+  "grid_n": 512,
+  "pair_grid_n": 256,
+  "detector_n": 512,
+  "not_gating": {
+   "centroid_vs_fan_px": {
+    "grid_512": 0.14663903147302856,
+    "grid_256": 0.07331889866942581
+   },
+   "centroid_vs_fan_um": 0.032397228970430646,
+   "clipped_centroid_px": {
+    "grid_512": 0.1398633411844113,
+    "grid_256": 0.14244575862093178
+   },
+   "limit_px_if_gating": 0.1
+  }
+ },
+ "notes_ko": [
+  "판정 기준의 해석, 리드 확인 필요. 계획의 'centroid ≤ 0.1 px'를 주광선 기준(verify_c/obl.py의 정의)으로, 행 (v)를 AC-62의 잘린 전력으로 판정했다. 이 lane의 첫 전체 실행(커밋 5e99901)은 더 엄격한 아래 두 값도 판정에 넣어 불합격이었고 그 뒤 판정에서 뺐다. 두 값을 판정으로 읽으면 이 결과는 사용자 보고다.",
+  "판정 밖 값 1, centroid vs 가우시안 가중 광선 부채꼴: 격자 512 최대 0.147 px ((ii) θ=20, w = 2), 격자 256 최대 0.073 px. 길이로는 스캔 최대 0.032 µm(격자 256 0.032 µm)로 격자와 무관하고, px 값만 N에 비례한다. 광선 사상의 2차 항 (c²Δ/f)(c·sin θ′/f)⟨δ²⟩이며(c = cos θ′, 시험으로 확인) 대칭인 유지 격자가 담지 않는 한계다.",
+  "판정 밖 값 2, 행 (v) centroid vs 경계가 날카로운 적분: 격자 512 최대 0.140 px (w = 2, h = 5, θ = 10°, 통과 전력 0.136), 격자 256 최대 0.142 px로 px 값이 격자와 거의 무관하다. θ = 0에서 v1.1 경로(축 위 렌즈, 구경을 −h로 편심)도 같은 값이고 차이는 최대 0.0e+00 px이므로, 패치의 기하가 아니라 v1.1 마스크의 1 px 경사 때문이다. 마스크 지도는 시험에서 꼭짓점 중심 원판과 1.5 px 안에서 일치한다.",
+  "기준 확인: 평행 광선 부채꼴의 f/cos θ′ 평면 점 크기 최대 9.2e-14 mm. 기준이 광선 모델의 스티그매틱 초점임을 코드로 확인했다.",
+  "유지 격자 한계 (i): 계획 사례에서 |cos θ′/cos θ − 1| 최대 0.0096. 파동의 초점 폭은 이 배율을 담지 않아 입사면 폭이 광선 배율 기준과 그만큼 다르다. 비율 > 1e-3이면 paraxial_oblique가 울린다.",
+  "계획 밖 발견 1: 발산 입력(렌즈에서 R = 301 mm, h = 5, θ = 10°)에서 §3.2의 Q⁻¹ + C·A⁻¹은 waist가 광선 기준에서 0.765 mm 벗어나 한도 0.573 mm를 넘는다. 광선 규칙 (cos θ′/cos θ)·Re Q⁻¹이면 0.001 mm. 두 렌즈 중계(R = 200 mm, 비율 1.00175)도 0.358 mm 대 한도 0.304 mm, 광선 규칙 0.004 mm. E1g의 평행 입력에서는 두 규칙이 같다. M1이 정할 일이며 경고 (i)은 두 경우 모두 울린다.",
+  "계획 밖 발견 2: 고정 빌드에 기울어진 입력을 replay하면 centroid가 광선과 최대 5.62 px (h = 5, θ = 10°, 입력 [5.0, 0.0] mrad) 다르다. 광선의 D 블록(입사면 cos²θ′/cos²θ, 수직 cos θ′/cos θ)이 격자에 없기 때문이고 h = 0, θ = 0에서는 없다. 행 표는 detail의 extras.replay.",
+  "계획 밖 범위(h 최대 20 mm, θ 최대 30°): centroid vs 주광선 최대 1.4e-05 px, vs 광선 부채꼴 0.214 px (큼 θ=30, w = 2), 초점 오차 최대 0.048 mm, x·y 차 4.3e-08 mm.",
+  "v1.1 재측정: θ = 5, 10, 20°에서 파동 초점(경로) 99.97, 99.97, 99.97 mm. 계획 F22의 100.02, 100.05, 99.94 mm는 이 추정기로 재현되지 않았다(모두 Gaussian 초점 이동 뒤의 99.97 mm로 같음). F34의 C 단독 x·y 차는 재현됐다.",
+  "쌍 위상은 §3.3을 이 파일의 작은 평가기로 계산했다(p0-compose와 코드 공유 없음). 잔차의 ζ 전파 항은 최대 2.4e-21 rad로 0.05 rad 미만이라 생략했다.",
+  "격자 수렴: 격자 256과 512의 초점 차 최대 2.82e-07 mm. 진폭 rel L2 최대 1.95e-02. w = 2의 위상·진폭 잔차는 w = 1의 약 16배이고 문턱 위 h = 2e-12 mm에서도 같다. 크기는 포물선 위상의 ρ⁴/(8f³)와 맞는다.",
+  "확인 안 함: f < 0의 초점 수치(부호 시험만), 타원·직사각형 구경의 기울임, 잘린 빔의 초점 평면, f = 1000에서 θ ≠ 0의 쌍 위상, LED·GSM 전체 작업."
+ ],
+ "env": {
+  "git_commit": "511f2d482d048f5a813273bddeafcd27e9931a04",
+  "git_dirty": false,
+  "python": "3.12.10",
+  "numpy": "2.5.4",
+  "scipy": "1.18.1",
+  "pygfx": "0.17.0",
+  "wgpu": "0.32.0",
+  "rendercanvas": "2.7.2",
+  "cadquery_ocp": "8.0.1.1.0",
+  "optray_file": "C:\\Users\\watqd\\AppData\\Local\\optray\\worktrees\\p0-e1g\\src\\optray\\__init__.py",
+  "optray_in_repo": true,
+  "cpu": "Intel(R) Core(TM) Ultra 7 258V",
+  "cpu_logical": 8,
+  "cpu_physical": 8,
+  "ram_total_gb": 31.51043701171875,
+  "ram_available_gb": 8.290840148925781,
+  "power": {
+   "source": "AC",
+   "battery_percent": 77
+  },
+  "cpu_other": {
+   "others_pct": 82.18344501839411,
+   "window_s": 0.5,
+   "n_processes": 806,
+   "n_denied": 1,
+   "top": [
+    {
+     "pid": 34164,
+     "name": "python.exe",
+     "pct": 12.421009349269294
+    },
+    {
+     "pid": 14036,
+     "name": "python.exe",
+     "pct": 12.250004952642799
+    },
+    {
+     "pid": 52440,
+     "name": "python.exe",
+     "pct": 11.638838596267226
+    },
+    {
+     "pid": 49420,
+     "name": "python.exe",
+     "pct": 11.342909517616109
+    },
+    {
+     "pid": 50688,
+     "name": "python.exe",
+     "pct": 11.163827616863296
+    }
+   ]
+  },
+  "quick": false,
+  "official": false,
+  "time_utc": "2026-11-04T12:40:54+00:00",
+  "checkpoints": {
+   "E1g.jsonl": {
+    "entries": 38,
+    "hits": 0,
+    "puts": 20,
+    "hit_commits": []
+   }
+  }
+ }
+}

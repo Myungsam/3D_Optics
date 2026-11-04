@@ -18,11 +18,15 @@ the stop, the stop on a lens face, a decentred stop aperture, two stops, a rever
 loadable copy in ``tests/data/zmx`` (names from ``MANIFEST.csv``).
 
 Findings are measured on every run and go in ``params.findings``. They lie outside ``landscape.zmx`` and are not this
-row's verdict; the ones about the bridge are for its owner. ``measure_aim_scan`` is the main one: rule 7 sends a point
-source through ``aim_chief_ray``, whose seed is the straight line from the emitter to the stop, so with mirrors before
-the stop it can fail where a chief exists. The bridge's own addition to rule 7 takes an on-axis emitter out of that when
-its axis ray passes through the stop's centre; an off-axis emitter stays in it. ``aim_seeded_on_axis`` is the recovery
-candidate, a monkeypatch of this script only (``src/`` does not change in P0).
+row's verdict. ``measure_aim_scan`` is the main one: rule 7 sends a point source through ``aim_chief_ray``, whose seed
+is the straight line from the emitter to the stop, so with mirrors before the stop it can fail where a chief exists. The
+bridge's own addition to rule 7 takes an on-axis emitter out of that when its axis ray passes through the stop's centre;
+an off-axis emitter stays in it. ``aim_seeded_on_axis`` is the recovery candidate, a monkeypatch of this script only
+(``src/`` does not change in P0).
+
+Three bridge defects this experiment found are fixed (1a2559f) and stay here as passing checks, in
+``params.fixed_bridge_defects``: ``measure_fixed`` holds each against a reference that does not use the fix, and
+``fixed_controls`` plants each defect back, so the numbers the fixes replaced are measured again on every run.
 
 Not checked: LED sources as such (the bridge takes none, ``emitter_input`` is E2's), a stop on a ``PARAXIAL`` surface,
 a reverse span with a COORDBRK in it, ``paraxial_patch`` of p0-e1g.
@@ -75,7 +79,7 @@ from optray.contracts.wave_types import GridSpec
 from optray.contracts.zmx_types import Aperture, LensSystem, build_system, make_surface
 from optray.engine.session import Session
 from optray.geometry.frames import surface_frames, vertex_s_mm
-from optray.gui.adapters.side_view_real import build_side_view
+from optray.gui.adapters.side_view_real import FAN_FILL, build_side_view
 from optray.sources.led_section import paraxial_j
 from optray.trace.aiming import AIM_MAX_ITER, AIM_TOL_MM, BACKTRACK_HALVINGS, aim_chief_ray
 from optray.trace.tracer import trace
@@ -89,6 +93,7 @@ _DATA = common.REPO / "tests" / "data"
 AC16: dict[str, Any] = tomllib.loads((_DATA / "ac_constants.toml").read_text(encoding="utf-8"))["ac16"]
 LIMIT_MM = float(AC16["tol_chief_vs_oracle_mm"])  # plan line 404
 LIMIT_GAP_MM = 1e-9  # plan §3.2-7, compose's check of a field's frame origin against the chief
+LIMIT_U = 1e-6  # plan line 397, E1a's limit for two complex fields that should be the same
 WL = float(AC16["lambda_um"])
 ZMX_WL = 0.5876  # the file's WAVM: 3.8e-5 µm from [ac16].lambda_um, and the chief can tell
 OBJECT_TO_STOP_MM = float(AC16["object_before_v1_mm"] - AC16["stop_before_v1_mm"])
@@ -165,6 +170,13 @@ def whole(
     system: LensSystem, source: BenchSource, options: BenchOptions = OFF, pose: F64 | None = None
 ) -> PathSystem | BridgeRejected:
     return build_path_system([whole_file(system, pose)], source, options)
+
+
+def with_anchor(system: LensSystem, source: BenchSource, options: BenchOptions = OFF) -> PathSystem | BridgeRejected:
+    """The file behind a removed ``Pass``, so rule 7's anchor is the stop. Clearing the flag no longer plants that: a
+    file with no STOP as the path's first element keeps SURF 1, its stop_index, as a direct Session does."""
+    plane = Pass((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), None, "P")
+    return build_path_system([plane, whole_file(stop_on(system, None))], source, options)
 
 
 def _checked(path: PathSystem | BridgeRejected) -> PathSystem:
@@ -759,6 +771,17 @@ def measure_families(session: Session, system: LensSystem) -> dict[str, list[dic
     rows.append(compare(path, direct, "fold mirror", start_bench=start))
     families["decentred_stop_aperture"] = rows
 
+    rows = []
+    for name, variant in (
+        ("flag cleared", stop_on(system, None)),
+        ("flag cleared, decentred aperture", stop_on(with_stop_aperture(system, *DECENTRE), None)),
+        ("decentring COORDBRK first", no_stop_decentred_file()),
+    ):
+        direct = read_direct(session, variant, session_source(hx, hy))
+        for encoding, (source, pose) in encodings(hx, hy).items():
+            rows.append(compare(whole(variant, source, ON, pose), direct, f"{name}, {encoding}", pose=pose))
+    families["no_stop_file"] = rows
+
     gap = 30.0
     h2 = (0.0, 2.0)  # at 10 mm the second stop's own aperture blocks the chief: path_no_chief
     variant = two_lens_direct(system, 1, gap)
@@ -1001,7 +1024,6 @@ def negative_controls(session: Session, system: LensSystem) -> list[dict[str, An
     lens_axis = encodings(hx, hy)["lens_axis"][0]
     emitter_axis = encodings(hx, hy)["emitter_axis"][0]
     d = OBJECT_TO_STOP_MM
-    no_stop = stop_on(system, None)
     controls = []
 
     controls.append(
@@ -1011,18 +1033,22 @@ def negative_controls(session: Session, system: LensSystem) -> list[dict[str, An
     )
 
     near = read_direct(session, system, session_source(0.0, 2.0))
-    path = whole(no_stop, encodings(0.0, 2.0)["emitter_axis"][0])
-    controls.append(_caught("stop 플래그 제거: anchor가 stop이 됨 (발광점 축, h = 2 mm)", chief_error(path, near)))
+    path = with_anchor(system, encodings(0.0, 2.0)["emitter_axis"][0])
+    controls.append(
+        _caught("플래그 없이 제거되는 Pass 뒤: anchor가 stop (발광점 축, h = 2 mm)", chief_error(path, near))
+    )
 
-    path = whole(no_stop, emitter_axis)
+    path = with_anchor(system, emitter_axis)
     code = path.code if isinstance(path, BridgeRejected) else "거부 안 됨"
-    name = "stop 플래그 제거: anchor 주광선이 파일의 구경에 막힘 (발광점 축, h = 10 mm)"
+    name = "플래그 없이 제거되는 Pass 뒤: anchor 주광선이 파일의 구경에 막힘 (발광점 축, h = 10 mm)"
     controls.append(_control(name, "path_no_chief", code, code == "path_no_chief"))
 
     decentred = with_stop_aperture(system, *DECENTRE)
     target = read_direct(session, decentred, session_source(hx, hy))
-    path = whole(stop_on(decentred, None), lens_axis)
-    controls.append(_caught("편심 구경 파일에서 stop 플래그 제거 (렌즈 축, 행의 인코딩)", chief_error(path, target)))
+    path = with_anchor(decentred, lens_axis)
+    controls.append(
+        _caught("편심 구경, 플래그 없이 제거되는 Pass 뒤 (렌즈 축, 행의 인코딩)", chief_error(path, target))
+    )
 
     controls.append(_caught("stop을 렌즈 앞면으로 옮김", chief_error(whole(stop_on(system, 2), lens_axis), direct)))
 
@@ -1093,72 +1119,8 @@ def finding_blind_spot(session: Session, system: LensSystem) -> dict[str, Any]:
     """The row cannot tell a kept stop from rule 7's dummy: same point, same chief."""
     hx, hy = ROW
     direct = read_direct(session, system, session_source(hx, hy))
-    path = _checked(whole(stop_on(system, None), encodings(hx, hy)["lens_axis"][0]))
+    path = _checked(with_anchor(system, encodings(hx, hy)["lens_axis"][0]))
     return {"roles": _roles(path), "error_mm": chief_error(path, direct)}
-
-
-def finding_rule6_moves_target(session: Session) -> dict[str, Any]:
-    """Rule 6 on a stop with no aperture of its own and a decentred aperture on the other face of its glass: the new
-    aperture becomes the stop's first, so the pipeline and ``chief_ray`` aim at its centre. A direct Session aims at the
-    vertex. Plan line 185 puts rule 6's aperture behind the file's for this reason, but here the file has none."""
-    la = load("LA1131.zmx")
-    surfaces = list(la.surfaces)
-    surfaces[1] = replace(surfaces[1], apertures=(), semi_diameter_auto=True)
-    decentred = Aperture("circ", 0.0, 5.0, 5.0, 0.5, 0.0, False)
-    surfaces[2] = replace(surfaces[2], apertures=(decentred,), semi_diameter_auto=True)
-    system = replace(la, surfaces=tuple(surfaces))
-    source = PointSource(WL, (0.0, 1.0), 100.0, 0.05)
-    direct = read_direct(session, system, source)
-    bench = BenchSource(replace(source, distance_mm=1.0), frame_at((0, 0, -100.0), x=(1, 0, 0)))
-    out: dict[str, Any] = {}
-    for name, options in (("off", OFF), ("rule6", ON)):
-        path = _checked(whole(system, bench, options))
-        stop = path.system.stop_index
-        out[f"{name}_mm"] = chief_error(path, direct)
-        out[f"{name}_chief_at_stop"] = chief_ray(path).pos[stop, 0].tolist()
-        out[f"{name}_stop_apertures"] = [(a.a, a.dx, a.dy) for a in path.system.surfaces[stop].apertures]
-    return out
-
-
-def finding_anchor_beam_size() -> dict[str, Any]:
-    """Rule 7's second clause: the anchor stop must carry the beam size for the fan. A point source gives none."""
-    source = BenchSource(PointSource(WL, (0.0, 1.0), 1.0, 0.05), frame_at((0, 0, -50.0), x=(1, 0, 0)))
-    elements = [Mirror((0.0, 0.0, 0.0), (0.0, 1.0, -1.0), None, "M"), Detector((0.0, 50.0, 0.0), (0.0, -1.0, 0.0))]
-    path = _checked(build_path_system(elements, source, OFF))
-    fan = build_side_view(path.system, path.glass, WL, 3, source=path.source).ray_paths
-    return {
-        "enpd_mm": path.system.enpd_mm,
-        "anchor_semi_diameter_mm": path.system.surfaces[path.system.stop_index].semi_diameter,
-        "fan_spread_at_detector_mm": float(np.max(np.ptp(fan[:, -1], axis=0))),
-    }
-
-
-def finding_implicit_stop(session: Session) -> dict[str, Any]:
-    """A file with no STOP keyword whose SURF 1 decentres: its stop_index is 1, so a direct Session aims at that
-    surface's frame; rule 7's dummy sits on the source axis."""
-    decentre = ((1, 1.5), (2, -0.7), (3, 0.0), (4, 0.0), (5, 0.0), (6, 0.0))
-    lens = landscape().surfaces[2]
-    system = build_system(
-        [
-            make_surface(0, thickness=80.0),
-            make_surface(1, "COORDBRK", parm=decentre, thickness=5.0),
-            make_surface(2, curv=lens.curv, thickness=lens.thickness, glass_name=lens.glass_name),
-            make_surface(3, thickness=90.0),
-            make_surface(4),
-        ],
-        enpd_mm=6.0,
-        wavelengths_um=(WL,),
-    )
-    source = PointSource(WL, (0.0, 10.0), 80.0, 0.02)
-    direct = read_direct(session, system, source)
-    bench = BenchSource(replace(source, distance_mm=1.0), frame_at((0, 0, -80.0), x=(1, 0, 0)))
-    path = _checked(whole(system, bench))
-    return {
-        "roles": _roles(path),
-        "error_mm": chief_error(path, direct),
-        "session_at_surface_1": direct.frames[1, :3, 3].tolist(),
-        "bridge_at_anchor": chief_ray(path).pos[1, 0].tolist(),
-    }
 
 
 def finding_side_view(session: Session, system: LensSystem) -> dict[str, Any]:
@@ -1227,6 +1189,12 @@ def finding_s_l_b() -> dict[str, Any]:
         }
 
     attempt("bridge_today")
+    today = arm_path(scene, arm, OFF)
+    if not isinstance(today, BridgeRejected):
+        # the anchor is on the collimator's plane and the emitter on the axis: the fan is ±FAN_FILL·a there, a = d·tan θ
+        d = float(np.linalg.norm(np.subtract(scene.part("COL").position, scene.source.position)))
+        out["fan_width_at_collimator_mm"] = _fan_width(today, today.surface_index("COL"))
+        out["fan_width_by_hand_mm"] = 2.0 * FAN_FILL * d * math.tan(scene.source.theta_rad)
     with mock.patch.object(bridge, "_axis_ray_reaches_a_far_stop", lambda *_: False, create=True):
         attempt("rule_7_as_planned")
         with seeded_on_axis():
@@ -1241,12 +1209,191 @@ def measure_findings(session: Session, system: LensSystem) -> dict[str, Any]:
         "row_blind_spot": finding_blind_spot(session, system),
         "aim_fails_on_a_plain_v11_session": finding_direct_fold(session, system),
         "s_l_b_a_arm": finding_s_l_b(),
-        "rule6_moves_stop_target": finding_rule6_moves_target(session),
-        "anchor_has_no_beam_size_for_a_point_source": finding_anchor_beam_size(),
-        "implicit_stop_with_a_decentred_first_surface": finding_implicit_stop(session),
         "v11_side_view_centre_ray": finding_side_view(session, system),
         "stop_also_used_by_paraxial_j": finding_paraxial_j(system),
     }
+
+
+# ---- the three bridge defects this experiment found: fixed in 1a2559f, each now a passing check ----------------------
+
+
+def _stop_in_a_decentred_glass_run() -> LensSystem:
+    """LA1131 with no aperture on its stop and a decentred one on the other face of the same glass."""
+    la = load("LA1131.zmx")
+    surfaces = list(la.surfaces)
+    surfaces[1] = replace(surfaces[1], apertures=(), semi_diameter_auto=True)
+    decentred = Aperture("circ", 0.0, 5.0, 5.0, 0.5, 0.0, False)
+    surfaces[2] = replace(surfaces[2], apertures=(decentred,), semi_diameter_auto=True)
+    return replace(la, surfaces=tuple(surfaces))
+
+
+def _with_stop_apertures(path: PathSystem, apertures: Sequence[Aperture]) -> PathSystem:
+    stop = path.system.stop_index
+    surfaces = list(path.system.surfaces)
+    surfaces[stop] = replace(surfaces[stop], apertures=tuple(apertures))
+    return replace(path, system=replace(path.system, surfaces=tuple(surfaces)))
+
+
+def _with_only_the_extent_on_the_stop(path: PathSystem) -> PathSystem:
+    """The defect planted back: the wide centred aperture gone, so the decentred extent is the stop's first."""
+    return _with_stop_apertures(path, path.system.surfaces[path.system.stop_index].apertures[1:])
+
+
+def _field_rel_l2(path: PathSystem, reference: PathSystem) -> float:
+    """Worst relative L2 between two paths' complex fields at the detector, on the scan and the fine grid."""
+    worst = 0.0
+    for grid in (SCAN, FINE):
+        ours, theirs = run_arm(path, grid), run_arm(reference, grid)
+        assert not isinstance(ours, BridgeRejected) and not isinstance(theirs, BridgeRejected), (ours, theirs)
+        a, b = ours.field.u.astype(np.complex128), theirs.field.u.astype(np.complex128)
+        worst = max(worst, float(np.linalg.norm(a - b) / np.linalg.norm(b)))
+    return worst
+
+
+def check_rule6_keeps_target(session: Session) -> dict[str, Any]:
+    """Rule 6 on a stop with no aperture of its own, its extent decentred. The defect: the new aperture became the
+    stop's first, so the pipeline and ``chief_ray`` aimed at its centre where a direct Session aims at the vertex. The
+    fix puts a wide centred aperture first, which must clip nothing, so the extent must still clip where it is: ten
+    times wider must leave the field alone, and taking the extent away must not."""
+    system = _stop_in_a_decentred_glass_run()
+    d = 100.0
+    out: dict[str, Any] = {"after_mm": 0.0, "off_mm": 0.0, "planted_back_mm": math.inf, "gap_mm": 0.0, "fired": True}
+    for hx, hy in ((0.0, 0.0), (0.0, 1.0), (2.0, -1.0)):
+        source = PointSource(WL, (hx, hy), d, 0.05)
+        direct = read_direct(session, system, source)
+        for pose in (np.eye(4), GENERAL):
+            bench = BenchSource(replace(source, distance_mm=1.0), pose @ frame_at((0, 0, -d), x=(1, 0, 0)))
+            path = _checked(whole(system, bench, ON, pose))
+            stop = path.system.surfaces[path.system.stop_index]
+            out["fired"] = out["fired"] and len(stop.apertures) == 2
+            out["after_mm"] = max(out["after_mm"], chief_error(path, direct, pose=pose))
+            out["off_mm"] = max(out["off_mm"], chief_error(whole(system, bench, OFF, pose), direct, pose=pose))
+            planted = chief_error(_with_only_the_extent_on_the_stop(path), direct, pose=pose)
+            out["planted_back_mm"] = min(out["planted_back_mm"], planted)
+            arm = run_arm(path, SCAN)
+            out["gap_mm"] = max(out["gap_mm"], math.inf if isinstance(arm, BridgeRejected) else arm.chief_gap_mm)
+    bench = BenchSource(PointSource(WL, (0.0, 0.0), 1.0, 0.05), frame_at((0, 0, -d), x=(1, 0, 0)))
+    path = _checked(whole(system, bench, ON))
+    stop = path.system.stop_index
+    out["stop_apertures"] = [(a.a, a.dx, a.dy) for a in path.system.surfaces[stop].apertures]
+    # rays parallel to the axis, either side of the extent's edges at x = -4.5 and x = 5.5
+    xs = np.array([5.4, -4.4, -4.6, 5.6])
+    rays = RayBundle(np.column_stack([xs, np.zeros(4), np.full(4, -d)]), np.tile((0.0, 0.0, 1.0), (4, 1)), WL)
+    failed = trace(path.system, rays, default_glass()).fail_surface.tolist()
+    out["fail_surface_at_x"] = dict(zip(xs.tolist(), failed, strict=True))
+    out["extent_still_clips"] = failed == [-1, -1, stop, stop]
+    wide, extent = path.system.surfaces[stop].apertures
+    wider = replace(wide, a=10.0 * wide.a, b=10.0 * wide.b)
+    out["wide_times_10_rel_l2"] = _field_rel_l2(_with_stop_apertures(path, (wider, extent)), path)
+    out["extent_removed_rel_l2"] = _field_rel_l2(_with_stop_apertures(path, (wide,)), path)
+    # display only: the side view draws a stop at its widest aperture
+    outlines = build_side_view(path.system, path.glass, WL, 3, source=path.source).outlines
+    out["side_view_half_width_mm"] = next(o.semi_diameter_mm for o in outlines if o.index == stop)
+    return out
+
+
+def _fan_width(path: PathSystem, row: int) -> float:
+    """Width of a three-ray side-view fan on surface ``row``."""
+    fan = build_side_view(path.system, path.glass, float(path.source.wl_um), 3, source=path.source).ray_paths
+    return float(np.max(np.ptp(fan[:, row], axis=0)))
+
+
+def fan_width_by_hand(h: float, d: float, after: float, radius: float) -> float:
+    """Width ``after`` past the anchor of a fan through ±``radius`` across the chief at the anchor, from an emitter at
+    height ``h``, ``d`` before it: straight lines in the unfolded (y, z) plane, in plain floats."""
+    norm = math.hypot(h, d)
+    dy, dz = -h / norm, d / norm
+    ends = [h + (sign * radius * dz - h) * (d + after) / (-sign * radius * dy + d) for sign in (-1.0, 1.0)]
+    return abs(ends[1] - ends[0])
+
+
+def check_anchor_beam_size() -> dict[str, Any]:
+    """Rule 7's second clause: an anchor stop carries the beam size for the side view's fan. The defect: a point source
+    gave none, ``enpd_mm`` None and radius 0, so the fan had no width. Checked against the cone by hand."""
+    d, after, h, na = 50.0, 50.0, 1.0, 0.05
+    source = BenchSource(PointSource(WL, (0.0, h), 1.0, na), frame_at((0, 0, -d), x=(1, 0, 0)))
+    elements = [Mirror((0.0, 0.0, 0.0), (0.0, 1.0, -1.0), None, "M"), Detector((0.0, after, 0.0), (0.0, -1.0, 0.0))]
+    path = _checked(build_path_system(elements, source, OFF))
+    last = len(path.system.surfaces) - 1
+    width = _fan_width(path, last)
+    enpd = 2.0 * d * math.tan(math.asin(na))
+    by_hand = fan_width_by_hand(h, d, after, FAN_FILL * enpd / 2.0)
+    planted = replace(path, system=replace(path.system, enpd_mm=None))
+    return {
+        "roles": _roles(path),
+        "enpd_mm": path.system.enpd_mm,
+        "enpd_by_hand_mm": enpd,
+        "fan_width_mm": width,
+        "fan_width_by_hand_mm": by_hand,
+        "error_mm": abs(width - by_hand),
+        "planted_back_fan_width_mm": _fan_width(planted, last),
+    }
+
+
+def no_stop_decentred_file() -> LensSystem:
+    """A file with no STOP keyword whose SURF 1 decentres; its stop_index is 1."""
+    decentre = ((1, 1.5), (2, -0.7), (3, 0.0), (4, 0.0), (5, 0.0), (6, 0.0))
+    lens = landscape().surfaces[2]
+    return build_system(
+        [
+            make_surface(0, thickness=OBJECT_TO_STOP_MM),
+            make_surface(1, "COORDBRK", parm=decentre, thickness=5.0),
+            make_surface(2, curv=lens.curv, thickness=lens.thickness, glass_name=lens.glass_name),
+            make_surface(3, thickness=90.0),
+            make_surface(4),
+        ],
+        enpd_mm=6.0,
+        wavelengths_um=(WL,),
+    )
+
+
+def check_no_stop_file(session: Session) -> dict[str, Any]:
+    """A direct Session aims at SURF 1's frame in ``no_stop_decentred_file``. The defect: rule 7's dummy sat on the
+    source axis instead. A file that opens the path now keeps SURF 1 as its stop; behind a removed ``Pass`` the dummy is
+    still the rule, and that is the defect planted back. ``measure_families`` runs the same check in every encoding."""
+    d = OBJECT_TO_STOP_MM
+    system = no_stop_decentred_file()
+    source = PointSource(WL, ROW, d, 0.02)
+    direct = read_direct(session, system, source)
+    bench = BenchSource(replace(source, distance_mm=1.0), frame_at((0, 0, -d), x=(1, 0, 0)))
+    path = _checked(whole(system, bench))
+    return {
+        "roles": _roles(path),
+        "stop_row": path.system.stop_index,
+        "error_mm": chief_error(path, direct),
+        "planted_back_mm": chief_error(with_anchor(system, bench), direct),
+        "session_at_surface_1": direct.frames[1, :3, 3].tolist(),
+        "bridge_at_surface_1": chief_ray(path).pos[1, 0].tolist(),
+    }
+
+
+def measure_fixed(session: Session) -> dict[str, Any]:
+    session.set_grid(SCAN)
+    return {
+        "rule6_keeps_stop_target": check_rule6_keeps_target(session),
+        "anchor_carries_beam_size": check_anchor_beam_size(),
+        "no_stop_file_keeps_surf_1": check_no_stop_file(session),
+    }
+
+
+def fixed_controls(fixed: dict[str, Any]) -> list[dict[str, Any]]:
+    """Each fix's defect, planted back: the check must see what it replaced."""
+    width = fixed["anchor_carries_beam_size"]["planted_back_fan_width_mm"]
+    missed = abs(width - fixed["anchor_carries_beam_size"]["fan_width_by_hand_mm"])
+    removed = fixed["rule6_keeps_stop_target"]["extent_removed_rel_l2"]
+    return [
+        _caught("수정을 되돌림: 편심 범위 구경이 stop의 첫 구경", fixed["rule6_keeps_stop_target"]["planted_back_mm"]),
+        _control("범위 구경을 뺌: 필드 비교가 잡음", f"rel L2 > {LIMIT_U:g}", f"{removed:.3e}", removed > LIMIT_U),
+        _control(
+            "수정을 되돌림: anchor에 빔 크기 없음",
+            f"손 계산과 > {LIMIT_MM:g} mm",
+            f"팬 폭 {width:g} mm",
+            missed > LIMIT_MM,
+        ),
+        _caught(
+            "수정을 되돌림: 제거되는 Pass 뒤라 anchor가 stop", fixed["no_stop_file_keeps_surf_1"]["planted_back_mm"]
+        ),
+    ]
 
 
 # ---- result ---------------------------------------------------------------------------------------------------------
@@ -1307,6 +1454,7 @@ _FAMILY_NAMES = {
     "pass_before_stop": "stop 앞 Pass",
     "stop_on_a_lens_face": "stop을 렌즈 면으로",
     "decentred_stop_aperture": "편심 stop 구경",
+    "no_stop_file": "STOP 없는 파일, SURF 1이 stop",
     "two_stops": "stop 2개, 첫 면 유지",
     "reverse_span": "역방향 구간의 stop",
     "laser_and_plane_wave_on_axis": "레이저·평면파는 축 광선",
@@ -1363,6 +1511,59 @@ def family_criteria(
     return criteria
 
 
+def fixed_criteria(fixed: dict[str, Any], slb: dict[str, Any]) -> list[common.Criterion]:
+    """The three fixed bridge defects, each a check that has to keep passing. Their controls are ``fixed_controls``."""
+    rule6, anchor = fixed["rule6_keeps_stop_target"], fixed["anchor_carries_beam_size"]
+    no_stop = fixed["no_stop_file_keeps_surf_1"]
+    lens = "합성 LA1131 변형"
+    was = "결함을 되돌리면"
+    clip = {str(k): v for k, v in rule6["fail_surface_at_x"].items()}
+    return [
+        _crit(
+            "수정 확인: 규칙 6이 stop 조준점을 옮기지 않음",
+            rule6["after_mm"],
+            lens,
+            f"{was} {rule6['planted_back_mm']:.3f} mm",
+        ),
+        _crit("수정 확인: 같은 경우 필드 frame 원점 vs chief_ray", rule6["gap_mm"], lens, "plan §3.2-7", LIMIT_GAP_MM),
+        common.Criterion(
+            "수정 확인: 규칙 6이 켜졌고 범위 구경은 여전히 자름",
+            rule6["fired"] and rule6["extent_still_clips"],
+            True,
+            "==",
+            lens,
+            "",
+            f"실패 면 {clip}",
+        ),
+        _crit(
+            "수정 확인: 넓은 중심 구경은 자르지 않음 (10배로 넓혀도 필드 같음)",
+            rule6["wide_times_10_rel_l2"],
+            lens,
+            f"64²·256², 범위 구경을 빼면 {rule6['extent_removed_rel_l2']:.1e}",
+            LIMIT_U,
+            "rel L2",
+        ),
+        _crit(
+            "수정 확인: anchor 팬 폭 vs 손 계산",
+            anchor["error_mm"],
+            "stop 없는 경로, 점광원",
+            f"폭 {anchor['fan_width_mm']:.3f} mm, {was} {anchor['planted_back_fan_width_mm']:g} mm",
+        ),
+        _crit(
+            "수정 확인: S-L-B A 팔 팬 폭 vs 손 계산",
+            abs(slb["fan_width_at_collimator_mm"] - slb["fan_width_by_hand_mm"]),
+            "COL 면",
+            f"폭 {slb['fan_width_at_collimator_mm']:.3f} mm",
+        ),
+        _crit(
+            "수정 확인: STOP 없는 파일이 SURF 1을 조준",
+            no_stop["error_mm"],
+            "편심 COORDBRK SURF 1",
+            f"{was} {no_stop['planted_back_mm']:.3f} mm",
+        ),
+    ]
+
+
 def _failed(table: dict[str, dict[str, Any]]) -> tuple[int, int]:
     """(failed, cases) of one scan table."""
     return sum(t["cases"] - t["ok"] for t in table.values()), sum(t["cases"] for t in table.values())
@@ -1382,39 +1583,46 @@ def _scan_counts(scan: dict[str, Any]) -> dict[str, str]:
 
 def _notes(
     findings: dict[str, Any],
+    fixed: dict[str, Any],
     limits: list[dict[str, Any]],
     sweep: list[dict[str, Any]],
     scan: dict[str, Any] | None,
     reverse: list[dict[str, Any]],
 ) -> list[str]:
     side = findings["v11_side_view_centre_ray"]
-    rule6 = findings["rule6_moves_stop_target"]
-    anchor = findings["anchor_has_no_beam_size_for_a_point_source"]
-    implicit = findings["implicit_stop_with_a_decentred_first_surface"]
+    rule6 = fixed["rule6_keeps_stop_target"]
+    anchor = fixed["anchor_carries_beam_size"]
+    no_stop = fixed["no_stop_file_keeps_surf_1"]
     j = findings["stop_also_used_by_paraxial_j"]
     blind = findings["row_blind_spot"]
     fold = findings["aim_fails_on_a_plain_v11_session"]
     slb = findings["s_l_b_a_arm"]
+    history = "수정된 브리지 결함 (이력: c831c60의 E1h가 찾았고 1a2559f가 고침, 지금은 통과 기준)"
     notes = [
-        "행만으로는 stop 유지를 증명하지 못한다: stop 플래그를 지워 anchor가 stop이 되어도 오차 "
-        f"{blind['error_mm']:.1e} mm다. landscape의 stop이 SURF 1이고 광원 축이 렌즈 축이라 "
+        "행만으로는 stop 유지를 증명하지 못한다: 제거되는 Pass 뒤에 STOP 없는 파일을 두어 anchor를 stop으로 만들어도 "
+        f"오차 {blind['error_mm']:.1e} mm다. landscape의 stop이 SURF 1이고 광원 축이 렌즈 축이라 "
         "anchor가 같은 점에 놓인다. 그래서 인코딩·거울·편심·stop 이동 군을 같은 상한으로 함께 쟀다.",
         f"S-L-B A 팔 (계획 장면, 축 위 LED 점): 계획대로의 규칙 7이면 {slb['rule_7_as_planned']}. 조준 잔차 허용치 "
         "1e-9 mm가 이상 렌즈 문턱 1e-12 mm보다 커서다. 브리지의 규칙 7 추가 (축 광선이 stop 중심을 지나면 "
-        f"anchor가 stop)로 오늘은 통과한다: {slb['bridge_today']}. 이때 파일의 stop은 stop이 아니고 측면도 팬 반경이 "
-        f"0이다 (아래 빈틈). 후보 seed는 파일의 stop을 유지한 채 통과한다: {slb['rule_7_as_planned_with_candidate']}.",
+        f"anchor가 stop)로 오늘은 통과한다: {slb['bridge_today']}. 이때 파일의 stop은 stop이 아니고 anchor가 빔 크기를 "
+        f"가져 COL 면의 팬 폭이 {slb['fan_width_at_collimator_mm']:.3f} mm다. "
+        f"후보 seed는 파일의 stop을 유지한 채 통과한다: {slb['rule_7_as_planned_with_candidate']}.",
         "v1.1 조준 결함 (src 변경 없음, 보고만): aim_chief_ray의 seed는 발광점에서 stop으로 곧장 가는 직선이라 "
         f"stop 앞에 거울이 있으면 답이 있어도 실패한다. 브리지 없는 직접 Session도 같다: {fold['session']}. "
         f"후보 seed를 넣은 같은 Session의 frame 원점: {fold['session_with_candidate']}.",
-        "브리지 결함 (행 밖, bridge.py 소유자 수정 필요): 규칙 6이 자기 구경 없는 stop에 넣은 구경이 조준점이 된다. "
-        f"같은 유리 다른 면의 구경이 편심이면 주광선이 {rule6['rule6_mm']:.3f} mm 옮겨진다 (규칙 6 끔: "
-        f"{rule6['off_mm']:.1e} mm). 합성 LA1131 변형에서 잰 값이고 사본에는 해당 파일이 없다.",
-        f"브리지 빈틈 (행 밖): stop 없는 경로의 점광원은 enpd_mm = {anchor['enpd_mm']}, anchor 반구경 "
-        f"{anchor['anchor_semi_diameter_mm']}라서 측면도 팬 퍼짐이 {anchor['fan_spread_at_detector_mm']:g} mm다. "
-        "규칙 7 둘째 조항의 빔 크기가 없다.",
-        "규칙 7과 직접 Session의 차이 (행 밖): STOP 없는 파일의 SURF 1이 편심이면 Session은 그 면을, "
-        f"dummy는 광원 축을 조준해 {implicit['error_mm']:.3f} mm 어긋난다. "
-        "사본에는 해당 파일이 없다 (cyl45는 회전뿐이라 같다).",
+        f"{history}: 규칙 6이 자기 구경 없는 stop에 넣은 편심 구경이 조준점이 되어 주광선이 "
+        f"{rule6['planted_back_mm']:.3f} mm 옮겨졌다. 지금은 {rule6['after_mm']:.1e} mm다. 넓은 중심 구경을 앞에 두는 "
+        "수정이고 범위 구경은 여전히 자른다. 합성 LA1131 변형에서 그 구경을 빼서 이번 실행에서 다시 잰 값이고, "
+        f"사본에는 해당 파일이 없다. 넓은 구경은 10배로 넓혀도 필드 rel L2 {rule6['wide_times_10_rel_l2']:.1e}라 "
+        "물리에 안 보이지만, 측면도는 그 면을 가장 넓은 구경인 "
+        f"{rule6['side_view_half_width_mm']:.1f} mm로 그린다 (표시만).",
+        f"{history}: stop 없는 경로의 점광원은 enpd_mm가 없어 측면도 팬 폭이 "
+        f"{anchor['planted_back_fan_width_mm']:g} mm였다. 지금은 enpd_mm = {anchor['enpd_mm']:.3f}, 폭 "
+        f"{anchor['fan_width_mm']:.3f} mm로 손 계산과 {anchor['error_mm']:.1e} mm 안에서 같다.",
+        f"{history}: STOP 없는 파일의 SURF 1이 편심이면 Session은 그 면을, dummy는 광원 축을 조준해 "
+        f"{no_stop['planted_back_mm']:.3f} mm 어긋났다. 지금은 파일이 경로의 첫 요소이면 SURF 1이 stop이라 "
+        f"{no_stop['error_mm']:.1e} mm다. 다른 요소 뒤에서는 계획대로 dummy가 stop이고, 되돌린 값은 그 경우로 쟀다. "
+        "사본에는 해당 파일이 없다 (cyl45는 회전뿐이라 수정 전에도 같았다).",
         "v1.1 측면도 결함 (src 변경 없음, 보고만): 점광원 팬은 발광점에서 stop hit로 곧장 향하므로 "
         "stop 앞에 굴절·반사가 있으면 중심 광선이 주광선이 아니다. "
         f"stop이 렌즈 뒷면이면 stop에서 {side['stop_on_back_face_miss_at_stop_mm']:.3f} mm, "
@@ -1465,21 +1673,28 @@ def main() -> None:
             row = measure_row(session, system)
             controls = negative_controls(session, system)
             findings = measure_findings(session, system)
+            fixed = measure_fixed(session)
             families = {} if quick else measure_families(session, system)
             sweep = [] if quick else sweep_copies(session)
             limits = [] if quick else range_limits(system)
             scan = None if quick else measure_aim_scan(system)
         finally:
             session.close()
-    criteria = row_criteria(row)
+    controls.extend(fixed_controls(fixed))
+    criteria = row_criteria(row) + fixed_criteria(fixed, findings["s_l_b_a_arm"])
     if scan is not None:
         criteria.extend(family_criteria(families, sweep, scan))
     passed = all(c.passed for c in criteria) and all(c["ok"] for c in controls)
     failed, cases = (0, 0) if scan is None else _failed(scan["round"]["aim_chief_ray"])
+    rule6, anchor = fixed["rule6_keeps_stop_target"], fixed["anchor_carries_beam_size"]
+    no_stop = fixed["no_stop_file_keeps_surf_1"]
     summary = (
         f"landscape.zmx (0, 10) mm: 브리지 주광선 vs Session {criteria[0].value:.1e} mm, 오라클 "
-        f"{row['oracle']['pos_mm']:.1e} mm (상한 {LIMIT_MM:g}). 행 밖 보고: stop 앞 거울에서 비축 점광원 조준이 "
-        f"둥근 수 {failed}/{cases}건 실패, 규칙 6이 stop 조준점을 옮기는 브리지 결함."
+        f"{row['oracle']['pos_mm']:.1e} mm (상한 {LIMIT_MM:g}). 브리지 결함 3건 수정 확인: "
+        f"조준 {rule6['planted_back_mm']:.3f}→{rule6['after_mm']:.1e} mm, "
+        f"팬 폭 {anchor['planted_back_fan_width_mm']:g}→{anchor['fan_width_mm']:.2f} mm, "
+        f"STOP 없는 파일 {no_stop['planted_back_mm']:.3f}→{no_stop['error_mm']:.1e} mm. "
+        f"행 밖 보고: stop 앞 거울에서 v1.1 조준이 비축 점광원 둥근 수 {failed}/{cases}건 실패."
     )
     common.write_result(
         "E1h",
@@ -1498,6 +1713,7 @@ def main() -> None:
             "encodings": ["lens_axis", "emitter_axis", "to_stop_axis", "general_pose"],
             "stop_surface": [1, 2, 3],
             "stop_aperture_decentre_mm": [[0.0, 0.0], list(DECENTRE)],
+            "no_stop_files": ["플래그 지운 landscape", "플래그 지운 편심 구경", "편심 COORDBRK SURF 1"],
             "before_stop": [
                 "없음",
                 "거울 1~3장",
@@ -1522,13 +1738,14 @@ def main() -> None:
         params={
             "row": row,
             "findings": findings,
+            "fixed_bridge_defects": fixed,
             "lambda_um": WL,
             "object_to_stop_mm": OBJECT_TO_STOP_MM,
             "limit_mm": LIMIT_MM,
             "range_limits": limits,
             "aim_scan_failed_of_cases": {} if scan is None else _scan_counts(scan),
         },
-        notes_ko=_notes(findings, limits, sweep, scan, families.get("reverse_span", [])),
+        notes_ko=_notes(findings, fixed, limits, sweep, scan, families.get("reverse_span", [])),
     )
     common.write_detail("E1h", {"families": families, "sweep": sweep, "aim_scan": scan})
     for c in criteria:
