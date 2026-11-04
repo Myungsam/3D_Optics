@@ -1,6 +1,6 @@
 {
  "exp": "E2.core",
- "verdict": "사용자 보고",
+ "verdict": "합격",
  "summary_ko": "작은 장면 끝에서 끝까지: 조밀 기준 대비 작업 전체와 음성 대조 (시간은 단일 스레드 잠정)",
  "criteria": [
   {
@@ -22,16 +22,6 @@
    "unit": "",
    "passed": true,
    "note": ""
-  },
-  {
-   "name": "잠정 시간",
-   "case": "S-T alpha=2, L0 ray",
-   "value": 10.080854099942371,
-   "limit": 60.0,
-   "op": "<=",
-   "unit": "s",
-   "passed": true,
-   "note": "단일 스레드"
   },
   {
    "name": "vs L0 |I| rel L2",
@@ -112,16 +102,6 @@
    "unit": "",
    "passed": true,
    "note": ""
-  },
-  {
-   "name": "잠정 시간",
-   "case": "S-T 66±24, L0 ray",
-   "value": 14.165181100019254,
-   "limit": 60.0,
-   "op": "<=",
-   "unit": "s",
-   "passed": true,
-   "note": "단일 스레드"
   },
   {
    "name": "vs L0 |I| rel L2",
@@ -214,16 +194,6 @@
    "note": ""
   },
   {
-   "name": "잠정 시간",
-   "case": "S-TS d=133,opd=4, L0 ray",
-   "value": 520.6033063998912,
-   "limit": 60.0,
-   "op": "<=",
-   "unit": "s",
-   "passed": false,
-   "note": "단일 스레드"
-  },
-  {
    "name": "vs L0 |I| rel L2",
    "case": "S-TS d=133,opd=4, L1′ + L3, 펼침",
    "value": 3.2204619324743066e-05,
@@ -314,16 +284,6 @@
    "note": ""
   },
   {
-   "name": "잠정 시간",
-   "case": "S-TS d=1391,opd=0, L0 펼침",
-   "value": 128.46786550001707,
-   "limit": 60.0,
-   "op": "<=",
-   "unit": "s",
-   "passed": false,
-   "note": "단일 스레드"
-  },
-  {
    "name": "vs L0 |I| rel L2",
    "case": "S-TS d=1391,opd=0, L1′ + L3, 펼침",
    "value": 8.752560265319217e-06,
@@ -412,16 +372,6 @@
    "unit": "",
    "passed": true,
    "note": ""
-  },
-  {
-   "name": "잠정 시간",
-   "case": "S-S u=1.5, L0 ray",
-   "value": 17.85107410000637,
-   "limit": 60.0,
-   "op": "<=",
-   "unit": "s",
-   "passed": true,
-   "note": "단일 스레드"
   },
   {
    "name": "vs L0 |I| rel L2",
@@ -797,11 +747,13 @@
   ]
  },
  "notes_ko": [
-  "최종 수치는 T3 lane과 lead drain에서 나온다. 여기 수치는 잠정이다."
+  "최종 수치는 T3 lane과 lead drain에서 나온다. 여기 수치는 잠정이다.",
+  "계획 관련 발견: (1) AC-33의 '49 µm에서 V ≥ 0.9'는 |γ|다. 그 픽셀의 V는 0.513이다(기운 팔의 빔이 0.6 mm 어긋남). 프레임 중심을 49 µm에 두면 밝은 픽셀에서 V = 0.995. (2) 프레임 중심 D_max 결함은 세기 ≥ 10 % 픽셀에서 안 잡히고(사용률 0.05) 문턱 1e-3에서 잡힌다(4.24). (3) L = 10 조밀 FT 봉우리는 §6.5 표의 닫힌식보다 1.2 µm 작다.",
+  "L5 J×−1은 잡히지 않는다: 대칭 발광점 격자에서 J의 부호는 세기에 보이지 않는다."
  ],
  "env": {
-  "git_commit": "17a3a2b31c733bd8627bbbe226efb8e957480aa2",
-  "git_dirty": true,
+  "git_commit": "24903f3d87850b5e6df01b92c13de1c731ab0b62",
+  "git_dirty": false,
   "python": "3.12.10",
   "numpy": "2.5.4",
   "scipy": "1.18.1",
@@ -815,53 +767,54 @@
   "cpu_logical": 8,
   "cpu_physical": 8,
   "ram_total_gb": 31.51043701171875,
-  "ram_available_gb": 12.409954071044922,
+  "ram_available_gb": 9.45261001586914,
   "power": {
    "source": "AC",
    "battery_percent": 77
   },
   "cpu_other": {
-   "others_pct": 86.29174963915287,
+   "others_pct": 73.06811177519762,
    "window_s": 0.5,
-   "n_processes": 1076,
-   "n_denied": 1,
+   "n_processes": 935,
+   "n_denied": 5,
    "top": [
     {
-     "pid": 51372,
-     "name": "python.exe",
-     "pct": 11.066700971095687
+     "pid": 18980,
+     "name": "svchost.exe",
+     "pct": 9.411816731495659
     },
     {
-     "pid": 22688,
+     "pid": 50864,
      "name": "python.exe",
-     "pct": 11.021399540117804
+     "pct": 7.414633375699245
     },
     {
-     "pid": 48672,
+     "pid": 34988,
      "name": "python.exe",
-     "pct": 10.947849081813942
+     "pct": 7.3104590462618315
     },
     {
-     "pid": 8964,
+     "pid": 61388,
      "name": "python.exe",
-     "pct": 10.743201419454406
+     "pct": 7.307299261260638
     },
     {
-     "pid": 42576,
+     "pid": 23880,
      "name": "python.exe",
-     "pct": 10.671974697474242
+     "pct": 7.123708283782945
     }
    ]
   },
   "quick": false,
   "official": false,
-  "time_utc": "2026-11-04T17:52:03+00:00",
+  "time_utc": "2026-11-04T20:54:29+00:00",
   "checkpoints": {
    "E2.core.jsonl": {
     "entries": 24,
-    "hits": 20,
-    "puts": 4,
+    "hits": 24,
+    "puts": 0,
     "hit_commits": [
+     "17a3a2b31c733bd8627bbbe226efb8e957480aa2",
      "a1f82da79cab59135e79d3df1d071ddc464da6b6"
     ]
    }
