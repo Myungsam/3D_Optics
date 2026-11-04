@@ -44,7 +44,10 @@ Routes and what they cost
     ``"uniform"`` runs ``fringe_job.run_job`` untouched and multiplies at the end. ``"emitter"`` and ``"map"`` wrap
     ``fringe_job._emitter_terms`` and multiply each emitter's terms. Two replays and ``LiteralSum`` run
     ``_replay_terms``, the same steps as ``_emitter_terms`` for each component. The wrap goes through ``fringe_job``'s
-    module global for the duration of the job: one job at a time per process.
+    module global for the duration of the job: one job at a time per process. On L5 ``"uniform"``, ``"emitter"`` and
+    ``"map"`` follow the job as it stands. Two replays take y's own on-axis replay once per node and arm, then shift it
+    per emitter as the job shifts x: the y amplitude holds the same J and tilt (``_l5_y_envelopes``). ``LiteralSum``
+    refuses L5.
 
 Emitter tilt (``jones="emitter"``)
     An off-axis emitter's ray leaves along ``d_e``; its input vector is the source axes turned by the minimal rotation
@@ -72,6 +75,7 @@ from __future__ import annotations
 
 import contextlib
 import math
+import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -306,8 +310,8 @@ def _multiplied_terms(
     """``fringe_job._emitter_terms`` with each emitter's pair terms multiplied by their Jones factor."""
     original = fj._emitter_terms
 
-    def terms(plan, node, built, luts, interp, index):
-        intensities, pairs, seconds, notes, replays = original(plan, node, built, luts, interp, index)
+    def terms(plan, node, built, luts, interp, index, l5=None):
+        intensities, pairs, seconds, notes, replays = original(plan, node, built, luts, interp, index, l5)
         start = time.perf_counter()
         pairs = {pair: factor_of(pair, index) * term for pair, term in pairs.items()}
         if norm_maps is not None:
@@ -345,16 +349,20 @@ def _pair_term(
     weight_k: float,
     luts: Mapping,
     tau_ab: F64 | None,
+    isoplanatic: bool,
 ) -> tuple[C128, str]:
-    """One pair term as ``fringe_job._emitter_terms`` makes it, for any two evaluated fields."""
-    primed = tau_ab if "L1p" in plan.config.levels else None
+    """One pair term as ``fringe_job._emitter_terms`` makes it, for any two evaluated fields. ``isoplanatic``: L5, whose
+    envelopes hold no τ."""
+    primed = tau_ab if "L1p" in plan.config.levels or isoplanatic else None
     if plan.uses_lut:
-        return accel.lut_term(a, b, luts[pair][node], sigma_k, primed), "lut"
-    if plan.is_l0 or plan.band.monochromatic:
+        return accel.lut_term(a, b, luts[pair][node], sigma_k, primed, residual_holds_tau=not isoplanatic), "lut"
+    if plan.is_l0 or plan.band.monochromatic or plan.l3_off:
         term = weight_k * cmp.pair_mutual(a, b)
+        if isoplanatic and tau_ab is not None:
+            term = term * np.exp(-2j * np.pi * sigma_k * tau_ab)
         keep = fj._keep_mask(plan, pair, 1e3 * cmp.opd_map(a, b), tau_ab)
         return (term if keep is None else np.where(keep, term, 0.0)), "compose"
-    return fj._direct_l1(plan, node, a, b, pair, primed, sigma_k), "compose"
+    return fj._direct_l1(plan, node, a, b, pair, primed, sigma_k, residual_holds_tau=not isoplanatic), "compose"
 
 
 def _replay_terms(
@@ -366,8 +374,10 @@ def _replay_terms(
     literal: LiteralSum | None,
 ) -> Callable[..., tuple]:
     """``fringe_job._emitter_terms`` over the components: each gets its replay, its evaluation and its pair terms."""
+    y_envelopes: dict[int, list[tuple[accel.ShiftedEnvelope, cmp.ArmAtDetector]]] = {}
+    y_lock = threading.Lock()
 
-    def terms(plan, node, built, luts, interp, index):
+    def terms(plan, node, built, luts, interp, index, l5=None):
         config = plan.config
         seconds: dict[str, float] = {}
         notes: list[str] = []
@@ -377,7 +387,21 @@ def _replay_terms(
         replays = 0
         inputs: dict[Any, Field] = {}  # arms on the same plane share one emitter field, each component
         inputs_y: dict[Any, Field] = {}
-        for arm, b in zip(plan.arms, built, strict=True):
+        for k, (arm, b) in enumerate(zip(plan.arms, built, strict=True)):
+            if l5 is not None:
+                start = time.perf_counter()
+                shift = arm.l5.shift_mm[index]
+                envelope, at0 = l5[k]
+                evaluated = [replace(at0, amp=envelope.at(float(shift[0]), float(shift[1])))]
+                if y_input is not None:
+                    with y_lock:
+                        if node not in y_envelopes:
+                            y_envelopes[node] = _l5_y_envelopes(plan, built, y_input)
+                    envelope_y, at0_y = y_envelopes[node][k]
+                    evaluated.append(replace(at0_y, amp=envelope_y.at(float(shift[0]), float(shift[1]))))
+                fj._timed(seconds, "l5", start)
+                at.append(evaluated)
+                continue
             wl = b.path.source.wl_um
             start = time.perf_counter()
             key = id(arm.fields) if arm.fields is not None else arm.index
@@ -440,22 +464,50 @@ def _replay_terms(
             tau_ab = None
             if plan.arms[a].tau is not None and index != plan.center_index:
                 start = time.perf_counter()
-                tau_ab = accel.tau_values(plan.arms[a].tau.coeffs[index], *plan.arms[a].tau_basis) - accel.tau_values(
-                    plan.arms[b].tau.coeffs[index], *plan.arms[b].tau_basis
-                )
+                if l5 is None:
+                    tau_ab = accel.tau_values(
+                        plan.arms[a].tau.coeffs[index], *plan.arms[a].tau_basis
+                    ) - accel.tau_values(plan.arms[b].tau.coeffs[index], *plan.arms[b].tau_basis)
+                else:
+                    tau_ab = accel.tilt_values(
+                        plan.arms[a].l5.tilt_um[index], *plan.arms[a].tau_basis
+                    ) - accel.tilt_values(plan.arms[b].l5.tilt_um[index], *plan.arms[b].tau_basis)
                 fj._timed(seconds, "trace", start)
             total: C128 | None = None
             for (i, j), g in np.ndenumerate(table):
                 if abs(g) <= FACTOR_ZERO:
                     continue
                 start = time.perf_counter()
-                piece, name = _pair_term(plan, node, at[a][i], at[b][j], pair, sigma_k, weight_k, luts, tau_ab)
+                piece, name = _pair_term(
+                    plan, node, at[a][i], at[b][j], pair, sigma_k, weight_k, luts, tau_ab, l5 is not None
+                )
                 total = g * piece if total is None else total + g * piece
                 fj._timed(seconds, name, start)
             pair_terms[pair] = np.zeros(plan.det.shape, np.complex128) if total is None else total
         return intensities, pair_terms, seconds, notes, replays
 
     return terms
+
+
+def _l5_y_envelopes(
+    plan: JobPlan, built: Sequence[Any], y_input: Callable[..., Field]
+) -> list[tuple[accel.ShiftedEnvelope, cmp.ArmAtDetector]]:
+    """``fringe_job._l5_envelopes`` for the y component: its own on-axis replay, one per arm of this node."""
+    out = []
+    origin = (0.0, 0.0)
+    for arm, b in zip(plan.arms, built, strict=True):
+        wl = b.path.source.wl_um
+        fin = (
+            arm.fields.field(wl, origin)
+            if arm.fields is not None
+            else emitter_input(b.path, arm.plane, plan.led, wl, origin, plan.na)[0]
+        )
+        f_y = b.replay(y_input(arm, b, wl, origin, fin))
+        _, _, _, cos_theta = cmp.frame_coordinates(f_y.frame, plan.det)
+        envelope = accel.ShiftedEnvelope(f_y, *arm.tau_basis, math.sqrt(cos_theta))
+        at0 = cmp.evaluate_arm(cmp.Arm(f_y, b.opl_mm, arm.coeff), plan.det, order=plan.config.order, cache=plan.interp)
+        out.append((envelope, at0))
+    return out
 
 
 def _y_inputs(plan: JobPlan, source: VectorSource) -> Callable[..., Field]:
@@ -630,8 +682,8 @@ def run_vector_scene(
     vectors, norms, tables = arm_tables(jones, source)
     fj._timed(plan.seconds, "jones", mark)
     if source.y_field is not None or literal is not None:
-        if literal is not None and not (plan.is_l0 or plan.band.monochromatic):
-            raise ValueError("LiteralSum runs on L0: the sum needs each wavelength's own field")
+        if literal is not None and ("L5" in plan.config.levels or not (plan.is_l0 or plan.band.monochromatic)):
+            raise ValueError("LiteralSum runs on L0: the sum needs each wavelength's own field, and L5 holds no τ")
         y_input = None if source.y_field is None else _y_inputs(plan, source)
         terms = _replay_terms(source, vectors, norms, tables, y_input, literal)
         with _patched_terms(terms):

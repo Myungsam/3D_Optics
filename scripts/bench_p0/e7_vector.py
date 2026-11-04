@@ -27,7 +27,9 @@ The clock (``run_timing``)
     cannot change the answer. Provisional: 3 rounds (2 and 1 on the two far cases), and the ratio reads CPU time,
     because the wall clock of one thread among 30 lanes holds their load. Provisional runs add ``GRID_CORNERS``: the
     ratio moves with the job's split (fixed cost, replay, compose, LUT), so the limits are read at the ends of E2's
-    grid ladder too, compose-heavy and L0 included, before the drain has E2's final grids.
+    grid ladder too, compose-heavy, L0 and L5 included, before the drain has E2's final grids. **Every row records the
+    combination it measured** (``config``, ``grids``, ``notes_ko``); a final combination that takes L5 is measured on
+    L5 by the same routes, which is what the drain does on its own reading ``case_config``.
 
     Not gated, on one mid case per scene (``params.clock.extras``): ``emitter`` (the factor per emitter), ``map`` (a
     64² fan and a factor per pixel per emitter, the plan's route for a non-uniform element), ``two_cross`` (an arm
@@ -136,12 +138,15 @@ ROUNDS_PROVISIONAL = {"S-S": {5: 2, 8: 1}}  # far cases: minutes per job; the dr
 ROUNDS_DEFAULT = 3
 ROUNDS_OVER_LIMIT = 2
 ROUNDS_EXTRA = 2
-GRID_CORNERS = (  # scene, case index, field, detector, N_env (None: L0, each wavelength built, or monochromatic)
-    ("S-S", 2, 128, 256, None),
-    ("S-S", 2, 128, 1024, None),
-    ("S-TS", 1, 128, 256, 1),
-    ("S-TS", 1, 128, 256, None),
-    ("S-TS", 1, 256, 1024, 3),
+GRID_CORNERS = (  # scene, case index, field, detector, N_env (None: L0, each wavelength built, or monochromatic), L5
+    ("S-S", 2, 128, 256, None, False),
+    ("S-S", 2, 128, 1024, None, False),
+    ("S-TS", 1, 128, 256, 1, False),
+    ("S-TS", 1, 128, 256, None, False),
+    ("S-TS", 1, 256, 1024, 3, False),
+    ("S-S", 5, 512, 256, None, True),  # p0-samples' L5: far S-S is where a scene lane would take it
+    ("S-S", 8, 512, 256, None, True),
+    ("S-TS", 2, 256, 256, 3, True),
 )
 
 
@@ -307,11 +312,14 @@ def rule_y_row(name: str, index: int) -> dict[str, Any]:
     }
 
 
-def four_real_steps(scene_at: Callable[[int], bs.Scene], config: JobConfig, source: VectorSource | None) -> float:
-    """§6.2's 4-step through whole jobs at four mirror positions: V from the sums of the intensities alone."""
+def four_real_steps(scene_at: Callable[[float], bs.Scene], config: JobConfig, source: VectorSource | None) -> float:
+    """§6.2's 4-step through whole jobs at four mirror positions: V from the sums of the intensities alone. Centred on
+    the frame, ``scene_at(k − 1.5)``: the steps span 3λ/4 of OPD, and on the slope of the coherence envelope (S-TS at
+    OPD 4 µm: d ln V/dΔ = −0.33 per µm) steps from the frame onward read V that far away, 3.5 % high, usage 1.76 on
+    ``0.02·max(V, 0.2)``. A central step cancels that to first order."""
     sums = []
     for k in range(4):
-        scene = scene_at(k)
+        scene = scene_at(k - 1.5)
         result = fj.run_scene(scene, config) if source is None else vf.run_vector_scene(scene, config, source)
         sums.append(float(np.sum(result.intensity)))
     return float(mt.four_step(*sums).v)
@@ -676,16 +684,16 @@ def run_accuracy(ckpt: common.Checkpoint) -> dict[str, Any]:
         step_ts = bs.LED_UM / 8.0 * 1e-3  # Δ_t counts twice in the OPD
         s_at = lambda k: bs.s_s(d_s + k * step_s)  # noqa: E731
         ts_at = lambda k: bs.s_ts(d_ts, dt_ts + k * step_ts)  # noqa: E731
-        four_config = {"S-S": small_config("S-S"), "S-TS": replace(small_config("S-TS"), defect=None)}
+        four_config = {"S-S": small_config("S-S"), "S-TS": replace(small_config("S-TS"), defect=None, n_sigma=None)}
         four_steps = _cached(
             ckpt,
-            "four-steps",
+            "four-steps-centred",
             "S-S, S-TS",
             None,
             lambda: {
                 name: {
                     "scalar": four_real_steps(at, four_config[name], None),
-                    "scalar_v_mutual": v_numbers(fj.run_scene(at(0), four_config[name]), at(0))["v_mutual"],
+                    "scalar_v_mutual": v_numbers(fj.run_scene(at(0.0), four_config[name]), at(0.0))["v_mutual"],
                     "orthogonal": four_real_steps(at, four_config[name], VectorSource(inserts=hwp_arm_b(90.0))),
                 }
                 for name, at in (("S-S", s_at), *(() if common.quick() else (("S-TS", ts_at),)))
@@ -926,12 +934,13 @@ def run_timing(ckpt: common.Checkpoint) -> tuple[dict[str, Any], common.TimedRec
             else:
                 rounds = ROUNDS_PROVISIONAL.get(name, {}).get(case.index, ROUNDS_DEFAULT)
             cases.append({**clock_case(rec, ckpt, name, case, config, GATED_ROUTES, rounds), "grids": grids})
-        for name, index, field_n, det_n, n_env in () if rec.official or common.quick() else GRID_CORNERS:
+        for name, index, field_n, det_n, n_env, l5 in () if rec.official or common.quick() else GRID_CORNERS:
             case = scene_cases(name)[index]
-            levels = LEVELS_EXTENT if n_env is not None else BRUTE_LEVELS
+            levels = (LEVELS_EXTENT if n_env is not None else BRUTE_LEVELS) | ({"L5"} if l5 else set())
             config = JobConfig(field_n=field_n, det_n=det_n, levels=levels, n_env=n_env, surface_model="straight")
             row = clock_case(rec, ckpt, name, case, config, GATED_ROUTES, ROUNDS_DEFAULT)
-            corner = f"코너: 필드 {field_n}², 검출 {det_n}², N_env {'L0' if n_env is None else n_env}"
+            nodes = "L0" if n_env is None else n_env
+            corner = f"코너: 필드 {field_n}², 검출 {det_n}², N_env {nodes}" + (", L5" if l5 else "")
             cases.append({**row, "grids": corner, "corner": True})
         for name, index in EXTRA_CASE.items():
             case = scene_cases(name)[index]
@@ -1233,6 +1242,14 @@ def main(argv: list[str] | None = None) -> int:
             )
         grids = sorted({case["grids"] for case in timing["cases"] if not case.get("corner")})
         notes.append(f"격자 출처: {grids}")
+        for case in timing["cases"]:
+            cfg = case["config"]
+            size = f"필드 {cfg['field_n'] or '장면'}, 검출 {cfg['det_n'] or '장면'}, N_env {cfg['n_env']}"
+            measured = case["routes"]["scalar"]
+            notes.append(
+                f"측정 조합 {case['scene']} {case['label']}: {size}, 수준 {cfg['levels']}, "
+                f"M {measured['m']}, N_σ {measured['n_sigma']}, 노드 {measured['n_nodes']}"
+            )
         for case in timing["extras"]:
             ratios = {
                 route: round(ratio_of(case["routes"][route], bool(timing["official"]))[0], 3)
@@ -1243,7 +1260,7 @@ def main(argv: list[str] | None = None) -> int:
         "u_near": [0.0, 0.5, 1.5, 5.5],
         "u_far": [2.5, 10.5],
         "u_far_clock_only": [5.5, 41.5],
-        "clock_grids": "필드 128², 256², 512², 검출 256², 1024², N_env 1, 3, L0, 발광점 25~1755",
+        "clock_grids": "필드 128², 256², 512², 검출 256², 1024², N_env 1, 3, L0, L5, 발광점 25~1755",
         "s_ts_d_um": [0.0, 133.0, 400.0, 1391.0],
         "delta_psi_deg": list(DELTAS_DEG),
         "reflections_per_arm": [1, 2, 3, 5, 6, 7],

@@ -29,6 +29,8 @@ FAST = JobConfig(field_n=128, det_n=128, m=(9, 3), surface_model="straight")
 BROAD = JobConfig(
     field_n=128, det_n=128, m=(9, 3), n_env=2, levels=e7.LEVELS_EXTENT, surface_model="straight", promote=False
 )
+L5_MONO = replace(FAST, levels=e7.BRUTE_LEVELS | {"L5"})
+L5_BROAD = replace(BROAD, levels=BROAD.levels | {"L5"})
 Y_AXIS, Z_AXIS, X_AXIS = np.array(bs.Y), np.array(bs.Z), np.array(bs.X)
 
 
@@ -473,6 +475,43 @@ def test_literal_sum_matches_the_pair_form_and_gives_v_from_intensities(source: 
 def test_literal_sum_refuses_the_envelope_levels() -> None:
     with pytest.raises(ValueError, match="L0"):
         vf.run_vector_scene(_s_ts(), BROAD, VectorSource(), literal=vf.LiteralSum())
+    with pytest.raises(ValueError, match="L5"):
+        vf.run_vector_scene(_s_s(), L5_MONO, VectorSource(), literal=vf.LiteralSum())
+
+
+@pytest.mark.parametrize(("scene_of", "config"), [(_s_s, L5_MONO), (_s_ts, L5_BROAD)], ids=["S-S", "S-TS L1"])
+def test_routes_follow_the_job_on_l5(scene_of, config: JobConfig) -> None:
+    """A final combination may take L5 (p0-samples): the job keeps its bits under one propagation, and two replays are
+    the same sums with no per-emitter replay. Both against the L5 scalar job, which ``e2_samples --l5`` holds against
+    brute force, and a real run that the L5 terms are reached."""
+    scene = scene_of()
+    scalar = fj.run_scene(scene, config)
+    assert scalar.n_replays == 0
+    one = vf.run_vector_scene(scene, config)
+    for a, b in zip(one.arm_intensity, scalar.arm_intensity, strict=True):
+        assert np.array_equal(a, b)
+    assert mt.rel_l2(one.intensity, scalar.intensity) <= 1e-12
+    both = {"jx": SQ, "jy": SQ}
+    same = vf.run_vector_scene(scene, config, VectorSource(**both, y_field="same"))
+    assert same.n_replays == 0
+    assert mt.rel_l2(same.intensity, scalar.intensity) <= e7.LIMIT_45
+    orth = vf.run_vector_scene(scene, config, VectorSource(**both, y_field="same", inserts=e7.hwp_arm_b(0.0)))
+    assert _v(orth, scene) <= e7.LIMIT_ORTH_V
+    emitter = vf.run_vector_scene(scene, config, VectorSource(jones="emitter"))
+    assert mt.rel_l2(emitter.intensity, scalar.intensity) <= 1e-12
+
+
+def test_two_amplitudes_on_l5_are_two_scalar_runs() -> None:
+    """The y component's own envelope, shifted as x's: against a scalar L5 job at y's half angle."""
+    scene = _s_s(0.0)
+    src = scene.source
+    scene_y = replace(scene, source=replace(src, theta_rad=0.75 * src.theta_rad))
+    expected = 0.5 * (fj.run_scene(scene, L5_MONO).intensity + fj.run_scene(scene_y, L5_MONO).intensity)
+    both = {"jx": SQ, "jy": SQ, "y_field": "theta"}
+    good = vf.run_vector_scene(scene, L5_MONO, VectorSource(**both))
+    bad = vf.run_vector_scene(scene, L5_MONO, VectorSource(**both, defect="y_as_x"))
+    assert mt.rel_l2(good.intensity, expected) <= e7.LIMIT_I
+    assert mt.rel_l2(bad.intensity, expected) > e7.LIMIT_I
 
 
 @pytest.mark.parametrize("far", [False, True])
@@ -592,9 +631,22 @@ def test_four_real_mirror_steps_read_the_scalar_v_and_nothing_on_the_orthogonal_
     """The intensity-only estimator of §6.2 sees V where there is one, or its 0 on the orthogonal pair means nothing."""
     d_um = bs.d_for_u_um(0.5, 0.2)
     at = lambda k: bs.s_s(d_um + k * bs.LED_UM / 4.0)  # noqa: E731
-    expected = e7.v_numbers(fj.run_scene(at(0), FAST), at(0))["v_mutual"]
+    expected = e7.v_numbers(fj.run_scene(at(0.0), FAST), at(0.0))["v_mutual"]
     assert e7.four_real_steps(at, FAST, None) == pytest.approx(expected, rel=0.02)
     assert e7.four_real_steps(at, FAST, VectorSource(inserts=e7.hwp_arm_b(90.0))) <= e7.LIMIT_ORTH_V
+
+
+def test_four_steps_must_be_centred_on_the_coherence_slope() -> None:
+    """S-TS at OPD 4 µm sits on the envelope's slope: steps from the frame onward read V 0.2 µm away and pass the
+    tolerance, the same steps centred on the frame do not. The first half is the bias, kept as a planted defect."""
+    dt_mm = bs.delta_t_for_opd_mm(4.0, 133.0)
+    step_mm = bs.LED_UM / 8.0 * 1e-3
+    centred = lambda k: bs.s_ts(133.0, dt_mm + k * step_mm)  # noqa: E731
+    onward = lambda k: bs.s_ts(133.0, dt_mm + (k + 1.5) * step_mm)  # noqa: E731
+    expected = e7.v_numbers(fj.run_scene(centred(0.0), BROAD), centred(0.0))["v_mutual"]
+    tolerance = 0.02 * max(expected, 0.2)
+    assert abs(e7.four_real_steps(centred, BROAD, None) - expected) <= tolerance
+    assert abs(e7.four_real_steps(onward, BROAD, None) - expected) > tolerance
 
 
 def test_rule_y_row_reads_both_components() -> None:
