@@ -127,7 +127,8 @@ CHAINS: dict[str, tuple[tuple[float, float, float], ...]] = {
     "거울 3장, 비틀림": ((0.0, 1.0, 1.0), (1.0, 1.0, 0.0), (1.0, 0.0, 1.0)),
 }
 CHAIN_LEGS = (10.0, 40.0, 160.0)
-CHAIN_EMITTERS = ((0.0, 0.0), (0.0, 1.0), (1.0, 0.0), (3.0, -4.0))
+# (0, 1e-3): with infinite mirrors, the same geometry as a part dragged 1 µm off the source axis
+CHAIN_EMITTERS = ((0.0, 0.0), (0.0, 1e-3), (0.0, 1.0), (1.0, 0.0), (3.0, -4.0))
 RANDOM_DRAWS = 50  # per chain, legs in the range of CHAIN_LEGS, emitter within ±5 mm
 
 
@@ -890,12 +891,22 @@ def _scan_once(system: LensSystem, cases: list[ChainCase], arms: bool) -> dict[s
     table: dict[str, dict[str, Any]] = {}
     for name, normals, legs, to_emitter, hx, hy in cases:
         row = table.setdefault(
-            name, {"cases": 0, "ok": 0, "rejected": {}, "worst_mm": 0.0, "worst_gap_mm": 0.0, "examples": []}
+            name,
+            {
+                "cases": 0,
+                "ok": 0,
+                "rejected": {},
+                "failed_at_1um": 0,
+                "worst_mm": 0.0,
+                "worst_gap_mm": 0.0,
+                "examples": [],
+            },
         )
         row["cases"] += 1
         path, emitter, distance = chain_path(system, normals, legs, to_emitter, hx, hy)
         if isinstance(path, BridgeRejected):
             row["rejected"][path.code] = row["rejected"].get(path.code, 0) + 1
+            row["failed_at_1um"] += 1 if (hx, hy) == (0.0, 1e-3) else 0
             if len(row["examples"]) < 3:
                 row["examples"].append({"legs": legs, "to_emitter": to_emitter, "xy": [hx, hy], "reason": path.reason})
             continue
@@ -1411,21 +1422,23 @@ def _notes(
         f"편심 구경에서 {side['laser_decentred_aperture_miss_mm']:.3f} mm 어긋난다. 파동 파이프라인의 주광선은 맞다.",
         "계획 186의 'stop 사용처 세 곳'에 led_section.paraxial_j (:400)가 빠졌다. 브리지 계는 첫 면 before가 "
         f"항상 있어 (:395) 그 경로를 잃는다: 직접 J {j['direct_j']}, 브리지 J {j['bridged_j']}. "
-        "LED 미리보기가 replay로 간다는 뜻으로 정확도 아닌 시간 문제이고, E3가 볼 값이다.",
+        "led_section_iter의 미리보기 안에서만 쓰이는 값이고 (:531) P0 시제품은 부르지 않으므로 지금 영향은 없다. "
+        "브리지 계를 그 함수에 넣게 되면 replay로 가는 시간 문제다.",
     ]
     if scan is not None:
         round_failed, round_cases = _failed(scan["round"]["aim_chief_ray"])
         random_failed, random_cases = _failed(scan["random"]["aim_chief_ray"])
         fixed_round = _failed(scan["round"]["seeded_on_axis"])[0]
         fixed_random = _failed(scan["random"]["seeded_on_axis"])[0]
+        at_1um = sum(t["failed_at_1um"] for t in scan["round"]["aim_chief_ray"].values())
         notes.insert(
             2,
             f"거울 앞 stop의 점광원 조준 주사: 둥근 수 {round_cases}건 중 {round_failed}건, 무작위 수 {random_cases}건 "
             f"중 {random_failed}건 실패. 실패는 항상 거부이고, 답을 낸 경우는 펼친 파일과 일치한다. 후보 seed "
             "(광원 축에서 시작하는 Newton, 이 스크립트의 monkeypatch)의 실패는 "
-            f"각각 {fixed_round}건, {fixed_random}건이다. 축 위 발광점은 브리지의 규칙 7 추가로 빠져 있고, "
-            "비축 발광점이나 끌어서 어긋난 부품이 남는다. 파이프라인도 같은 함수를 부르므로 수정 소유는 "
-            "trace/aiming.py (M1)다.",
+            f"각각 {fixed_round}건, {fixed_random}건이다. 축 위 발광점은 브리지의 규칙 7 추가로 빠져 있어도 "
+            f"비축 발광점은 남는다: 둥근 수 실패 중 {at_1um}건은 1 µm 비축이고, 거울이 무한 평면인 이 주사에서 부품을 "
+            "1 µm 끈 것과 같은 기하다. 파이프라인도 같은 함수를 부르므로 수정 소유는 trace/aiming.py (M1)다.",
         )
     if reverse:
         notes.append(
