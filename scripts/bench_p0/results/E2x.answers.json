@@ -1,0 +1,1116 @@
+{
+ "exp": "E2x.answers",
+ "verdict": "사용자 보고",
+ "summary_ko": "AC-34는 S-EV′, S-W′ 권장. 재구축은 S-EV, S-W에서만 이김. S-EV′ 픽셀 값 수정 권장. S-LI 결함 2건 수정됨 (비차단)",
+ "criteria": [
+  {
+   "name": "입력 기울기 규칙",
+   "case": "S-EV",
+   "value": 2.320999761172176,
+   "limit": 1.5707963267948966,
+   "op": "<=",
+   "unit": "rad",
+   "passed": false,
+   "note": ""
+  },
+  {
+   "name": "한 번 시간",
+   "case": "S-EV",
+   "value": 404.1741422000341,
+   "limit": 60.0,
+   "op": "<=",
+   "unit": "s",
+   "passed": false,
+   "note": "표 격자 한 번, 단일 스레드, 잠정"
+  },
+  {
+   "name": "세기 rel L2",
+   "case": "S-EV",
+   "value": 0.0017974250934363117,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "픽셀 V 사용률",
+   "case": "S-EV",
+   "value": 0.2975081367933686,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "입력 기울기 규칙",
+   "case": "S-W",
+   "value": 2.315442698695307,
+   "limit": 1.5707963267948966,
+   "op": "<=",
+   "unit": "rad",
+   "passed": false,
+   "note": ""
+  },
+  {
+   "name": "한 번 시간",
+   "case": "S-W",
+   "value": 238.19194490008522,
+   "limit": 60.0,
+   "op": "<=",
+   "unit": "s",
+   "passed": false,
+   "note": "표 격자 한 번, 단일 스레드, 잠정"
+  },
+  {
+   "name": "세기 rel L2",
+   "case": "S-W",
+   "value": 0.0032064829027971175,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "픽셀 V 사용률",
+   "case": "S-W",
+   "value": 1.4432899320126992e-13,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "입력 기울기 규칙",
+   "case": "S-EV-lowtilt",
+   "value": 0.9841109623960964,
+   "limit": 1.5707963267948966,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "한 번 시간",
+   "case": "S-EV-lowtilt",
+   "value": 5.1391425000038,
+   "limit": 60.0,
+   "op": "<=",
+   "unit": "s",
+   "passed": true,
+   "note": "표 격자 한 번, 단일 스레드, 잠정"
+  },
+  {
+   "name": "세기 rel L2",
+   "case": "S-EV-lowtilt",
+   "value": 0.0017158696586788318,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "픽셀 V 사용률",
+   "case": "S-EV-lowtilt",
+   "value": 0.26500276561922564,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "입력 기울기 규칙",
+   "case": "S-W-lowtilt",
+   "value": 0.9841109623960964,
+   "limit": 1.5707963267948966,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "한 번 시간",
+   "case": "S-W-lowtilt",
+   "value": 2.9927756000543013,
+   "limit": 60.0,
+   "op": "<=",
+   "unit": "s",
+   "passed": true,
+   "note": "표 격자 한 번, 단일 스레드, 잠정"
+  },
+  {
+   "name": "세기 rel L2",
+   "case": "S-W-lowtilt",
+   "value": 0.0028191909042087587,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "픽셀 V 사용률",
+   "case": "S-W-lowtilt",
+   "value": 1.8873791418627732e-13,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "입력 기울기 규칙",
+   "case": "S-LI",
+   "value": 0.1764390940142831,
+   "limit": 1.5707963267948966,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "한 번 시간",
+   "case": "S-LI",
+   "value": 30.963020600029267,
+   "limit": 60.0,
+   "op": "<=",
+   "unit": "s",
+   "passed": true,
+   "note": "표 격자 한 번, 단일 스레드, 잠정"
+  },
+  {
+   "name": "세기 rel L2",
+   "case": "S-LI",
+   "value": 0.003344580590163117,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  }
+ ],
+ "recovery": [],
+ "proposals": {
+  "ac34.even_opd_scene": "S-EV-lowtilt",
+  "ac34.balanced_scene": "S-W-lowtilt",
+  "S-EV-lowtilt.targets.v_area": 0.6808246364716212,
+  "S-EV-lowtilt.targets.v_pixel_center": 0.9880926698236532,
+  "S-EV-lowtilt.targets.v_pixel_weighted": 0.8925614207887708
+ },
+ "negative_controls": [
+  {
+   "name": "S-EV: M = 3",
+   "expected": "픽셀 V 또는 세기에서 탈락 (F41)",
+   "observed": "픽셀 V 사용률 11.96 (문턱 1e-3에서 11.97), 최대 오차 0.193, 세기 rel L2 0.289, 면적 V 0.8304 (사용률 10.55, 면적 V도 탈락)",
+   "ok": true
+  },
+  {
+   "name": "S-EV: 빔 이동 끔",
+   "expected": "픽셀 V 또는 세기에서 탈락 (F41)",
+   "observed": "픽셀 V 사용률 15.66 (문턱 1e-3에서 34.14), 최대 오차 0.309, 세기 rel L2 1.25, 면적 V 0.6782 (사용률 0.55, 면적 V만 보면 통과)",
+   "ok": true
+  },
+  {
+   "name": "S-W: M = 3",
+   "expected": "픽셀 V 또는 세기에서 탈락 (F41)",
+   "observed": "픽셀 V 사용률 0.00 (문턱 1e-3에서 0.00), 최대 오차 0.000, 세기 rel L2 0.258, 면적 V 1.0000 (사용률 0.00, 면적 V만 보면 통과)",
+   "ok": true
+  },
+  {
+   "name": "S-W: 빔 이동 끔",
+   "expected": "픽셀 V 또는 세기에서 탈락 (F41)",
+   "observed": "픽셀 V 사용률 0.00 (문턱 1e-3에서 0.00), 최대 오차 0.000, 세기 rel L2 1.23, 면적 V 1.0000 (사용률 0.00, 면적 V만 보면 통과)",
+   "ok": true
+  },
+  {
+   "name": "S-EV-lowtilt: M = 3",
+   "expected": "픽셀 V 또는 세기에서 탈락 (F41)",
+   "observed": "픽셀 V 사용률 10.85 (문턱 1e-3에서 10.85), 최대 오차 0.178, 세기 rel L2 0.352, 면적 V 0.8226 (사용률 10.40, 면적 V도 탈락)",
+   "ok": true
+  },
+  {
+   "name": "S-EV-lowtilt: 빔 이동 끔",
+   "expected": "픽셀 V 또는 세기에서 탈락 (F41)",
+   "observed": "픽셀 V 사용률 15.25 (문턱 1e-3에서 15.29), 최대 오차 0.301, 세기 rel L2 4.82, 면적 V 0.6867 (사용률 0.42, 면적 V만 보면 통과)",
+   "ok": true
+  },
+  {
+   "name": "S-W-lowtilt: M = 3",
+   "expected": "픽셀 V 또는 세기에서 탈락 (F41)",
+   "observed": "픽셀 V 사용률 0.00 (문턱 1e-3에서 0.00), 최대 오차 0.000, 세기 rel L2 0.224, 면적 V 1.0000 (사용률 0.00, 면적 V만 보면 통과)",
+   "ok": true
+  },
+  {
+   "name": "S-W-lowtilt: 빔 이동 끔",
+   "expected": "픽셀 V 또는 세기에서 탈락 (F41)",
+   "observed": "픽셀 V 사용률 0.00 (문턱 1e-3에서 0.00), 최대 오차 0.000, 세기 rel L2 1.17, 면적 V 1.0000 (사용률 0.00, 면적 V만 보면 통과)",
+   "ok": true
+  },
+  {
+   "name": "S-LI: M = 3",
+   "expected": "M = 36 × 36 대비 세기에서 탈락",
+   "observed": "M = 36 × 36 대비 세기 rel L2 0.643, 해석식 대비 rel L2 0.583, 최대 오차 1.32",
+   "ok": true
+  },
+  {
+   "name": "S-LI: 빔 이동 끔",
+   "expected": "M = 36 × 36 대비 세기에서 탈락",
+   "observed": "M = 36 × 36 대비 세기 rel L2 3.49, 해석식 대비 rel L2 2.86, 최대 오차 17.3",
+   "ok": true
+  },
+  {
+   "name": "S-LI: EmitterFields에 접힌 경로의 거리 (이 lane이 찾은 결함을 다시 심음)",
+   "expected": "해석식 대비에서 탈락. M = 36 대비는 둘 다 틀려서 통과",
+   "observed": "해석식 rel L2 1.41, M = 36 대비 0.00291, 경고 {'nyquist': 648}",
+   "ok": true
+  },
+  {
+   "name": "S-LI: 접힌 경로에서 팔의 1/r0 뺌 (이 lane이 찾은 결함을 다시 심음)",
+   "expected": "두 팔 전력비가 1에서 벗어남",
+   "observed": "전력비 2.778, V 0.882, 입력 평면 [150.0, 250.0] mm",
+   "ok": true
+  }
+ ],
+ "checked_range": {
+  "tilt_rad": [
+   1.5473331741147838,
+   2.320999761172176,
+   2.320999761172176,
+   3.0946663482295675,
+   4.641999522344352,
+   1.3892656192171842,
+   11.114124953737473
+  ],
+  "scenes": [
+   "S-EV",
+   "S-W",
+   "S-EV-lowtilt",
+   "S-W-lowtilt",
+   "S-LI"
+  ],
+  "not_checked": "S-EV, S-W 필드 사다리, 공식 시간(lead drain), 광대역, 렌즈 팔"
+ },
+ "timing": null,
+ "params": {
+  "scenes": {
+   "S-EV": {
+    "scene": "S-EV",
+    "field_n": 2048,
+    "field_half_mm": 10.024000000000001,
+    "tilt_rad": 2.320999761172176,
+    "m": [
+     25,
+     3
+    ],
+    "n_replays": 148,
+    "w_d_mm": 1.9914630416074637,
+    "s_over_w": 5.045536768731386,
+    "u": 1.847078919773671,
+    "replay_wall_s": 404.1741422000341,
+    "replay_per_emitter_s": 5.009442258674341,
+    "peak_rss_gb": 1.3274917602539062,
+    "defects": [
+     "field tilt rule broken: k·α_max·dx = 2.321 rad",
+     "nyquist: 48 replay(s)"
+    ],
+    "warnings": {
+     "nyquist": 48,
+     "paraxial_oblique": 96
+    },
+    "vis": {
+     "v_area": 0.6867378626769481,
+     "v_center": 0.9875378961653878,
+     "v_weighted": 0.8889707616075527
+    },
+    "v_pixel_usage": 0.2975081367933686,
+    "i_rel_l2": 0.0017974250934363117,
+    "rebuild": [
+     {
+      "n": 128,
+      "wall_s": 11.030363099998794,
+      "per_emitter_s": 0.14707150799998392,
+      "v_pixel_usage": 0.2982942422481004,
+      "i_rel_l2": 0.002162928265574536,
+      "analytic_rel_l2": null,
+      "warnings": {}
+     },
+     {
+      "n": 256,
+      "wall_s": 23.041955100023188,
+      "per_emitter_s": 0.30722606800030916,
+      "v_pixel_usage": 0.29829529720146286,
+      "i_rel_l2": 0.0021628662192693686,
+      "analytic_rel_l2": null,
+      "warnings": {}
+     },
+     {
+      "n": 512,
+      "wall_s": 97.10902640002314,
+      "per_emitter_s": 1.2947870186669752,
+      "v_pixel_usage": 0.2982957138099872,
+      "i_rel_l2": 0.0021628650937275526,
+      "analytic_rel_l2": null,
+      "warnings": {}
+     }
+    ],
+    "reference": {
+     "v_area": 0.6856440621001221,
+     "v_center": 0.9875670374965799,
+     "v_weighted": 0.8885270928160615,
+     "counts": [
+      81,
+      81
+     ],
+     "finer": {
+      "v_area": 0.6855196898147085,
+      "v_center": 0.9875670528520984,
+      "v_weighted": 0.8884633427615181
+     },
+     "finer_counts": [
+      321,
+      3
+     ],
+     "finer_change_max": 0.0001243722854136209,
+     "i_rel_l2_finer": 9.997722484903285e-05
+    },
+    "walk_model": {
+     "real_beams": {
+      "v_area": 0.6855114554350481,
+      "v_center": 0.9875579066039686,
+      "v_weighted": 0.8884333934092016
+     },
+     "complex_beams": {
+      "v_area": 0.6855114538027022,
+      "v_center": 0.9875670556765646,
+      "v_weighted": 0.8884591220313564
+     }
+    },
+    "same_m": {
+     "rebuild_n": 256,
+     "rebuild_s": 41.35390039999038,
+     "rebuild_vs_replay_i": 0.0006728448152197282,
+     "rebuild_vs_replay_mutual": 0.0013385242917331502,
+     "replay": {
+      "m": [
+       25,
+       3
+      ],
+      "i_rel_l2": 0.0015229953119482939,
+      "v_usage": 0.041639218460482685,
+      "v_max_err": 0.0006770711769449322,
+      "vis": {
+       "v_area": 0.6867378637627266,
+       "v_center": 0.9875378961653878,
+       "v_weighted": 0.8889707626234248
+      },
+      "vis_ref": {
+       "v_area": 0.6869151962477611,
+       "v_center": 0.9875668965949171,
+       "v_weighted": 0.8891790583758877
+      }
+     },
+     "rebuild": {
+      "m": [
+       25,
+       3
+      ],
+      "i_rel_l2": 0.0018118155891581331,
+      "v_usage": 0.11297027975555178,
+      "v_max_err": 0.0018343741040275363,
+      "vis": {
+       "v_area": 0.6858686749487707,
+       "v_center": 0.9875657722409082,
+       "v_weighted": 0.8886116973856716
+      },
+      "vis_ref": {
+       "v_area": 0.6869151962477611,
+       "v_center": 0.9875668965949171,
+       "v_weighted": 0.8891790583758877
+      }
+     }
+    },
+    "rebuild_vis_area": 0.6858687151503953
+   },
+   "S-W": {
+    "scene": "S-W",
+    "field_n": 2048,
+    "field_half_mm": 10.0,
+    "tilt_rad": 2.315442698695307,
+    "m": [
+     16,
+     3
+    ],
+    "n_replays": 96,
+    "w_d_mm": 1.9915000694273064,
+    "s_over_w": 5.021340522913335,
+    "u": 4.39825953435502e-08,
+    "replay_wall_s": 238.19194490008522,
+    "replay_per_emitter_s": 4.415689243728896,
+    "peak_rss_gb": 1.2957420349121094,
+    "defects": [
+     "field tilt rule broken: k·α_max·dx = 2.315 rad",
+     "nyquist: 36 replay(s)"
+    ],
+    "warnings": {
+     "nyquist": 36,
+     "paraxial_oblique": 60
+    },
+    "vis": {
+     "v_area": 1.0,
+     "v_center": 1.0,
+     "v_weighted": 1.0
+    },
+    "v_pixel_usage": 1.4432899320126992e-13,
+    "i_rel_l2": 0.0032064829027971175,
+    "rebuild": [
+     {
+      "n": 128,
+      "wall_s": 6.26467489998322,
+      "per_emitter_s": 0.13051406041631708,
+      "v_pixel_usage": 3.1739610939496293e-10,
+      "i_rel_l2": 0.003809780393963294,
+      "analytic_rel_l2": null,
+      "warnings": {}
+     },
+     {
+      "n": 256,
+      "wall_s": 13.022374600055628,
+      "per_emitter_s": 0.27129947083449224,
+      "v_pixel_usage": 2.1687096563027808e-10,
+      "i_rel_l2": 0.0038097415754588045,
+      "analytic_rel_l2": null,
+      "warnings": {}
+     },
+     {
+      "n": 512,
+      "wall_s": 59.4446842999896,
+      "per_emitter_s": 1.23843092291645,
+      "v_pixel_usage": 1.7525425555220409e-10,
+      "i_rel_l2": 0.003809737931805711,
+      "analytic_rel_l2": null,
+      "warnings": {}
+     }
+    ],
+    "reference": {
+     "v_area": 0.9999999999999998,
+     "v_center": 1.0,
+     "v_weighted": 0.9999999999999998,
+     "counts": [
+      81,
+      81
+     ],
+     "finer": {
+      "v_area": 1.0,
+      "v_center": 1.0000000000000002,
+      "v_weighted": 1.0000000000000002
+     },
+     "finer_counts": [
+      321,
+      3
+     ],
+     "finer_change_max": 4.440892098500626e-16,
+     "i_rel_l2_finer": 0.00010449578334485058
+    },
+    "walk_model": {
+     "real_beams": {
+      "v_area": 1.0,
+      "v_center": 1.0,
+      "v_weighted": 1.0
+     },
+     "complex_beams": {
+      "v_area": 1.0,
+      "v_center": 1.0000000000000002,
+      "v_weighted": 1.0
+     }
+    },
+    "same_m": {
+     "rebuild_n": 256,
+     "rebuild_s": 21.829275600030087,
+     "rebuild_vs_replay_i": 0.001044924803179346,
+     "rebuild_vs_replay_mutual": 0.0010449248039806583,
+     "replay": {
+      "m": [
+       16,
+       3
+      ],
+      "i_rel_l2": 0.0015435611743363155,
+      "v_usage": 3.330669073875472e-14,
+      "v_max_err": 6.661338147750939e-16,
+      "vis": {
+       "v_area": 1.0,
+       "v_center": 1.0,
+       "v_weighted": 1.0
+      },
+      "vis_ref": {
+       "v_area": 1.0,
+       "v_center": 1.0,
+       "v_weighted": 1.0
+      }
+     },
+     "rebuild": {
+      "m": [
+       16,
+       3
+      ],
+      "i_rel_l2": 0.002015457878454075,
+      "v_usage": 2.1687096563027808e-10,
+      "v_max_err": 4.3374193126055616e-12,
+      "vis": {
+       "v_area": 0.9999999999993572,
+       "v_center": 0.9999999999999564,
+       "v_weighted": 0.9999999999993824
+      },
+      "vis_ref": {
+       "v_area": 1.0,
+       "v_center": 1.0,
+       "v_weighted": 1.0
+      }
+     }
+    },
+    "rebuild_vis_area": 0.9999999999986792
+   },
+   "S-EV-lowtilt": {
+    "scene": "S-EV-lowtilt",
+    "field_n": 256,
+    "field_half_mm": 2.125103253366231,
+    "tilt_rad": 0.9841109623960964,
+    "m": [
+     25,
+     3
+    ],
+    "n_replays": 148,
+    "w_d_mm": 0.41952718500830755,
+    "s_over_w": 5.224929583422821,
+    "u": 1.8115065587926382,
+    "replay_wall_s": 5.1391425000038,
+    "replay_per_emitter_s": 0.05938134666842719,
+    "peak_rss_gb": 0.11924362182617188,
+    "defects": [],
+    "warnings": {},
+    "vis": {
+     "v_area": 0.6821595583355693,
+     "v_center": 0.9880926140255154,
+     "v_weighted": 0.8932133514045859
+    },
+    "v_pixel_usage": 0.26500276561922564,
+    "i_rel_l2": 0.0017158696586788318,
+    "rebuild": [
+     {
+      "n": 64,
+      "wall_s": 7.878024799982086,
+      "per_emitter_s": 0.10504033066642782,
+      "v_pixel_usage": 0.2648825876612757,
+      "i_rel_l2": 0.0017372249153321043,
+      "analytic_rel_l2": null,
+      "warnings": {}
+     },
+     {
+      "n": 128,
+      "wall_s": 11.468641599989496,
+      "per_emitter_s": 0.15291522133319327,
+      "v_pixel_usage": 0.26495098538120165,
+      "i_rel_l2": 0.0017395705969626783,
+      "analytic_rel_l2": null,
+      "warnings": {}
+     },
+     {
+      "n": 256,
+      "wall_s": 20.007167999981903,
+      "per_emitter_s": 0.2667622399997587,
+      "v_pixel_usage": 0.26495101902074536,
+      "i_rel_l2": 0.0017396929561764862,
+      "analytic_rel_l2": null,
+      "warnings": {}
+     }
+    ],
+    "reference": {
+     "v_area": 0.6809444868133931,
+     "v_center": 0.9880924604025287,
+     "v_weighted": 0.8926195727207097,
+     "counts": [
+      81,
+      81
+     ],
+     "finer": {
+      "v_area": 0.6808246364716212,
+      "v_center": 0.9880926698236532,
+      "v_weighted": 0.8925614207887708
+     },
+     "finer_counts": [
+      321,
+      3
+     ],
+     "finer_change_max": 0.00011985034177197651,
+     "i_rel_l2_finer": 0.0002046440839676089
+    },
+    "walk_model": {
+     "real_beams": {
+      "v_area": 0.6812276813860965,
+      "v_center": 0.9845936565124068,
+      "v_weighted": 0.8802974129842783
+     },
+     "complex_beams": {
+      "v_area": 0.6808347168416667,
+      "v_center": 0.9882337217106674,
+      "v_weighted": 0.8925663860177849
+     }
+    },
+    "same_m": {
+     "rebuild_n": 128,
+     "rebuild_s": 21.117549399961717,
+     "rebuild_vs_replay_i": 2.9657673309777688e-05,
+     "rebuild_vs_replay_mutual": 3.671174698361303e-05,
+     "replay": {
+      "m": [
+       25,
+       3
+      ],
+      "i_rel_l2": 2.4816123828666312e-05,
+      "v_usage": 0.00047504310685984614,
+      "v_max_err": 7.874933278695373e-06,
+      "vis": {
+       "v_area": 0.6821595640405894,
+       "v_center": 0.9880926140255154,
+       "v_weighted": 0.8932133523037135
+      },
+      "vis_ref": {
+       "v_area": 0.6821703192345699,
+       "v_center": 0.9880924742980207,
+       "v_weighted": 0.8932152183757214
+      }
+     },
+     "rebuild": {
+      "m": [
+       25,
+       3
+      ],
+      "i_rel_l2": 2.0864204011571765e-05,
+      "v_usage": 0.0015305599501894518,
+      "v_max_err": 2.5105712692430338e-05,
+      "vis": {
+       "v_area": 0.6821512349561102,
+       "v_center": 0.9880928627556063,
+       "v_weighted": 0.8932059185287914
+      },
+      "vis_ref": {
+       "v_area": 0.6821703192345699,
+       "v_center": 0.9880924742980207,
+       "v_weighted": 0.8932152183757214
+      }
+     }
+    },
+    "rebuild_vis_area": 0.6821512985811353
+   },
+   "S-W-lowtilt": {
+    "scene": "S-W-lowtilt",
+    "field_n": 256,
+    "field_half_mm": 2.125103253366231,
+    "tilt_rad": 0.9841109623960964,
+    "m": [
+     15,
+     3
+    ],
+    "n_replays": 88,
+    "w_d_mm": 0.41952718500830755,
+    "s_over_w": 4.767271517721585,
+    "u": 2.7686239045600436e-08,
+    "replay_wall_s": 2.9927756000543013,
+    "replay_per_emitter_s": 0.05209199105285936,
+    "peak_rss_gb": 0.11824417114257812,
+    "defects": [],
+    "warnings": {},
+    "vis": {
+     "v_area": 1.0,
+     "v_center": 1.0,
+     "v_weighted": 1.0
+    },
+    "v_pixel_usage": 1.8873791418627732e-13,
+    "i_rel_l2": 0.0028191909042087587,
+    "rebuild": [
+     {
+      "n": 64,
+      "wall_s": 6.011029599932954,
+      "per_emitter_s": 0.13357843555406565,
+      "v_pixel_usage": 7.34351468523186e-10,
+      "i_rel_l2": 0.002832575933184915,
+      "analytic_rel_l2": null,
+      "warnings": {}
+     },
+     {
+      "n": 128,
+      "wall_s": 7.106933899922296,
+      "per_emitter_s": 0.1579318644427177,
+      "v_pixel_usage": 3.6788350143979156e-10,
+      "i_rel_l2": 0.0028336179694739396,
+      "analytic_rel_l2": null,
+      "warnings": {}
+     },
+     {
+      "n": 256,
+      "wall_s": 13.860470799962059,
+      "per_emitter_s": 0.30801046222137907,
+      "v_pixel_usage": 3.167577311558026e-10,
+      "i_rel_l2": 0.0028336823199495375,
+      "analytic_rel_l2": null,
+      "warnings": {}
+     }
+    ],
+    "reference": {
+     "v_area": 1.0000000000000002,
+     "v_center": 1.0,
+     "v_weighted": 1.0000000000000002,
+     "counts": [
+      81,
+      81
+     ],
+     "finer": {
+      "v_area": 1.0,
+      "v_center": 1.0,
+      "v_weighted": 1.0
+     },
+     "finer_counts": [
+      321,
+      3
+     ],
+     "finer_change_max": 2.220446049250313e-16,
+     "i_rel_l2_finer": 9.806397005023378e-05
+    },
+    "walk_model": {
+     "real_beams": {
+      "v_area": 1.0000000000000002,
+      "v_center": 1.0000000000000002,
+      "v_weighted": 1.0000000000000002
+     },
+     "complex_beams": {
+      "v_area": 1.0,
+      "v_center": 1.0,
+      "v_weighted": 1.0
+     }
+    },
+    "same_m": {
+     "rebuild_n": 128,
+     "rebuild_s": 11.043968599988148,
+     "rebuild_vs_replay_i": 1.801196429532603e-05,
+     "rebuild_vs_replay_mutual": 1.801220251546619e-05,
+     "replay": {
+      "m": [
+       15,
+       3
+      ],
+      "i_rel_l2": 1.3830341713626536e-05,
+      "v_usage": 3.3306690738754715e-14,
+      "v_max_err": 6.661338147750939e-16,
+      "vis": {
+       "v_area": 1.0,
+       "v_center": 1.0,
+       "v_weighted": 1.0
+      },
+      "vis_ref": {
+       "v_area": 0.9999999999999998,
+       "v_center": 1.0,
+       "v_weighted": 1.0
+      }
+     },
+     "rebuild": {
+      "m": [
+       15,
+       3
+      ],
+      "i_rel_l2": 1.824210192204909e-05,
+      "v_usage": 3.6785019474905306e-10,
+      "v_max_err": 7.357003894981062e-12,
+      "vis": {
+       "v_area": 0.9999999999987638,
+       "v_center": 0.999999999998216,
+       "v_weighted": 0.9999999999987776
+      },
+      "vis_ref": {
+       "v_area": 0.9999999999999998,
+       "v_center": 1.0,
+       "v_weighted": 1.0
+      }
+     }
+    },
+    "rebuild_vis_area": 0.9999999999987543
+   },
+   "S-LI": {
+    "scene": "S-LI",
+    "field_n": 256,
+    "field_half_mm": 15.240203880985872,
+    "tilt_rad": 0.1764390940142831,
+    "m": [
+     18,
+     18
+    ],
+    "n_replays": 648,
+    "w_d_mm": 0.016872252898039078,
+    "s_over_w": 5.926890771748882,
+    "u": 2.4090084454245154e-09,
+    "replay_wall_s": 30.963020600029267,
+    "replay_per_emitter_s": 0.08859218794667093,
+    "peak_rss_gb": 0.1396331787109375,
+    "defects": [],
+    "warnings": {},
+    "vis": {
+     "v_area": 1.0,
+     "v_center": 1.0,
+     "v_weighted": 1.0
+    },
+    "v_pixel_usage": null,
+    "i_rel_l2": 0.003344580590163117,
+    "rebuild": [
+     {
+      "n": 128,
+      "wall_s": 65.9146096999757,
+      "per_emitter_s": 0.20344015339498672,
+      "v_pixel_usage": null,
+      "i_rel_l2": null,
+      "analytic_rel_l2": 0.003886470285241016,
+      "warnings": {}
+     },
+     {
+      "n": 256,
+      "wall_s": 127.60554819996469,
+      "per_emitter_s": 0.39384428456779225,
+      "v_pixel_usage": null,
+      "i_rel_l2": null,
+      "analytic_rel_l2": 0.003886469452327434,
+      "warnings": {}
+     }
+    ],
+    "reference": null,
+    "walk_model": null,
+    "same_m": {
+     "rebuild_n": 128,
+     "rebuild_s": 90.07197549997363,
+     "rebuild_vs_replay_i": 0.00018533761727141683,
+     "rebuild_vs_replay_mutual": 0.028137105261138842
+    },
+    "rebuild_vis_area": 0.9998608068363625
+   }
+  },
+  "window_rows": [
+   {
+    "tag": "3072_walked",
+    "n": 3072,
+    "half_mm": 10.024000000000001,
+    "tilt_rule_rad": 1.5473331741147838,
+    "edge_replay_s": 9.127376099932007,
+    "edge_codes": [
+     "paraxial_oblique"
+    ],
+    "edge_texts": [
+     "면 2: 입력 기울기 19.2 mrad, 빔 반경 7.05 mm에서 이상 렌즈 위상 오차 0.000183 mm"
+    ],
+    "edge_power_kept": 0.9999998770065587,
+    "edge_i_rel_l2": 0.0,
+    "edge_mutual_rel_l2": 0.0,
+    "edge_centre_error_um": -1.064549888890376,
+    "peak_rss_gb": 2.8601036071777344
+   },
+   {
+    "tag": "2048_walked",
+    "n": 2048,
+    "half_mm": 10.024000000000001,
+    "tilt_rule_rad": 2.320999761172176,
+    "edge_replay_s": 4.357303499942645,
+    "edge_codes": [
+     "nyquist",
+     "paraxial_oblique"
+    ],
+    "edge_texts": [
+     "replay 입력 기울기: 위상 2.23 rad/px > π/2 (고정 격자)",
+     "면 2: 입력 기울기 19.2 mrad, 빔 반경 7.05 mm에서 이상 렌즈 위상 오차 0.000183 mm"
+    ],
+    "edge_power_kept": 0.9999999478695076,
+    "edge_i_rel_l2": 2.1967476208185488e-07,
+    "edge_mutual_rel_l2": 2.024724308117673e-07,
+    "edge_centre_error_um": -1.0645882877371449,
+    "peak_rss_gb": 2.8601036071777344
+   },
+   {
+    "tag": "2048_walked_folded",
+    "n": 2048,
+    "half_mm": 10.024000000000001,
+    "tilt_rule_rad": 2.320999761172176,
+    "edge_replay_s": 10.15276820003055,
+    "edge_codes": [
+     "nyquist",
+     "paraxial_oblique"
+    ],
+    "edge_texts": [
+     "replay 입력 기울기: 위상 2.23 rad/px > π/2 (고정 격자)",
+     "면 2: 입력 기울기 19.2 mrad, 빔 반경 7.05 mm에서 이상 렌즈 위상 오차 0.000183 mm",
+     "면 3 a2 잔여 위상이 Nyquist 한계를 넘음 (비 1.46)",
+     "면 4 a2 잔여 위상이 Nyquist 한계를 넘음 (비 1.46)"
+    ],
+    "edge_power_kept": 0.9999998990812914,
+    "edge_i_rel_l2": 1.4324590352955239e-06,
+    "edge_mutual_rel_l2": 1.9283359693382073e-06,
+    "edge_centre_error_um": -1.0663974735454218,
+    "peak_rss_gb": 2.8601036071777344
+   },
+   {
+    "tag": "1536_walked",
+    "n": 1536,
+    "half_mm": 10.024000000000001,
+    "tilt_rule_rad": 3.0946663482295675,
+    "edge_replay_s": 2.404870199970901,
+    "edge_codes": [
+     "nyquist",
+     "paraxial_oblique"
+    ],
+    "edge_texts": [
+     "replay 입력 기울기: 위상 2.97 rad/px > π/2 (고정 격자)",
+     "면 2: 입력 기울기 19.2 mrad, 빔 반경 7.05 mm에서 이상 렌즈 위상 오차 0.000183 mm"
+    ],
+    "edge_power_kept": 0.9999999239997505,
+    "edge_i_rel_l2": 1.2028217082539647e-06,
+    "edge_mutual_rel_l2": 1.201912842692487e-06,
+    "edge_centre_error_um": -1.0645765419612374,
+    "peak_rss_gb": 2.8601036071777344
+   },
+   {
+    "tag": "1024_walked",
+    "n": 1024,
+    "half_mm": 10.024000000000001,
+    "tilt_rule_rad": 4.641999522344352,
+    "edge_replay_s": 1.0653615000192076,
+    "edge_codes": [
+     "nyquist",
+     "paraxial_oblique"
+    ],
+    "edge_texts": [
+     "replay 입력 기울기: 위상 1.83 rad/px > π/2 (고정 격자)",
+     "면 2: 입력 기울기 7.87 mrad, 빔 반경 7.05 mm에서 이상 렌즈 위상 오차 3.08e-05 mm"
+    ],
+    "edge_power_kept": 0.9999999594467843,
+    "edge_i_rel_l2": 1.4142126292274588,
+    "edge_mutual_rel_l2": 1.4142520499491067,
+    "edge_centre_error_um": 8153.867695360439,
+    "peak_rss_gb": 2.8601036071777344
+   },
+   {
+    "tag": "2048_3w",
+    "n": 2048,
+    "half_mm": 6.0,
+    "tilt_rule_rad": 1.3892656192171842,
+    "edge_replay_s": 2.7508885000133887,
+    "edge_codes": [
+     "nyquist",
+     "paraxial_oblique"
+    ],
+    "edge_texts": [
+     "replay: 고정 격자 창 밖으로 전력 손실 (P_out/P_in 0.8814, 빌드 1.0000)",
+     "replay: 고정 격자 창 밖으로 전력 손실 (P_out/P_in 0.8859, 빌드 1.0000)",
+     "면 2: 입력 기울기 19.2 mrad, 빔 반경 6 mm에서 이상 렌즈 위상 오차 0.000133 mm"
+    ],
+    "edge_power_kept": 0.8892798378982297,
+    "edge_i_rel_l2": 0.20554571514442563,
+    "edge_mutual_rel_l2": 0.20197950008733026,
+    "edge_centre_error_um": 210.4522257672352,
+    "peak_rss_gb": 2.8601036071777344
+   },
+   {
+    "tag": "256_3w",
+    "n": 256,
+    "half_mm": 6.0,
+    "tilt_rule_rad": 11.114124953737473,
+    "edge_replay_s": 0.045867899898439646,
+    "edge_codes": [
+     "nyquist"
+    ],
+    "edge_texts": [
+     "replay 입력 기울기: 위상 1.91 rad/px > π/2 (고정 격자)"
+    ],
+    "edge_power_kept": 0.9999721088088062,
+    "edge_i_rel_l2": 1.4142078791192731,
+    "edge_mutual_rel_l2": 1.4142627347960726,
+    "edge_centre_error_um": 6811.025820315827,
+    "peak_rss_gb": 2.8601036071777344
+   }
+  ],
+  "timed_max_s": {
+   "S-EV": null,
+   "S-W": null,
+   "S-EV-lowtilt": 9.089427900034934,
+   "S-W-lowtilt": 4.607111499994062,
+   "S-LI": 18.92687179998029
+  }
+ },
+ "notes_ko": [
+  "Q1. AC-34에는 S-EV′, S-W′(필드 256²)를 권한다. S-EV′: 5.1 s, 0.984 rad, 결함 없음, 픽셀 V 사용률 0.265, 세기 rel L2 1.72e-03. S-W′: 3.0 s, 세기 2.82e-03. M = 3과 빔 이동 끔이 둘 다 잡힌다. S-EV 2048²는 404 s, S-W 238 s(단일 스레드, 잠정)이고 위반이 결함으로 남는다: replay 148회에 nyquist 48회, paraxial_oblique 96회.",
+  "Q1 확인 (실제 파이프라인): 걷는 빔을 담는 창 ±10.024 mm에서 2048²는 2.321 rad이고 replay가 경고한다(replay 입력 기울기: 위상 2.23 rad/px > π/2 (고정 격자)). 3072²(1.547 rad)는 nyquist 경고가 없다. N ≥ 3027 > GRID_N_MAX: lead의 계산이 맞다. ±3 w 창(1.389 rad)은 규칙을 지키지만 가장자리 발광점 전력의 11.1 %를 잃는다(3072² 대비 rel L2 0.206). §3.2 한계 (ii)도 N과 무관하게 걸린다.",
+  "Q1 단서: 규칙 위반이 이 시준 경로의 값을 깨지는 않는다. 가장자리 발광점의 3072² 대비 mutual rel L2는 2048² 2.0e-07, 1536²(3.09 rad) 1.2e-06, π를 넘는 1024²(4.64 rad)에서 비로소 1.41. S-EV 표 격자 값도 맞다: 픽셀 V 사용률 0.298, 세기 1.80e-03. S-EV를 쓰지 않는 이유는 정확도가 아니라 규칙 위반, 경고, 시간이다.",
+  "Q2. 재구축은 기울기가 필드 격자를 정하는 S-EV, S-W에서만 이긴다. S-EV 128² 11.0 s vs replay 404.2 s (×37), S-W 128² 6.3 s vs replay 238.2 s (×38). 나머지는 진다: S-EV′ 64² 7.9 s vs replay 5.1 s, S-W′ 64² 6.0 s vs replay 3.0 s, S-LI 128² 65.9 s vs replay 31.0 s. 발광점당 비용은 재구축이 크다(L2 없음, 매번 빌드): 격자를 줄일 수 있을 때만 이득이다. 비스듬한 이상 렌즈 패치가 필요하다(S-LI는 v1.1 렌즈면 해석식에서 탈락).",
+  "Q2 정확도 (같은 발광점의 조밀 기준 대비, 세기 rel L2, replay와 재구축): S-EV 1.52e-03, 1.81e-03, S-W 1.54e-03, 2.02e-03, S-EV′ 2.48e-05, 2.09e-05, S-W′ 1.38e-05, 1.82e-05. S-EV 면적 V: replay 0.6867, 재구축 0.6859, 기준 0.6869. 가장자리 발광점 빔 중심은 c_e 대비 replay -1.06 µm, 재구축 -4.96 µm. 패치의 2차 렌즈가 주광선 중심 구면에 남기는 4차 위상의 평균 기울기(x_e·w²/2f³·L = 4.6 µm)와 크기가 맞는다(원인 추정, 별도 시험 안 함). 모두 한도 안이다.",
+  "Q3. S-EV′ 계획 값은 §6.4 허용 안이다: 면적 V 0.6822 vs 0.6812(사용률 0.07), 중심 0.9881 vs 0.9846(0.18), 세기 가중 0.8932 vs 0.8803(0.73), 위상만 0.6854(0.24). 그러나 픽셀 두 값은 모델이 틀렸다. 조밀 기준은 0.9881, 0.8926이다. 실수 빔 모델이 0.9846, 0.8803(계획 값), 복소 빔 모델이 0.9882, 0.8926: 걷는 빔에서는 곡률이 팔 사이 기울기가 된다. test_bench_scenes의 '0.02 rad 미만'은 걸음을 뺀 값이다. proposals의 기준 값으로 고치길 권한다.",
+  "Q3 나머지. S-EV 계획 0.6854, 0.9875, 0.888 vs 작업 0.6867, 0.9875, 0.8890, 기준 0.6856, 0.9876, 0.8885: 유지(면적 V가 기준보다 높은 것은 M = 25의 구적 오차, F30). S-W 규칙은 M = 16(계획 15; w_D = 1.9915 mm, S/w = 5.021), 세기 3.21e-03. S-W′는 M = 15. S-LI M = 18 × 18, M = 36 대비 3.34e-03, 해석식 3.96e-03(최대 6.17e-03): 모두 한도 안.",
+  "S-LI에서 찾은 작업 결함 2건은 p0-samples가 2da2cd1에서 고쳤고, 이 수치는 고친 작업에서 나왔다. 다시 심은 대조: (1) EmitterFields에 접힌 경로의 거리 150 mm, 평면은 곧은 쌍의 400 mm: 해석식 rel L2 1.41, 경고 {'nyquist': 648}, 그런데 M = 36 대비는 2.91e-03로 통과한다. M 시험만으로는 못 잡는다. (2) 입력 평면이 다른 팔(150, 250 mm)의 1/r0를 빼면 전력비 2.78, V 0.882. 접힌 경로 vs 곧은 쌍은 이제 4.0e-05.",
+  "재구축의 S-LI 세기는 replay와 1.9e-04로 같지만 mutual은 2.8e-02 다르다(V 0.99986): 팔마다 입력 평면이 달라 point_field의 피스톤이 상쇄되지 않는 것으로 추정한다(k·x_e²/2·(1/150 − 1/250)와 크기가 맞는다, 별도 시험 안 함). 재구축을 제품 경로로 쓴다면 고쳐야 한다."
+ ],
+ "env": {
+  "git_commit": "c4d80d6d02fbb423a62082457b72cccc16a5644f",
+  "git_dirty": false,
+  "python": "3.12.10",
+  "numpy": "2.5.4",
+  "scipy": "1.18.1",
+  "pygfx": "0.17.0",
+  "wgpu": "0.32.0",
+  "rendercanvas": "2.7.2",
+  "cadquery_ocp": "8.0.1.1.0",
+  "optray_file": "C:\\Users\\watqd\\AppData\\Local\\optray\\worktrees\\p0-e2-extra\\src\\optray\\__init__.py",
+  "optray_in_repo": true,
+  "cpu": "Intel(R) Core(TM) Ultra 7 258V",
+  "cpu_logical": 8,
+  "cpu_physical": 8,
+  "ram_total_gb": 31.51043701171875,
+  "ram_available_gb": 8.270111083984375,
+  "power": {
+   "source": "AC",
+   "battery_percent": 77
+  },
+  "cpu_other": {
+   "others_pct": 84.88281693417812,
+   "window_s": 0.5,
+   "n_processes": 960,
+   "n_denied": 4,
+   "top": [
+    {
+     "pid": 48628,
+     "name": "python.exe",
+     "pct": 9.99018215153129
+    },
+    {
+     "pid": 34988,
+     "name": "python.exe",
+     "pct": 9.509605053837266
+    },
+    {
+     "pid": 22864,
+     "name": "python.exe",
+     "pct": 9.41655916240962
+    },
+    {
+     "pid": 22796,
+     "name": "python.exe",
+     "pct": 9.349694331058442
+    },
+    {
+     "pid": 40140,
+     "name": "python.exe",
+     "pct": 9.224032704433126
+    }
+   ]
+  },
+  "quick": false,
+  "official": false,
+  "time_utc": "2026-11-04T21:16:41+00:00",
+  "checkpoints": {}
+ }
+}
