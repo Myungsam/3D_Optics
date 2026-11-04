@@ -12,6 +12,10 @@ only answers that question and reads the driver's results for the table. Re-run 
     uv run python scripts/bench_p0/e2_scene_S-S.py --table noL5  # every case: results/E2.S-S.table-noL5.detail.json
     uv run python scripts/bench_p0/e2_scene_S-S.py --threads   # each final combination once on 4 threads, provisional
 
+``--table`` keeps a protocol's table under a name: ``noL5`` before ``e2_samples.py --adopt-l5`` overwrites a case's
+final row, ``withL5`` after it, so that the report can show what L5 bought. Each row also holds that case's ``--l5``
+numbers when it has them, with the wrong-J sensitivity.
+
 Each part checkpoints and takes ``common.cpu_slots(1)``; ``--report`` runs whatever part has no checkpoint yet.
 ``OPTRAY_BENCH_QUICK=1`` is a smoke test of the parts on few emitters and grids, its files elsewhere, and writes no
 report. Run ``--report`` after the driver's last step: the warnings the driver's ``surface_op.ray`` runs counted are
@@ -63,7 +67,8 @@ COUNT_TOL = 0.1  # the rule's counts against the measured ones
 V_FLOOR_TOL = mt.V_TOL_REL * mt.V_TOL_FLOOR  # §6.4 at its floor, 0.004: the smallest V error that fails anywhere
 LIMIT_I = e2.LIMIT_I
 THREADS = 4  # engine/scheduler.py: LANE_THREAD_BUDGET, a timed job's budget
-NOTE_MARK = "nyquist 경고:"  # the line this script adds to the driver's result, replaced on a re-run
+NOTE_MARK = "nyquist 경고:"  # the lines this script adds to the driver's result, replaced on a re-run
+L5_MARK = "L5 J 민감도"
 
 
 def far_scene(u: float) -> bs.Scene:
@@ -366,8 +371,38 @@ def part_threads(ckpt: common.Checkpoint) -> list[dict[str, Any]]:
     return rows
 
 
-def case_row(case: dict[str, Any], brute: dict[str, Any] | None, timed: dict[str, Any] | None) -> dict[str, Any]:
-    """One case of the table: what the protocol chose, how far it is from each §6 limit, what it costs."""
+def l5_block(entry: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What ``e2_samples.py --l5`` measured on one case: against brute force, against the §6 reference, the wrong J."""
+    if entry is None or "refused" in entry:
+        return entry
+    score = entry["l5_row"]["score"]
+    return {
+        "passed": entry["passed"],
+        "field_n": entry["config"]["field_n"],
+        "det_n": entry["config"]["det_n"],
+        "i_rel_l2_vs_brute": entry["i_rel_l2"],
+        "v_usage_vs_brute": entry["v_usage"],
+        "v_pixel_usage_vs_reference": score["v_pixel_usage"],
+        "v_area_usage_vs_reference": score["v_area_usage"],
+        "i_rel_l2_vs_reference": score["i_rel_l2_ref"],
+        "per_emitter_worst_rel_l2": entry["per_emitter_worst_rel_l2"],
+        "wall_s_1_thread": entry["l5_row"]["wall_s"],
+        "brute_wall_s_1_thread": entry["brute_row"]["wall_s"],
+        "seconds_1_thread": entry["l5_row"]["seconds"],
+        "j": entry["j"],
+        "j_rays": entry["j_rays"],
+        "wrong_j": [{k: r[k] for k in ("j_scale", "i_rel_l2", "v_usage", "caught")} for r in entry["wrong_j"]],
+        "validity": entry["validity"],
+        "validity_outside": entry["validity_outside"],
+    }
+
+
+def case_row(
+    case: dict[str, Any], brute: dict[str, Any] | None, timed: dict[str, Any] | None, l5: dict[str, Any] | None
+) -> dict[str, Any]:
+    """One case of the table: what the protocol chose, how far it is from each §6 limit, what it costs. ``brute_a2`` is
+    what ``inverse_aim._nyquist_ratio``'s vector reading counted on the ray path: the straight path has no a2 surface
+    and cannot see it, so ``--brute`` is the only run that can."""
     row, score = case["final_row"], case["final_row"]["score"]
     scan = case["scan"]
     a_mm = 1.0 if scan["far"] else 0.2
@@ -415,10 +450,11 @@ def case_row(case: dict[str, Any], brute: dict[str, Any] | None, timed: dict[str
         "seconds_1_thread": row["seconds"],
         "wall_s_4_threads": None if timed is None else timed["wall_s"],
         "brute": None if brute is None else {k: brute[k] for k in ("i_rel_l2", "v_usage", "v_max_err")},
-        "brute_warnings": None if brute is None else brute["brute_row"]["warnings"],
+        "brute_a2": None if brute is None else brute["brute_row"]["warnings"],
         "brute_wall_s": None if brute is None else brute["brute_row"]["wall_s"],
         "chosen": case["chosen"],
         "ladder": ladder,
+        "l5": l5_block(l5),
     }
 
 
@@ -428,7 +464,9 @@ def write_table(tag: str, ckpt: common.Checkpoint) -> list[dict[str, Any]]:
     detail = e2.load_detail("S-S")
     brute = {b["label"]: b for b in detail["brute"]}
     timed = {t["case"]: t for t in part_threads(ckpt)}
-    rows = [case_row(c, brute.get(c["label"]), timed.get(c["label"])) for c in detail["cases"]]
+    rows = [
+        case_row(c, brute.get(c["label"]), timed.get(c["label"]), detail["l5"].get(c["label"])) for c in detail["cases"]
+    ]
     common.write_detail(
         f"E2.S-S.table-{tag}",
         {
@@ -613,21 +651,51 @@ def _notes(
         + f". job 창의 1024²는 경고 {ray_1024['warnings']}, 펼친 경로의 시간은 512²의 {cost:.1f}배(u = 2.5). "
         "같은 창의 720²는 깨끗하지만 job의 field_grid는 창을 넓힌다.",
         "펼친 경로(surface_model=straight)에는 a2 면이 없어 이 경고가 나지 않는다. 경고가 없다는 사실이 벡터 기준을 "
-        "지켰다는 뜻은 아니다. M1의 a2 경로에서는 사용자가 이 경고를 본다.",
-        "결정할 일: 규칙을 축별로 둘지 벡터로 둘지. "
-        + ("측정은 축별을 지지한다" if good else "측정이 한도를 넘었으니 criteria를 보라")
-        + ". 벡터로 정하면 원거리와 근거리 128²의 최종 조합이 바뀐다.",
+        "지켰다는 뜻은 아니다. --brute의 a2 경로만 이 경고를 볼 수 있고, M1의 a2 경로에서는 사용자가 본다.",
+        (
+            "lead 결정(2026-11-05): 축별 규칙과 512²를 유지하고 이 경고는 여유 표시로 본다. 표본 격자는 축별로 접힌다. "
+            "M1로 넘김: _nyquist_ratio는 벡터 노름으로 경고하고 규칙은 축별이다; a2 경로의 사용자는 대각 발광점에서 이 "
+            "표시를 본다. P0에서 src는 그대로다."
+            if good
+            else "측정이 한도를 넘었다: criteria를 보라. lead의 축별 유지 결정(2026-11-05)은 이 측정을 전제로 했다."
+        ),
     ]
 
 
-def annotate_main(summary: str, notes: list[str]) -> None:
+def warning_note(per_case: list[dict[str, Any]]) -> str:
+    """The per-case line for the driver's result: what only the ray path can count."""
+    counts = [
+        f"{row['case']}: {'미실행' if row['ray_a2_warnings'] is None else row['ray_a2_warnings'].get('nyquist', 0)}"
+        for row in per_case
+    ]
+    return (
+        f"{NOTE_MARK} 사례별 수, inverse_aim._nyquist_ratio의 벡터 읽기, ray 경로 --brute만 볼 수 있다"
+        f"(straight 경로에는 a2 면이 없어 0): {'; '.join(counts)}"
+    )
+
+
+def l5_notes(detail: dict[str, Any]) -> list[str]:
+    """L5's wrong-J sensitivity, case by case, next to the result: what the comparison catches and what it does not."""
+    out = []
+    for label, entry in detail["l5"].items():
+        if "wrong_j" not in entry:
+            continue
+        rows = ", ".join(
+            f"J×{r['j_scale']:g} |I| {r['i_rel_l2']:.1e} V {r['v_usage']:.2f} {'잡음' if r['caught'] else '못 잡음'}"
+            for r in entry["wrong_j"]
+        )
+        out.append(f"{L5_MARK}, {label}: {rows}; 한 발광점 최악 {entry['per_emitter_worst_rel_l2']:.1e}")
+    return out
+
+
+def annotate_main(summary: str, notes: list[str], extra: list[str]) -> None:
     """Put this answer in the scene's own result, which is what the report reads. Run after the driver's last step."""
     exp = e2.exp_name("S-S")
     prior = common.read_result(exp)
     if prior is None:
         return
     fields = ("name", "value", "limit", "op", "case", "unit", "note")
-    kept = [n for n in prior["notes_ko"] if not n.startswith(NOTE_MARK)]
+    kept = [n for n in prior["notes_ko"] if not n.startswith((NOTE_MARK, L5_MARK))]
     common.write_result(
         exp,
         prior["verdict"],
@@ -639,8 +707,14 @@ def annotate_main(summary: str, notes: list[str]) -> None:
         checked_range=prior["checked_range"],
         timing=prior["timing"],
         params=prior["params"],
-        notes_ko=[*kept, f"{NOTE_MARK} {summary}. 자세한 내용은 {EXP}.json", notes[1]],
+        notes_ko=[*kept, f"{NOTE_MARK} {summary}. 자세한 내용은 {EXP}.json", f"{NOTE_MARK} {notes[1]}", *extra],
     )
+
+
+def _field_row(row: dict[str, Any]) -> dict[str, Any]:
+    """One emitter of ``--fields``, what the claim rests on: corner, edge and planted grids side by side."""
+    keep = ("model", "n", "emitter", "axis_step", "vector_step", "i_a", "i_b", "mutual", "v_bound")
+    return {**{k: row[k] for k in keep}, "a2_warned": any(arm["a2_ratio"] for arm in row["warnings"])}
 
 
 def write_report(ckpt: common.Checkpoint) -> None:
@@ -666,8 +740,8 @@ def write_report(ckpt: common.Checkpoint) -> None:
                 "field_dx_mm": final["field_dx_mm"],
                 "axis_step": final["field_tilt_rad"],
                 "corner_step": math.sqrt(2.0) * final["field_tilt_rad"],
-                "final_warnings": final["warnings"],
-                "brute_warnings": None if brute is None else brute["brute_row"]["warnings"],
+                "straight_warnings": final["warnings"],
+                "ray_a2_warnings": None if brute is None else brute["brute_row"]["warnings"],
             }
         )
     limit = NYQUIST_GRADIENT_LIMIT
@@ -738,10 +812,18 @@ def write_report(ckpt: common.Checkpoint) -> None:
             "not_checked": "작업 전체 비교는 u = 2.5뿐이다. u = 41.5는 한 발광점씩 비교했다. 근거리 128²는 --brute의 "
             "경고 수만 본다",
         },
-        params={"rev": REV, "per_case": per_case, "thresholds": table, "counts": counts, "finals": finals},
+        params={
+            "rev": REV,
+            "warning_counts": "ray_a2_warnings: inverse_aim._nyquist_ratio의 벡터 읽기. straight 경로에는 a2 면이 없다",
+            "per_case": per_case,
+            "thresholds": table,
+            "counts": counts,
+            "emitters_u_41_5": [_field_row(r) for r in fields],
+            "jobs_u_2_5": [{k: v for k, v in r.items() if k != "score"} for r in jobs],
+        },
         notes_ko=notes,
     )
-    annotate_main(summary, notes)
+    annotate_main(summary, notes, [warning_note(per_case), *l5_notes(detail)])
 
 
 def main(argv: list[str] | None = None) -> int:
