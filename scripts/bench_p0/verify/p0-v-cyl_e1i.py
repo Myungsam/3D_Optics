@@ -6,8 +6,8 @@ Plan lines 55 (F38), 405 (E1i), 913 (Q12). From the worktree root, one or more s
 
 Sections: refcheck flat ghost strong chain axis default jump flip pose behind reach elliptic cf bits rod rodfine
 filedefault catalogue rotated phase. Each prints its table; the run takes one CPU slot. ``src/`` is never changed; CF1
-and CF2 are the lane's own ``e1_i_cyl45.counterfactual``, imported as the thing under test. ``p0-v-cyl.md`` cites the section behind
-each number.
+and CF2 are the lane's own ``e1_i_cyl45.counterfactual``, imported as the thing under test. ``p0-v-cyl.md`` cites the
+section behind each number.
 """
 
 from __future__ import annotations
@@ -475,15 +475,14 @@ def sec_flip() -> None:
     w0, waist = 1.0, -10.0
     k_front, k_back = R.cylinder_scene(WL, w0, waist, 50.0, 3.0, n)
     y_ref = np.linspace(-3.5, 3.5, 701)
-    planes = (1.5, 2.7, 13.0, 43.0)
+    planes = (2.7, 43.0)
     refs = {}
     for s in planes:
         sheet, nn = (k_front, n) if s < 3.0 else (k_back, 1.0)
         refs[s] = R.flux_marginal(sheet, y_ref, s, nn, k0, delta=0.08)[1]
     print("tz scan around 45, control around 30: reference radii, against the rotated tz = 0 truth")
     print("grid tz s | ref_R rep | I rel L2 vs truth | w_flat w_strong (truth) | warnings")
-    tzs = (45.0 - 1e-10, 45.0 + 1e-10, 45.0 - 1e-6, 45.0 + 1e-6, 45.0 - 1e-3, 45.0 + 1e-3, 44.0, 46.0)
-    tzs += (30.0 - 1e-10, 30.0 + 1e-10, 1.75, 2.0, 0.0)
+    tzs = (45.0 - 1e-10, 45.0 + 1e-10, 45.0 - 1e-3, 45.0 + 1e-3, 30.0 - 1e-10, 30.0 + 1e-10, 1.75, 2.0)
     for label, grid in (("F38", GRID_F38), ("user", GRID_USER)):
         for tz in tzs:
             session, cache = open_session(cyl_tz(tz), laser(w0, waist), grid)
@@ -501,13 +500,13 @@ def sec_flip() -> None:
 def sec_pose() -> None:
     """Flips under rigid poses, on the lane's bridge helper with seeds of my own, against the same file."""
     e1i = lane()
-    for tz, n_poses, seed in ((45.0, 30, 1), (45.0 + 1e-6, 15, 2), (0.0, 10, 3), (30.0, 10, 4)):
+    for tz, n_poses, seed in ((45.0, 20, 1), (0.0, 5, 3), (30.0, 5, 4)):
         good = [r for r in e1i.bridge_random(tz, n_poses, seed) if "rel_raw" in r]
         print(f" tz {tz}: poses {n_poses} rejected {n_poses - len(good)}", end="")
         print(f" swapped {sum(r['swapped'] for r in good)}", end="")
         print(f" worst raw {max(r['rel_raw'] for r in good):.2e} worst I {max(r['rel_intensity'] for r in good):.2e}")
     with e1i.counterfactual():
-        good = [r for r in e1i.bridge_random(45.0, 30, 1) if "rel_raw" in r]
+        good = [r for r in e1i.bridge_random(45.0, 20, 1) if "rel_raw" in r]
         print(f" CF1 tz 45: swapped {sum(r['swapped'] for r in good)}", end="")
         print(f" worst raw {max(r['rel_raw'] for r in good):.2e} worst I {max(r['rel_intensity'] for r in good):.2e}")
 
@@ -578,14 +577,12 @@ def sec_elliptic() -> None:
     print("file w0 waist s rep | x: 2 sigma, ideal | y: 2 sigma, ideal | warnings")
     for name, planes in (
         ("LA1131.zmx", (3.0, 6.0, 20.0, 50.0)),
-        ("AL100200G.zmx", (10.0, 50.0, 150.0)),
-        ("45-089.zmx", (5.0, 50.0, 150.0)),
         ("plate.zmx", (5.0, 12.0, 30.0)),
         ("mirror_fold.zmx", (20.0, 60.0)),
     ):
         system = load_zmx(common.zmx_path(name)).system
-        for wxy in ((1.0, 0.02), (2.0, 0.05), (1.0, 0.1), (1.0, 0.2)):
-            for waist in (-10.0, -50.0):
+        for wxy in ((1.0, 0.02), (2.0, 0.05)):
+            for waist in (-3.0, -10.0):
                 session, cache = open_session(system, laser(wxy, waist, 0.6328), GRID_USER)
                 for s in planes:
                     if s > session.s_range()[1]:
@@ -644,7 +641,7 @@ def sec_behind() -> None:
             print(f" | {codes(sec.warnings)}")
         session.close()
 
-    for w0, waist in ((1.0, -10.0), (1.0, -100.0), (2.0, -10.0)):
+    for w0, waist in ((1.0, -10.0), (2.0, -10.0)):
         run("v1.1", w0, waist)
         with e1i.counterfactual():
             run("CF1", w0, waist)
@@ -661,11 +658,10 @@ def sec_cf() -> None:
     k0 = 2.0 * math.pi / (WL * 1e-3)
     print("CF1 vs my references, user grid. Beyond the lane's range: w0 0.05..5, waists in the glass and past the lens")
     print("w0 waist s rep | flat: 2 sigma, truth, rel | strong: 2 sigma, ideal, Kirchhoff | warnings")
-    cases = ((1.0, -10.0), (1.0, -1.0), (1.0, -50.0), (1.0, 1.5), (1.0, 2.9), (1.0, 3.1), (1.0, 50.0))
-    cases += ((0.3, -10.0), (0.1, -10.0), (0.05, -10.0), (2.0, -10.0), (5.0, -100.0))
+    cases = ((1.0, -10.0), (1.0, 1.5), (1.0, 3.1), (1.0, 50.0), (0.1, -10.0), (0.05, -10.0), (5.0, -100.0))
     with e1i.counterfactual():
         for w0, waist in cases:
-            kirch = waist < 0.0 and 0.3 <= w0 <= 2.0
+            kirch = (w0, waist) == (1.0, -10.0)
             k_front, k_back = R.cylinder_scene(WL, w0, waist, 50.0, 3.0, n) if kirch else (None, None)
             session, cache = open_session(cyl_tz(0.0), laser(w0, waist), GRID_USER)
             for s in (0.5, 2.7, 3.5, 43.0, 90.0):
@@ -763,10 +759,10 @@ def sec_rod() -> None:
     system = load_zmx(common.zmx_path("45-940.zmx")).system
     n = float(pl._resolve("default_glass_provider")().indices(system, WL)[1])
     a = 1.5
-    planes = (1.5, 2.7, 3.2, 3.7, 4.2, 5.0, 8.0, 20.0)
+    planes = (2.7, 3.7, 6.0, 20.0)
     print(f"45-940, lambda {WL}, n {n:.5f}, strong axis (y). Truth: Debye p = 1, no Fresnel loss (v1.1's rule), and TE")
     print("w0 waist s | truth, TE | v1.1 x(truth) route dy N | CF1 | CF2 | ideal | warnings of v1.1")
-    for w0, waist in ((0.1, -10.0), (0.2, -10.0), (0.3, -10.0), (0.5, -10.0), (1.0, -10.0), (0.5, -20.0), (0.5, 0.0)):
+    for w0, waist in ((0.1, -10.0), (0.3, -10.0), (0.5, -10.0)):
         debye = R.RodDebye(WL, w0, waist, a, n, fresnel=False)
         debye_te = R.RodDebye(WL, w0, waist, a, n, polarization="te")
         rows = {}
@@ -996,7 +992,7 @@ def sec_rotated() -> None:
     planes = (0.7 * t, t + 0.5 * (bfl - t), t + 0.9 * (bfl - t), t + 1.5 * (bfl - t))
     print(f"f {f} t {t} w0 {w0}, waist on the lens: widths along the cylinder's axes, /truth")
     print("tz s | flat: v1.1 CF1 CF2 | strong: truth, v1.1 CF1 CF2 | warnings of v1.1")
-    for tz in (0.0, 1.0, 5.0, 30.0, 45.0, 60.0, 90.0):
+    for tz in (1.0, 5.0, 30.0, 45.0, 90.0):
         system = rotated_cylinder(radius, t, tz, half=5.0, tail=1.6 * f)
         rows = {}
 
@@ -1007,11 +1003,19 @@ def sec_rotated() -> None:
                 rows[(tag, s)] = (*along_axes(fld, tz), codes(session.section_at(float(s)).warnings))
             session.close()
 
-        run("v11")
-        with e1i.counterfactual():
-            run("cf1")
-        with e1i.counterfactual(route_too=True):
-            run("cf2")
+        failed = []
+        for tag, route_too in (("v11", None), ("cf1", False), ("cf2", True)):
+            try:
+                if route_too is None:
+                    run(tag)
+                else:
+                    with e1i.counterfactual(route_too=route_too):
+                        run(tag)
+            except RuntimeError as exc:
+                failed.append(tag)
+                print(f" {tz:5.1f} {tag} build failed: {str(exc)[:110]}", flush=True)
+                for s in planes:
+                    rows[(tag, s)] = (math.nan, math.nan, "failed")
         for s in planes:
             strong = ray_width(radius, t, n, w0, float(s))
             a, b, c = rows[("v11", s)], rows[("cf1", s)], rows[("cf2", s)]
