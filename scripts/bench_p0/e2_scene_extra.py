@@ -152,12 +152,16 @@ def fix_twin_fields(plan: fj.JobPlan) -> None:
 
 def scale_arms(plan: fj.JobPlan) -> None:
     """The same source for every arm: ``point_field`` sets the peak to 1 on each arm's plane, the true amplitude is
-    ``∝ 1/r0`` (module docstring)."""
+    ``∝ 1/r0`` (module docstring). The scale is the straight twin's where there is one, so the two paths compare."""
     if plan.led is None:
         return
     distance = [arm_distance_mm(arm) for arm in plan.arms]
+    if len(set(distance)) == 1:
+        return
+    twin = accel.straight_path(plan.arms[0].path)
+    scale = distance[0] if twin is None else float(twin.straight.source.distance_mm)
     for arm, r0 in zip(plan.arms, distance, strict=True):
-        arm.coeff = arm.coeff * distance[0] / r0
+        arm.coeff = arm.coeff * scale / r0
 
 
 def corrected_plan_job(scene_in: bs.Scene, config: JobConfig) -> fj.JobPlan:
@@ -549,7 +553,7 @@ def rebuild_row(
         )
         info["score"] = e2.score(wrapped, scene, reference)
     if name == "S-LI":
-        info["li"] = li_values(maps, brute, resolved(scene))
+        info["li"] = li_values(maps, None, resolved(scene))  # its scale is its first arm's plane, see ``same_m``
     print(f"  {name} rebuild {n}², M {m}, patch {patch}: {info['seconds']['total']:.1f} s", flush=True)
     return ckpt.put(key, info)
 
@@ -754,7 +758,7 @@ def run_measure(name: str) -> None:
                     ),
                 },
             ]
-            key = {"rev": REV, "scene": name, "tag": "folded_corrected", "job": JOB_FIX}
+            key = {"rev": REV, "scene": name, "tag": "folded_corrected-2", "job": JOB_FIX}
             extra["li_folded"] = ckpt.get(key) or ckpt.put(key, folded_corrected(scene, maps))
             key = {"rev": REV, "scene": name, "tag": "arm_balance"}
             extra["arm_balance"] = ckpt.get(key) or ckpt.put(key, {"rows": arm_balance(scene)})
@@ -805,6 +809,8 @@ def run_rebuild(name: str) -> None:
         rows.append({"control": "축 위 OPL 고정", **frozen})
         patch_off = rebuild_row(ckpt, name, scene, reference, brute, n, rule_m, patch=False)
         rows.append({"control": "v1.1 렌즈", **patch_off})
+    for row in rows:
+        row.get("li", {}).pop("i_rel_l2_brute", None)  # rows of an earlier key: a scale of their own, no comparison
     detail = e2.load_detail(name)
     detail.setdefault("extra", {})["rebuild"] = {"rule_m": list(rule_m), "rows": rows}
     common.write_detail(e2.exp_name(name), detail)
@@ -838,20 +844,20 @@ def run_same_m(name: str) -> None:
             reference = e2.reference_maps(scene)
             row, maps = job_row(ckpt, name, case, table_config(scene), "table", reference)
             m = tuple(row["m"])
-            model = rf.UnfoldedScene(scene)
-            n = REBUILD_LADDER[name][1]
-            rebuilt, info = rebuild_job(scene, n, rebuild_half_mm(scene), maps.n, emitter_list(scene, m))
-            found = ckpt.put(
-                key,
-                {
-                    "replay": same_grid(maps, model, m),
-                    "rebuild": same_grid(rebuilt, model, m),
-                    "rebuild_n": n,
-                    "rebuild_s": info["seconds"]["total"],
-                    "rebuild_vs_replay_i": mt.rel_l2(rebuilt.intensity, maps.intensity),
-                    "rebuild_vs_replay_mutual": mt.rel_l2(rebuilt.mutual, maps.mutual),
-                },
-            )
+            n = REBUILD_LADDER[name][0 if name == "S-LI" else 1]
+            half = bs.field_half_window_mm(scene) if name == "S-LI" else rebuild_half_mm(scene)
+            rebuilt, info = rebuild_job(scene, n, half, maps.n, emitter_list(scene, m))
+            scale = float(np.sum(rebuilt.intensity * maps.intensity) / np.sum(maps.intensity * maps.intensity))
+            found = {
+                "rebuild_n": n,
+                "rebuild_s": info["seconds"]["total"],
+                "rebuild_vs_replay_i": mt.rel_l2(rebuilt.intensity / scale, maps.intensity),
+                "rebuild_vs_replay_mutual": mt.rel_l2(rebuilt.mutual / scale, maps.mutual),
+            }
+            if name != "S-LI":
+                model = rf.UnfoldedScene(scene)
+                found.update(replay=same_grid(maps, model, m), rebuild=same_grid(rebuilt, model, m))
+            found = ckpt.put(key, found)
     detail = e2.load_detail(name)
     detail.setdefault("extra", {})["same_m"] = found
     common.write_detail(e2.exp_name(name), detail)
@@ -861,6 +867,7 @@ def run_protocol(name: str) -> None:
     """The driver's own ``--accuracy`` and ``--brute`` under ``corrected_plan_job``, with their own checkpoint keys."""
     e2.REV = f"{e2.REV}+{JOB_FIX}"
     e2.run_accuracy(name, None)
+    e2.REV = f"{e2.REV}+brute-2"  # the first brute of this key ran before ``scale_arms`` had the twin's scale
     e2.run_brute(name, None)
 
 
@@ -910,6 +917,8 @@ def _target_criteria(detail: dict[str, Any], scene: bs.Scene) -> list[common.Cri
         out.append(common.Criterion("해석식 rect ⊗ 점 상 rel L2", li["analytic_rel_l2"], LIMIT_ANALYTIC, "<="))
         out.append(common.Criterion("해석식 rect ⊗ 점 상 최대 오차", li["analytic_max_abs"], LIMIT_ANALYTIC, "<="))
         out.append(common.Criterion("부호 시험 (점 상 위치, 초점)", extra["sign_check"]["ok"], True, "=="))
+        folded = extra["li_folded"]["i_rel_l2_vs_straight"]
+        out.append(common.Criterion("접힌 경로 vs 곧은 쌍 rel L2 (보정)", folded, e2.LIMIT_I, "<="))
         for row in extra["arm_balance"]["rows"]:
             tag = row["surface_model"] + (" 보정" if row["corrected"] else "")
             note = f"입력 평면 {row['plane_r_mm']} mm, 중심 V {row['v_center']:.4f}"
@@ -1013,17 +1022,22 @@ def _scene_line(name: str) -> dict[str, Any]:
     extra = e2.load_detail(name).get("extra", {})
     table = extra.get("table")
     if table is None:
-        return {"scene": name, "measured": False}
+        raise ValueError(f"{name}: run --measure first")
     rebuild_rows = extra.get("rebuild", {}).get("rows", [])
     plain = [r for r in rebuild_rows if r["control"] is None and "refused" not in r]
     score = table["score"]
     n_e = table["m"][0] * table["m"][1]
+    rule_x = table["rule"]["x"]
     line = {
         "scene": name,
         "field_n": table["config"]["field_n"],
         "field_half_mm": 0.5 * table["field_dx_mm"] * table["config"]["field_n"],
         "tilt_rad": table["field_tilt_rad"],
         "m": table["m"],
+        "n_replays": table["n_replays"],
+        "w_d_mm": table["rule"]["w_detector_mm"],
+        "s_over_w": rule_x["s_over_w"],
+        "u": rule_x["u"],
         "replay_wall_s": table["wall_s"],
         "replay_per_emitter_s": sum(table["seconds"].get(k, 0.0) for k in ("input", "replay", "compose")) / n_e,
         "peak_rss_gb": table["peak_rss_gb"],
@@ -1038,47 +1052,202 @@ def _scene_line(name: str) -> dict[str, Any]:
                 "wall_s": r["seconds"]["total"],
                 "per_emitter_s": r["per_emitter_s"],
                 "v_pixel_usage": r.get("score", {}).get("v_pixel_usage"),
-                "i_rel_l2": r.get("score", {}).get("i_rel_l2_ref", r.get("li", {}).get("i_rel_l2_brute")),
+                "i_rel_l2": r.get("score", {}).get("i_rel_l2_ref"),
+                "analytic_rel_l2": r.get("li", {}).get("analytic_rel_l2"),
                 "warnings": r["warnings"],
             }
             for r in plain
         ],
         "reference": extra.get("reference"),
         "walk_model": extra.get("walk_model"),
+        "same_m": extra.get("same_m"),
     }
     return line
 
 
+def _window_rows(window: dict[str, Any]) -> list[dict[str, Any]]:
+    """The tilt-rule table: one row per setting, the edge emitter's numbers."""
+    out = []
+    for row in window["rows"]:
+        edge, centre = row["emitters"][0], row["emitters"][-1]
+        against = row["against"][str(WINDOW_X_MM[0])]
+        out.append(
+            {
+                "tag": row["tag"],
+                "n": row["n"],
+                "half_mm": row["half_mm"],
+                "tilt_rule_rad": row["tilt_rule_rad"],
+                "edge_replay_s": edge["wall_s"],
+                "edge_codes": edge["codes"],
+                "edge_texts": edge["texts"],
+                "edge_power_kept": edge["power_a"] / centre["power_a"],
+                "edge_i_rel_l2": against["i_a_rel_l2"],
+                "edge_mutual_rel_l2": against["mutual_rel_l2"],
+                "edge_centre_error_um": against.get("centre_error_um"),
+                "peak_rss_gb": row["peak_rss_gb"],
+            }
+        )
+    return out
+
+
+def _timed_max_s(name: str) -> float | None:
+    timing = (common.read_result(e2.exp_name(name)) or {}).get("timing") or {}
+    return None if not timing.get("per_case") else max(c["max_ms"] for c in timing["per_case"]) / 1e3
+
+
+def _answer_notes(lines: dict[str, dict[str, Any]], window_rows: list[dict[str, Any]]) -> list[str]:
+    """The three answers, every number from this lane's rows (module docstring)."""
+    ev, w, evl, wl, li = (lines[s] for s in SCENES)
+    win = {r["tag"]: r for r in window_rows}
+    extra_li = e2.load_detail("S-LI")["extra"]
+    as_is = extra_li["as_is"]
+    straight = next(r for r in extra_li["arm_balance"]["rows"] if r["surface_model"] == "straight")
+    folded = next(r for r in extra_li["arm_balance"]["rows"] if r["surface_model"] == "thin" and not r["corrected"])
+    ref_evl = evl["reference"]
+    ref_ev = ev["reference"]
+    real, complex_ = evl["walk_model"]["real_beams"], evl["walk_model"]["complex_beams"]
+    vis = evl["vis"]
+
+    def best(line: dict[str, Any]) -> dict[str, Any]:
+        return min(line["rebuild"], key=lambda r: r["wall_s"])
+
+    def versus(line: dict[str, Any]) -> str:
+        return f"{best(line)['n']}² {best(line)['wall_s']:.1f} s vs replay {line['replay_wall_s']:.1f} s"
+
+    def same(line: dict[str, Any]) -> str:
+        return f"{line['same_m']['replay']['i_rel_l2']:.2e}, {line['same_m']['rebuild']['i_rel_l2']:.2e}"
+
+    use = {
+        key: usage(vis[key], target)
+        for key, target in (("v_area", 0.6812), ("v_center", 0.9846), ("v_weighted", 0.8803))
+    }
+    centre_ev = ev["same_m"]["rebuild"]
+    x_e, w_mm, f_mm = WINDOW_X_MM[0], 2.0, 50.0
+    coma_um = 1e3 * x_e * w_mm * w_mm / (2.0 * f_mm**3) * 300.0
+    return [
+        (
+            "Q1. AC-34에는 S-EV′, S-W′(필드 256²)를 권한다. "
+            f"S-EV′: {evl['replay_wall_s']:.1f} s, {evl['tilt_rad']:.3f} rad, 결함 없음, "
+            f"픽셀 V 사용률 {evl['v_pixel_usage']:.3f}, 세기 rel L2 {evl['i_rel_l2']:.2e}. "
+            f"S-W′: {wl['replay_wall_s']:.1f} s, 세기 {wl['i_rel_l2']:.2e}. M = 3과 빔 이동 끔이 둘 다 잡힌다. "
+            f"S-EV 2048²는 {ev['replay_wall_s']:.0f} s, S-W {w['replay_wall_s']:.0f} s(단일 스레드, 잠정)이고 "
+            f"위반이 결함으로 남는다: replay {ev['n_replays']}회에 nyquist {ev['warnings'].get('nyquist', 0)}회, "
+            f"paraxial_oblique {ev['warnings'].get('paraxial_oblique', 0)}회."
+        ),
+        (
+            f"Q1 확인 (실제 파이프라인): 걷는 빔을 담는 창 ±{win['2048_walked']['half_mm']:.3f} mm에서 2048²는 "
+            f"{win['2048_walked']['tilt_rule_rad']:.3f} rad이고 replay가 경고한다"
+            f"({win['2048_walked']['edge_texts'][0]}). 3072²({win['3072_walked']['tilt_rule_rad']:.3f} rad)는 "
+            "nyquist 경고가 없다. N ≥ 3027 > GRID_N_MAX: lead의 계산이 맞다. "
+            f"±3 w 창({win['2048_3w']['tilt_rule_rad']:.3f} rad)은 규칙을 지키지만 가장자리 발광점 전력의 "
+            f"{100.0 * (1.0 - win['2048_3w']['edge_power_kept']):.1f} %를 잃는다"
+            f"(3072² 대비 rel L2 {win['2048_3w']['edge_i_rel_l2']:.3f}). §3.2 한계 (ii)도 N과 무관하게 걸린다."
+        ),
+        (
+            "Q1 단서: 규칙 위반이 이 시준 경로의 값을 깨지는 않는다. 가장자리 발광점의 3072² 대비 mutual rel L2는 "
+            f"2048² {win['2048_walked']['edge_mutual_rel_l2']:.1e}, "
+            f"1536²({win['1536_walked']['tilt_rule_rad']:.2f} rad) {win['1536_walked']['edge_mutual_rel_l2']:.1e}, "
+            f"π를 넘는 1024²({win['1024_walked']['tilt_rule_rad']:.2f} rad)에서 비로소 "
+            f"{win['1024_walked']['edge_mutual_rel_l2']:.2f}. S-EV 표 격자 값도 맞다: 픽셀 V 사용률 "
+            f"{ev['v_pixel_usage']:.3f}, 세기 {ev['i_rel_l2']:.2e}. S-EV를 쓰지 않는 이유는 정확도가 아니라 규칙 위반, "
+            "경고, 시간이다."
+        ),
+        (
+            f"Q2. 재구축은 기울기가 필드 격자를 정하는 S-EV, S-W에서만 이긴다. S-EV {versus(ev)} "
+            f"(×{ev['replay_wall_s'] / best(ev)['wall_s']:.0f}), S-W {versus(w)} "
+            f"(×{w['replay_wall_s'] / best(w)['wall_s']:.0f}). 나머지는 진다: S-EV′ {versus(evl)}, "
+            f"S-W′ {versus(wl)}, S-LI {versus(li)}. 발광점당 비용은 재구축이 크다(L2 없음, 매번 빌드): "
+            "격자를 줄일 수 있을 때만 이득이다. 비스듬한 이상 렌즈 패치가 필요하다(S-LI는 v1.1 렌즈면 해석식에서 탈락)."
+        ),
+        (
+            "Q2 정확도 (같은 발광점의 조밀 기준 대비, 세기 rel L2, replay와 재구축): "
+            f"S-EV {same(ev)}, S-W {same(w)}, S-EV′ {same(evl)}, S-W′ {same(wl)}. "
+            f"S-EV 면적 V: replay {ev['same_m']['replay']['vis']['v_area']:.4f}, "
+            f"재구축 {centre_ev['vis']['v_area']:.4f}, "
+            f"기준 {centre_ev['vis_ref']['v_area']:.4f}. 가장자리 발광점 빔 중심은 c_e 대비 replay "
+            f"{win['2048_walked']['edge_centre_error_um']:+.2f} µm, 재구축 {_rebuild_centre_um():+.2f} µm. "
+            f"패치의 2차 렌즈가 주광선 중심 구면에 남기는 4차 위상의 평균 기울기(x_e·w²/2f³·L = {coma_um:.1f} µm)와 "
+            "크기가 맞는다(원인 추정, 별도 시험 안 함). 모두 한도 안이다."
+        ),
+        (
+            f"Q3. S-EV′ 계획 값은 §6.4 허용 안이다: 면적 V {vis['v_area']:.4f} vs 0.6812(사용률 {use['v_area']:.2f}), "
+            f"중심 {vis['v_center']:.4f} vs 0.9846({use['v_center']:.2f}), "
+            f"세기 가중 {vis['v_weighted']:.4f} vs 0.8803({use['v_weighted']:.2f}), "
+            f"위상만 0.6854({usage(vis['v_area'], 0.6854):.2f}). 그러나 픽셀 두 값은 모델이 틀렸다. "
+            f"조밀 기준은 {ref_evl['v_center']:.4f}, {ref_evl['v_weighted']:.4f}이다. 실수 빔 모델이 "
+            f"{real['v_center']:.4f}, {real['v_weighted']:.4f}(계획 값), 복소 빔 모델이 {complex_['v_center']:.4f}, "
+            f"{complex_['v_weighted']:.4f}: 걷는 빔에서는 곡률이 팔 사이 기울기가 된다. "
+            "test_bench_scenes의 '0.02 rad 미만'은 걸음을 뺀 값이다. proposals의 기준 값으로 고치길 권한다."
+        ),
+        (
+            f"Q3 나머지. S-EV 계획 0.6854, 0.9875, 0.888 vs 작업 {ev['vis']['v_area']:.4f}, "
+            f"{ev['vis']['v_center']:.4f}, {ev['vis']['v_weighted']:.4f}, "
+            f"기준 {ref_ev['v_area']:.4f}, {ref_ev['v_center']:.4f}, {ref_ev['v_weighted']:.4f}: 유지"
+            f"(면적 V가 기준보다 높은 것은 M = 25의 구적 오차, F30). "
+            f"S-W 규칙은 M = {w['m'][0]}(계획 15; w_D = {w['w_d_mm']:.4f} mm, "
+            f"S/w = {w['s_over_w']:.3f}), 세기 {w['i_rel_l2']:.2e}. S-W′는 M = {wl['m'][0]}. "
+            f"S-LI M = {li['m'][0]} × {li['m'][1]}, M = 36 대비 {li['i_rel_l2']:.2e}, "
+            f"해석식 {extra_li['li']['analytic_rel_l2']:.2e}"
+            f"(최대 {extra_li['li']['analytic_max_abs']:.2e}): 모두 한도 안."
+        ),
+        (
+            "작업 결함 2건 (proto/fringe_job.py, p0-samples 소유, 이 스크립트가 국소 보정): "
+            f"(1) plan_job이 EmitterFields에 접힌 경로의 거리 {folded['plane_r_mm'][0]:.0f} mm를 주는데 "
+            f"평면은 곧은 쌍의 {straight['plane_r_mm'][0]:.0f} mm여서 S-LI의 모든 replay 입력 구면이 틀리다. "
+            "그대로면 해석식 rel L2 "
+            f"{as_is['analytic_rel_l2']:.2f}, 경고 {as_is['warnings']}, "
+            f"그런데 M = 36 대비는 {as_is['i_rel_l2_brute']:.2e}로 통과한다. "
+            f"(2) 접힌 경로에서 점광원 팔의 입력 평면이 달라({folded['plane_r_mm'][0]:.0f}, "
+            f"{folded['plane_r_mm'][1]:.0f} mm) 전력비 {folded['power_b_over_a']:.2f}, V {folded['v_area']:.3f}. "
+            "공용 시준기가 먼저 오지 않는 LED 장면에만 걸린다."
+        ),
+    ]
+
+
+def _rebuild_centre_um() -> float:
+    window = e2.load_detail("S-EV")["extra"]["window"]
+    first = next(r for r in window["rebuild"] if r["x_mm"] == WINDOW_X_MM[0])
+    return first["centre_error_um"]
+
+
 def run_answers() -> None:
     lines = {name: _scene_line(name) for name in SCENES}
-    window = e2.load_detail("S-EV").get("extra", {}).get("window")
+    window = e2.load_detail("S-EV")["extra"]["window"]
+    window_rows = _window_rows(window)
     criteria = []
+    negatives = []
     for name, line in lines.items():
-        if not line.get("measured", True):
-            continue
         tilt = line["tilt_rad"]
         criteria.append(common.Criterion("입력 기울기 규칙", tilt, bs.INPUT_TILT_LIMIT, "<=", case=name, unit="rad"))
-        criteria.append(
-            common.Criterion(
-                "표 격자 한 번 시간",
-                line["replay_wall_s"],
-                e2.LIMIT_S,
-                "<=",
-                case=name,
-                unit="s",
-                note="단일 스레드, 잠정",
-            )
-        )
-    common.write_detail("E2x.answers", {"scenes": lines, "window": window})
+        wall = line["replay_wall_s"]
+        note = "표 격자 한 번, 단일 스레드, 잠정"
+        criteria.append(common.Criterion("한 번 시간", wall, e2.LIMIT_S, "<=", case=name, unit="s", note=note))
+        criteria.append(common.Criterion("세기 rel L2", line["i_rel_l2"], e2.LIMIT_I, "<=", case=name))
+        if line["v_pixel_usage"] is not None:
+            criteria.append(common.Criterion("픽셀 V 사용률", line["v_pixel_usage"], 1.0, "<=", case=name))
+        negatives.extend({**c, "name": f"{name}: {c['name']}"} for c in e2.load_detail(name)["negatives"])
+    reference = lines["S-EV-lowtilt"]["reference"]
+    common.write_detail("E2x.answers", {"scenes": lines, "window": window, "window_rows": window_rows})
     common.write_result(
         "E2x.answers",
         "사용자 보고",
-        "S-EV, S-W, S-LI 실제 파이프라인 측정: AC-34 장면, 발광점별 재구축, 계획 값 (비차단). 표는 detail",
+        "AC-34는 S-EV′, S-W′ 권장. 재구축은 S-EV, S-W에서만 이김. S-EV′ 픽셀 값 수정 권장. S-LI 작업 결함 2건 (비차단)",
         criteria,
-        negative_controls=[],
-        checked_range={"scenes": list(lines)},
-        params={"scenes": lines},
-        notes_ko=[],
+        proposals={
+            "ac34.even_opd_scene": "S-EV-lowtilt",
+            "ac34.balanced_scene": "S-W-lowtilt",
+            "S-EV-lowtilt.targets.v_area": reference["finer"]["v_area"],
+            "S-EV-lowtilt.targets.v_pixel_center": reference["finer"]["v_center"],
+            "S-EV-lowtilt.targets.v_pixel_weighted": reference["finer"]["v_weighted"],
+        },
+        negative_controls=negatives,
+        checked_range={
+            "tilt_rad": [r["tilt_rule_rad"] for r in window_rows],
+            "scenes": list(lines),
+            "not_checked": "S-EV, S-W 필드 사다리, 공식 시간(lead drain), 광대역, 렌즈 팔",
+        },
+        params={"scenes": lines, "window_rows": window_rows, "timed_max_s": {n: _timed_max_s(n) for n in SCENES}},
+        notes_ko=_answer_notes(lines, window_rows),
     )
 
 
