@@ -67,7 +67,7 @@ from tests.data.bench_scenes import Source as SceneSource
 
 EXP = "E1i"
 REV = 1  # part of every checkpoint key: bump when a section's code changes
-SECTION_REV = {"real_bridge": 2}  # a section that changed on its own; the others keep their finished runs
+SECTION_REV = {"real_bridge": 3}  # the only section through proto.bridge: it reruns when the bridge changes
 EPS_DEG = 1e-10  # F38's perturbation of tz
 GRID_F38 = GridSpec(n=256, preview_n=256, n_max=512)  # the grid F38 was measured on
 GRID_USER = GridSpec()  # what Session uses
@@ -1799,7 +1799,7 @@ def build_criteria(v: dict[str, Any]) -> list[common.Criterion]:
             1e-6,
             "<=",
             "proto.bridge, tz = 45, 45 + 1e-10",
-            note="F38의 프로토타입 재구성과 다른 결과. 무작위 포즈는 다음 행",
+            note=f"뒤바뀐 포즈: {', '.join(v['bridge_swap_poses']) or '없음'}. 무작위 포즈는 다음 행",
         ),
         c(
             "실제 브리지: 무작위 강체 포즈에서 기준이 뒤바뀐 수 (v1.1)",
