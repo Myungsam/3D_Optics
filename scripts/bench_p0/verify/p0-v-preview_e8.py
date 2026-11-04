@@ -5,8 +5,7 @@ small planar faces, fillets on hole rims, a dense hole plate). For each: file si
 deflection ladder, sag measured on the triangles themselves, bounding boxes by three definitions, a STEP write/read
 round trip of the B-rep vertices, and a mesh cache read. The parent never imports OCP; the child does, in its own process.
 
-Re-run: uv run python scripts/bench_p0/verify/p0-v-preview_e8.py gen [--short]
-        uv run python scripts/bench_p0/verify/p0-v-preview_e8.py measure [--short]
+Re-run: uv run python scripts/bench_p0/verify/p0-v-preview_e8.py all
 Files go to %LOCALAPPDATA%/optray/bench_p0/verify_e8.
 """
 
@@ -347,9 +346,9 @@ def main(argv):
     names = argv[1] if len(argv) > 1 else "thread,knurl,blend,holes"
     ladder = argv[2] if len(argv) > 2 else ",".join(str(d) for d in LADDER)
     with common._thread_limits(1) if short else common.cpu_slots(1):
-        if what == "gen":
+        if what in ("gen", "all"):
             run_child("gen")
-        else:
+        if what in ("measure", "all"):
             run_child("measure", names, ladder)
     print("parent has OCP:", "OCP" in sys.modules)
 
