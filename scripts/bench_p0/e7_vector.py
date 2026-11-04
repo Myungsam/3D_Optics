@@ -1014,6 +1014,8 @@ def timing_criteria(timing: dict[str, Any]) -> list[common.Criterion]:
         ):
             value, note = ratio_of(case["routes"][route], official)
             out.append(common.Criterion(title, value, limit, "<=", case=where, unit="배", note=note))
+        if case.get("corner"):  # a grid no final combination is known to take: its ratio counts, not its time
+            continue
         for route in ("one", "two"):
             worst = max(case["routes"][route]["wall_ms"]) / 1e3
             note = f"{case['rounds']}회 최대값" + ("" if official else ", 잠정 단일 스레드, 다른 lane 부하")
@@ -1250,6 +1252,10 @@ def main(argv: list[str] | None = None) -> int:
                 f"측정 조합 {case['scene']} {case['label']}: {size}, 수준 {cfg['levels']}, "
                 f"M {measured['m']}, N_σ {measured['n_sigma']}, 노드 {measured['n_nodes']}"
             )
+        probe = (timing.get("budget_probe") or {}).get("cases", [])
+        for row in probe:
+            shown = {route: round(value, 3) for route, value in row["median_ratio"].items()}
+            notes.append(f"4 스레드 예산 임시 3회 중앙값비, 슬롯 없음 ({row['scene']} {row['label']}): {shown}")
         for case in timing["extras"]:
             ratios = {
                 route: round(ratio_of(case["routes"][route], bool(timing["official"]))[0], 3)

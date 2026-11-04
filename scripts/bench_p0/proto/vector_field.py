@@ -516,7 +516,13 @@ def _y_inputs(plan: JobPlan, source: VectorSource) -> Callable[..., Field]:
         raise ValueError("a separate y input needs an LED source")
     led_y: LedSource = replace(plan.led, pattern_param=float(plan.led.pattern_param) * source.y_theta_scale)
     fields = {
-        id(arm.fields): accel.EmitterFields(arm.plane, led_y, plan.na) for arm in plan.arms if arm.fields is not None
+        id(arm.fields): accel.EmitterFields(
+            arm.plane,
+            replace(led_y, distance_mm=float((arm.path if arm.twin is None else arm.twin.straight).source.distance_mm)),
+            plan.na,
+        )
+        for arm in plan.arms
+        if arm.fields is not None
     }
 
     def make(arm, b, wl: float, xy: tuple[float, float], fin_x: Field) -> Field:

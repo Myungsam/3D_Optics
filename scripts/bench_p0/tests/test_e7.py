@@ -692,6 +692,10 @@ def test_clock_limits_can_fail() -> None:
     bad = {c.name: c.passed for c in e7.timing_criteria(timing(1.3, 2.3, 3.0))}
     assert not bad["전파 1회 + Jones / 스칼라"]
     assert not bad["2 replay / 스칼라"]
+    corner = timing(1.1, 2.0, 3.0)
+    corner["cases"][0]["corner"] = True
+    corner["cases"][0]["routes"]["two"]["wall_ms"] = [1e6]
+    assert all(c.passed for c in e7.timing_criteria(corner))  # a corner's time is not a job anyone finishes on
     controls = e7.timing_controls(timing(1.1, 2.0, 3.0))
     assert len(controls) == 2 and all(row["ok"] for row in controls)
     assert not any(row["ok"] for row in e7.timing_controls(timing(1.0, 1.1, 2.1)))
