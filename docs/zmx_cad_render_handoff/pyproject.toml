@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "zmx_optics3d"
+version = "1.2.0"
+description = "ZMX 부품 사양 기반 3D 비순차 광선추적·가우시안 빔 시뮬레이터"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2.0,<2.6",
+    "scipy>=1.13",
+    "numba>=0.67",
+    "pyyaml>=6",
+    "pypdf>=6.19,<6.20",  # v0.11 R1·R7: PDF 위치 런. 올릴 때는 오라클(test_archive_oracle) 확인 후 명시적으로
+]
+
+[project.optional-dependencies]
+viz = ["pyvista>=0.49,<0.50", "matplotlib>=3.8"]
+app = ["pyvistaqt>=0.11", "qtpy>=2.4", "PyQt5>=5.15"]
+# python-fcl은 간섭 검사 테스트 oracle 전용 (런타임 미사용)
+dev = ["pytest>=8", "pytest-qt>=4.4", "python-fcl==0.7.0.11"]
+# STEP 읽기·삼각화 (OCP는 io/step_reader.py에서만 import). M0 스모크 통과 버전으로 고정
+cad = ["cadquery-ocp==8.0.1.0.0"]
+# LLM(함수 안 지연 import). API 키는 환경변수 ANTHROPIC_API_KEY로만
+llm = ["anthropic>=1.5,<2"]  # pydantic(parse의 output_format)은 anthropic 의존성으로 함께 온다
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"zmx_optics3d.io" = ["default_settings.json", "default_tolerances.json", "default_pointing.json"]
+"zmx_optics3d.tools" = ["crawl_policy_schema.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "analytic: 해석해·문헌값 기반 단위·물리 테스트 (항상 실행)",
+    "external_ref: 외부 기준값(Zemax·다른 SW·실험) JSON이 있을 때만 실행",
+    "slow: 오래 걸리는 테스트",
+    "gui: Qt·PyVista GUI 테스트",
+    "library: 실제 벤더 라이브러리(library_root) 데이터 테스트 (--library 또는 ZMX_OPTICS3D_RUN_LIBRARY=1일 때만 수집)",
+]

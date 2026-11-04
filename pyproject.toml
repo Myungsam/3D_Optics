@@ -47,6 +47,7 @@ markers = [
 [tool.ruff]
 line-length = 120
 target-version = "py312"
+extend-exclude = ["docs/zmx_cad_render_handoff"]  # read-only reference, byte-identical to zmx_optics3d 07097b8
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]
