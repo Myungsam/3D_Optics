@@ -1,0 +1,2665 @@
+{
+ "exp": "E1b",
+ "verdict": "합격",
+ "summary_ko": "거울 1, 2, 3장 a1·a2: centroid vs 광선 최악 4.49e-05 px (상한 0.1), 패리티 det +1.000, -1.000, +1.000가 광선과 일치. 행의 장면은 뒤집힘을 못 보므로 필드 안 오프셋 읽기를 함께 판정했다.",
+ "criteria": [
+  {
+   "name": "centroid vs 광선",
+   "case": "n=1 scene a1",
+   "value": 7.875195999521286e-07,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": "2.461e-05 µm; 파이프라인 몫 1.784e-05 µm"
+  },
+  {
+   "name": "centroid vs 광선",
+   "case": "n=1 scene a2",
+   "value": 5.853024042458953e-07,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": "1.829e-05 µm; 파이프라인 몫 1.647e-05 µm"
+  },
+  {
+   "name": "centroid vs 광선",
+   "case": "n=1 offset a1",
+   "value": 3.465800043482407e-05,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": "1.083e-03 µm; 파이프라인 몫 1.188e-03 µm"
+  },
+  {
+   "name": "centroid vs 광선",
+   "case": "n=1 offset a2",
+   "value": 3.1791567711241706e-05,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": "9.935e-04 µm; 파이프라인 몫 1.105e-03 µm"
+  },
+  {
+   "name": "centroid vs 광선",
+   "case": "n=1 offset_orth a1",
+   "value": 3.319248770157665e-05,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": "1.037e-03 µm; 파이프라인 몫 1.156e-03 µm"
+  },
+  {
+   "name": "centroid vs 광선",
+   "case": "n=1 offset_orth a2",
+   "value": 3.071511019942929e-05,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": "9.598e-04 µm; 파이프라인 몫 1.075e-03 µm"
+  },
+  {
+   "name": "centroid vs 광선",
+   "case": "n=1 both a1",
+   "value": 3.479924221848122e-05,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": "1.087e-03 µm; 파이프라인 몫 1.185e-03 µm"
+  },
+  {
+   "name": "centroid vs 광선",
+   "case": "n=1 both a2",
+   "value": 3.1965311238018854e-05,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": "9.989e-04 µm; 파이프라인 몫 1.100e-03 µm"
+  },
+  {
+   "name": "centroid vs 광선",
+   "case": "n=2 scene a1",
+   "value": 1.3014661269844965e-06,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": "4.067e-05 µm; 파이프라인 몫 2.757e-05 µm"
+  },
+  {
+   "name": "centroid vs 광선",
+   "case": "n=2 scene a2",
+   "value": 4.5492924176759863e-07,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": "1.422e-05 µm; 파이프라인 몫 1.096e-05 µm"
+  },
+  {
+   "name": "centroid vs 광선",
+   "case": "n=2 offset a1",
+   "value": 3.615407959991015e-05,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": "1.130e-03 µm; 파이프라인 몫 1.308e-03 µm"
+  },
+  {
+   "name": "centroid vs 광선",
+   "case": "n=2 offset a2",
+   "value": 3.154623874844037e-05,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": "9.858e-04 µm; 파이프라인 몫 1.158e-03 µm"
+  },
+  {
+   "name": "centroid vs 광선",
+   "case": "n=2 offset_orth a1",
+   "value": 3.755858904832086e-05,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": "1.174e-03 µm; 파이프라인 몫 1.342e-03 µm"
+  },
+  {
+   "name": "centroid vs 광선",
+   "case": "n=2 offset_orth a2",
+   "value": 3.136471358919733e-05,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": "9.801e-04 µm; 파이프라인 몫 1.139e-03 µm"
+  },
+  {
+   "name": "centroid vs 광선",
+   "case": "n=2 both a1",
+   "value": 3.691847744946564e-05,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": "1.154e-03 µm; 파이프라인 몫 1.310e-03 µm"
+  },
+  {
+   "name": "centroid vs 광선",
+   "case": "n=2 both a2",
+   "value": 3.1540920319632676e-05,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": "9.857e-04 µm; 파이프라인 몫 1.144e-03 µm"
+  },
+  {
+   "name": "centroid vs 광선",
+   "case": "n=3 scene a1",
+   "value": 1.644350081248985e-06,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": "5.139e-05 µm; 파이프라인 몫 3.360e-05 µm"
+  },
+  {
+   "name": "centroid vs 광선",
+   "case": "n=3 scene a2",
+   "value": 6.059985053910292e-07,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": "1.894e-05 µm; 파이프라인 몫 1.603e-05 µm"
+  },
+  {
+   "name": "centroid vs 광선",
+   "case": "n=3 offset a1",
+   "value": 4.417629821177028e-05,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": "1.381e-03 µm; 파이프라인 몫 1.420e-03 µm"
+  },
+  {
+   "name": "centroid vs 광선",
+   "case": "n=3 offset a2",
+   "value": 3.936407724509346e-05,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": "1.230e-03 µm; 파이프라인 몫 1.222e-03 µm"
+  },
+  {
+   "name": "centroid vs 광선",
+   "case": "n=3 offset_orth a1",
+   "value": 4.4049173586567535e-05,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": "1.377e-03 µm; 파이프라인 몫 1.426e-03 µm"
+  },
+  {
+   "name": "centroid vs 광선",
+   "case": "n=3 offset_orth a2",
+   "value": 3.824145519722384e-05,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": "1.195e-03 µm; 파이프라인 몫 1.173e-03 µm"
+  },
+  {
+   "name": "centroid vs 광선",
+   "case": "n=3 both a1",
+   "value": 4.492186738815858e-05,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": "1.404e-03 µm; 파이프라인 몫 1.417e-03 µm"
+  },
+  {
+   "name": "centroid vs 광선",
+   "case": "n=3 both a2",
+   "value": 3.942115877832505e-05,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "px",
+   "passed": true,
+   "note": "1.232e-03 µm; 파이프라인 몫 1.217e-03 µm"
+  },
+  {
+   "name": "frame 원점 vs 주광선",
+   "case": "행 최악",
+   "value": 1.4210854715202004e-14,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "frame 축 vs 규칙 x′ = reflect(x), y′ = z′ × x′",
+   "case": "행 최악",
+   "value": 9.577811633410915e-16,
+   "limit": 1e-11,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": "계획에 없는 추가 기준. 상한은 E1a의 frame 1e-11"
+  },
+  {
+   "name": "주광선 OPL vs 독립 광선",
+   "case": "행 최악",
+   "value": 1.4210854715202004e-14,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "계획에 없는 추가 기준. 상한은 E1a의 주광선 OPL 1e-9"
+  },
+  {
+   "name": "패리티: det(측정)·det(광선)",
+   "case": "n=1 thin",
+   "value": 0.999997400835147,
+   "limit": 0.98,
+   "op": ">=",
+   "unit": "",
+   "passed": true,
+   "note": "det 측정 +0.999997, 광선 +1. 하한은 행의 0.1 px에서 유도"
+  },
+  {
+   "name": "패리티: det(측정)·det(광선)",
+   "case": "n=1 ray",
+   "value": 0.9999976263079557,
+   "limit": 0.98,
+   "op": ">=",
+   "unit": "",
+   "passed": true,
+   "note": "det 측정 +0.999998, 광선 +1. 하한은 행의 0.1 px에서 유도"
+  },
+  {
+   "name": "패리티: det(측정)·det(광선)",
+   "case": "n=2 thin",
+   "value": 0.9999972073436617,
+   "limit": 0.98,
+   "op": ">=",
+   "unit": "",
+   "passed": true,
+   "note": "det 측정 -0.999997, 광선 -1. 하한은 행의 0.1 px에서 유도"
+  },
+  {
+   "name": "패리티: det(측정)·det(광선)",
+   "case": "n=2 ray",
+   "value": 0.9999976660348261,
+   "limit": 0.98,
+   "op": ">=",
+   "unit": "",
+   "passed": true,
+   "note": "det 측정 -0.999998, 광선 -1. 하한은 행의 0.1 px에서 유도"
+  },
+  {
+   "name": "패리티: det(측정)·det(광선)",
+   "case": "n=3 thin",
+   "value": 0.9999965993552851,
+   "limit": 0.98,
+   "op": ">=",
+   "unit": "",
+   "passed": true,
+   "note": "det 측정 +0.999997, 광선 +1. 하한은 행의 0.1 px에서 유도"
+  },
+  {
+   "name": "패리티: det(측정)·det(광선)",
+   "case": "n=3 ray",
+   "value": 0.9999970226395763,
+   "limit": 0.98,
+   "op": ">=",
+   "unit": "",
+   "passed": true,
+   "note": "det 측정 +0.999997, 광선 +1. 하한은 행의 0.1 px에서 유도"
+  },
+  {
+   "name": "F 그림: 가장 잘 맞는 뒤집기 = 광선의 지도",
+   "case": "n=1 thin",
+   "value": "[[+1,+0],[+0,+1]]",
+   "limit": "[[+1,+0],[+0,+1]]",
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": "rel L2 3.84e-06, 다음 후보 0.93. 계획에 없는 추가 기준"
+  },
+  {
+   "name": "F 그림 rel L2",
+   "case": "n=1 thin",
+   "value": 3.843453422732378e-06,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": "계획에 없는 추가 기준. 다음 후보와의 분리를 본다"
+  },
+  {
+   "name": "F 그림: 가장 잘 맞는 뒤집기 = 광선의 지도",
+   "case": "n=1 ray",
+   "value": "[[+1,+0],[+0,+1]]",
+   "limit": "[[+1,+0],[+0,+1]]",
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": "rel L2 3.84e-06, 다음 후보 0.93. 계획에 없는 추가 기준"
+  },
+  {
+   "name": "F 그림 rel L2",
+   "case": "n=1 ray",
+   "value": 3.843694086287144e-06,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": "계획에 없는 추가 기준. 다음 후보와의 분리를 본다"
+  },
+  {
+   "name": "F 그림: 가장 잘 맞는 뒤집기 = 광선의 지도",
+   "case": "n=2 thin",
+   "value": "[[+1,+0],[+0,-1]]",
+   "limit": "[[+1,+0],[+0,-1]]",
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": "rel L2 3.32e-06, 다음 후보 0.93. 계획에 없는 추가 기준"
+  },
+  {
+   "name": "F 그림 rel L2",
+   "case": "n=2 thin",
+   "value": 3.3155647948994173e-06,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": "계획에 없는 추가 기준. 다음 후보와의 분리를 본다"
+  },
+  {
+   "name": "F 그림: 가장 잘 맞는 뒤집기 = 광선의 지도",
+   "case": "n=2 ray",
+   "value": "[[+1,+0],[+0,-1]]",
+   "limit": "[[+1,+0],[+0,-1]]",
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": "rel L2 3.31e-06, 다음 후보 0.93. 계획에 없는 추가 기준"
+  },
+  {
+   "name": "F 그림 rel L2",
+   "case": "n=2 ray",
+   "value": 3.314990708659614e-06,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": "계획에 없는 추가 기준. 다음 후보와의 분리를 본다"
+  },
+  {
+   "name": "F 그림: 가장 잘 맞는 뒤집기 = 광선의 지도",
+   "case": "n=3 thin",
+   "value": "[[+1,+0],[+0,+1]]",
+   "limit": "[[+1,+0],[+0,+1]]",
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": "rel L2 2.83e-06, 다음 후보 0.92. 계획에 없는 추가 기준"
+  },
+  {
+   "name": "F 그림 rel L2",
+   "case": "n=3 thin",
+   "value": 2.8268837014551405e-06,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": "계획에 없는 추가 기준. 다음 후보와의 분리를 본다"
+  },
+  {
+   "name": "F 그림: 가장 잘 맞는 뒤집기 = 광선의 지도",
+   "case": "n=3 ray",
+   "value": "[[+1,+0],[+0,+1]]",
+   "limit": "[[+1,+0],[+0,+1]]",
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": "rel L2 2.81e-06, 다음 후보 0.92. 계획에 없는 추가 기준"
+  },
+  {
+   "name": "F 그림 rel L2",
+   "case": "n=3 ray",
+   "value": 2.813196594641769e-06,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": "계획에 없는 추가 기준. 다음 후보와의 분리를 본다"
+  }
+ ],
+ "recovery": [],
+ "proposals": {},
+ "negative_controls": [
+  {
+   "name": "compose 좌표 η 부호 뒤집기: offset 읽기",
+   "expected": "모든 경우 19.2 px 근처, 상한 위",
+   "observed": "19.20~19.20 px",
+   "ok": true
+  },
+  {
+   "name": "같은 결함, 장면 그대로의 읽기 (행의 맹점)",
+   "expected": "상한 아래: 주광선에 중심이 놓인 Gaussian은 뒤집어도 centroid가 같다",
+   "observed": "최대 1.61e-06 px",
+   "ok": true
+  },
+  {
+   "name": "compose 좌표 ξ, η 맞바꿈: offset 읽기",
+   "expected": "상한 위 (n = 1, 3에서 9.1 px)",
+   "observed": "최소 9.05 px",
+   "ok": true
+  },
+  {
+   "name": "연산자 뒤 y 배열 한 번 더 뒤집기: thin, ray, hybrid",
+   "expected": "n = 1, 3은 19.2 px 근처, n = 2는 두 번 뒤집혀 상한 아래 (짝수만 보면 놓친다)",
+   "observed": "n = 1, 3: 19.20~19.20 px, n = 2: 최대 3.63e-05 px",
+   "ok": true
+  },
+  {
+   "name": "같은 결함, F 그림: 가장 잘 맞는 뒤집기",
+   "expected": "광선의 지도가 아니라 y를 뒤집은 지도로 고른다",
+   "observed": "n=1 thin: [[+1,+0],[+0,-1]] (광선 [[+1,+0],[+0,+1]]); n=1 ray: [[+1,+0],[+0,-1]] (광선 [[+1,+0],[+0,+1]]); n=3 thin: [[+1,+0],[+0,-1]] (광선 [[+1,+0],[+0,+1]]); n=3 ray: [[+1,+0],[+0,-1]] (광선 [[+1,+0],[+0,+1]])",
+   "ok": true
+  },
+  {
+   "name": "frame 원점 이동 0.2 px와 0.05 px: 상한 근처의 민감도",
+   "expected": "0.2 px는 상한 위, 0.05 px는 아래, 둘 다 넣은 값을 읽는다",
+   "observed": "0.2000 px, 0.0500 px",
+   "ok": true
+  },
+  {
+   "name": "기준 쪽 결함: 뒤집힘 없는 광선 (u, v) = (x, y)",
+   "expected": "n = 2에서만 상한 위 (거기서 v = −y)",
+   "observed": "n=1: 0.00 px, n=2: 19.20 px, n=3: 0.00 px",
+   "ok": true
+  },
+  {
+   "name": "frame 규칙 쪽 결함: y′ = reflect(y) (왼손 frame)",
+   "expected": "n = 1, 3에서 y축이 정반대라 2, n = 2는 0: frame 축 기준이 실제로 갈린다",
+   "observed": "n=1: 2.000, n=2: 0.000, n=3: 2.000",
+   "ok": true
+  },
+  {
+   "name": "입력 창 ±3 w가 빔을 자른다: 오프셋 (2.0, 1.2) mm",
+   "expected": "실제 centroid가 움직여 상한 위 (패리티가 아니라 창의 한계)",
+   "observed": "0.98 px",
+   "ok": true
+  },
+  {
+   "name": "부호 시험: opl_phase로 만든 f = +100 mm 수렴 위상은 +100 mm에 모인다",
+   "expected": "초점 100 ± 0.5 mm",
+   "observed": "초점 99.95 mm, 최소 폭 20.1 µm",
+   "ok": true
+  },
+  {
+   "name": "부호 시험의 음성 대조: f = −100 mm는 앞쪽에 모이지 않는다",
+   "expected": "w²의 초점이 렌즈 뒤 (z < 0)이고 폭이 줄지 않는다",
+   "observed": "초점 -3397.5557517571187, 최소 폭 1.598 mm",
+   "ok": true
+  }
+ ],
+ "checked_range": {
+  "n_mirrors": {
+   "row": [
+    1,
+    2,
+    3
+   ],
+   "beyond": [
+    0,
+    4,
+    5,
+    8
+   ]
+  },
+  "readings": [
+   "scene",
+   "offset",
+   "offset_orth",
+   "both"
+  ],
+  "models": {
+   "row": [
+    "thin",
+    "ray"
+   ],
+   "beyond": [
+    "hybrid"
+   ]
+  },
+  "field_offset_mm": {
+   "small": [
+    [
+     0.005,
+     0.003
+    ],
+    [
+     0.05,
+     0.03
+    ]
+   ],
+   "mid": [
+    [
+     0.5,
+     0.3
+    ],
+    [
+     -0.3,
+     0.5
+    ]
+   ],
+   "large": [
+    [
+     1.0,
+     -0.6
+    ],
+    [
+     1.5,
+     0.9
+    ],
+    [
+     2.4,
+     -1.4
+    ]
+   ]
+  },
+  "beam_cosines": {
+   "small": [
+    0.0001,
+    6e-05
+   ],
+   "mid": [
+    0.001,
+    0.0006
+   ],
+   "large": [
+    [
+     0.003,
+     -0.002
+    ],
+    [
+     0.005,
+     0.003
+    ]
+   ]
+  },
+  "gap_mm": [
+   1.0,
+   10.0,
+   50.0,
+   500.0,
+   2000.0
+  ],
+  "incidence_deg": [
+   0.0,
+   5.0,
+   22.5,
+   45.0,
+   60.0,
+   80.0
+  ],
+  "mirror_tilt_axis_deg_from_x": [
+   0.0,
+   30.0,
+   60.0,
+   90.0
+  ],
+  "detector_tilt_deg": [
+   0.11459155902616465,
+   1.0,
+   10.0,
+   30.0,
+   60.0
+  ],
+  "detector_turn_deg": [
+   30.0,
+   90.0
+  ],
+  "w0_mm": [
+   0.05,
+   0.1,
+   0.2,
+   1.0,
+   3.0
+  ],
+  "field_n": [
+   64,
+   128,
+   256,
+   512
+  ],
+  "detector_n": [
+   64,
+   256,
+   384,
+   512,
+   768,
+   1024
+  ],
+  "routes": [
+   "build",
+   "replay"
+  ],
+  "representations": [
+   "plane",
+   "sphere_exact",
+   "sphere_quad"
+  ],
+  "zeta_asm_segments_max": 7.0,
+  "clip_shift_px_smallest": 0.9379016059076645,
+  "not_checked": [
+   "경로 위 렌즈·판 (E1a, E1e, E1f)",
+   "비축 이상 렌즈 (E1g)",
+   "두 팔 간섭 무늬 (E1d)",
+   "초점 너머 검출면 (compose near_caustic)",
+   "compose ζ ASM 경로의 필드 자체 (여기서는 centroid만, 필드는 test_compose)",
+   "허리가 입력면이 아닌 경우 (광원이 첫 부품 앞 10 mm 안)",
+   "무작위 사슬의 hybrid"
+  ]
+ },
+ "timing": null,
+ "params": {
+  "limit_px": 0.1,
+  "det_pitch_mm": 0.03125,
+  "field_grid": {
+   "n": 256,
+   "n_max": 512
+  },
+  "row": [
+   {
+    "n": 1,
+    "reading": "scene",
+    "case": "n=1 scene",
+    "model": "thin",
+    "route": "build",
+    "centroid_mm": [
+     0.5000000245002758,
+     0.30000000232119334
+    ],
+    "ray_mm": [
+     0.5,
+     0.2999999999999932
+    ],
+    "err_um": 2.4609987498504017e-05,
+    "err_px": 7.875195999521286e-07,
+    "field_err_um": 1.7836447912045863e-05,
+    "gap_mm": 2.886579864025407e-15,
+    "origin_vs_kernel_mm": 1.3877787807814457e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 4.2171806667930523e-16,
+    "axes_vs_mirror_image": 2.0,
+    "power_at_detector": 1.5707958750975335,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 256,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 1,
+    "reading": "scene",
+    "case": "n=1 scene",
+    "model": "ray",
+    "route": "build",
+    "centroid_mm": [
+     0.500000008151241,
+     0.3000000163739659
+    ],
+    "ray_mm": [
+     0.5,
+     0.2999999999999932
+    ],
+    "err_um": 1.829070013268423e-05,
+    "err_px": 5.853024042458953e-07,
+    "field_err_um": 1.6471364960729893e-05,
+    "gap_mm": 5.551115123125783e-17,
+    "origin_vs_kernel_mm": 1.6708856520608606e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 4.2171806667930523e-16,
+    "axes_vs_mirror_image": 2.0,
+    "power_at_detector": 1.5707959754116936,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 264,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 1,
+    "reading": "scene",
+    "case": "n=1 scene",
+    "model": "hybrid",
+    "route": "build",
+    "centroid_mm": [
+     0.5000000087909902,
+     0.30000001529687836
+    ],
+    "ray_mm": [
+     0.5,
+     0.2999999999999932
+    ],
+    "err_um": 1.764302137314536e-05,
+    "err_px": 5.645766839406516e-07,
+    "field_err_um": 1.6682470752385668e-05,
+    "gap_mm": 2.886579864025407e-15,
+    "origin_vs_kernel_mm": 1.3877787807814457e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 4.2171806667930523e-16,
+    "axes_vs_mirror_image": 2.0,
+    "power_at_detector": 1.5707959782295409,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 264,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 1,
+    "reading": "offset",
+    "case": "n=1 offset",
+    "model": "thin",
+    "route": "build",
+    "centroid_mm": [
+     0.4999989237488381,
+     0.2999998787240895
+    ],
+    "ray_mm": [
+     0.5,
+     0.2999999999999932
+    ],
+    "err_um": 0.0010830625135882523,
+    "err_px": 3.465800043482407e-05,
+    "field_err_um": 0.001187766179876152,
+    "gap_mm": 0.0,
+    "origin_vs_kernel_mm": 2.108590333396526e-14,
+    "opl_vs_kernel_mm": 1.4210854715202004e-14,
+    "axes_vs_rule": 4.2171806667930523e-16,
+    "axes_vs_mirror_image": 2.0,
+    "power_at_detector": 1.5707954193942166,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 256,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 1,
+    "reading": "offset",
+    "case": "n=1 offset",
+    "model": "ray",
+    "route": "build",
+    "centroid_mm": [
+     0.49999901384061635,
+     0.2999998795629649
+    ],
+    "ray_mm": [
+     0.5,
+     0.2999999999999932
+    ],
+    "err_um": 0.0009934864909763033,
+    "err_px": 3.1791567711241706e-05,
+    "field_err_um": 0.0011046478724269302,
+    "gap_mm": 0.0,
+    "origin_vs_kernel_mm": 2.108590333396526e-14,
+    "opl_vs_kernel_mm": 1.4210854715202004e-14,
+    "axes_vs_rule": 4.2171806667930523e-16,
+    "axes_vs_mirror_image": 2.0,
+    "power_at_detector": 1.5707958560201207,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 262,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 1,
+    "reading": "offset",
+    "case": "n=1 offset",
+    "model": "hybrid",
+    "route": "build",
+    "centroid_mm": [
+     0.49999901489065035,
+     0.2999998794563947
+    ],
+    "ray_mm": [
+     0.5,
+     0.2999999999999932
+    ],
+    "err_um": 0.0009924571476411152,
+    "err_px": 3.175862872451569e-05,
+    "field_err_um": 0.0011041159920602704,
+    "gap_mm": 0.0,
+    "origin_vs_kernel_mm": 2.108590333396526e-14,
+    "opl_vs_kernel_mm": 1.4210854715202004e-14,
+    "axes_vs_rule": 4.2171806667930523e-16,
+    "axes_vs_mirror_image": 2.0,
+    "power_at_detector": 1.5707958855482027,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 262,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 1,
+    "reading": "offset_orth",
+    "case": "n=1 offset_orth",
+    "model": "thin",
+    "route": "build",
+    "centroid_mm": [
+     -0.299999839658905,
+     0.4999989752024906
+    ],
+    "ray_mm": [
+     -0.3,
+     0.499999999999989
+    ],
+    "err_um": 0.0010372652406742703,
+    "err_px": 3.319248770157665e-05,
+    "field_err_um": 0.0011560955574729033,
+    "gap_mm": 0.0,
+    "origin_vs_kernel_mm": 2.108590333396526e-14,
+    "opl_vs_kernel_mm": 1.4210854715202004e-14,
+    "axes_vs_rule": 4.2171806667930523e-16,
+    "axes_vs_mirror_image": 2.0,
+    "power_at_detector": 1.570795299214786,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 256,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 1,
+    "reading": "offset_orth",
+    "case": "n=1 offset_orth",
+    "model": "ray",
+    "route": "build",
+    "centroid_mm": [
+     -0.29999986974367676,
+     0.4999990490321002
+    ],
+    "ray_mm": [
+     -0.3,
+     0.499999999999989
+    ],
+    "err_um": 0.0009598471937321652,
+    "err_px": 3.071511019942929e-05,
+    "field_err_um": 0.0010752707149328418,
+    "gap_mm": 0.0,
+    "origin_vs_kernel_mm": 2.108590333396526e-14,
+    "opl_vs_kernel_mm": 1.4210854715202004e-14,
+    "axes_vs_rule": 4.2171806667930523e-16,
+    "axes_vs_mirror_image": 2.0,
+    "power_at_detector": 1.570795545541724,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 264,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 1,
+    "reading": "offset_orth",
+    "case": "n=1 offset_orth",
+    "model": "hybrid",
+    "route": "build",
+    "centroid_mm": [
+     -0.2999998697175053,
+     0.4999990511563378
+    ],
+    "ray_mm": [
+     -0.3,
+     0.499999999999989
+    ],
+    "err_um": 0.0009577462100434376,
+    "err_px": 3.0647878721390004e-05,
+    "field_err_um": 0.0010741747020779108,
+    "gap_mm": 0.0,
+    "origin_vs_kernel_mm": 2.108590333396526e-14,
+    "opl_vs_kernel_mm": 1.4210854715202004e-14,
+    "axes_vs_rule": 4.2171806667930523e-16,
+    "axes_vs_mirror_image": 2.0,
+    "power_at_detector": 1.5707955448628597,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 264,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 1,
+    "reading": "both",
+    "case": "n=1 both",
+    "model": "thin",
+    "route": "build",
+    "centroid_mm": [
+     0.9999989232520108,
+     0.599999847623762
+    ],
+    "ray_mm": [
+     1.0,
+     0.5999999999999833
+    ],
+    "err_um": 0.0010874763193275381,
+    "err_px": 3.479924221848122e-05,
+    "field_err_um": 0.0011846671358091527,
+    "gap_mm": 2.886579864025407e-15,
+    "origin_vs_kernel_mm": 1.3877787807814457e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 4.2171806667930523e-16,
+    "axes_vs_mirror_image": 2.0,
+    "power_at_detector": 1.570795280029013,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 256,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 1,
+    "reading": "both",
+    "case": "n=1 both",
+    "model": "ray",
+    "route": "build",
+    "centroid_mm": [
+     0.9999990126581797,
+     0.599999848377896
+    ],
+    "ray_mm": [
+     1.0,
+     0.5999999999999833
+    ],
+    "err_um": 0.000998915976188089,
+    "err_px": 3.1965311238018854e-05,
+    "field_err_um": 0.0010998926062984857,
+    "gap_mm": 5.551115123125783e-17,
+    "origin_vs_kernel_mm": 1.6708856520608606e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 4.2171806667930523e-16,
+    "axes_vs_mirror_image": 2.0,
+    "power_at_detector": 1.5707957324808033,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 262,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 1,
+    "reading": "both",
+    "case": "n=1 both",
+    "model": "hybrid",
+    "route": "build",
+    "centroid_mm": [
+     0.999999023421976,
+     0.599999848539992
+    ],
+    "ray_mm": [
+     1.0,
+     0.5999999999999833
+    ],
+    "err_um": 0.0009882533915646684,
+    "err_px": 3.1624108530069386e-05,
+    "field_err_um": 0.0010903113895897288,
+    "gap_mm": 2.886579864025407e-15,
+    "origin_vs_kernel_mm": 1.3877787807814457e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 4.2171806667930523e-16,
+    "axes_vs_mirror_image": 2.0,
+    "power_at_detector": 1.5707957413003333,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 262,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 2,
+    "reading": "scene",
+    "case": "n=2 scene",
+    "model": "thin",
+    "route": "build",
+    "centroid_mm": [
+     0.5000000404053354,
+     -0.30000000463940624
+    ],
+    "ray_mm": [
+     0.5,
+     -0.29999999999999005
+    ],
+    "err_um": 4.0670816468265516e-05,
+    "err_px": 1.3014661269844965e-06,
+    "field_err_um": 2.7573280477965345e-05,
+    "gap_mm": 1.4210854715202004e-14,
+    "origin_vs_kernel_mm": 3.6230712748823524e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 5.00222689613494e-16,
+    "axes_vs_mirror_image": 5.00222689613494e-16,
+    "power_at_detector": 1.5707956202501694,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 256,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 2,
+    "reading": "scene",
+    "case": "n=2 scene",
+    "model": "ray",
+    "route": "build",
+    "centroid_mm": [
+     0.5000000072428132,
+     -0.30000001223320844
+    ],
+    "ray_mm": [
+     0.5,
+     -0.29999999999999005
+    ],
+    "err_um": 1.4216538805237457e-05,
+    "err_px": 4.5492924176759863e-07,
+    "field_err_um": 1.0959835817863964e-05,
+    "gap_mm": 1.4210854715202004e-14,
+    "origin_vs_kernel_mm": 2.929642751054232e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 5.00222689613494e-16,
+    "axes_vs_mirror_image": 5.00222689613494e-16,
+    "power_at_detector": 1.570795998299338,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 264,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 2,
+    "reading": "scene",
+    "case": "n=2 scene",
+    "model": "hybrid",
+    "route": "build",
+    "centroid_mm": [
+     0.5000000067417061,
+     -0.30000000727928533
+    ],
+    "ray_mm": [
+     0.5,
+     -0.29999999999999005
+    ],
+    "err_um": 9.921629938636885e-06,
+    "err_px": 3.1749215803638034e-07,
+    "field_err_um": 8.631934141316101e-06,
+    "gap_mm": 1.4210854715202004e-14,
+    "origin_vs_kernel_mm": 3.6230712748823524e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 5.00222689613494e-16,
+    "axes_vs_mirror_image": 5.00222689613494e-16,
+    "power_at_detector": 1.5707959220464343,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 264,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 2,
+    "reading": "offset",
+    "case": "n=2 offset",
+    "model": "thin",
+    "route": "build",
+    "centroid_mm": [
+     0.4999988760212098,
+     -0.29999988531090976
+    ],
+    "ray_mm": [
+     0.5,
+     -0.29999999999999005
+    ],
+    "err_um": 0.0011298149874971923,
+    "err_px": 3.615407959991015e-05,
+    "field_err_um": 0.001308046712982176,
+    "gap_mm": 7.105427357601002e-15,
+    "origin_vs_kernel_mm": 2.929642751054232e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 5.00222689613494e-16,
+    "axes_vs_mirror_image": 5.00222689613494e-16,
+    "power_at_detector": 1.5707951906297861,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 256,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 2,
+    "reading": "offset",
+    "case": "n=2 offset",
+    "model": "ray",
+    "route": "build",
+    "centroid_mm": [
+     0.499999019053048,
+     -0.299999902101713
+    ],
+    "ray_mm": [
+     0.5,
+     -0.29999999999999005
+    ],
+    "err_um": 0.0009858199608887615,
+    "err_px": 3.154623874844037e-05,
+    "field_err_um": 0.0011581184645948581,
+    "gap_mm": 7.105427357601002e-15,
+    "origin_vs_kernel_mm": 3.552713678800501e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 5.00222689613494e-16,
+    "axes_vs_mirror_image": 5.00222689613494e-16,
+    "power_at_detector": 1.5707960061555313,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 262,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 2,
+    "reading": "offset",
+    "case": "n=2 offset",
+    "model": "hybrid",
+    "route": "build",
+    "centroid_mm": [
+     0.49999901408808944,
+     -0.2999999075792019
+    ],
+    "ray_mm": [
+     0.5,
+     -0.29999999999999005
+    ],
+    "err_um": 0.000990234263927162,
+    "err_px": 3.1687496445669184e-05,
+    "field_err_um": 0.0011622349090424696,
+    "gap_mm": 7.105427357601002e-15,
+    "origin_vs_kernel_mm": 2.929642751054232e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 5.00222689613494e-16,
+    "axes_vs_mirror_image": 5.00222689613494e-16,
+    "power_at_detector": 1.5707960197654203,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 262,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 2,
+    "reading": "offset_orth",
+    "case": "n=2 offset_orth",
+    "model": "thin",
+    "route": "build",
+    "centroid_mm": [
+     -0.2999997751969848,
+     -0.49999884802379424
+    ],
+    "ray_mm": [
+     -0.3,
+     -0.4999999999999929
+    ],
+    "err_um": 0.0011737059077600268,
+    "err_px": 3.755858904832086e-05,
+    "field_err_um": 0.001341709968429226,
+    "gap_mm": 7.105427357601002e-15,
+    "origin_vs_kernel_mm": 2.929642751054232e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 5.00222689613494e-16,
+    "axes_vs_mirror_image": 5.00222689613494e-16,
+    "power_at_detector": 1.5707949945798865,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 256,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 2,
+    "reading": "offset_orth",
+    "case": "n=2 offset_orth",
+    "model": "ray",
+    "route": "build",
+    "centroid_mm": [
+     -0.29999982935926284,
+     -0.4999990348210106
+    ],
+    "ray_mm": [
+     -0.3,
+     -0.4999999999999929
+    ],
+    "err_um": 0.0009801472996624164,
+    "err_px": 3.136471358919733e-05,
+    "field_err_um": 0.0011392232414291024,
+    "gap_mm": 7.105427357601002e-15,
+    "origin_vs_kernel_mm": 3.552713678800501e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 5.00222689613494e-16,
+    "axes_vs_mirror_image": 5.00222689613494e-16,
+    "power_at_detector": 1.57079535544834,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 264,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 2,
+    "reading": "offset_orth",
+    "case": "n=2 offset_orth",
+    "model": "hybrid",
+    "route": "build",
+    "centroid_mm": [
+     -0.29999982535138925,
+     -0.49999903280659613
+    ],
+    "ray_mm": [
+     -0.3,
+     -0.4999999999999929
+    ],
+    "err_um": 0.0009828352883227063,
+    "err_px": 3.14507292263266e-05,
+    "field_err_um": 0.0011405472151551185,
+    "gap_mm": 7.105427357601002e-15,
+    "origin_vs_kernel_mm": 2.929642751054232e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 5.00222689613494e-16,
+    "axes_vs_mirror_image": 5.00222689613494e-16,
+    "power_at_detector": 1.570795414785775,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 264,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 2,
+    "reading": "both",
+    "case": "n=2 both",
+    "model": "thin",
+    "route": "build",
+    "centroid_mm": [
+     0.9999988605230756,
+     -0.5999998193854434
+    ],
+    "ray_mm": [
+     1.0,
+     -0.5999999999999872
+    ],
+    "err_um": 0.0011537024202958011,
+    "err_px": 3.691847744946564e-05,
+    "field_err_um": 0.0013102475965740014,
+    "gap_mm": 1.4210854715202004e-14,
+    "origin_vs_kernel_mm": 3.6230712748823524e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 5.00222689613494e-16,
+    "axes_vs_mirror_image": 5.00222689613494e-16,
+    "power_at_detector": 1.5707950395836416,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 256,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 2,
+    "reading": "both",
+    "case": "n=2 both",
+    "model": "ray",
+    "route": "build",
+    "centroid_mm": [
+     0.9999990262459143,
+     -0.5999998473031792
+    ],
+    "ray_mm": [
+     1.0,
+     -0.5999999999999872
+    ],
+    "err_um": 0.000985653759988521,
+    "err_px": 3.1540920319632676e-05,
+    "field_err_um": 0.0011443024570202023,
+    "gap_mm": 1.4210854715202004e-14,
+    "origin_vs_kernel_mm": 2.929642751054232e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 5.00222689613494e-16,
+    "axes_vs_mirror_image": 5.00222689613494e-16,
+    "power_at_detector": 1.5707958684501553,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 262,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 2,
+    "reading": "both",
+    "case": "n=2 both",
+    "model": "hybrid",
+    "route": "build",
+    "centroid_mm": [
+     0.9999990290553329,
+     -0.5999998482134865
+    ],
+    "ray_mm": [
+     1.0,
+     -0.5999999999999872
+    ],
+    "err_um": 0.0009827373445571376,
+    "err_px": 3.1447595025828406e-05,
+    "field_err_um": 0.0011414667342168436,
+    "gap_mm": 1.4210854715202004e-14,
+    "origin_vs_kernel_mm": 3.6230712748823524e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 5.00222689613494e-16,
+    "axes_vs_mirror_image": 5.00222689613494e-16,
+    "power_at_detector": 1.5707958975084033,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 262,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 3,
+    "reading": "scene",
+    "case": "n=3 scene",
+    "model": "thin",
+    "route": "build",
+    "centroid_mm": [
+     0.5000000513779833,
+     0.30000000090423806
+    ],
+    "ray_mm": [
+     0.5,
+     0.29999999999999005
+    ],
+    "err_um": 5.1385940039030785e-05,
+    "err_px": 1.644350081248985e-06,
+    "field_err_um": 3.3595000101456366e-05,
+    "gap_mm": 1.4210854715202004e-14,
+    "origin_vs_kernel_mm": 5.1728291973635394e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 9.577811633410915e-16,
+    "axes_vs_mirror_image": 2.0,
+    "power_at_detector": 1.5707954357341158,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 256,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 3,
+    "reading": "scene",
+    "case": "n=3 scene",
+    "model": "ray",
+    "route": "build",
+    "centroid_mm": [
+     0.5000000035710692,
+     0.30000001859769426
+    ],
+    "ray_mm": [
+     0.5,
+     0.29999999999999005
+    ],
+    "err_um": 1.8937453293469663e-05,
+    "err_px": 6.059985053910292e-07,
+    "field_err_um": 1.6025573404611028e-05,
+    "gap_mm": 0.0,
+    "origin_vs_kernel_mm": 6.550880341146756e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 9.577811633410915e-16,
+    "axes_vs_mirror_image": 2.0,
+    "power_at_detector": 1.5707958504308026,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 264,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 3,
+    "reading": "scene",
+    "case": "n=3 scene",
+    "model": "hybrid",
+    "route": "build",
+    "centroid_mm": [
+     0.5000000061007994,
+     0.30000002430212613
+    ],
+    "ray_mm": [
+     0.5,
+     0.29999999999999005
+    ],
+    "err_um": 2.5056208246485718e-05,
+    "err_px": 8.017986638875429e-07,
+    "field_err_um": 1.835926431925997e-05,
+    "gap_mm": 1.4210854715202004e-14,
+    "origin_vs_kernel_mm": 5.1728291973635394e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 9.577811633410915e-16,
+    "axes_vs_mirror_image": 2.0,
+    "power_at_detector": 1.5707957812956226,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 264,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 3,
+    "reading": "offset",
+    "case": "n=3 offset",
+    "model": "thin",
+    "route": "build",
+    "centroid_mm": [
+     0.4999986282812802,
+     0.29999984445663924
+    ],
+    "ray_mm": [
+     0.5,
+     0.29999999999999005
+    ],
+    "err_um": 0.0013805093191178212,
+    "err_px": 4.417629821177028e-05,
+    "field_err_um": 0.00141954883239826,
+    "gap_mm": 1.4210854715202004e-14,
+    "origin_vs_kernel_mm": 5.859285502108464e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 9.577811633410915e-16,
+    "axes_vs_mirror_image": 2.0,
+    "power_at_detector": 1.57079445848521,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 256,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 3,
+    "reading": "offset",
+    "case": "n=3 offset",
+    "model": "ray",
+    "route": "build",
+    "centroid_mm": [
+     0.4999987801313639,
+     0.2999998414630382
+    ],
+    "ray_mm": [
+     0.5,
+     0.29999999999999005
+    ],
+    "err_um": 0.0012301274139091705,
+    "err_px": 3.936407724509346e-05,
+    "field_err_um": 0.0012216227247861644,
+    "gap_mm": 0.0,
+    "origin_vs_kernel_mm": 7.105427357601002e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 9.577811633410915e-16,
+    "axes_vs_mirror_image": 2.0,
+    "power_at_detector": 1.570795566953892,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 262,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 3,
+    "reading": "offset",
+    "case": "n=3 offset",
+    "model": "hybrid",
+    "route": "build",
+    "centroid_mm": [
+     0.49999877887842104,
+     0.299999855999573
+    ],
+    "ray_mm": [
+     0.5,
+     0.29999999999999005
+    ],
+    "err_um": 0.0012295828685858342,
+    "err_px": 3.9346651794746694e-05,
+    "field_err_um": 0.0012214726506343792,
+    "gap_mm": 1.4210854715202004e-14,
+    "origin_vs_kernel_mm": 5.859285502108464e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 9.577811633410915e-16,
+    "axes_vs_mirror_image": 2.0,
+    "power_at_detector": 1.57079560825747,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 262,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 3,
+    "reading": "offset_orth",
+    "case": "n=3 offset_orth",
+    "model": "thin",
+    "route": "build",
+    "centroid_mm": [
+     -0.29999971115287777,
+     0.499998654109739
+    ],
+    "ray_mm": [
+     -0.3,
+     0.4999999999999858
+    ],
+    "err_um": 0.0013765366745802355,
+    "err_px": 4.4049173586567535e-05,
+    "field_err_um": 0.0014256104159823177,
+    "gap_mm": 1.4210854715202004e-14,
+    "origin_vs_kernel_mm": 5.859285502108464e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 9.577811633410915e-16,
+    "axes_vs_mirror_image": 2.0,
+    "power_at_detector": 1.5707943814045469,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 256,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 3,
+    "reading": "offset_orth",
+    "case": "n=3 offset_orth",
+    "model": "ray",
+    "route": "build",
+    "centroid_mm": [
+     -0.2999998056174036,
+     0.4999988208693343
+    ],
+    "ray_mm": [
+     -0.3,
+     0.4999999999999858
+    ],
+    "err_um": 0.001195045474913245,
+    "err_px": 3.824145519722384e-05,
+    "field_err_um": 0.0011734110960702486,
+    "gap_mm": 0.0,
+    "origin_vs_kernel_mm": 7.105427357601002e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 9.577811633410915e-16,
+    "axes_vs_mirror_image": 2.0,
+    "power_at_detector": 1.5707948556213573,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 264,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 3,
+    "reading": "offset_orth",
+    "case": "n=3 offset_orth",
+    "model": "hybrid",
+    "route": "build",
+    "centroid_mm": [
+     -0.2999997960263997,
+     0.4999988188470191
+    ],
+    "ray_mm": [
+     -0.3,
+     0.4999999999999858
+    ],
+    "err_um": 0.0011986357079555345,
+    "err_px": 3.83563426545771e-05,
+    "field_err_um": 0.0011791622675496405,
+    "gap_mm": 1.4210854715202004e-14,
+    "origin_vs_kernel_mm": 5.859285502108464e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 9.577811633410915e-16,
+    "axes_vs_mirror_image": 2.0,
+    "power_at_detector": 1.5707949427779442,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 264,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 3,
+    "reading": "both",
+    "case": "n=3 both",
+    "model": "thin",
+    "route": "build",
+    "centroid_mm": [
+     0.9999986042403171,
+     0.5999998498906616
+    ],
+    "ray_mm": [
+     1.0,
+     0.5999999999999801
+    ],
+    "err_um": 0.0014038083558799556,
+    "err_px": 4.492186738815858e-05,
+    "field_err_um": 0.001417071055910703,
+    "gap_mm": 1.4210854715202004e-14,
+    "origin_vs_kernel_mm": 5.1728291973635394e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 9.577811633410915e-16,
+    "axes_vs_mirror_image": 2.0,
+    "power_at_detector": 1.5707944665771842,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 256,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 3,
+    "reading": "both",
+    "case": "n=3 both",
+    "model": "ray",
+    "route": "build",
+    "centroid_mm": [
+     0.9999987758334682,
+     0.5999998620813947
+    ],
+    "ray_mm": [
+     1.0,
+     0.5999999999999801
+    ],
+    "err_um": 0.0012319112118226578,
+    "err_px": 3.942115877832505e-05,
+    "field_err_um": 0.001217017298601179,
+    "gap_mm": 0.0,
+    "origin_vs_kernel_mm": 6.550880341146756e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 9.577811633410915e-16,
+    "axes_vs_mirror_image": 2.0,
+    "power_at_detector": 1.570795676907896,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 262,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   },
+   {
+    "n": 3,
+    "reading": "both",
+    "case": "n=3 both",
+    "model": "hybrid",
+    "route": "build",
+    "centroid_mm": [
+     0.9999987914141872,
+     0.5999998739584489
+    ],
+    "ray_mm": [
+     1.0,
+     0.5999999999999801
+    ],
+    "err_um": 0.0012151403764173753,
+    "err_px": 3.888449204535601e-05,
+    "field_err_um": 0.0012015767642008276,
+    "gap_mm": 1.4210854715202004e-14,
+    "origin_vs_kernel_mm": 5.1728291973635394e-14,
+    "opl_vs_kernel_mm": 0.0,
+    "axes_vs_rule": 9.577811633410915e-16,
+    "axes_vs_mirror_image": 2.0,
+    "power_at_detector": 1.5707956344301068,
+    "warnings": [],
+    "representation": "plane",
+    "field_n": 262,
+    "field_dx_mm": 0.0234375,
+    "det_pitch_mm": 0.03125,
+    "zeta_segments": 0
+   }
+  ],
+  "parity": [
+   {
+    "n": 1,
+    "model": "thin",
+    "map": [
+     [
+      0.999997808277933,
+      1.631588336763927e-10
+     ],
+     [
+      -4.081465436622783e-09,
+      0.9999995925563279
+     ]
+    ],
+    "map_rays": [
+     [
+      1.0,
+      0.0
+     ],
+     [
+      0.0,
+      0.9999999999999931
+     ]
+    ],
+    "det": 0.9999974008351539,
+    "det_rays": 0.9999999999999931,
+    "det_product": 0.999997400835147,
+    "map_err": 2.191722066946511e-06
+   },
+   {
+    "n": 1,
+    "model": "ray",
+    "map": [
+     [
+      0.9999980272713009,
+      8.411970319233016e-09
+     ],
+     [
+      6.356951762900059e-09,
+      0.9999995990358707
+     ]
+    ],
+    "map_rays": [
+     [
+      1.0,
+      0.0
+     ],
+     [
+      0.0,
+      0.9999999999999931
+     ]
+    ],
+    "det": 0.9999976263079626,
+    "det_rays": 0.9999999999999931,
+    "det_product": 0.9999976263079557,
+    "map_err": 1.972728699062287e-06
+   },
+   {
+    "n": 1,
+    "model": "hybrid",
+    "map": [
+     [
+      0.9999980276842504,
+      1.1314087944496462e-08
+     ],
+     [
+      6.889347433281484e-09,
+      0.9999995987198703
+     ]
+    ],
+    "map_rays": [
+     [
+      1.0,
+      0.0
+     ],
+     [
+      0.0,
+      0.9999999999999931
+     ]
+    ],
+    "det": 0.9999976264049121,
+    "det_rays": 0.9999999999999931,
+    "det_product": 0.9999976264049052,
+    "map_err": 1.9723157496098764e-06
+   },
+   {
+    "n": 2,
+    "model": "thin",
+    "map": [
+     [
+      0.9999976608055895,
+      -1.4858786170499458e-08
+     ],
+     [
+      7.0448793892543076e-09,
+      -0.9999995465370258
+     ]
+    ],
+    "map_rays": [
+     [
+      1.0,
+      0.0
+     ],
+     [
+      0.0,
+      -0.9999999999999858
+     ]
+    ],
+    "det": -0.9999972073436759,
+    "det_rays": -0.9999999999999858,
+    "det_product": 0.9999972073436617,
+    "map_err": 2.339194410505563e-06
+   },
+   {
+    "n": 2,
+    "model": "ray",
+    "map": [
+     [
+      0.9999980116013888,
+      -2.3551774077066397e-09
+     ],
+     [
+      -2.0660541363644567e-08,
+      -0.9999996544327644
+     ]
+    ],
+    "map_rays": [
+     [
+      1.0,
+      0.0
+     ],
+     [
+      0.0,
+      -0.9999999999999858
+     ]
+    ],
+    "det": -0.9999976660348403,
+    "det_rays": -0.9999999999999858,
+    "det_product": 0.9999976660348261,
+    "map_err": 1.98839861120792e-06
+   },
+   {
+    "n": 2,
+    "model": "hybrid",
+    "map": [
+     [
+      0.9999980032696396,
+      2.446124146021949e-08
+     ],
+     [
+      -1.3657755077947837e-08,
+      -0.9999996151309826
+     ]
+    ],
+    "map_rays": [
+     [
+      1.0,
+      0.0
+     ],
+     [
+      0.0,
+      -0.9999999999999858
+     ]
+    ],
+    "det": -0.9999976184013903,
+    "det_rays": -0.9999999999999858,
+    "det_product": 0.9999976184013761,
+    "map_err": 1.9967303603873887e-06
+   },
+   {
+    "n": 3,
+    "model": "thin",
+    "map": [
+     [
+      0.9999971498358178,
+      -4.533166458821406e-09
+     ],
+     [
+      2.396990266652998e-09,
+      0.9999994495179125
+     ]
+    ],
+    "map_rays": [
+     [
+      1.0,
+      0.0
+     ],
+     [
+      0.0,
+      0.9999999999999858
+     ]
+    ],
+    "det": 0.9999965993552993,
+    "det_rays": 0.9999999999999858,
+    "det_product": 0.9999965993552851,
+    "map_err": 2.850164182222059e-06
+   },
+   {
+    "n": 3,
+    "model": "ray",
+    "map": [
+     [
+      0.9999975176279584,
+      -8.053312259701001e-09
+     ],
+     [
+      7.529640835878992e-09,
+      0.9999995050104032
+     ]
+    ],
+    "map_rays": [
+     [
+      1.0,
+      0.0
+     ],
+     [
+      0.0,
+      0.9999999999999858
+     ]
+    ],
+    "det": 0.9999970226395906,
+    "det_rays": 0.9999999999999858,
+    "det_product": 0.9999970226395763,
+    "map_err": 2.482372041590075e-06
+   },
+   {
+    "n": 3,
+    "model": "hybrid",
+    "map": [
+     [
+      0.9999975093087761,
+      4.714454672551971e-08
+     ],
+     [
+      1.3123902384124916e-08,
+      0.9999994703305186
+     ]
+    ],
+    "map_rays": [
+     [
+      1.0,
+      0.0
+     ],
+     [
+      0.0,
+      0.9999999999999858
+     ]
+    ],
+    "det": 0.9999969796406133,
+    "det_rays": 0.9999999999999858,
+    "det_product": 0.9999969796405991,
+    "map_err": 2.4906912239330836e-06
+   }
+  ],
+  "image": [
+   {
+    "n": 1,
+    "model": "thin",
+    "best_map": "[[+1,+0],[+0,+1]]",
+    "rays_map": "[[+1,+0],[+0,+1]]",
+    "best_rel_l2": 3.843453422732378e-06,
+    "next_rel_l2": 0.9259727027683674
+   },
+   {
+    "n": 1,
+    "model": "ray",
+    "best_map": "[[+1,+0],[+0,+1]]",
+    "rays_map": "[[+1,+0],[+0,+1]]",
+    "best_rel_l2": 3.843694086287144e-06,
+    "next_rel_l2": 0.9259726989462779
+   },
+   {
+    "n": 1,
+    "model": "hybrid",
+    "best_map": "[[+1,+0],[+0,+1]]",
+    "rays_map": "[[+1,+0],[+0,+1]]",
+    "best_rel_l2": 3.843453422732378e-06,
+    "next_rel_l2": 0.9259727027683674
+   },
+   {
+    "n": 2,
+    "model": "thin",
+    "best_map": "[[+1,+0],[+0,-1]]",
+    "rays_map": "[[+1,+0],[+0,-1]]",
+    "best_rel_l2": 3.3155647948994173e-06,
+    "next_rel_l2": 0.9250955575609674
+   },
+   {
+    "n": 2,
+    "model": "ray",
+    "best_map": "[[+1,+0],[+0,-1]]",
+    "rays_map": "[[+1,+0],[+0,-1]]",
+    "best_rel_l2": 3.314990708659614e-06,
+    "next_rel_l2": 0.925095554545002
+   },
+   {
+    "n": 2,
+    "model": "hybrid",
+    "best_map": "[[+1,+0],[+0,-1]]",
+    "rays_map": "[[+1,+0],[+0,-1]]",
+    "best_rel_l2": 3.3155647948994173e-06,
+    "next_rel_l2": 0.9250955575609674
+   },
+   {
+    "n": 3,
+    "model": "thin",
+    "best_map": "[[+1,+0],[+0,+1]]",
+    "rays_map": "[[+1,+0],[+0,+1]]",
+    "best_rel_l2": 2.8268837014551405e-06,
+    "next_rel_l2": 0.9235207706145735
+   },
+   {
+    "n": 3,
+    "model": "ray",
+    "best_map": "[[+1,+0],[+0,+1]]",
+    "rays_map": "[[+1,+0],[+0,+1]]",
+    "best_rel_l2": 2.813196594641769e-06,
+    "next_rel_l2": 0.9235207683210991
+   },
+   {
+    "n": 3,
+    "model": "hybrid",
+    "best_map": "[[+1,+0],[+0,+1]]",
+    "rays_map": "[[+1,+0],[+0,+1]]",
+    "best_rel_l2": 2.8268837014551405e-06,
+    "next_rel_l2": 0.9235207706145735
+   }
+  ],
+  "window_margin": [
+   {
+    "offset_x_mm": 0.5,
+    "margin_w": 2.5,
+    "model": "thin",
+    "err_px": 3.419715603126961e-05,
+    "err_um": 0.0010686611259771754,
+    "warnings": []
+   },
+   {
+    "offset_x_mm": 0.5,
+    "margin_w": 2.5,
+    "model": "ray",
+    "err_px": 3.123067749154732e-05,
+    "err_um": 0.0009759586716108536,
+    "warnings": []
+   },
+   {
+    "offset_x_mm": 1.0,
+    "margin_w": 2.0,
+    "model": "thin",
+    "err_px": 0.002604852654869454,
+    "err_um": 0.08140164546467045,
+    "warnings": [
+     "grid_promoted"
+    ]
+   },
+   {
+    "offset_x_mm": 1.0,
+    "margin_w": 2.0,
+    "model": "ray",
+    "err_px": 0.0026047602145849265,
+    "err_um": 0.08139875670577895,
+    "warnings": [
+     "grid_promoted"
+    ]
+   },
+   {
+    "offset_x_mm": 1.25,
+    "margin_w": 1.75,
+    "model": "thin",
+    "err_px": 0.016341798269103418,
+    "err_um": 0.5106811959094818,
+    "warnings": [
+     "grid_promoted",
+     "grid_promoted"
+    ]
+   },
+   {
+    "offset_x_mm": 1.25,
+    "margin_w": 1.75,
+    "model": "ray",
+    "err_px": 0.016341638306505393,
+    "err_um": 0.5106761970782935,
+    "warnings": [
+     "grid_promoted",
+     "grid_promoted"
+    ]
+   },
+   {
+    "offset_x_mm": 1.5,
+    "margin_w": 1.5,
+    "model": "thin",
+    "err_px": 0.08175496318283972,
+    "err_um": 2.554842599463741,
+    "warnings": [
+     "grid_promoted",
+     "grid_promoted"
+    ]
+   },
+   {
+    "offset_x_mm": 1.5,
+    "margin_w": 1.5,
+    "model": "ray",
+    "err_px": 0.08175508584023375,
+    "err_um": 2.5548464325073046,
+    "warnings": [
+     "grid_promoted",
+     "grid_promoted"
+    ]
+   },
+   {
+    "offset_x_mm": 1.75,
+    "margin_w": 1.25,
+    "model": "thin",
+    "err_px": 0.3189628386764992,
+    "err_um": 9.9675887086406,
+    "warnings": [
+     "grid_promoted",
+     "grid_promoted"
+    ]
+   },
+   {
+    "offset_x_mm": 1.75,
+    "margin_w": 1.25,
+    "model": "ray",
+    "err_px": 0.3189627660241425,
+    "err_um": 9.967586438254452,
+    "warnings": [
+     "grid_promoted",
+     "grid_promoted"
+    ]
+   },
+   {
+    "offset_x_mm": 2.0,
+    "margin_w": 1.0,
+    "model": "thin",
+    "err_px": 0.9805072387243485,
+    "err_um": 30.640851210135892,
+    "warnings": [
+     "grid_promoted",
+     "grid_promoted"
+    ]
+   },
+   {
+    "offset_x_mm": 2.0,
+    "margin_w": 1.0,
+    "model": "ray",
+    "err_px": 0.9805072701465775,
+    "err_um": 30.640852192080544,
+    "warnings": [
+     "grid_promoted",
+     "grid_promoted"
+    ]
+   }
+  ],
+  "families": {
+   "offset": {
+    "cases": 48,
+    "rejected": [],
+    "worst_err_px": 0.002986224664516245,
+    "worst_case": "n=3 (1.0, -0.6) thin",
+    "over_limit": [],
+    "worst_gap_mm": 2.1316282072803006e-14,
+    "worst_origin_mm": 7.105427357601002e-14,
+    "worst_opl_mm": 1.4210854715202004e-14,
+    "worst_axes": 9.577811633410915e-16,
+    "worst_field_err_um": 0.09062219559790417,
+    "worst_slope_rad": null,
+    "worst_moment_rel": null,
+    "max_zeta_segments": 0.0,
+    "smallest_clip_shift_px": null,
+    "warnings": [
+     "grid_promoted"
+    ],
+    "representations": [
+     "plane"
+    ]
+   },
+   "tilt": {
+    "cases": 48,
+    "rejected": [],
+    "worst_err_px": 0.03009661815566871,
+    "worst_case": "n=3 (0.5, 0.3) (0.005, 0.003) ray",
+    "over_limit": [],
+    "worst_gap_mm": 1.4210854715202004e-14,
+    "worst_origin_mm": 7.105427357601002e-14,
+    "worst_opl_mm": 1.4210854715202004e-14,
+    "worst_axes": 9.577811633410915e-16,
+    "worst_field_err_um": 0.859423674014449,
+    "worst_slope_rad": 1.1882391184707408e-08,
+    "worst_moment_rel": null,
+    "max_zeta_segments": 0.0,
+    "smallest_clip_shift_px": null,
+    "warnings": [
+     "grid_promoted",
+     "nyquist"
+    ],
+    "representations": [
+     "plane"
+    ]
+   },
+   "replay": {
+    "cases": 27,
+    "rejected": [],
+    "worst_err_px": 0.00015029305796595183,
+    "worst_case": "n=3 (0.5, 0.3) (0.001, 0.0006) thin",
+    "over_limit": [],
+    "worst_gap_mm": 1.4210854715202004e-14,
+    "worst_origin_mm": 7.105427357601002e-14,
+    "worst_opl_mm": 1.4210854715202004e-14,
+    "worst_axes": 9.577811633410915e-16,
+    "worst_field_err_um": 0.004419558409180727,
+    "worst_slope_rad": null,
+    "worst_moment_rel": null,
+    "max_zeta_segments": 0.0,
+    "smallest_clip_shift_px": null,
+    "warnings": [
+     "nyquist"
+    ],
+    "representations": [
+     "plane"
+    ]
+   },
+   "count": {
+    "cases": 8,
+    "rejected": [],
+    "worst_err_px": 5.2000373892369434e-05,
+    "worst_case": "n=8 thin",
+    "over_limit": [],
+    "worst_gap_mm": 5.684341886080802e-14,
+    "worst_origin_mm": 1.1718571004216928e-13,
+    "worst_opl_mm": 5.684341886080802e-14,
+    "worst_axes": 9.577811633410915e-16,
+    "worst_field_err_um": 0.002007624331627994,
+    "worst_slope_rad": null,
+    "worst_moment_rel": null,
+    "max_zeta_segments": 0.0,
+    "smallest_clip_shift_px": null,
+    "warnings": [],
+    "representations": [
+     "plane"
+    ]
+   },
+   "gap": {
+    "cases": 16,
+    "rejected": [],
+    "worst_err_px": 0.008491811544300365,
+    "worst_case": "n=3 gap 2000 chief_off=True ray",
+    "over_limit": [],
+    "worst_gap_mm": 9.094947017729282e-13,
+    "worst_origin_mm": 1.4380373887290168e-12,
+    "worst_opl_mm": 1.4210854715202004e-14,
+    "worst_axes": 2.220446049250313e-16,
+    "worst_field_err_um": 0.01798953193372745,
+    "worst_slope_rad": null,
+    "worst_moment_rel": null,
+    "max_zeta_segments": 0.0,
+    "smallest_clip_shift_px": null,
+    "warnings": [
+     "grid_promoted",
+     "nyquist"
+    ],
+    "representations": [
+     "plane",
+     "sphere_quad"
+    ]
+   },
+   "incidence": {
+    "cases": 16,
+    "rejected": [],
+    "worst_err_px": 4.424883162953358e-05,
+    "worst_case": "incidence 22.5° n=3 thin",
+    "over_limit": [],
+    "worst_gap_mm": 5.684341886080802e-14,
+    "worst_origin_mm": 6.355287432313019e-14,
+    "worst_opl_mm": 2.842170943040401e-14,
+    "worst_axes": 3.8459253727671266e-16,
+    "worst_field_err_um": 0.0014200944265334256,
+    "worst_slope_rad": null,
+    "worst_moment_rel": null,
+    "max_zeta_segments": 0.0,
+    "smallest_clip_shift_px": null,
+    "warnings": [],
+    "representations": [
+     "plane"
+    ]
+   },
+   "michelson": {
+    "cases": 4,
+    "rejected": [],
+    "worst_err_px": 4.569327426637819e-05,
+    "worst_case": "arm 0 thin",
+    "over_limit": [],
+    "worst_gap_mm": 1.4210854715202004e-14,
+    "worst_origin_mm": 4.7425733285316024e-14,
+    "worst_opl_mm": 5.684341886080802e-14,
+    "worst_axes": 4.2171806667930523e-16,
+    "worst_field_err_um": 0.0014352149170915643,
+    "worst_slope_rad": null,
+    "worst_moment_rel": null,
+    "max_zeta_segments": 0.0,
+    "smallest_clip_shift_px": null,
+    "warnings": [],
+    "representations": [
+     "plane"
+    ]
+   },
+   "axis": {
+    "cases": 16,
+    "rejected": [],
+    "worst_err_px": 4.6289095469779045e-05,
+    "worst_case": "axis 60° n=3 thin",
+    "over_limit": [],
+    "worst_gap_mm": 3.5527136788005e-14,
+    "worst_origin_mm": 7.815970093361102e-14,
+    "worst_opl_mm": 2.842170943040401e-14,
+    "worst_axes": 6.661338147750939e-16,
+    "worst_field_err_um": 0.0014209627212467561,
+    "worst_slope_rad": null,
+    "worst_moment_rel": null,
+    "max_zeta_segments": 0.0,
+    "smallest_clip_shift_px": null,
+    "warnings": [],
+    "representations": [
+     "plane"
+    ]
+   },
+   "frame": {
+    "cases": 10,
+    "rejected": [],
+    "worst_err_px": 4.6214536311171405e-05,
+    "worst_case": "source x 30° thin",
+    "over_limit": [],
+    "worst_gap_mm": 2.842170943040401e-14,
+    "worst_origin_mm": 1.2710574864626038e-13,
+    "worst_opl_mm": 5.684341886080802e-14,
+    "worst_axes": 6.661338147750939e-16,
+    "worst_field_err_um": 0.0014224135220412657,
+    "worst_slope_rad": null,
+    "worst_moment_rel": null,
+    "max_zeta_segments": 0.0,
+    "smallest_clip_shift_px": null,
+    "warnings": [],
+    "representations": [
+     "plane"
+    ]
+   },
+   "detector": {
+    "cases": 60,
+    "rejected": [],
+    "worst_err_px": 0.00011524273302982109,
+    "worst_case": "n=3 tilt 30° chief off centre thin",
+    "over_limit": [],
+    "worst_gap_mm": 2.1316282072803006e-14,
+    "worst_origin_mm": 6.99803436660041e-14,
+    "worst_opl_mm": 2.842170943040401e-14,
+    "worst_axes": 9.577811633410915e-16,
+    "worst_field_err_um": 0.0014218992975904502,
+    "worst_slope_rad": null,
+    "worst_moment_rel": null,
+    "max_zeta_segments": 0.0,
+    "smallest_clip_shift_px": null,
+    "warnings": [],
+    "representations": [
+     "plane"
+    ]
+   },
+   "waist": {
+    "cases": 38,
+    "rejected": [],
+    "worst_err_px": 0.02637553540318864,
+    "worst_case": "w0 0.05 n=2 tilt 30° thin",
+    "over_limit": [],
+    "worst_gap_mm": 2.1316282072803006e-14,
+    "worst_origin_mm": 3.1776437161565096e-14,
+    "worst_opl_mm": 1.4210854715202004e-14,
+    "worst_axes": 6.897496150101984e-16,
+    "worst_field_err_um": 0.2255388525048352,
+    "worst_slope_rad": null,
+    "worst_moment_rel": null,
+    "max_zeta_segments": 7.0,
+    "smallest_clip_shift_px": null,
+    "warnings": [
+     "fresnel_invalid",
+     "grid_promoted",
+     "nyquist"
+    ],
+    "representations": [
+     "plane",
+     "sphere_exact",
+     "sphere_quad"
+    ]
+   },
+   "ellipse": {
+    "cases": 8,
+    "rejected": [],
+    "worst_err_px": 6.502016414600543e-07,
+    "worst_case": "n=1 thin",
+    "over_limit": [],
+    "worst_gap_mm": 2.842170943040401e-14,
+    "worst_origin_mm": 7.815970093361102e-14,
+    "worst_opl_mm": 1.4210854715202004e-14,
+    "worst_axes": 9.577811633410915e-16,
+    "worst_field_err_um": 3.61136275645263e-05,
+    "worst_slope_rad": null,
+    "worst_moment_rel": 7.04029267402548e-07,
+    "max_zeta_segments": 0.0,
+    "smallest_clip_shift_px": null,
+    "warnings": [],
+    "representations": [
+     "plane"
+    ]
+   },
+   "clip": {
+    "cases": 24,
+    "rejected": [],
+    "worst_err_px": 0.042932111283685945,
+    "worst_case": "R 1.5 on M3 chief_off=True ray",
+    "over_limit": [],
+    "worst_gap_mm": 1.4210854715202004e-14,
+    "worst_origin_mm": 7.105427357601002e-14,
+    "worst_opl_mm": 0.0,
+    "worst_axes": 9.577811633410915e-16,
+    "worst_field_err_um": null,
+    "worst_slope_rad": null,
+    "worst_moment_rel": null,
+    "max_zeta_segments": 0.0,
+    "smallest_clip_shift_px": 0.9379016059076645,
+    "warnings": [
+     "nyquist"
+    ],
+    "representations": [
+     "plane"
+    ]
+   },
+   "grid": {
+    "cases": 54,
+    "rejected": [],
+    "worst_err_px": 0.00039603560236042395,
+    "worst_case": "field 512 detector 64 n=3 ray",
+    "over_limit": [],
+    "worst_gap_mm": 2.1316282072803006e-14,
+    "worst_origin_mm": 3.1776437161565096e-14,
+    "worst_opl_mm": 1.4210854715202004e-14,
+    "worst_axes": 6.897496150101984e-16,
+    "worst_field_err_um": 0.0017737633034419643,
+    "worst_slope_rad": null,
+    "worst_moment_rel": null,
+    "max_zeta_segments": 0.0,
+    "smallest_clip_shift_px": null,
+    "warnings": [],
+    "representations": [
+     "plane"
+    ]
+   },
+   "led": {
+    "cases": 6,
+    "rejected": [],
+    "worst_err_px": 0.003331296995976242,
+    "worst_case": "n=3 ray",
+    "over_limit": [],
+    "worst_gap_mm": 2.1316282072803006e-14,
+    "worst_origin_mm": null,
+    "worst_opl_mm": null,
+    "worst_axes": null,
+    "worst_field_err_um": null,
+    "worst_slope_rad": null,
+    "worst_moment_rel": null,
+    "max_zeta_segments": null,
+    "smallest_clip_shift_px": null,
+    "warnings": [
+     "nyquist"
+    ],
+    "representations": [
+     "sphere_exact"
+    ]
+   },
+   "random": {
+    "cases": 60,
+    "rejected": [],
+    "worst_err_px": 0.0026574033980631536,
+    "worst_case": "draw 26 n=1 ray",
+    "over_limit": [],
+    "worst_gap_mm": 7.87148124459236e-14,
+    "worst_origin_mm": 4.496113211745403e-13,
+    "worst_opl_mm": 3.410605131648481e-13,
+    "worst_axes": 2.220446049250313e-15,
+    "worst_field_err_um": 0.015528893690626244,
+    "worst_slope_rad": null,
+    "worst_moment_rel": null,
+    "max_zeta_segments": 0.0,
+    "smallest_clip_shift_px": null,
+    "warnings": [
+     "nyquist"
+    ],
+    "representations": [
+     "plane"
+    ]
+   }
+  }
+ },
+ "notes_ko": [
+  "행의 장면(bench_scenes.e1b_parity)은 광원 축 자체가 (0.5, 0.3)에 있어 Gaussian 중심이 주광선과 같다. 그래서 compose의 η 부호를 뒤집어도 centroid가 그대로이고 (대조 '행의 맹점'), 그 읽기만으로는 패리티를 말할 수 없다. 필드 안에서 빔을 옮긴 offset, offset_orth, both 읽기도 판정에 넣었다. 계획 상한은 그대로다.",
+  "a1·a2는 면 모델 thin, ray로 읽었다 (wave_types.py:78-79). 계획 §2.3의 구조 선택지 a1, a2와 이름만 같다. hybrid(a3)도 재서 행 최악 3.93e-05 px이고 판정에는 넣지 않았다.",
+  "G17에 따라 파장 0.6328 µm, 허리 M1 앞 50 mm, 필드와 검출면 256²이다. 1 px = 31.25 µm, 상한 3.125 µm다.",
+  "패리티가 아닌 한계 하나: 주광선에서 벗어난 빔은 필드 창 안에 여유가 있어야 한다. ±3 w 창에서 빔 중심과 창 끝 사이가 1.5 w 이상이면 상한 안이고, 1.25 w 이하면 넘는다 (params.window_margin). 입력이 창 끝에서 잘려 centroid가 실제로 움직인 값이다. bench_scenes의 FIELD_WINDOW_W = 2.5는 이 여유 안에 있다.",
+  "범위 군의 nyquist, grid_promoted, fresnel_invalid 경고는 군별로 params.families에 있다. 이런 경고가 나온 경우에도 centroid는 상한 안이었다. 경고 자체의 타당성은 이 실험이 보지 않는다.",
+  "offset: 48건, 최악 2.99e-03 px (n=3 (1.0, -0.6) thin)",
+  "tilt: 48건, 최악 3.01e-02 px (n=3 (0.5, 0.3) (0.005, 0.003) ray)",
+  "replay: 27건, 최악 1.50e-04 px (n=3 (0.5, 0.3) (0.001, 0.0006) thin)",
+  "count: 8건, 최악 5.20e-05 px (n=8 thin)",
+  "gap: 16건, 최악 8.49e-03 px (n=3 gap 2000 chief_off=True ray)",
+  "incidence: 16건, 최악 4.42e-05 px (incidence 22.5° n=3 thin)",
+  "michelson: 4건, 최악 4.57e-05 px (arm 0 thin)",
+  "axis: 16건, 최악 4.63e-05 px (axis 60° n=3 thin)",
+  "frame: 10건, 최악 4.62e-05 px (source x 30° thin)",
+  "detector: 60건, 최악 1.15e-04 px (n=3 tilt 30° chief off centre thin)",
+  "waist: 38건, 최악 2.64e-02 px (w0 0.05 n=2 tilt 30° thin)",
+  "ellipse: 8건, 최악 6.50e-07 px (n=1 thin)",
+  "clip: 24건, 최악 4.29e-02 px (R 1.5 on M3 chief_off=True ray)",
+  "grid: 54건, 최악 3.96e-04 px (field 512 detector 64 n=3 ray)",
+  "led: 6건, 최악 3.33e-03 px (n=3 ray)",
+  "random: 60건, 최악 2.66e-03 px (draw 26 n=1 ray)"
+ ],
+ "env": {
+  "git_commit": "4f6bb6eccb102fa3c06a175e5fccbbe2eed70bf1",
+  "git_dirty": false,
+  "python": "3.12.10",
+  "numpy": "2.5.4",
+  "scipy": "1.18.1",
+  "pygfx": "0.17.0",
+  "wgpu": "0.32.0",
+  "rendercanvas": "2.7.2",
+  "cadquery_ocp": "8.0.1.1.0",
+  "optray_file": "C:\\Users\\watqd\\AppData\\Local\\optray\\worktrees\\p0-e1b\\src\\optray\\__init__.py",
+  "optray_in_repo": true,
+  "cpu": "Intel(R) Core(TM) Ultra 7 258V",
+  "cpu_logical": 8,
+  "cpu_physical": 8,
+  "ram_total_gb": 31.51043701171875,
+  "ram_available_gb": 13.611808776855469,
+  "power": {
+   "source": "AC",
+   "battery_percent": 77
+  },
+  "cpu_other": {
+   "others_pct": 35.963057847462565,
+   "window_s": 0.5,
+   "n_processes": 782,
+   "n_denied": 1,
+   "top": [
+    {
+     "pid": 25120,
+     "name": "python.exe",
+     "pct": 12.340605120379934
+    },
+    {
+     "pid": 37036,
+     "name": "python.exe",
+     "pct": 11.5261557746266
+    },
+    {
+     "pid": 34184,
+     "name": "MsMpEng.exe",
+     "pct": 4.529100676072878
+    },
+    {
+     "pid": 4,
+     "name": "System",
+     "pct": 2.4230662762355557
+    },
+    {
+     "pid": 25864,
+     "name": "claude.exe",
+     "pct": 1.3281766395298653
+    }
+   ]
+  },
+  "quick": false,
+  "official": false,
+  "time_utc": "2026-11-04T14:13:51+00:00",
+  "checkpoints": {
+   "E1b.jsonl": {
+    "entries": 16,
+    "hits": 0,
+    "puts": 16,
+    "hit_commits": []
+   }
+  }
+ }
+}
