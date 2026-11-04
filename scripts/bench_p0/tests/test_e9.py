@@ -16,6 +16,11 @@ import numpy as np
 import pytest
 from proto import fast_gpu as fg
 
+from optray.contracts.optics_types import RayBundle
+from optray.glass.catalog import default_glass_provider
+from optray.trace.tracer import trace
+from optray.zmx.load import load_zmx
+
 
 @pytest.fixture(scope="module")
 def device():
@@ -271,6 +276,42 @@ def test_demo_scene_within_the_limit(device, demo_table, general):
     assert stats["pos_max_mm"] <= e9.LIMIT_MM
     assert stats["opl_max_mm"] <= e9.LIMIT_MM
     assert stats["nonzero_pos_fraction"] > 0.1  # the GPU's own numbers, not a copy
+
+
+@pytest.mark.parametrize("file_name", ["LA1131.zmx", "AL100200G.zmx", "AX2510-A.zmx", "45-940.zmx", "mirror_fold.zmx"])
+@pytest.mark.parametrize("general", [False, True])
+def test_gpu_f64_against_the_project_sequential_tracer(device, file_name, general):
+    """The reference that shares no code with the shader, on the four kinds and a folded path."""
+    glass = default_glass_provider()
+    system = load_zmx(common.zmx_path(file_name), glass=glass).system
+    wl = system.wavelengths_um[system.primary_wl_index]
+    builder = fg.TableBuilder(glass)
+    builder.zmx("L", file_name, (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), wl_um=wl, pilot_w_mm=5.0)
+    table = builder.build()
+    radius = 0.9 * min(abs(table.rows[0].extent[1]), abs(table.rows[0].extent[2]))
+    pos, direction = fg.fan_rays(
+        (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), 2000, radius=radius, theta=1e-2, back_mm=30.0, seed=14
+    )
+    seq = trace(system, RayBundle(pos, direction, wl), glass, start_surface=1)
+    stats = e9.sequential_run(device, table, pos, direction, seq, e9.rigid_motion(3) if general else None)
+    assert stats["n_compared"] > 100
+    assert stats["pos_max_mm"] <= e9.LIMIT_MM
+    assert stats["opl_max_mm"] <= e9.LIMIT_MM
+
+
+def test_sequential_comparison_sees_a_planted_index(device):
+    """Negative control: the lens index off by 1e-8 in the table, which only the sequential tracer does not share."""
+    glass = default_glass_provider()
+    system = load_zmx(common.zmx_path("LA1131.zmx"), glass=glass).system
+    builder = fg.TableBuilder(glass)
+    builder.zmx("L", "LA1131.zmx", (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), wl_um=0.5876)
+    table = builder.build()
+    pos, direction = fg.fan_rays((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), 500, radius=10.0, theta=1e-2, back_mm=30.0, seed=15)
+    seq = trace(system, RayBundle(pos, direction, 0.5876), glass, start_surface=1)
+    table.rows[0] = e9.replace(table.rows[0], n_plus=table.rows[0].n_plus * (1.0 + 1e-8))
+    stats = e9.sequential_run(device, table, pos, direction, seq)
+    assert stats["n_compared"] > 100
+    assert stats["opl_max_mm"] > e9.LIMIT_MM
 
 
 def test_trace_case_sees_a_defect_just_over_the_limit(device):

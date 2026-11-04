@@ -541,8 +541,70 @@ def manifest_files() -> list[str]:
         return [row["file"] for row in csv.DictReader(handle)]
 
 
+def sequential_stats(
+    events: np.ndarray, table: fg.FastTable, seq: Any, motion: tuple[np.ndarray, np.ndarray] | None = None
+) -> dict[str, Any]:
+    """GPU events against ``optray``'s own sequential tracer, which shares no code with the shader or ``cpu_trace``.
+
+    ``cpu_trace`` was written in step with the shader, so a defect common to both would pass every other comparison
+    here. Only rays that took the sequential path count: row d at generation d for every row of a single-lens table,
+    and valid in the sequential tracer, which knows nothing of surface extents.
+    """
+    n_rays = len(seq.valid)
+    code, depth, root = events["tag"][:, 2], events["tag"][:, 3], events["tag"][:, 0]
+    variant = code & 3
+    in_order = (code < fg.CODE_ESCAPE) & (code >> 2 == depth) & ((variant == fg.V_THROUGH) | (variant == fg.V_REFLECT))
+    sequential = seq.valid & (np.bincount(root[in_order], minlength=n_rays) == len(table.rows))
+    pos = np.asarray(events["pos_opl"][:, :3], np.float64)
+    direction = np.asarray(events["dir_power"][:, :3], np.float64)
+    if motion is not None:
+        pos, direction = (pos - motion[1]) @ motion[0], direction @ motion[0]
+    worst = {"pos": 0.0, "opl": 0.0, "dir": 0.0}
+    for i, row in enumerate(table.rows):
+        at = in_order & (code >> 2 == i) & sequential[root]
+        k = int(row.label.split(":S")[1]) - seq.start_surface + 1
+        worst["pos"] = max(worst["pos"], float(np.linalg.norm(pos[at] - seq.pos[k, root[at]], axis=1).max(initial=0.0)))
+        worst["dir"] = max(
+            worst["dir"], float(np.linalg.norm(direction[at] - seq.dir[k, root[at]], axis=1).max(initial=0.0))
+        )
+        opl = np.asarray(events["pos_opl"][at, 3], np.float64)
+        worst["opl"] = max(worst["opl"], float(np.abs(opl - seq.opl[k, root[at]]).max(initial=0.0)))
+    return {
+        "n_valid": int(seq.valid.sum()),
+        "n_compared": int(sequential.sum()),
+        "pos_max_mm": worst["pos"],
+        "opl_max_mm": worst["opl"],
+        "dir_max": worst["dir"],
+    }
+
+
+def sequential_run(
+    device: Any,
+    table: fg.FastTable,
+    pos: np.ndarray,
+    direction: np.ndarray,
+    seq: Any,
+    motion: tuple[np.ndarray, np.ndarray] | None = None,
+) -> dict[str, Any]:
+    """``sequential_stats`` of a fresh GPU f64 run of ``table``; ``motion`` says how table and rays were moved."""
+    if motion is not None:
+        table = moved_table(table, motion)
+        pos, direction = moved_rays(pos, direction, motion)
+    room = capacity(table, pos, direction)
+    with common.gpu_exclusive():
+        tracer = fg.FastTracer(device, real="f64", max_segments=0, max_depth=fg.MAX_DEPTH, **room)
+        tracer.set_table(table)
+        tracer.set_rays(pos, direction)
+        tracer.run()
+        events = tracer.read_events()
+    return sequential_stats(events, table, seq, motion)
+
+
 def zmx_cases(device: Any, ckpt: Any, rev: str, n: int) -> dict[str, Any]:
-    """Every loadable lens copy, GPU f64 against CPU f64: a fan of 10 mrad through 90 % of the first surface."""
+    """Every loadable lens copy, GPU f64 against CPU f64: a fan of 10 mrad through 90 % of the first surface.
+
+    Against ``cpu_trace``, and against the project's sequential tracer as built and in a general position.
+    """
     glass = default_glass_provider()
     out: dict[str, Any] = {}
     for file_name in manifest_files():
@@ -566,6 +628,9 @@ def zmx_cases(device: Any, ckpt: Any, rev: str, n: int) -> dict[str, Any]:
                         (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), n, radius=radius, theta=1e-2, back_mm=30.0, seed=51
                     )
                     value = {"loadable": True, **trace_case(device, table, pos, direction)}
+                    seq = trace(system, RayBundle(pos, direction, wl), glass, start_surface=1)
+                    value["sequential"] = sequential_run(device, table, pos, direction, seq)
+                    value["sequential_moved"] = sequential_run(device, table, pos, direction, seq, rigid_motion(3))
             value = ckpt.put(key, value)
         out[file_name] = value
     return out
@@ -2198,6 +2263,24 @@ def build_controls(device: Any, ckpt: Any, rev: str, n: int) -> list[dict[str, A
         stats["pos_max_mm"] > LIMIT_MM,
     )
 
+    # the sequential comparison: the lens index off by 1e-8, against the project's own tracer
+    glass = default_glass_provider()
+    system = load_zmx(common.zmx_path("LA1131.zmx"), glass=glass).system
+    builder = fg.TableBuilder(glass)
+    builder.zmx("L", "LA1131.zmx", (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), wl_um=WL_LENS_UM)
+    lens = builder.build()
+    fan_p, fan_d = fg.fan_rays((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), 2000, radius=10.0, theta=1e-2, back_mm=30.0, seed=96)
+    seq = trace(system, RayBundle(fan_p, fan_d, WL_LENS_UM), glass, start_surface=1)
+    good = sequential_run(device, lens, fan_p, fan_d, seq)
+    lens.rows[0] = replace(lens.rows[0], n_plus=lens.rows[0].n_plus * (1.0 + 1e-8))
+    bad = sequential_run(device, lens, fan_p, fan_d, seq)
+    add(
+        "LA1131 굴절률 × (1 + 1e-8), 순차 trace와 비교",
+        f"OPL > {LIMIT_MM:g} mm, 고치기 전 ≤ 상한, 비교 광선 > 0",
+        f"OPL {bad['opl_max_mm']:.3e} mm, 고치기 전 {good['opl_max_mm']:.3e} mm, 광선 {good['n_compared']}개",
+        bad["opl_max_mm"] > LIMIT_MM and good["opl_max_mm"] <= LIMIT_MM and good["n_compared"] > 0,
+    )
+
     # the arithmetic classifier, on values made by numpy
     rng = np.random.default_rng(95)
     hi = rng.uniform(256.0, 512.0, 1000)
@@ -2505,6 +2588,34 @@ def finish(
     criteria += scene_group_criteria("기준 장면", scenes)
     criteria += scene_group_criteria("demo_scene", demo)
     criteria += scene_group_criteria("렌즈 사본", loadable)
+    sequential = {
+        f"{name} {variant}": row[key]
+        for name, row in loadable.items()
+        for variant, key in (("그대로", "sequential"), ("일반 자세", "sequential_moved"))
+    }
+    worst_pos = max(sequential, key=lambda label: sequential[label]["pos_max_mm"])
+    worst_opl = max(sequential, key=lambda label: sequential[label]["opl_max_mm"])
+    n_compared = sum(row["n_compared"] for row in sequential.values())
+    empty = [label for label, row in sequential.items() if row["n_compared"] == 0]
+    criteria.append(
+        common.Criterion(
+            "렌즈 사본, 순차 trace 대비: 위치",
+            sequential[worst_pos]["pos_max_mm"],
+            LIMIT_MM,
+            "<=",
+            worst_pos,
+            "mm",
+            f"광선 {n_compared}개",
+        )
+    )
+    criteria.append(
+        common.Criterion(
+            "렌즈 사본, 순차 trace 대비: OPL", sequential[worst_opl]["opl_max_mm"], LIMIT_MM, "<=", worst_opl, "mm"
+        )
+    )
+    criteria.append(
+        common.Criterion("렌즈 사본, 순차 경로 광선이 없는 경우", len(empty), 0, "==", "; ".join(empty), "개")
+    )
     criteria += scene_group_criteria("분기", branching)
     silent = [
         f"{label}: {name}" for label, row in branching.items() for name, count in row["fired"].items() if count == 0
@@ -2632,7 +2743,7 @@ def finish(
         "adapter_passed_explicitly": True,
     }
     notes = build_notes(
-        arith, adapters, summary_kinds, scenes, demo, branching, rejected, stress, check, backends, view, speed
+        arith, adapters, summary_kinds, scenes, demo, zmx, branching, rejected, stress, check, backends, view, speed
     )
     detail = {
         "arith": arith,
@@ -2767,6 +2878,7 @@ def build_notes(
     kinds: dict[str, Any],
     scenes: dict[str, Any],
     demo: dict[str, dict[str, Any]],
+    zmx: dict[str, Any],
     branching: dict[str, Any],
     rejected: list[str],
     stress: dict[str, Any],
@@ -2868,6 +2980,15 @@ def build_notes(
             for label, row in demo.items()
         )
         + f". 로드 안 되어 빠진 사본: {rejected}."
+    )
+    seq_rows = [row[key] for row in zmx.values() if "sequential" in row for key in ("sequential", "sequential_moved")]
+    notes.append(
+        "렌즈 사본은 shader와 함께 쓰인 cpu_trace뿐 아니라 프로젝트의 순차 trace와도 직접 비교했다"
+        "(같은 코드를 나누지 않는 기준): "
+        f"광선 {sum(row['n_compared'] for row in seq_rows)}개, "
+        f"위치 최대 {max(row['pos_max_mm'] for row in seq_rows):.2e} mm, "
+        f"OPL 최대 {max(row['opl_max_mm'] for row in seq_rows):.2e} mm, "
+        f"방향 최대 {max(row['dir_max'] for row in seq_rows):.2e}."
     )
     escape = max(demo.values(), key=lambda row: row["escape_pos_max_mm"])
     notes.append(
