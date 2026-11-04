@@ -235,7 +235,15 @@
   }
  ],
  "recovery": [],
- "proposals": {},
+ "proposals": {
+  "ac36.power_recommended": "a",
+  "ac36.power_a_gating_scene": "S-L-AL convex_facing=True, 필드 512², 검출 256², 한도 그대로",
+  "ac36.power_b_s_l_w0_mm": 1.5,
+  "ac36.power_b_s_l_radius_m_bs_mm": 12.0,
+  "ac36.power_c_s_l_phase_rms_rad": 0.05,
+  "ac36.power_c_s_l_v_rel": 0.01,
+  "ac36.power_d_s_l_phase_rms_rad_vs_r2": 0.01
+ },
  "negative_controls": [
   {
    "name": "위상 부호를 뒤집은 지도 (S-L)",
@@ -3721,11 +3729,162 @@
     "max_rad": 0.001064418398966872,
     "amp_rel_l2": 1.3143617987269924e-07
    }
-  ]
+  ],
+  "power": {
+   "S-L": {
+    "signal_rms_rad": 0.17590209868746345,
+    "smallest_error_caught": 1.1522511585601585,
+    "real": {
+     "v_dev_rel": 0.003626380699216021,
+     "rms_abs_rad": 0.029176668828071888,
+     "rms_rad": 0.019131242618928526,
+     "r2_rms_rad": 0.00041145953458001934,
+     "fires": false
+    },
+    "half_missing": {
+     "v_dev_rel": 0.009404640807636968,
+     "rms_rad": 0.07105991074616498,
+     "fires": false
+    },
+    "ideal": {
+     "v_dev_rel": 0.01555401357727322,
+     "rms_rad": 0.16316272909684762,
+     "r2_rms_rad": 0.18085111524342673,
+     "fires": false
+    },
+    "thin": {
+     "v_dev_rel": 0.008195312942945805,
+     "rms_rad": 0.06429765359790819,
+     "r2_rms_rad": 0.08155538802328477,
+     "fires": false
+    },
+    "wall_s_provisional": 24.06241290003527
+   },
+   "S-L-AL": {
+    "signal_rms_rad": 0.0005784407505994379,
+    "smallest_error_caught": 350.396124055493,
+    "real": {
+     "v_dev_rel": 5.012774840223968e-06,
+     "rms_abs_rad": 0.005388007358773819,
+     "rms_rad": 0.003648365306961056,
+     "r2_rms_rad": 0.0005498471625653056,
+     "fires": false
+    },
+    "half_missing": {
+     "v_dev_rel": 6.017422871984858e-06,
+     "rms_rad": 0.003924756786163911,
+     "fires": false
+    },
+    "ideal": {
+     "v_dev_rel": 5.073113127222903e-06,
+     "rms_rad": 0.003708631125292467,
+     "r2_rms_rad": 0.0005321951648091112,
+     "fires": false
+    },
+    "thin": {
+     "v_dev_rel": 0.07289245191433734,
+     "rms_rad": 0.4393845953780518,
+     "r2_rms_rad": 0.43708027444137987,
+     "fires": true
+    },
+    "wall_s_provisional": 16.065401400090195
+   },
+   "S-L-AL 볼록": {
+    "signal_rms_rad": 0.7380929502837427,
+    "smallest_error_caught": 0.27460416323970605,
+    "real": {
+     "v_dev_rel": 0.0006647977627185866,
+     "rms_abs_rad": 0.006872228444436842,
+     "rms_rad": 0.0006856390200564306,
+     "r2_rms_rad": 0.003707192768607809,
+     "fires": false
+    },
+    "half_missing": {
+     "v_dev_rel": 0.15684566134766154,
+     "rms_rad": 0.36833076160742967,
+     "fires": true
+    },
+    "ideal": {
+     "v_dev_rel": 0.2332695886486258,
+     "rms_rad": 0.7360845706785888,
+     "r2_rms_rad": 0.7375889060448265,
+     "fires": true
+    },
+    "thin": {
+     "v_dev_rel": 0.14185082391415962,
+     "rms_rad": 0.5645849937045068,
+     "r2_rms_rad": 0.5665566179312276,
+     "fires": true
+    },
+    "wall_s_provisional": 21.406992300064303
+   },
+   "S-L w0 1.5": {
+    "signal_rms_rad": 0.6260374007259595,
+    "smallest_error_caught": 0.3237560515885462,
+    "real": {
+     "v_dev_rel": 0.0010132127345939845,
+     "rms_abs_rad": 0.014783674297275071,
+     "rms_rad": 0.003706326063559998,
+     "r2_rms_rad": 0.004968435830161064,
+     "fires": false
+    },
+    "half_missing": {
+     "v_dev_rel": 0.1090697267576321,
+     "rms_rad": 0.3103083546539774,
+     "fires": true
+    },
+    "ideal": {
+     "v_dev_rel": 0.16215778310978884,
+     "rms_rad": 0.6338129940912277,
+     "r2_rms_rad": 0.638583897519787,
+     "fires": true
+    },
+    "thin": {
+     "v_dev_rel": 0.07590824153084268,
+     "rms_rad": 0.3896981638267346,
+     "r2_rms_rad": 0.39608712157991266,
+     "fires": true
+    },
+    "wall_s_provisional": 508.6026634000009
+   },
+   "S-L-AL 볼록 w0 4": {
+    "signal_rms_rad": 0.4470486771524053,
+    "smallest_error_caught": 0.453381046325511,
+    "real": {
+     "v_dev_rel": 0.0009425467270312818,
+     "rms_abs_rad": 0.007516564537984192,
+     "rms_rad": 0.004340505102135771,
+     "r2_rms_rad": 0.0007146856512317,
+     "fires": false
+    },
+    "half_missing": {
+     "v_dev_rel": 0.055736185003958334,
+     "rms_rad": 0.22022117207323746,
+     "fires": true
+    },
+    "ideal": {
+     "v_dev_rel": 0.08160100391716678,
+     "rms_rad": 0.4427763794994957,
+     "r2_rms_rad": 0.446328415931886,
+     "fires": true
+    },
+    "thin": {
+     "v_dev_rel": 0.05911017221793287,
+     "rms_rad": 0.295161826819105,
+     "r2_rms_rad": 0.2995897414086059,
+     "fires": true
+    },
+    "wall_s_provisional": 20.290261100046337
+   }
+  }
  },
  "notes_ko": [
   "S-L의 V 0.98091가 V_R1 0.98448보다 낮은 것은 오차가 아니라 회절이다. A 팔 유효 거리 396.4 mm와 B 팔 600.0 mm의 곡률 차가 수차와 같은 부호로 더해진다. 광선에 Gaussian 회절을 얹은 R2는 V 0.98092, 위상 잔차 0.00041 rad이다.",
   "계획 한도의 맹점: S-L의 신호(광선 위상 자체)가 0.176 rad이고 V_R1이 1에서 0.0155 떨어져 있어, 수차가 전혀 없는 이상 렌즈 파동도 V 편차 0.0156, RMS 0.1632 rad로 한도 2 %, λ/31을 통과한다. S-L-AL은 신호가 0.00058 rad라 더 그렇다 (null 시험). 렌즈 수차 전달을 실제로 시험하는 것은 비게이트인 볼록면 마주봄과 R2 잔차다.",
+  "AC-36 행의 힘 (G0 보고용 제안, 한도는 바꾸지 않음). 지금 행으로는 렌즈의 수차를 시험하지 못한다. S-L: 실제 파동 V 편차 0.0036, RMS 0.0191 rad, piston 포함 0.0292 rad, 신호 0.176 rad, 한도가 보는 수차 오차 115 %. 수차 절반 누락 V 편차 0.009, RMS 0.071 rad (통과); 이상 렌즈 V 편차 0.016, RMS 0.163 rad (통과); thin V 편차 0.008, RMS 0.064 rad (통과). S-L-AL: 신호 0.00058 rad라 누락할 수차가 없어 어떤 한도로도 누락은 못 본다. 더해진 오차만 본다: 수차 절반 누락 V 편차 0.000, RMS 0.004 rad (통과); 이상 렌즈 V 편차 0.000, RMS 0.004 rad (통과); thin V 편차 0.073, RMS 0.439 rad (걸림).",
+  "방안 a (추천): 볼록면 마주봄을 게이트 장면으로 더한다. 장면도 한도도 그대로 쓴다. 실제 파동 V 편차 0.0007, RMS 0.0007 rad, piston 포함 0.0069 rad, 신호 0.738 rad, 한도가 보는 수차 오차 27 %. 수차 절반 누락 V 편차 0.157, RMS 0.368 rad (걸림); 이상 렌즈 V 편차 0.233, RMS 0.736 rad (걸림); thin V 편차 0.142, RMS 0.565 rad (걸림). 계획이 뺀 이유인 3 w의 2.0 px/무늬는 세기 1.5e-08인 테두리 값이다. 양쪽 팔이 켜진 곳에서는 검출면 8.8 px/무늬이고, 512²/256²와 1024²/1024²의 V 차는 2.6e-05이다.",
+  "방안 b: 더 센 수차. S-L을 w0 1.5 mm로 (M, BS 반경 12 mm), 한도 그대로. 실제 파동 V 편차 0.0010, RMS 0.0037 rad, piston 포함 0.0148 rad, 신호 0.626 rad, 한도가 보는 수차 오차 32 %. 수차 절반 누락 V 편차 0.109, RMS 0.310 rad (걸림); 이상 렌즈 V 편차 0.162, RMS 0.634 rad (걸림); thin V 편차 0.076, RMS 0.390 rad (걸림). 계획의 장면을 바꾸고 route가 바뀌어 R2 잔차가 0.00497 rad로 커진다 (S-L 0.00041 rad).",
+  "방안 c: S-L의 한도를 조인다. R1 기준 RMS 0.05 rad, V 1 %로: S-L 격자 범위 실제 최악 0.0214 rad, 0.0037; thin 0.0643 rad; 이상 렌즈 0.1632 rad, 0.0156. 방안 d: R2 기준 RMS 0.01 rad로: 실제 최악 0.00608, thin 0.0816, 이상 렌즈 0.1809 rad. 둘 다 물리 허용치를 조이는 것이고 S-L-AL의 누락은 여전히 못 본다. d는 기준도 바꾼다.",
   "스트레스 (S-L-AL 볼록 (장면 격자 512²/256²)): 신호 0.738 rad > λ/31이라 힘이 있는 시험이다. V 0.81139 vs V_R1 0.81085, R1 RMS 0.00069 rad, R2 RMS 0.00371 rad. 이상 렌즈는 여기서 걸린다: V 편차 0.233, RMS 0.736 rad.",
   "p0-compose 메모 (곡률 잔차 보간 2.3 %, 4 px/무늬): S-L A 팔은 lit 경계에서 21.6 px/무늬, r = w에서 108 px/무늬라 게이트 장면에는 영향이 없다. 스펙트럼 ×4 대비 rel L2 1.6e-06, ΔV +9.2e-08, 위상 RMS 변화 -1.0e-07 rad. 표: params.interp, params.interp_kernel_table.",
   "보간이 가장 성긴 범위 사례 (S-L w0 2): lit 경계 5.9 px/무늬에서 rel L2 8.3e-04, ΔV +2.0e-04, 위상 RMS 변화 -8.5e-05 rad.",
@@ -3743,7 +3902,7 @@
   "범위 표의 route: ['asm', 'concentric', 'debye', 'debye_caustic', 'fresnel', 'fresnel2', 'skip']. 비게이트 사례 중 한도 밖: R1 기준 ['S-L-AL thin', 'S-L w0 0.25'] (R1은 zR ≫ 경로 가정), R2 기준 ['S-L-AL thin']. 실패한 사례: 없음."
  ],
  "env": {
-  "git_commit": "5861ff4828071b296e0a67e9dfac0ac12ee7c990",
+  "git_commit": "65aa70ecb0b57a9f129ab056c03a7d423dd848fc",
   "git_dirty": false,
   "python": "3.12.10",
   "numpy": "2.5.4",
@@ -3758,53 +3917,54 @@
   "cpu_logical": 8,
   "cpu_physical": 8,
   "ram_total_gb": 31.51043701171875,
-  "ram_available_gb": 8.005496978759766,
+  "ram_available_gb": 13.32149887084961,
   "power": {
    "source": "AC",
    "battery_percent": 77
   },
   "cpu_other": {
-   "others_pct": 70.77846626122117,
+   "others_pct": 78.27077555601637,
    "window_s": 0.5,
-   "n_processes": 936,
+   "n_processes": 834,
    "n_denied": 0,
    "top": [
     {
-     "pid": 21424,
+     "pid": 60856,
      "name": "python.exe",
-     "pct": 9.418348324152303
+     "pct": 12.417657878928093
     },
     {
-     "pid": 24932,
+     "pid": 54520,
      "name": "python.exe",
-     "pct": 9.187668848132954
+     "pct": 12.259101344877784
     },
     {
-     "pid": 34988,
+     "pid": 46612,
      "name": "python.exe",
-     "pct": 8.947307177603099
+     "pct": 12.168278517408728
     },
     {
-     "pid": 48640,
+     "pid": 61388,
      "name": "python.exe",
-     "pct": 8.44893372441237
+     "pct": 12.067454388975
     },
     {
-     "pid": 59088,
+     "pid": 46256,
      "name": "python.exe",
-     "pct": 8.307542238981421
+     "pct": 12.027886113636335
     }
    ]
   },
   "quick": false,
   "official": false,
-  "time_utc": "2026-11-04T20:40:29+00:00",
+  "time_utc": "2026-11-04T21:50:49+00:00",
   "checkpoints": {
    "E1e.jsonl": {
-    "entries": 73,
-    "hits": 72,
-    "puts": 2,
+    "entries": 78,
+    "hits": 74,
+    "puts": 5,
     "hit_commits": [
+     "5861ff4828071b296e0a67e9dfac0ac12ee7c990",
      "89d911107571c191ba94e331bb054d66fecca36e",
      "c6d638d7adca13de039f8349f0b8eb8f3331d1f5"
     ]
