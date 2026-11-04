@@ -879,16 +879,17 @@ def notes_of(extra: dict[str, Any], detail: dict[str, Any]) -> list[str]:
         f"잠정 시간 최대 {max(r['wall_s'] for r in one['rows']):.2f} s. "
         "128²과 N_env = 1은 사다리 바닥이라 더 낮은 값은 시험하지 않았다."
     )
-    cases = detail["cases"]
-    changes = [r for c in cases for r in c.get("table", []) if r.get("factor") == "det_n" and "change" in r]
-    if changes:
-        worst = max(r["change"]["i_rel_l2"] for r in changes)
-        moved = [f"{c['label']} → {c['final_row']['det_n']}²" for c in cases if c["final_row"]["det_n"] != 256]
-        notes.append(
-            f"S-T 추가, 검출 격자 사다리의 변화(최대 |I| rel L2 {worst:.1e})는 같은 점을 같은 필드로 평가한 값이라 "
-            "시험이 아니고, 이 값으로는 격자를 정하지 못한다. 256²은 사다리 바닥이고, "
-            f"정하는 것은 Nyquist 승격({', '.join(moved)})과 복조 V다."
-        )
+    grids = "; ".join(
+        f"{c['label']} → {c['final_row']['det_n']}²("
+        + ", ".join(f"{r['value']}²: {r['change']['i_rel_l2']:.1e}" for r in c["table"] if r.get("factor") == "det_n")
+        + ")"
+        for c in detail["cases"]
+    )
+    notes.append(
+        "S-T 추가, 검출 격자(드라이버 detector_row, 작업 없이 기준 맵에서): 성긴 표본을 3차 B-spline으로 기준 격자에 재구성한 "
+        f"|I| rel L2가 ¼ 규칙({e2.QUARTER['i_rel_l2']:g}) 안인 최저 격자에 Nyquist 승격을 더한 값. "
+        f"프레임별 최종 격자(격자별 값): {grids}."
+    )
     for scan in detail.get("scans", []):
         if scan.get("kind") == "s_t_envelope":
             far = ", ".join(f"{k}×: {float(v):.2e}" for k, v in scan["far_v"].items())
