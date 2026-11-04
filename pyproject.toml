@@ -8,12 +8,17 @@ authors = [
 ]
 requires-python = "==3.12.*"
 dependencies = [
+    "cadquery-ocp==8.0.1.1.0",
     "numpy>=2.5.4",
     "pillow>=13.0.0",
+    "pygfx==0.17.0",
+    "pylinalg==0.6.8",
     "pyqtgraph>=0.14.0",
     "pyside6>=6.12.0",
     "pyyaml>=6.0.3",
+    "rendercanvas==2.7.2",
     "scipy>=1.18.1,<1.19",  # debye.py uses private RegularGridInterpolator helpers (I6 R1 L3)
+    "wgpu==0.32.0",
 ]
 
 [project.scripts]

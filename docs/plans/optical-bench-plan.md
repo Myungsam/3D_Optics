@@ -1,6 +1,6 @@
 # 작업 계획: 광학 벤치 확장 (비순차·저결맞음 간섭)
 
-Status: pending approval (2026-11-04 사용자 요청으로 구현 보류. 재개 안내: `.omc/handoffs/optical-bench-hold.md`)
+Status: P0만 승인됨 (2026-11-04 사용자 승인: P0 실행, sub-agent 수 제한 없음). M1 이후는 별도 승인 대기. 진행 기록: `.omc/handoffs/team-exec-B0.md`, lane 표: `.omc/handoffs/bench-p0-lanes.md`
 Mode: RALPLAN-DR SHORT + pre-mortem. Consensus 완료(6회차, Critic 최종 항목 반영, 독립 검증자 4명 포함, §13). ADR은 §11. 실행은 사용자의 별도 승인을 기다린다. 규칙을 바꿀 때마다 작은·중간·큰 범위를 수치로 확인하고 확인 범위를 §0에 적는다
 입력: `.omc/specs/deep-interview-optical-bench.md` (이하 spec, 사양이 이 계획보다 우선)
 기준 커밋: `main` = 08b0f6a, 태그 `v1.1` = f503f3a. 작성일 2026-11-04
