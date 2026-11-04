@@ -116,9 +116,11 @@ def knurl(n_theta=44, n_z=9, radius=10.0, pitch=1.4, height=0.5):
 
 def blended_block(n_holes=4):
     """A block with drilled holes whose rims carry fillets: toroidal and blend faces."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
     from OCP.BRepFilletAPI import BRepFilletAPI_MakeFillet
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+    from OCP.GeomAbs import GeomAbs_CurveType
     from OCP.TopAbs import TopAbs_EDGE
     from OCP.TopExp import TopExp_Explorer
     from OCP.TopoDS import TopoDS
@@ -131,10 +133,16 @@ def blended_block(n_holes=4):
             hole = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(6 + 12 * i, 6 + 12 * j, -1), gp_Dir(0, 0, 1)), 2.5, 12.0).Shape()
             block = BRepAlgoAPI_Cut(block, hole).Shape()
     fillet = BRepFilletAPI_MakeFillet(block)
+    seen = []
     ex = TopExp_Explorer(block, TopAbs_EDGE)
     while ex.More():
-        fillet.Add(0.4, TopoDS.Edge_s(ex.Current()))
+        edge = TopoDS.Edge(ex.Current())
         ex.Next()
+        if BRepAdaptor_Curve(edge).GetType() != GeomAbs_CurveType.GeomAbs_Circle:  # hole rims, not the seam lines
+            continue
+        if not any(edge.IsSame(other) for other in seen):
+            seen.append(edge)
+            fillet.Add(0.4, edge)
     fillet.Build()
     return fillet.Shape()
 
@@ -161,8 +169,9 @@ def child_gen():
     rows = {}
     plans = {
         "thread": lambda: _compound([_copy(screw(), 8.0 * i, 0.0) for i in range(14)]),
-        "knurl": lambda: knurl(),
-        "blend": lambda: _compound([_copy(blended_block(4), 60.0 * i, 0.0) for i in range(8)]),
+        "knurl": lambda: knurl(22, 5),  # about 2 MB
+        "knurl8": lambda: knurl(),  # the same pattern at 7.6 MB: a knob as a vendor's file would have it
+        "blend": lambda: _compound([_copy(blended_block(4), 60.0 * i, 0.0) for i in range(12)]),
         "holes": lambda: hole_plate(30),
     }
     for name, make in plans.items():
@@ -194,7 +203,7 @@ def _faces(shape):
     ex = TopExp_Explorer(shape, TopAbs_FACE)
     out = []
     while ex.More():
-        out.append(TopoDS.Face_s(ex.Current()))
+        out.append(TopoDS.Face(ex.Current()))
         ex.Next()
     return out
 
@@ -259,7 +268,8 @@ def _boxes(shape, nodes):
     ):
         box = Bnd_Box()
         fn(box)
-        out[label] = [round(v, 7) for v in box.Get()]
+        lo, hi = box.CornerMin(), box.CornerMax()
+        out[label] = [round(v, 7) for v in (lo.X(), lo.Y(), lo.Z(), hi.X(), hi.Y(), hi.Z())]
     out["mesh_vertices"] = [round(float(v), 7) for v in (*nodes.min(axis=0), *nodes.max(axis=0))]
     return out
 
@@ -310,7 +320,7 @@ def child_measure(names, ladder):
             ex = TopExp_Explorer(s, TopAbs_VERTEX)
             pts = []
             while ex.More():
-                p = BRep_Tool.Pnt_s(TopoDS.Vertex_s(ex.Current()))
+                p = BRep_Tool.Pnt_s(TopoDS.Vertex(ex.Current()))
                 pts.append((p.X(), p.Y(), p.Z()))
                 ex.Next()
             return np.asarray(pts)
@@ -343,7 +353,7 @@ def main(argv):
     short = "--short" in argv
     argv = [a for a in argv if a != "--short"]
     what = argv[0] if argv else "measure"
-    names = argv[1] if len(argv) > 1 else "thread,knurl,blend,holes"
+    names = argv[1] if len(argv) > 1 else "thread,knurl,knurl8,blend,holes"
     ladder = argv[2] if len(argv) > 2 else ",".join(str(d) for d in LADDER)
     with common._thread_limits(1) if short else common.cpu_slots(1):
         if what in ("gen", "all"):
