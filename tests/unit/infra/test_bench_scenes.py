@@ -1209,6 +1209,11 @@ def test_v_reference_of_a_lens_arm_is_the_ray_estimate(factory):
     assert mutual_v_estimate(resolved(scene)) == pytest.approx(scene.targets["v_ray"], abs=1e-3)
 
 
+def test_v_reference_holds_at_zero_m_b_tilt_only():
+    assert "v_ray" not in s_l(m_b_tilt_mrad=1.0).targets
+    assert "v_ray" not in s_l_al(m_b_tilt_mrad=1.0).targets
+
+
 def test_s_ml_mirror_at_focus_returns_collimated():
     scene = resolved(s_ml())
     check_afocal(scene)
@@ -1278,7 +1283,7 @@ def test_s_ev_lowtilt_keeps_the_s_ev_phase_and_beam_shift():
     assert edge_phase(scene) == pytest.approx(edge_phase(stock), abs=2e-3)  # the rest is S-EV's sin²α against α²
     poly = opd_polynomial(scene, a, b, 1.0)
     assert visibility_1d(poly, 1.0, np.array([LED_UM]), np.array([1.0]), n_xe=4001) == pytest.approx(
-        scene.targets["v_area"], abs=1e-3
+        scene.targets["v_area_phase_only"], abs=1e-3
     )
     shift = _dist(chief_leaf(scene, b, xe=0.5).q, chief_leaf(scene, b, xe=-0.5).q)
     assert shift == pytest.approx(scene.targets["beam_shift_S_mm"], abs=1e-9)
@@ -1646,8 +1651,10 @@ def test_field_grid_holds_the_input_tilt_rule(label, scene):
     if label in KNOWN_INPUT_TILT_BREAK:
         assert input_tilt_phase(scene) == pytest.approx(KNOWN_INPUT_TILT_BREAK[label], abs=1e-3)  # G22
         assert input_tilt_phase(scene) > INPUT_TILT_LIMIT
+        assert not scene.replay_runnable
     else:
         assert input_tilt_phase(scene) <= INPUT_TILT_LIMIT
+        assert scene.replay_runnable
 
 
 @pytest.mark.parametrize(
@@ -1890,19 +1897,20 @@ def test_g21_low_tilt_walk_off_and_beam_growth():
     assert z_r == pytest.approx(948.0, abs=1.0)
     assert scene.source.w_mm * math.sqrt(1.0 + (319.2 / z_r) ** 2) == pytest.approx(0.42, abs=5e-3)
     area, centre, weighted = gaussian_beam_visibilities(scene)
-    assert area == pytest.approx(scene.targets["v_area_gaussian"], abs=5e-4)
-    assert centre == pytest.approx(scene.targets["v_pixel_center_gaussian"], abs=5e-4)
-    assert weighted == pytest.approx(scene.targets["v_pixel_weighted_gaussian"], abs=5e-4)
-    assert (scene.targets["v_area"] - area) / (0.02 * scene.targets["v_area"]) == pytest.approx(0.31, abs=0.02)
+    # The AC reference is this model; the phase-only value is its cross-check, a third of §6.4's tolerance away.
+    assert area == pytest.approx(scene.targets["v_area"], abs=5e-4)
+    assert centre == pytest.approx(scene.targets["v_pixel_center"], abs=5e-4)
+    assert weighted == pytest.approx(scene.targets["v_pixel_weighted"], abs=5e-4)
+    phase_only = scene.targets["v_area_phase_only"]
+    assert (phase_only - area) / (0.02 * phase_only) == pytest.approx(0.31, abs=0.02)
     # Stock S-EV: the same model stays on the phase-only value, its walk is 0.012 w.
     stock = s_ev()
     stock_walk = _dist(chief_leaf(stock, stock.arms[0], xe=1.0).q, chief_leaf(stock, stock.arms[1], xe=1.0).q)
     assert stock_walk / stock.source.w_mm == pytest.approx(0.012, abs=1e-6)
-    # The lead's 19.19 mm rounds u to 1.81; 19.2 mm is exact.
+    # OPD 19.2 mm exactly keeps S-EV's phase.
     k = 2.0 * math.pi / (LED_UM * 1e-3)
     assert k * 19.2 * 0.005**2 / 2.0 == pytest.approx(k * 1.2 * 0.02**2 / 2.0)
     assert k * 19.2 * 0.005**2 / 2.0 == pytest.approx(2.8452, abs=1e-4)
-    assert k * 19.19 * 0.005**2 / 2.0 == pytest.approx(2.8437, abs=1e-4)
 
 
 def test_g22_s_ev_at_2048_on_the_walked_window():
