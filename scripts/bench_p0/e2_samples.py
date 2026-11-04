@@ -44,7 +44,16 @@ The protocol (plan line 415)
     (``accel.straight_path``); ``--brute`` closes the loop against ``surface_op.ray``. One factor at a time goes down
     its ladder (``LADDERS``) until the change from the base passes ¼ of the tolerance (``QUARTER``): V per pixel
     ``usage ≤ 0.25`` of ``0.02·max(V, 0.2)``, ``|I|`` rel L2 ``≤ 1.25e-3``. A field grid the tilt rule refuses ends its
-    ladder (``GridRuleViolation``); a detector grid the Nyquist test promotes is recorded as promoted.
+    ladder (``GridRuleViolation``).
+
+    A detector grid takes no job: every pixel of a coarser detector computes what the same pixel of the base does, so
+    a job could only read 0. ``detector_row`` judges the image a grid gives from the base map itself: its samples
+    reconstructed onto the base grid by ``DET_KERNEL`` against the base, I and per-pixel V, and the area V of the coarse
+    sum. The kernel decides what enough means. It is the cubic B-spline the job reads its own fields with: Fourier would
+    pass anything above 2 px per fringe and a 16² detector (``I`` 2e-5 on S-T), and nobody sees that image; bilinear,
+    what a screen does, fails 1024² itself on S-T's fringes. Both are kept beside it in the row, not gating.
+    ``det_controls`` must fail: 16², and a grid below 2 px per fringe where the scene has fringes. The final detector is
+    the lowest passing grid, and the job's Nyquist test promotes it on top.
 
     The final combination takes the lowest passing field, detector and N_env, with the **rule's** M and δσ: the M and δσ
     ladders measure the rule's margin, they do not lower it (plan line 285: 규칙 위반 불가). The N_env ladder runs with
@@ -88,6 +97,7 @@ from proto import references as rf
 from proto.accel import LevelNotAvailable
 from proto.fringe_job import FringeResult, GridRuleViolation, JobConfig, l5_validity, plan_job, run_scene
 from proto.scene_path import lens_values
+from scipy import ndimage, signal
 
 from optray.wave import fft as wfft
 from tests.data import bench_scenes as bs
@@ -103,6 +113,11 @@ LIMIT_I = 5e-3
 PEAK_ABS_UM = 1.0  # plan §6.5, [ac35].tol_abs_peak_um
 DIM_FRAC = 1e-3  # the pixels of the plan's lit test (line 268), for the 10 % threshold's margin
 FRINGE_V_MIN = 0.2  # below this on every lit pixel a frame has no fringe to fit: the window's frames
+DET_KERNEL = (
+    "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)"  # what a detector row reconstructs with
+)
+DET_CONTROL_N = 16  # the coarsest detector a control takes
+FRINGE_PX_MAX = 1e4  # above this many px per fringe a frame has no fringes at all
 QUARTER = {"v_usage": 0.25, "i_rel_l2": LIMIT_I / 4.0}
 BRUTE_LEVELS = frozenset({"L2", "L4"})  # L0 keeps L2 and L4: the same weights and the rule's own points
 LEVELS_POINT = frozenset({"L1", "L2", "L3", "L4"})
@@ -203,7 +218,59 @@ def change_from(run: Maps, base: Maps) -> dict[str, float]:
 
 
 def passes_quarter(change: dict[str, float]) -> bool:
-    return change["v_usage"] <= QUARTER["v_usage"] and change["i_rel_l2"] <= QUARTER["i_rel_l2"]
+    area = change.get("area_usage", 0.0) <= QUARTER["v_usage"]  # a detector row's coarse sum
+    return area and change["v_usage"] <= QUARTER["v_usage"] and change["i_rel_l2"] <= QUARTER["i_rel_l2"]
+
+
+def _reconstruct(samples: np.ndarray, n: int, order: int) -> np.ndarray:
+    """``samples`` on ``n × n``: the grids share their pixels (``(i − n//2)·d``), so the fine index over the stride is
+    the coarse index. ``mirror``, the boundary of the spline's prefilter."""
+    position = np.arange(n) * samples.shape[0] / n
+    rows, cols = np.meshgrid(position, position, indexing="ij")
+    return ndimage.map_coordinates(samples, [rows, cols], order=order, mode="mirror", prefilter=order > 1)
+
+
+def detector_row(base: Maps, n: int) -> dict[str, Any]:
+    """What a detector of ``n × n`` gives, from the base map alone (module docstring). No job, so nothing to keep."""
+    coarse = base.at(n)
+    i_base, v_base = base.intensity, base.v_map
+    i_coarse, v_coarse = coarse.intensity, coarse.v_map
+    compare = mt.compare_v_pixels(_reconstruct(v_coarse, base.n, 3), v_base, i_base)
+    area_base = mt.v_mutual(base.mutual, base.ia, base.ib)
+    area_coarse = mt.v_mutual(coarse.mutual, coarse.ia, coarse.ib)
+    fourier = signal.resample(signal.resample(i_coarse, base.n, axis=0), base.n, axis=1)
+    return {
+        "det_n": n,
+        "no_job": True,
+        "kernel": DET_KERNEL,
+        "change": {
+            "i_rel_l2": mt.rel_l2(_reconstruct(i_coarse, base.n, 3), i_base),
+            "v_usage": compare.max_usage,
+            "v_max_err": compare.max_abs_err,
+            "area_usage": abs(area_coarse - area_base) / (mt.V_TOL_REL * max(area_base, mt.V_TOL_FLOOR)),
+        },
+        "other_kernels": {
+            "i_rel_l2_bilinear": mt.rel_l2(_reconstruct(i_coarse, base.n, 1), i_base),
+            "i_rel_l2_fourier": mt.rel_l2(fourier, i_base),
+        },
+    }
+
+
+def det_controls(base: Maps, rule: dict[str, Any]) -> list[dict[str, Any]]:
+    """Detectors that must fail ``passes_quarter``: 16², and the finest grid under 2 px per fringe at the band's short
+    edge when the scene has fringes (``rule`` from ``rule_of``)."""
+    grids = {16: "16²"}
+    px = rule.get("nyquist_px_per_fringe")
+    if px is not None and px < FRINGE_PX_MAX:
+        n = rule["det_n"]
+        while n > DET_CONTROL_N and px * n / rule["det_n"] >= 2.0:
+            n //= 2
+        grids.setdefault(n, f"{n}², 무늬당 {px * n / rule['det_n']:.2f} px")
+    rows = []
+    for n, title in grids.items():
+        row = detector_row(base, n)
+        rows.append({"title": title, "failed": not passes_quarter(row["change"]), **row})
+    return rows
 
 
 def has_reference(scene: Scene) -> bool:
@@ -367,6 +434,8 @@ def _row_line(row: dict[str, Any]) -> str:
     if "refused" in row:
         return f"refused: {row['refused']}"
     change = row.get("change", {})
+    if row.get("no_job"):
+        return f"no job dI={change['i_rel_l2']:.2e} dV={change['v_usage']:.3f} dArea={change['area_usage']:.3f}"
     s = row.get("score", {})
     return (
         f"m={row['m']} n_sigma={row['n_sigma']} nodes={row['n_nodes']} det={row['det_n']} wall={row['wall_s']:.1f}s "
@@ -460,7 +529,16 @@ def protocol_case(name: str, case: Case, ckpt: common.Checkpoint) -> dict[str, A
             chosen[factor] = value
 
     walk("field_n", lambda v: replace(base, field_n=v) if v < base.field_n else None)
-    walk("det_n", lambda v: replace(base, det_n=v) if v < base.det_n else None)
+    for n in LADDERS["det_n"]:
+        if n >= base_maps.n:
+            continue
+        row = detector_row(base_maps, n)
+        table.append({"factor": "det_n", "value": n, **row})
+        print(f"  {case.label} det_n={n}: {_row_line(row)}", flush=True)
+        if not passes_quarter(row["change"]):
+            break
+        chosen["det_n"] = n
+    controls = det_controls(base_maps, rule_info)
     if scene.source.fwhm_um > 0.0:
         levels = _levels(scene)
         walk("n_env", lambda v: replace(base, levels=levels, n_env=v))
@@ -482,6 +560,7 @@ def protocol_case(name: str, case: Case, ckpt: common.Checkpoint) -> dict[str, A
         "final": final.key(),
         "final_row": final_row,
         "table": table,
+        "det_controls": controls,
     }
 
 
@@ -525,6 +604,40 @@ def _peak_of(x: np.ndarray, y: np.ndarray) -> float:
 def scan_config(scene: Scene) -> JobConfig:
     """Fringe-free frames on small grids: what a scan point needs (the grids are checked by the frames themselves)."""
     return JobConfig(field_n=128, det_n=128, levels=_levels(scene), n_env=3, surface_model="straight", l3_rule=True)
+
+
+def four_step_frames(d_um: float, delta_um: float, offset: float) -> list[Scene]:
+    """Four S-TS frames, each a further λ/4 of OPD (Δ_t moves λ/8, the arm phase π/2). ``offset`` shifts the first frame
+    in steps of λ/4: −1.5 centres them on the frame's own OPD, so the coherence envelope's slope cancels, and 0 is the
+    off-centre set, whose frames sit up one side of it and bias V."""
+    step_mm = 0.53 / 8.0 * 1e-3
+    return [bs.s_ts(d_um, delta_t_for_opd_mm(delta_um, d_um) + step_mm * (k + offset)) for k in range(4)]
+
+
+def _four_step_v(area_intensities: list[float]) -> float:
+    return float(mt.four_step(*area_intensities).v)
+
+
+def _dense_area(scene: Scene) -> float:
+    return float(np.sum(rf.UnfoldedScene(scene).pixel_maps(REF_N).intensity))
+
+
+def four_step_row(d_um: float, delta_um: float, config: JobConfig) -> dict[str, Any]:
+    """§6.2's cross-check of ``mutual``: 4-step on area-integrated frames, job and dense integrals, centred and off
+    centre. The centred reading gates; the off-centre one is the planted control, the same estimator on frames that do
+    not straddle the OPD."""
+    base = Maps.of(run_scene(bs.s_ts(d_um, delta_t_for_opd_mm(delta_um, d_um)), config))
+    value = mt.v_mutual(base.mutual, base.ia, base.ib)
+    tolerance = 0.02 * max(value, 0.2)
+    out: dict[str, Any] = {"kind": "s_ts_four_step", "d_um": d_um, "opd_um": delta_um, "v_mutual": value}
+    for label, offset in (("", -1.5), ("_off_centre", 0.0)):
+        frames = four_step_frames(d_um, delta_um, offset)
+        job = _four_step_v([float(np.sum(Maps.of(run_scene(f, config)).intensity)) for f in frames])
+        dense = _four_step_v([_dense_area(f) for f in frames])
+        out[f"v_four_step{label}"] = job
+        out[f"v_four_step_dense{label}"] = dense
+        out[f"v_dev{label}"] = abs(job - value) / tolerance
+    return out
 
 
 def scans_of(name: str, ckpt: common.Checkpoint) -> list[dict[str, Any]]:
@@ -587,26 +700,17 @@ def scans_of(name: str, ckpt: common.Checkpoint) -> list[dict[str, Any]]:
     if name == "S-TS":
         for d_um, delta_um in ((133.0, 4.0), (400.0, 4.0)):
             config = replace(scan_config(bs.s_ts(d_um)), field_n=256, det_n=256)
-            key = {"rev": REV, "scan": "S-TS-4step", "d": d_um, "opd": delta_um, "config": config.key()}
+            key = {
+                "rev": REV,
+                "scan": "S-TS-4step",
+                "frames": "centred",
+                "d": d_um,
+                "opd": delta_um,
+                "config": config.key(),
+            }
 
             def run(d_um: float = d_um, delta_um: float = delta_um, config=config) -> dict[str, Any]:
-                base = bs.s_ts(d_um, delta_t_for_opd_mm(delta_um, d_um))
-                maps = Maps.of(run_scene(base, config))
-                images = []
-                for step in range(4):
-                    extra = 0.53 / 8.0 * 1e-3 * step  # Δ_t moves λ/8: OPD and arm phase step π/2
-                    scene = bs.s_ts(d_um, delta_t_for_opd_mm(delta_um, d_um) + extra)
-                    images.append(float(np.sum(Maps.of(run_scene(scene, config)).intensity)))
-                four = mt.four_step(*images)
-                value = mt.v_mutual(maps.mutual, maps.ia, maps.ib)
-                return {
-                    "kind": "s_ts_four_step",
-                    "d_um": d_um,
-                    "opd_um": delta_um,
-                    "v_four_step": float(four.v),
-                    "v_mutual": value,
-                    "v_dev": abs(float(four.v) - value) / (0.02 * max(value, 0.2)),
-                }
+                return four_step_row(d_um, delta_um, config)
 
             rows.append(ckpt.get(key) or ckpt.put(key, run()))
     if name == "S-L-B":
@@ -917,7 +1021,12 @@ def write_scene_result(name: str, detail: dict[str, Any]) -> None:
         criteria_of(detail),
         recovery=_recovery(detail),
         proposals=proposals_of(name, cases),
-        negative_controls=[*detail["negatives"], *_l5_negatives(detail)],
+        negative_controls=[
+            *detail["negatives"],
+            *_l5_negatives(detail),
+            *_scan_negatives(detail),
+            *_det_negatives(detail),
+        ],
         checked_range={"cases": [c["label"] for c in cases], "l5_cases": sorted(detail["l5"])},
         timing=timing,
         params={"cases": summary, "rev": REV},
@@ -1027,6 +1136,40 @@ L5_WRONG_J = (0.0, 0.5, 0.9, 1.1, -1.0)  # planted: 0 is no beam shift, −1 a s
 L5_MUST_CATCH = (0.0, 0.5)
 L5_FRACTIONS = (0.25, 0.5, 1.0)
 L5_FRACTIONS_OUTSIDE = (1.5, 2.0, 3.0, 4.0)  # on twice the field grid, so that the replay against it stays under π/2
+
+
+def _det_negatives(detail: dict[str, Any]) -> list[dict[str, Any]]:
+    """Each case's detector controls: a detector row that passes these could not fail."""
+    rows = []
+    for case in detail["cases"]:
+        for row in case.get("det_controls", ()):
+            change = row["change"]
+            observed = (
+                f"dI {change['i_rel_l2']:.2e}, V 사용률 {change['v_usage']:.2f}, 면적 V {change['area_usage']:.2f}"
+            )
+            name = f"검출면 {row['title']}, {case['label']}"
+            rows.append(
+                {"name": name, "expected": "기준 맵에서 ¼ 규칙 초과", "observed": observed, "ok": row["failed"]}
+            )
+    return rows
+
+
+def _scan_negatives(detail: dict[str, Any]) -> list[dict[str, Any]]:
+    """Off-centre 4-step frames: the estimator's bias, which the centred reading must not have and this one must
+    show."""
+    rows = []
+    for row in detail["scans"]:
+        if row["kind"] == "s_ts_four_step":
+            observed = f"프레임 비대칭: 사용률 {row['v_dev_off_centre']:.2f}, 대칭: {row['v_dev']:.2f}"
+            rows.append(
+                {
+                    "name": f"4-step 프레임 비대칭, d = {row['d_um']:g}",
+                    "expected": "포락선 기울기로 V가 치우쳐 사용률 > 1",
+                    "observed": observed,
+                    "ok": row["v_dev_off_centre"] > 1.0,
+                }
+            )
+    return rows
 
 
 def _l5_negatives(detail: dict[str, Any]) -> list[dict[str, Any]]:
