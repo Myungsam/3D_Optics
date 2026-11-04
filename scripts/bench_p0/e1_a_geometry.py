@@ -39,6 +39,7 @@ from proto.bridge import (
     Detector,
     IdealLens,
     Mirror,
+    Pass,
     PathSystem,
     ZmxSpan,
     build_path_system,
@@ -62,6 +63,7 @@ from optray.contracts.source_imaging_types import LaserSource, PointSource
 from optray.contracts.wave_types import Field, GridSpec, pilot_from_waist
 from optray.contracts.zmx_types import Aperture, Decenter, LensSystem, build_system, make_surface
 from optray.geometry.frames import decenter_transform, surface_frames
+from optray.gui.adapters.side_view_real import build_side_view
 from optray.sources.gsm_pipeline import _gauss_mode
 from optray.trace.tracer import trace
 from optray.zmx.load import load_zmx
@@ -459,15 +461,29 @@ def f36_case(r_over_w: float, grid_name: str) -> dict[str, Any]:
 # ---- [ac50].max_rel_l2_bridge candidates ---------------------------------------------------------------------------
 
 
+def resampled(data: np.ndarray, shape: tuple[int, int], ratio_y: float, ratio_x: float) -> np.ndarray:
+    """``data`` read at output pixels ``(i − n//2)·ratio + m//2`` by an order-3 spline, zero outside its window.
+
+    An index less than half a pixel outside is taken on the edge: with ``mode="constant"`` alone a pitch ratio of
+    1 + 1e-8 drops the outermost ring of pixels (2.6 % of the L2 norm on a field that fills its window)."""
+
+    def indices(n_out: int, n_in: int, ratio: float) -> np.ndarray:
+        c = (np.arange(n_out) - n_out // 2) * ratio + n_in // 2
+        edge = np.clip(c, 0.0, n_in - 1.0)
+        return np.where(np.abs(c - edge) < 0.5, edge, c)
+
+    ny, nx = shape
+    yy = indices(ny, data.shape[0], ratio_y)[:, None] * np.ones((1, nx))
+    xx = indices(nx, data.shape[1], ratio_x)[None, :] * np.ones((ny, 1))
+    return map_coordinates(data, [yy, xx], order=3, mode="constant", cval=0.0)
+
+
 def intensity_rel_l2_any_grid(a: Field, b: Field) -> float:
     """Intensity rel L2 of ``b`` against ``a`` on ``a``'s grid; ``b`` is interpolated (order 3) if its grid differs."""
     ia = np.abs(a.u.astype(np.complex128)) ** 2
     ib = np.abs(b.u.astype(np.complex128)) ** 2
     if not same_grid(a, b):
-        ny, nx = a.u.shape
-        yy = ((np.arange(ny) - ny // 2) * a.dy / b.dy + b.u.shape[0] // 2)[:, None] * np.ones((1, nx))
-        xx = ((np.arange(nx) - nx // 2) * a.dx / b.dx + b.u.shape[1] // 2)[None, :] * np.ones((ny, 1))
-        ib = map_coordinates(ib, [yy, xx], order=3, mode="constant", cval=0.0)
+        ib = resampled(ib, a.u.shape, a.dy / b.dy, a.dx / b.dx)
     return float(np.linalg.norm(ia - ib) / np.linalg.norm(ia))
 
 
@@ -503,6 +519,7 @@ def ac50_case(name: str, w0: float, waist: float, grid_name: str) -> dict[str, A
         other_grid_planes=other_grid,
         pitch_rel=abs(a.dx / b.dx - 1.0),
         interpolation_floor=interpolation_floor(a, b),
+        edge_over_peak=edge_over_peak(a),
     )
     return out
 
@@ -510,12 +527,16 @@ def ac50_case(name: str, w0: float, waist: float, grid_name: str) -> dict[str, A
 def interpolation_floor(a: Field, b: Field) -> float:
     """What the spline alone costs: ``a``'s own intensity taken to ``b``'s pitch and back, rel L2 against itself."""
     ia = np.abs(a.u.astype(np.complex128)) ** 2
-    ny, nx = ia.shape
-    yy, xx = np.indices(ia.shape, dtype=np.float64)
-    forth = a.dy / b.dy, a.dx / b.dx
-    there = map_coordinates(ia, [(yy - ny // 2) / forth[0] + ny // 2, (xx - nx // 2) / forth[1] + nx // 2], order=3)
-    back = map_coordinates(there, [(yy - ny // 2) * forth[0] + ny // 2, (xx - nx // 2) * forth[1] + nx // 2], order=3)
+    ry, rx = a.dy / b.dy, a.dx / b.dx
+    back = resampled(resampled(ia, ia.shape, 1.0 / ry, 1.0 / rx), ia.shape, ry, rx)
     return float(np.linalg.norm(ia - back) / np.linalg.norm(ia))
+
+
+def edge_over_peak(f: Field) -> float:
+    """Largest intensity on the outermost pixel ring over the peak: how much of the window the field fills."""
+    i = np.abs(f.u.astype(np.complex128)) ** 2
+    ring = max(float(i[0].max()), float(i[-1].max()), float(i[:, 0].max()), float(i[:, -1].max()))
+    return ring / float(i.max())
 
 
 def ac50_review_formula() -> list[dict[str, Any]]:
@@ -534,9 +555,7 @@ def ac50_review_formula() -> list[dict[str, Any]]:
             a, b = c0.at(s), c1.at(s)
             ia, ib = (np.abs(f.u.astype(np.complex128)) ** 2 for f in (a, b))
             ratio = a.dx / b.dx
-            yy, xx = np.indices(ia.shape)
-            c = ia.shape[0] // 2
-            moved = map_coordinates(ib, [(yy - c) * ratio + c, (xx - c) * ratio + c], order=3)
+            moved = resampled(ib, ia.shape, ratio, ratio)
             out.append(
                 {
                     "w0": w0,
@@ -604,6 +623,79 @@ def scenes_against_kernel() -> dict[str, Any]:
         "chief_gap_mm": worst_gap,
         "rejected": rejected,
         "runs": len(runs),
+    }
+
+
+# ---- the three bridge findings of E1h, measured again -------------------------------------------------------------
+
+
+def e1h_findings() -> dict[str, Any]:
+    """Against a direct pipeline on the same file, with the fix and with what the fix replaced."""
+    glass = default_glass()
+
+    def direct_chief(system: LensSystem, source: PointSource) -> Any:
+        built = pl._Build(pl.WavePipeline(system, glass, source, GRIDS["256"]), None, False)
+        built._prepare()
+        return built.chief
+
+    # rule 6 on a stop with no aperture, a decentred aperture on the other face of its glass
+    la = load("LA1131")
+    decentred = Aperture("circ", 0.0, 5.0, 5.0, 0.5, 0.0, False)
+    surfaces = list(la.surfaces)
+    surfaces[1] = replace(surfaces[1], apertures=(), semi_diameter_auto=True)
+    surfaces[2] = replace(surfaces[2], apertures=(decentred,), semi_diameter_auto=True)
+    system = replace(la, surfaces=tuple(surfaces))
+    source = PointSource(WL, (0.0, 1.0), 100.0, 0.05)
+    bench = BenchSource(replace(source, distance_mm=1.0), frame_at((0, 0, -100.0), x=(1, 0, 0)))
+    direct = direct_chief(system, source)
+    path = build_path_system([whole_file(system)], bench, BenchOptions())
+    stop = path.system.surfaces[path.system.stop_index]
+    wrong = tuple(replace(s, apertures=(decentred,)) if s.index == stop.index else s for s in path.system.surfaces)
+    aim_target_mm = float(np.nanmax(np.abs(chief_ray(path).pos[1:] - direct.pos[1:])))
+    aperture_first = chief_ray(replace(path, system=replace(path.system, surfaces=wrong)))
+    aperture_first_mm = float(np.nanmax(np.abs(aperture_first.pos[1:] - direct.pos[1:])))
+
+    # an anchor stop and a point source: the side view's fan
+    point = BenchSource(PointSource(WL, (0.0, 1.0), 1.0, 0.05), frame_at((0, 0, -50.0), x=(1, 0, 0)))
+    folded = build_path_system(
+        [Mirror((0.0, 0.0, 0.0), (0.0, 1.0, -1.0), None, "M"), Detector((0.0, 50.0, 0.0), (0.0, -1.0, 0.0))], point, OFF
+    )
+    fan = build_side_view(folded.system, folded.glass, WL, 3, source=folded.source).ray_paths
+    bare = replace(folded, system=replace(folded.system, enpd_mm=None))
+    bare_fan = build_side_view(bare.system, bare.glass, WL, 3, source=bare.source).ray_paths
+
+    # no STOP keyword, SURF 1 decentres: its stop_index is 1
+    lens = load("landscape").surfaces[2]
+    decentre = ((1, 1.5), (2, -0.7), (3, 0.0), (4, 0.0), (5, 0.0), (6, 0.0))
+    no_stop = build_system(
+        [
+            make_surface(0, thickness=80.0),
+            make_surface(1, "COORDBRK", parm=decentre, thickness=5.0),
+            make_surface(2, curv=lens.curv, thickness=lens.thickness, glass_name=lens.glass_name),
+            make_surface(3, thickness=90.0),
+            make_surface(4),
+        ],
+        enpd_mm=6.0,
+        wavelengths_um=(WL,),
+    )
+    source = PointSource(WL, (0.0, 10.0), 80.0, 0.02)
+    bench = BenchSource(replace(source, distance_mm=1.0), frame_at((0, 0, -80.0), x=(1, 0, 0)))
+    direct = direct_chief(no_stop, source)
+    kept = build_path_system([whole_file(no_stop)], bench, OFF)
+    anchored = build_path_system([Pass((0.0, 0.0, 0.0), (0.0, 0.0, 1.0), None, "P"), whole_file(no_stop)], bench, OFF)
+    anchored_chief = chief_ray(anchored)
+    return {
+        "rule6_aim_target_mm": aim_target_mm,
+        "rule6_aperture_first_mm": aperture_first_mm,
+        "anchor_enpd_mm": folded.system.enpd_mm,
+        "anchor_fan_spread_mm": float(np.max(np.ptp(fan[:, -1], axis=0))),
+        "anchor_fan_spread_without_enpd_mm": float(np.max(np.ptp(bare_fan[:, -1], axis=0))),
+        "no_stop_file_mm": float(np.nanmax(np.abs(chief_ray(kept).pos[1:] - direct.pos[1:]))),
+        "no_stop_file_stop": kept.origin[kept.system.stop_index].role,
+        "no_stop_file_with_anchor_mm": max(
+            float(np.linalg.norm(anchored_chief.pos[anchored.surface_index("", k), 0] - direct.pos[k, 0]))
+            for k in range(1, 5)
+        ),
     }
 
 
@@ -914,6 +1006,7 @@ def main() -> None:
         print("ac50 done", flush=True)
         scene_rows = cached("scenes", {}, scenes_against_kernel)
         print("scenes done", flush=True)
+        e1h_rows = cached("e1h", {}, e1h_findings)
         negative = controls()
 
     rejected = [r for r in copy_rows if "rejected" in r]
@@ -1033,11 +1126,20 @@ def main() -> None:
         "이 파일들과 빔 크기에서 규칙 6이 넣은 구경은 params.ac50의 rule6_added 열에 있다.",
         "격자가 다른 평면의 세기 rel L2는 3차 스플라인 보간을 거친 값이다(other_grid_planes). "
         "보간만의 오차는 각 행의 interpolation_floor에 있다.",
+        "params.ac50의 edge_over_peak가 큰 행은 필드가 창을 채운 저표본 평면이다"
+        "(LA1131 w0 5, 상한 512², nyquist 경고). "
+        "상태 A와 B가 같은 v1.1 경로를 지나므로 이 비교는 유효하지만 그 평면의 세기 자체는 수렴값이 아니다.",
         "규칙 7 추가: 축 위 발광점의 축 광선이 접힌 경로의 stop 중심을 지나면 앵커를 stop으로 쓴다. "
         "같은 광선인데 조준 잔차가 없다(S-L-B에서 조준은 콜리메이터에 h = 9.6e-10 mm를 남겨 문턱 1e-12에 걸렸다). "
         "계획 문구와 다르므로 lead 확인 필요.",
         "규칙 6 해석: LED의 w는 파이프라인 pilot(원뿔 전체, 3θ·r)이 아니라 1/e² 반경 r·tan θ다. "
-        "그래야 5w로 만든 부품에 구경이 안 붙는다. 계획의 'pilot 1/e² 반경'과 문구가 다르므로 lead 확인 필요.",
+        "그래야 5w로 만든 부품에 구경이 안 붙는다(lead 결정, 2026-11-04).",
+        "E1h가 찾은 브리지 결함 3건을 고쳤다(params.e1h_findings, 고치기 전 값을 함께 잰다): "
+        f"규칙 6이 옮기던 조준점 {e1h_rows['rule6_aperture_first_mm']:.3f} → {e1h_rows['rule6_aim_target_mm']:.1e} mm, "
+        f"앵커 stop의 팬 폭 {e1h_rows['anchor_fan_spread_without_enpd_mm']:g} → "
+        f"{e1h_rows['anchor_fan_spread_mm']:.2f} mm, "
+        f"STOP 없는 파일 {e1h_rows['no_stop_file_with_anchor_mm']:.3f} → {e1h_rows['no_stop_file_mm']:.1e} mm. "
+        "E1h 스크립트의 'stop 플래그 제거' 대조 3개는 이 규칙에서 앵커를 만들지 않으므로 다시 심어야 한다.",
         f"장면 {scene_rows['arms']}개 팔의 주광선은 장면 시험의 독립 광선 코드와 일치한다: "
         f"위치 {scene_rows['q_mm']:.1e} mm, 방향 {scene_rows['d']:.1e}, OPL {scene_rows['opl_mm']:.1e} mm. "
         f"장면당 한 점은 run_arm까지 돌렸다({scene_rows['runs']}개 팔).",
@@ -1088,6 +1190,7 @@ def main() -> None:
         "ac50": ac50_rows,
         "ac50_review": review_rows,
         "scenes_vs_kernel": scene_rows,
+        "e1h_findings": e1h_rows,
     }
     common.write_result(
         "E1a",
@@ -1111,6 +1214,7 @@ def main() -> None:
     print("f36", f36_rows)
     print("ac50 worst", measured, "proposal", proposed, "without the hard clip", unclipped)
     print("scenes", scene_rows)
+    print("e1h findings", e1h_rows)
 
 
 if __name__ == "__main__":
