@@ -164,6 +164,9 @@ def test_coverage_scan_finds_the_constant_and_the_tests():
     assert "cyl45.zmx" in cov["anamorphic_cases"]
     assert any("test_toroidal" in name for name in cov["tests_naming_a_cylinder"])
     assert cov["tol_rms_waves_anamorphic"] == 0.05
+    assert not cov["bench_scenes_name_a_cylinder"]
+    assert cov["bench_scene_zmx_files"]  # the scan reads the scene file: an empty list would prove nothing
+    assert cov["bench_scene_beam_radius_type"] == "float"
 
 
 def test_committed_result_reports_a_v11_defect_for_the_user():

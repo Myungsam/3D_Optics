@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import dataclasses
 import math
 import os
 import re
@@ -62,6 +63,7 @@ from optray.geometry.frames import _rotation, surface_frames
 from optray.wave import fft as wfft
 from optray.wave.pilot import is_in
 from optray.wave.propagators.concentric import ConcentricTransfer
+from tests.data.bench_scenes import Source as SceneSource
 
 EXP = "E1i"
 REV = 1  # part of every checkpoint key: bump when a section's code changes
@@ -1111,7 +1113,8 @@ def ac_coverage() -> dict[str, Any]:
     scenes = (common.REPO / "tests/data/bench_scenes.py").read_text(encoding="utf-8")
     return {
         "bench_scenes_name_a_cylinder": bool(re.search(r"cyl45|45-940|TOROIDAL", scenes)),
-        "bench_scene_laser_w0_is_one_number": "w0_mm: float" in scenes,
+        "bench_scene_zmx_files": sorted(set(re.findall(r'"([A-Za-z0-9_-]+\.zmx)"', scenes))),
+        "bench_scene_beam_radius_type": next(str(f.type) for f in dataclasses.fields(SceneSource) if f.name == "w_mm"),
         "tests_naming_a_cylinder": named,
         "of_those_also_naming_the_wave_path": run,
         "py_files_reading_anamorphic_cases": cases,
@@ -2028,10 +2031,10 @@ def notes_ko(v: dict[str, Any]) -> list[str]:
             "경로까지 고친다. pop4 경로 결정을 바꿔야 하고, 유리 안은 CF2로 맞는 것을 확인했지만 초점 뒤는 아직 "
             "해법이 없어 추가 설계와 측정이 필요하다. C: 고치지 않는다. 계획의 기본 처리대로 해당 평면을 AC-50 "
             "동등성에서 기록과 함께 제외하고 README에 제한으로 적는다. 원통 렌즈 값은 계속 틀리고(공기 쪽 몇 배, 뒤 "
-            "소자의 전력 보존 깨짐) 경고는 지금 그대로다. 어느 쪽이든 벤치 장면 파일에 원통이 있는가의 검사 결과는 "
-            f"{_yes(cov['bench_scenes_name_a_cylinder'])}이고 레이저 w0는 한 값이어서(타원 빔 없음 "
-            f"{_yes(cov['bench_scene_laser_w0_is_one_number'])}) 다른 P0 실험 수치에는 영향이 없다. 원통이 나오는 "
-            "곳은 E5 sag 한 줄이다."
+            "소자의 전력 보존 깨짐) 경고는 지금 그대로다. 어느 쪽이든 다른 P0 실험 수치에는 영향이 없다. 벤치 장면 "
+            f"파일에 원통이 없고(검사 결과 원통 있음 {_yes(cov['bench_scenes_name_a_cylinder'])}), 장면의 ZMX는 "
+            f"{cov['bench_scene_zmx_files']}뿐이며, 빔 반경은 한 값({cov['bench_scene_beam_radius_type']})이라 타원 "
+            "빔도 없다. 계획에서 원통이 나오는 곳은 E5 sag 한 줄이고 파동을 돌리지 않는다."
         ),
         (
             f"[별개 관찰, F38과 다른 원인] (a) 회전한 원통의 먼 평면에서 파동은 맞지만(s = {far[0]:g}: 파동 "
