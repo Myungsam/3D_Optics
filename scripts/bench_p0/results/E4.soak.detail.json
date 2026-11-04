@@ -1,0 +1,229 @@
+{
+ "run": {
+  "name": "soak",
+  "frames": 2400,
+  "frames_asked": 2400,
+  "n_roots": 200000,
+  "n_display": 20000,
+  "max_rays": 1200000,
+  "max_segments": 400000,
+  "max_depth": 32,
+  "line": "line",
+  "stride": 3,
+  "present": "screen",
+  "vsync": false,
+  "triangles": 20700,
+  "shadow": false,
+  "physical_size": [
+   2272,
+   1472
+  ],
+  "pixel_ratio": 2.0,
+  "pixel_scale": 1.0,
+  "ppaa": "ddaa",
+  "first_frame_ms": 727.1519999485463,
+  "interval_ms": {
+   "p50": 12.22244993550703,
+   "p95": 15.885655005695298,
+   "max": 39.8136000148952,
+   "mean": 12.276828166650375
+  },
+  "fps": 81.45426379074598,
+  "missed_vblanks": 0,
+  "trace_submit_cpu_ms": {
+   "p50": 0.9008999913930893,
+   "p95": 1.805075007723644,
+   "max": 5.039399955421686,
+   "mean": 0.9586960005981382
+  },
+  "render_cpu_ms": {
+   "p50": 4.916949954349548,
+   "p95": 7.538950006710361,
+   "max": 18.930200021713972,
+   "mean": 4.802902207399408
+  },
+  "draw_cpu_ms": {
+   "p50": 5.96950005274266,
+   "p95": 8.460089919390152,
+   "max": 19.433200010098517,
+   "mean": 5.764982208784204
+  },
+  "fence_ms": null,
+  "handler_ms": {
+   "p50": 0.8918499806895852,
+   "p95": 1.6099650354590258,
+   "max": 3.940099966712296,
+   "mean": 0.9371477510042799
+  },
+  "event_latency_ms": {
+   "p50": 1.0107499547302723,
+   "p95": 7.154584996169432,
+   "max": 24.09819990862161,
+   "mean": 2.2049434360819014
+  },
+  "input_to_rendered_ms": {
+   "p50": 9.53549996484071,
+   "p95": 17.86885997280478,
+   "max": 31.360600027255714,
+   "mean": 10.211574000665374
+  },
+  "gpu_trace_ms": null,
+  "gpu_render_ms": null,
+  "gpu_busy_ms": null,
+  "submissions_per_frame": null,
+  "reads": 0,
+  "reads_outside_present": 0,
+  "reads_by_buffer": {},
+  "reads_warm": 0,
+  "new_table_frames": 2400,
+  "counters": {
+   "seg_count": 361142,
+   "total_rays": 3410335,
+   "max_generation": 800000,
+   "escaped": 441008,
+   "absorbed": 396628,
+   "vignetted": 0,
+   "rim_absorbed": 1577,
+   "medium_mismatch": 240,
+   "depth_limited": 1,
+   "low_power": 0,
+   "tir": 23,
+   "ray_overflow": 0,
+   "newton_failed": 83045,
+   "max_newton": 2,
+   "seg_count_min": 278688,
+   "rays_traced_max": 3610335,
+   "max_generation_over_roots": 4.0
+  },
+  "timed_out": false,
+  "win_id_changed": false
+ },
+ "blocks": [
+  {
+   "from_s": 0.0,
+   "p50": 12.45879998896271,
+   "p95": 15.900140011217445,
+   "max": 21.621800027787685,
+   "mean": 12.385946649956349
+  },
+  {
+   "from_s": 5.0,
+   "p50": 12.03670003451407,
+   "p95": 16.002669971203424,
+   "max": 34.47109996341169,
+   "mean": 12.196049512443473
+  },
+  {
+   "from_s": 10.0,
+   "p50": 11.740450048819184,
+   "p95": 19.538625027053058,
+   "max": 39.8136000148952,
+   "mean": 12.325816256168478
+  },
+  {
+   "from_s": 15.0,
+   "p50": 12.222499935887754,
+   "p95": 15.708180028013883,
+   "max": 39.526599925011396,
+   "mean": 12.232032518271438
+  },
+  {
+   "from_s": 20.0,
+   "p50": 12.307300057727844,
+   "p95": 15.304895007284358,
+   "max": 23.215000052005053,
+   "mean": 12.256066911789935
+  },
+  {
+   "from_s": 25.0,
+   "p50": 12.369850010145456,
+   "p95": 15.60480503248982,
+   "max": 19.30829999037087,
+   "mean": 12.265969230601524
+  }
+ ],
+ "screen": {
+  "name": "\\\\.\\DISPLAY1",
+  "size": [
+   1440,
+   900
+  ],
+  "device_pixel_ratio": 2.0,
+  "refresh_hz": 60.00062278362299,
+  "window_visible": true,
+  "took_foreground": false
+ },
+ "timing": {
+  "official": false,
+  "samples_ms": [],
+  "p95_ms": null,
+  "max_ms": null,
+  "median_ms": null,
+  "gpu": true,
+  "power": {
+   "source": "AC",
+   "battery_percent": 77
+  },
+  "lock_wait_s": 0.0,
+  "cpu_other_before": null,
+  "cpu_other_after": null
+ },
+ "env": {
+  "git_commit": "a4e038789ffb9771e6f37f68844a4efe7fe1bc86",
+  "git_dirty": false,
+  "python": "3.12.10",
+  "numpy": "2.5.4",
+  "scipy": "1.18.1",
+  "pygfx": "0.17.0",
+  "wgpu": "0.32.0",
+  "rendercanvas": "2.7.2",
+  "cadquery_ocp": "8.0.1.1.0",
+  "optray_file": "C:\\Users\\watqd\\AppData\\Local\\optray\\worktrees\\p0-view\\src\\optray\\__init__.py",
+  "optray_in_repo": true,
+  "cpu": "Intel(R) Core(TM) Ultra 7 258V",
+  "cpu_logical": 8,
+  "cpu_physical": 8,
+  "ram_total_gb": 31.51043701171875,
+  "ram_available_gb": 14.113025665283203,
+  "power": {
+   "source": "AC",
+   "battery_percent": 77
+  },
+  "cpu_other": {
+   "others_pct": 42.32743204585355,
+   "window_s": 0.5,
+   "n_processes": 800,
+   "n_denied": 1,
+   "top": [
+    {
+     "pid": 40332,
+     "name": "python.exe",
+     "pct": 14.372174818780639
+    },
+    {
+     "pid": 49420,
+     "name": "python.exe",
+     "pct": 11.805878490098818
+    },
+    {
+     "pid": 34184,
+     "name": "MsMpEng.exe",
+     "pct": 4.804981011800895
+    },
+    {
+     "pid": 4,
+     "name": "System",
+     "pct": 2.540609997090556
+    },
+    {
+     "pid": 1860,
+     "name": "dwm.exe",
+     "pct": 2.0498790255575585
+    }
+   ]
+  },
+  "quick": false,
+  "official": false,
+  "time_utc": "2026-11-04T12:25:07+00:00"
+ }
+}
