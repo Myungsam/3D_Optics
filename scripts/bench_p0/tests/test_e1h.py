@@ -2,14 +2,15 @@
 
 Run: ``uv run pytest scripts/bench_p0/tests/test_e1h.py -n 1``. Grids are 64² (a chief does not depend on the grid; the
 experiment checks that on 256²). The mirror scan itself is the experiment's, here only a few of its cases. Nothing here
-asserts on wall-clock speed, and nothing pins a finding about the bridge: its owner may fix them, and the experiment
-measures them on every run.
+asserts on wall-clock speed. The three fixed bridge defects are pinned, each with its defect planted back; the v1.1
+findings are not, because M1 may fix them and the experiment measures them on every run.
 """
 
 from __future__ import annotations
 
 import json
 import math
+from dataclasses import replace
 
 import e1_h_stop as e1h
 import numpy as np
@@ -26,10 +27,12 @@ from proto.bridge import (
     whole_file,
 )
 
+from optray.contracts.optics_types import RayBundle
 from optray.contracts.source_imaging_types import LaserSource, PointSource
 from optray.contracts.zmx_types import build_system, make_surface, paraxial_surface
 from optray.engine.session import Session
 from optray.trace.aiming import aim_chief_ray
+from optray.trace.tracer import trace
 
 LIMIT = e1h.LIMIT_MM
 ROW = e1h.ROW
@@ -200,6 +203,21 @@ def test_a_stop_at_the_end_of_a_reverse_span(session, system) -> None:
     _ok(e1h.compare(path, direct, "reverse", pose=pose, index=index, side_is_chief=False))
 
 
+@pytest.mark.parametrize("encoding", ["lens_axis", "emitter_axis", "to_stop_axis", "general_pose"])
+@pytest.mark.parametrize("kind", ["flag_cleared", "decentred_aperture", "decentring_coordbrk"])
+def test_a_no_stop_file_gives_the_sessions_chief_in_every_encoding(session, system, encoding, kind) -> None:
+    variant = {
+        "flag_cleared": e1h.stop_on(system, None),
+        "decentred_aperture": e1h.stop_on(e1h.with_stop_aperture(system, *e1h.DECENTRE), None),
+        "decentring_coordbrk": e1h.no_stop_decentred_file(),
+    }[kind]
+    direct = e1h.read_direct(session, variant, e1h.session_source(*ROW))
+    source, pose = e1h.encodings(*ROW)[encoding]
+    path = e1h.whole(variant, source, e1h.ON, pose)
+    _ok(e1h.compare(path, direct, f"{kind}, {encoding}", pose=pose))
+    assert path.system.stop_index == 1 and path.origin[1].role == "zmx"
+
+
 def test_a_laser_stays_on_the_axis_whatever_the_stop_aperture(session, system) -> None:
     variant = e1h.with_stop_aperture(system, *e1h.DECENTRE)
     laser = LaserSource(e1h.WL, (1.0, 1.0), -20.0, (1.0, 1.0))
@@ -220,13 +238,68 @@ def test_every_negative_control_fires(session, system) -> None:
 
 
 def test_the_row_alone_cannot_see_the_stop(session, system) -> None:
-    """Why the families exist: with the flag gone the anchor takes the very same point."""
+    """Why the families exist: rule 7's anchor, behind a removed ``Pass``, takes the very same point."""
     finding = e1h.finding_blind_spot(session, system)
     assert finding["roles"] == "oazzzd" and finding["error_mm"] <= LIMIT
 
 
 def test_chief_error_counts_a_rejected_path_as_infinite(session, system, direct) -> None:
     assert e1h.chief_error(BridgeRejected("path_no_chief", "x"), direct) == math.inf
+
+
+# ---- the three fixed bridge defects, each with its defect planted back ----------------------------------------------
+
+
+def test_rule6_leaves_the_aim_target_and_still_clips(session) -> None:
+    check = e1h.check_rule6_keeps_target(session)
+    assert check["fired"], "the case must exercise rule 6 on the stop"
+    assert check["after_mm"] <= LIMIT and check["off_mm"] <= LIMIT and check["gap_mm"] <= e1h.LIMIT_GAP_MM
+    assert check["planted_back_mm"] == pytest.approx(0.5, abs=1e-3)
+    assert check["extent_still_clips"]
+    assert check["wide_times_10_rel_l2"] <= e1h.LIMIT_U < check["extent_removed_rel_l2"]
+
+
+def test_the_extent_edge_is_what_the_rays_in_the_clip_check_straddle(session) -> None:
+    """The control of the clip check: with the extent gone, every ray of it gets through the stop."""
+    system = e1h._stop_in_a_decentred_glass_run()
+    bench = BenchSource(PointSource(e1h.WL, (0.0, 0.0), 1.0, 0.05), frame_at((0, 0, -100.0), x=(1, 0, 0)))
+    path = e1h.whole(system, bench, e1h.ON)
+    stop = path.system.stop_index
+    surfaces = list(path.system.surfaces)
+    surfaces[stop] = replace(surfaces[stop], apertures=surfaces[stop].apertures[:1])  # the wide one alone
+    xs = np.array([5.4, -4.4, -4.6, 5.6])
+    rays = RayBundle(np.column_stack([xs, np.zeros(4), np.full(4, -100.0)]), np.tile((0.0, 0.0, 1.0), (4, 1)), e1h.WL)
+    failed = trace(replace(path.system, surfaces=tuple(surfaces)), rays, default_glass()).fail_surface
+    assert stop not in failed.tolist()
+
+
+def test_an_anchor_stop_gives_a_point_source_the_fan_the_cone_says() -> None:
+    check = e1h.check_anchor_beam_size()
+    assert check["roles"] == "oamd"
+    assert check["enpd_mm"] == pytest.approx(check["enpd_by_hand_mm"], abs=LIMIT)
+    assert check["error_mm"] <= LIMIT and check["fan_width_mm"] > 1.0
+    assert check["planted_back_fan_width_mm"] == 0.0
+
+
+def test_fan_width_by_hand_is_the_plain_cone_on_axis() -> None:
+    assert e1h.fan_width_by_hand(0.0, 50.0, 50.0, 2.0) == pytest.approx(8.0)
+    assert e1h.fan_width_by_hand(0.0, 50.0, 0.0, 2.0) == pytest.approx(4.0)
+    assert e1h.fan_width_by_hand(1.0, 50.0, 50.0, 2.0) != pytest.approx(8.0, abs=1e-6)  # an off-axis emitter tilts it
+
+
+def test_a_no_stop_file_aims_where_a_session_aims(session) -> None:
+    check = e1h.check_no_stop_file(session)
+    assert check["roles"] == "ozzzd" and check["stop_row"] == 1
+    assert check["error_mm"] <= LIMIT
+    assert check["planted_back_mm"] == pytest.approx(1.757, abs=2e-3)
+
+
+def test_fixed_criteria_pass_and_their_controls_fire(session, system) -> None:
+    fixed = e1h.measure_fixed(session)
+    slb = e1h.finding_s_l_b()
+    assert [c.name for c in e1h.fixed_criteria(fixed, slb) if not c.passed] == []
+    assert [c["name"] for c in e1h.fixed_controls(fixed) if not c["ok"]] == []
+    assert slb["fan_width_at_collimator_mm"] > 1.0
 
 
 # ---- the candidate seed ---------------------------------------------------------------------------------------------
