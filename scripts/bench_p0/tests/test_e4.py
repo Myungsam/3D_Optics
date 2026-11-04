@@ -135,6 +135,10 @@ def test_history_note_shows_the_slowest_run_of_the_commit():
     assert "사용자 보고 1회" in note
 
 
+def test_foreground_is_asked_of_the_window_system(bench, window):
+    assert window.holds_foreground() in (True, False)
+
+
 def test_percentiles_of_nothing_is_none():
     assert e4.percentiles([]) is None
     assert e4.percentiles([1.0, 2.0, 3.0])["max"] == 3.0
@@ -165,6 +169,7 @@ def _good_summary() -> dict:
         "gpu_busy_ms": stats,
         "gpu_trace_ms": stats,
         "trace_submit_cpu_ms": {"p50": 1.0},
+        "render_cpu_ms": {"p50": 4.0},
         "event_latency_ms": stats,
         "fence_ms": stats,
         "missed_vblanks": 0,
@@ -231,9 +236,11 @@ def test_other_inputs_can_fail_too():
     assert sum(not c.passed for c in _criteria(final={**_good_final(), "segment_count_error": 0.01})) == 1
     assert sum(not c.passed for c in _criteria(final={**_good_final(), "unused_cells_nan": False})) == 1
     assert sum(not c.passed for c in _criteria(pixels=10)) == 1
-    slow_fence = _good_summary()
-    slow_fence["fence_ms"] = {"p95": 17.0}
-    assert sum(not c.passed for c in _criteria(fence=slow_fence)) == 1
+    # the timestamps' scale, both ways, against the fence: GPU p50 is 10.0 ms and the CPU's part is 5.0 ms
+    for fence_p50, fails in ((12.0, 0), (9.0, 1), (16.0, 1)):
+        fence = _good_summary()
+        fence["fence_ms"] = {"p50": fence_p50, "p95": fence_p50}
+        assert sum(not c.passed for c in _criteria(fence=fence)) == fails, fence_p50
     missed = _good_summary()
     missed["missed_vblanks"] = e4.VSYNC_MISS_LIMIT + 1
     assert sum(not c.passed for c in _criteria(vsync=missed)) == 1
@@ -254,7 +261,7 @@ def test_a_run_that_did_not_happen_fails_its_control_and_its_criteria():
     empty = e4.build_criteria(
         main, None, None, {"e4_view.py": [], "fast_gpu.py": []}, fg.demo_scene(), _good_final(), 5000
     )
-    assert sum(not c.passed for c in empty) == 2  # not measured never passes
+    assert sum(not c.passed for c in empty) == 3  # not measured never passes
 
 
 def test_controls_fail_when_the_defect_goes_unnoticed():
@@ -526,7 +533,7 @@ def test_pygfx_default_events_read_on_every_pointer_event(bench, window):
 def test_the_fence_is_a_read(bench, window):
     summary = e4.run_drag(small_run(fence=True), bench, window)
     assert summary["reads_outside_present"] >= summary["frames"]
-    assert summary["fence_ms"] is not None
+    assert summary["fence_ms"]["p50"] >= summary["gpu_busy_ms"]["p50"]  # the fence holds the GPU's time
 
 
 def test_the_write_buffer_path_draws_the_same_rays_with_reads(bench, window):

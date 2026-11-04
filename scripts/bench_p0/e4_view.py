@@ -28,9 +28,11 @@ Clocks
       tick is fitted against the wall clock (``timestamp_period_ns``), and a test holds the fit to the driver's value.
     - **Frame interval (gate)**: start of one draw to the start of the next, vsync off, frames only on pointer moves.
       It holds all the user waits for: Qt, rendercanvas, CPU, GPU back-pressure through the swap chain, present.
-    - **Fence (gate, cross-check)**: run ``fence``. ``tracer.wait()`` after each frame, a 4-byte copy and map, so it is
-      a read and serializes CPU and GPU: frame start to finished on the wall clock, the nearest thing to the plan's
-      clock, and an upper bound on the GPU's part.
+    - **Fence (cross-check, reported, not held to the limit)**: run ``fence``. ``tracer.wait()`` after each frame, a
+      4-byte copy and map, so it is a read and it serializes CPU and GPU: frame start to finished on the wall clock, the
+      nearest thing to the plan's clock. It holds the CPU's time to record the frame and the fence's own cost, so it
+      is not the GPU's time, and the app does not run that way. It checks the timestamps: the fence must hold the GPU
+      time, with no more on top than the CPU's part.
 
 Settings the view layer must keep (each has a run or a control behind it)
     - ``WgpuRenderer(canvas, enable_events=False)``. With pygfx's default every pointer event picks: a blocking
@@ -50,9 +52,11 @@ from __future__ import annotations
 import argparse
 import ast
 import contextlib
+import ctypes
 import json
 import math
 import os
+import sys
 import threading
 import time
 from collections import Counter
@@ -589,6 +593,12 @@ class BenchWindow:
         screen = self.win.screen()
         return float(screen.refreshRate()) if screen is not None else 60.0
 
+    def holds_foreground(self) -> bool:
+        """The window has the user's keyboard. Windows' own answer: Qt's ``isActiveWindow`` is true without it."""
+        if sys.platform != "win32":
+            return self.win.isActiveWindow()
+        return ctypes.windll.user32.GetForegroundWindow() == int(self.win.winId())
+
     def screen_info(self) -> dict[str, Any]:
         screen = self.win.screen()
         if screen is None:
@@ -599,7 +609,7 @@ class BenchWindow:
             "device_pixel_ratio": float(screen.devicePixelRatio()),
             "refresh_hz": float(screen.refreshRate()),
             "window_visible": self.win.isVisible(),
-            "took_focus": self.win.isActiveWindow(),
+            "took_foreground": self.holds_foreground(),
         }
 
 
@@ -1102,6 +1112,10 @@ def build_criteria(
     n_parts, n_splitters = count_parts(table)
     counters = main["counters"]
     n_spots = sum(len(v) for v in spots.values())
+    fence_gap, fence_cpu = 0.0, 0.0
+    if fence:
+        fence_gap = fence["fence_ms"]["p50"] - fence["gpu_busy_ms"]["p50"]
+        fence_cpu = fence["trace_submit_cpu_ms"]["p50"] + fence["render_cpu_ms"]["p50"]
     criteria = [
         common.Criterion(
             "프레임 간격 p95 (끌기, 실제 창, vsync 끔)",
@@ -1122,13 +1136,22 @@ def build_criteria(
             "계획의 on_submitted_work_done은 wgpu 0.32에서 TypeError. 대신 제출마다 타임스탬프. 공식 측정 전까지 잠정",
         ),
         common.Criterion(
-            "펜스로 잰 프레임 시작부터 GPU 완료까지 p95",
-            fence["fence_ms"]["p95"] if fence else "미측정",
-            LIMIT_MS,
+            "시계 대조: 펜스 p50 - GPU 타임스탬프 p50 ≥ 0 (펜스가 GPU 시간을 담는다)",
+            fence_gap if fence else "미측정",
+            0.0,
+            ">=",
+            "fence",
+            "ms",
+            "타임스탬프 눈금이 크게 틀리면 음수가 된다",
+        ),
+        common.Criterion(
+            "시계 대조: 펜스 p50 - GPU 타임스탬프 p50 ≤ CPU 기록 p50",
+            fence_gap if fence else "미측정",
+            fence_cpu,
             "<=",
             "fence",
             "ms",
-            "계획의 시계에 가장 가까운 대조. 읽기가 들어가고 CPU와 GPU가 직렬이 된다. 공식 측정 전까지 잠정",
+            "타임스탬프 눈금이 작게 틀리면 CPU 몫보다 커진다",
         ),
         common.Criterion(
             "vsync 켬: 놓친 vblank (200프레임의 5 %까지)",
@@ -1331,7 +1354,9 @@ def build_notes(
             f"프레임 시작부터 GPU 완료까지 p50 {fence['fence_ms']['p50']:.1f}, p95 {fence['fence_ms']['p95']:.1f} ms. "
             f"같은 실행의 GPU 타임스탬프 p50 {fence['gpu_busy_ms']['p50']:.1f}, "
             f"p95 {fence['gpu_busy_ms']['p95']:.1f} ms. "
-            "펜스 값에는 CPU가 렌더를 기록하는 시간이 들어 있어 위쪽 경계다."
+            "펜스는 CPU가 프레임을 기록하는 시간과 펜스 자체의 복사·map을 담고 CPU와 GPU를 직렬로 만들어(그 실행은 "
+            f"{fence['fps']:.1f} fps) GPU 시간이 아니므로 16.7 ms 판정에 쓰지 않고 타임스탬프 대조에만 쓴다. "
+            "펜스를 계획의 시계로 본다면 이 값이 판정값이다: 리드 판단 필요."
         )
     vsync = runs.get("vsync")
     if vsync:
