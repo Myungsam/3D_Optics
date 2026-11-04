@@ -434,6 +434,25 @@ def test_branching_tree_of_a_mach_zehnder(device):
     assert result["nonzero_pos_fraction"] > 0.5
 
 
+def test_signature_is_the_chain_of_event_codes(device):
+    """A path's signature on either tracer is ``signature_of`` its codes, so a table gives the expected key."""
+    b = fg.TableBuilder()
+    b.splitter("S", (0.0, 0.0, 0.0), (0.0, 1.0, -1.0), 5.0, r=0.25)
+    b.detector("T", (0.0, 0.0, 20.0), (0.0, 0.0, -1.0), 5.0)
+    b.detector("R", (0.0, 20.0, 0.0), (0.0, -1.0, 0.0), 5.0)
+    table = b.build()
+    pos, direction = np.array([[0.0, 0.0, -10.0]]), np.array([[0.0, 0.0, 1.0]])
+    transmitted = fg.signature_of([int(fg.surface_code(0, fg.V_THROUGH)), int(fg.surface_code(1, fg.V_ABSORB))])
+    reflected = fg.signature_of([int(fg.surface_code(0, fg.V_REFLECT)), int(fg.surface_code(2, fg.V_ABSORB))])
+    cpu = fg.cpu_trace(table, pos, direction)
+    assert set(cpu.sig[cpu.code & 3 == fg.V_ABSORB].tolist()) == {transmitted, reflected}
+    assert cpu.power[cpu.sig == transmitted][0] == pytest.approx(0.75)
+    assert cpu.power[cpu.sig == reflected][0] == pytest.approx(0.25)
+    events, _, _ = gpu_trace(device, table, pos, direction)
+    stopped = events[(events["tag"][:, 2] & 3) == fg.V_ABSORB]
+    assert set(stopped["tag"][:, 1].tolist()) == {transmitted, reflected}
+
+
 def test_splitter_power_and_depth_limits(device):
     """Two mirrors facing a splitter in a cavity would never end: min_power and max_depth stop it, on both tracers."""
     b = fg.TableBuilder()

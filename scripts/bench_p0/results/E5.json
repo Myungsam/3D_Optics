@@ -1,0 +1,781 @@
+{
+ "exp": "E5",
+ "verdict": "사용자 보고",
+ "summary_ko": "z 최대 3.7e-05 mm; 기울기 초과 2건(TOROIDAL 45-940 S1 @ origin, TOROIDAL 45-940 S2 @ origin tilted); Newton 최대 3회; f32 위치 최대 1.51e-04 mm, OPL RMS 0.083, 최대 0.437 파장; 서명 일치 1.00000; 추적 p95 7.1 ms(잠정)",
+ "criteria": [
+  {
+   "name": "WGSL sag z (같은 입력, 균일 10만 점)",
+   "case": "STANDARD LA1131 S1 @ origin tilted",
+   "value": 1.2173824730510319e-06,
+   "limit": 0.0001,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "WGSL sag 기울기 (같은 입력, 균일 10만 점)",
+   "case": "STANDARD LA1131 S1 @ origin tilted",
+   "value": 1.706368312204276e-07,
+   "limit": 0.0001,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "Newton sag 평가 횟수 최대 (30° 이내)",
+   "case": "STANDARD LA1131 S1",
+   "value": 1,
+   "limit": 8,
+   "op": "<=",
+   "unit": "회",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "한도 8회로 잃은 교점 (한도 32회 대비)",
+   "case": "STANDARD LA1131 S1",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "개",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "WGSL sag z (같은 입력, 균일 10만 점)",
+   "case": "EVENASPH AL100200G S1 @ +500 tilted",
+   "value": 4.0103221685683366e-06,
+   "limit": 0.0001,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "WGSL sag 기울기 (같은 입력, 균일 10만 점)",
+   "case": "EVENASPH AL100200G S1 @ origin tilted",
+   "value": 1.0689764295968018e-07,
+   "limit": 0.0001,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "Newton sag 평가 횟수 최대 (30° 이내)",
+   "case": "EVENASPH AL100200G S1",
+   "value": 3,
+   "limit": 8,
+   "op": "<=",
+   "unit": "회",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "한도 8회로 잃은 교점 (한도 32회 대비)",
+   "case": "EVENASPH AL100200G S1",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "개",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "WGSL sag z (같은 입력, 균일 10만 점)",
+   "case": "ODDASPHE AX2510-A S2 @ -500 tilted",
+   "value": 4.5928350678181573e-07,
+   "limit": 0.0001,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "WGSL sag 기울기 (같은 입력, 균일 10만 점)",
+   "case": "ODDASPHE AX2510-A S2 @ -500 tilted",
+   "value": 3.743192295013742e-08,
+   "limit": 0.0001,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "Newton sag 평가 횟수 최대 (30° 이내)",
+   "case": "ODDASPHE AX2510-A S2",
+   "value": 3,
+   "limit": 8,
+   "op": "<=",
+   "unit": "회",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "한도 8회로 잃은 교점 (한도 32회 대비)",
+   "case": "ODDASPHE AX2510-A S2",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "개",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "WGSL sag z (같은 입력, 균일 10만 점)",
+   "case": "TOROIDAL 45-940 S1 @ origin",
+   "value": 2.9686469289025297e-05,
+   "limit": 0.0001,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "WGSL sag 기울기 (같은 입력, 균일 10만 점)",
+   "case": "TOROIDAL 45-940 S1 @ origin",
+   "value": 8.367090790492966,
+   "limit": 0.0001,
+   "op": "<=",
+   "unit": "",
+   "passed": false,
+   "note": ""
+  },
+  {
+   "name": "Newton sag 평가 횟수 최대 (30° 이내)",
+   "case": "TOROIDAL 45-940 S1",
+   "value": 1,
+   "limit": 8,
+   "op": "<=",
+   "unit": "회",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "한도 8회로 잃은 교점 (한도 32회 대비)",
+   "case": "TOROIDAL 45-940 S1",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "개",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "WGSL sag z (같은 입력, 균일 10만 점)",
+   "case": "TOROIDAL 45-940 S2 @ origin tilted",
+   "value": 3.6685969754923775e-05,
+   "limit": 0.0001,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "WGSL sag 기울기 (같은 입력, 균일 10만 점)",
+   "case": "TOROIDAL 45-940 S2 @ origin tilted",
+   "value": 10.318399474343778,
+   "limit": 0.0001,
+   "op": "<=",
+   "unit": "",
+   "passed": false,
+   "note": ""
+  },
+  {
+   "name": "Newton sag 평가 횟수 최대 (30° 이내)",
+   "case": "TOROIDAL 45-940 S2",
+   "value": 1,
+   "limit": 8,
+   "op": "<=",
+   "unit": "회",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "한도 8회로 잃은 교점 (한도 32회 대비)",
+   "case": "TOROIDAL 45-940 S2",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "개",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "서명 일치 (기준 장면 최소)",
+   "case": "말단 경로 기준",
+   "value": 1.0,
+   "limit": 0.999,
+   "op": ">=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "OPL RMS, 시드 대비",
+   "case": "S-L-AL",
+   "value": 0.08346778637283238,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "파장",
+   "passed": false,
+   "note": "시드는 원점 근처 LA1131 시제품 값. 넘으면 계획의 복구(측정 × 1.5)"
+  },
+  {
+   "name": "OPL 최대, 시드 대비",
+   "case": "S-L-AL",
+   "value": 0.4370182690064281,
+   "limit": 0.019,
+   "op": "<=",
+   "unit": "파장",
+   "passed": false,
+   "note": "시드는 원점 근처 LA1131 시제품 값. 넘으면 계획의 복구(측정 × 1.5)"
+  },
+  {
+   "name": "제안 위치 상한 ≤ 표시 1 px (가장 작은 기준 장면을 창에 맞춘 보기)",
+   "case": "",
+   "value": 0.00023,
+   "limit": 0.164284004600776,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "창 짧은 변 1080 px 가정(계획에 없음)"
+  },
+  {
+   "name": "E4 기준 유지: 추적 시간 p95 (20만 광선, 부품 10, 분할기 2, 표시 2만)",
+   "case": "",
+   "value": 7.09954006015323,
+   "limit": 16.7,
+   "op": "<=",
+   "unit": "ms",
+   "passed": true,
+   "note": "공식 측정 전까지 잠정, 렌더링 제외; 프레임 전체는 E4가 판정"
+  }
+ ],
+ "recovery": [
+  "AC-26 상한 = 측정 × 1.5 (계획 409): 기준 장면의 경로가 시드 장면보다 길다"
+ ],
+ "proposals": {
+  "ac26.max_pos_mm": 0.00023,
+  "ac26.max_opl_rms_waves": 0.13,
+  "ac26.max_opl_waves": 0.66,
+  "ac26.min_signature_agreement": 0.999,
+  "ac27.max_z_mm": 0.0001,
+  "ac27.max_slope": 0.0001,
+  "ac27.slope_gate_max_abs_g": 5,
+  "ac27.max_normal_rad": 3.7e-05
+ },
+ "negative_controls": [
+  {
+   "name": "LA1131 곡률 +0.1 %",
+   "expected": "z > 0.0001",
+   "observed": "z = 3.851e-03",
+   "ok": true
+  },
+  {
+   "name": "AL100200G PARM 3 누락",
+   "expected": "z > 0.0001",
+   "observed": "z = 1.087e-02",
+   "ok": true
+  },
+  {
+   "name": "AX2510-A 원뿔 계수 +0.1 %",
+   "expected": "z > 0.0001",
+   "observed": "z = 2.239e-03",
+   "ok": true
+  },
+  {
+   "name": "45-940 곡률 +0.1 %",
+   "expected": "z > 0.0001",
+   "observed": "z = 4.409e-02",
+   "ok": true
+  },
+  {
+   "name": "WGSL EVENASPH 기울기 2배 인자 누락",
+   "expected": "기울기 > 0.0001, z는 그대로",
+   "observed": "기울기 = 1.243e-02, z = 3.926e-06",
+   "ok": true
+  },
+  {
+   "name": "WGSL STANDARD 기울기 부호 없는 x 대신 y",
+   "expected": "기울기 > 0.0001, z는 그대로",
+   "observed": "기울기 = 8.005e-01, z = 9.893e-07",
+   "ok": true
+  },
+  {
+   "name": "Newton 한도 1회(AL100200G)",
+   "expected": "한도 때문에 잃은 교점 > 0",
+   "observed": "19881개",
+   "ok": true
+  },
+  {
+   "name": "±500 mm 부품을 옆으로 1 µm 이동(LA1131)",
+   "expected": "z > 0.0001",
+   "observed": "z = 5.668e-04",
+   "ok": true
+  },
+  {
+   "name": "origin_lo를 뺌(45-940, ±500 mm, 기울임)",
+   "expected": "z 오차가 3배 이상 커짐",
+   "observed": "z = 8.863e-04 (origin_lo 있으면 8.844e-06)",
+   "ok": true
+  },
+  {
+   "name": "f32과 f64가 비트까지 같지 않음(자기 비교 방지)",
+   "expected": "오차 > 0인 점의 비율 > 0.5",
+   "observed": "1.000",
+   "ok": true
+  },
+  {
+   "name": "M_A를 법선으로 1 µm 이동",
+   "expected": "위치 > 제안 상한 2.30e-04 mm",
+   "observed": "위치 = 2.035e-03 mm",
+   "ok": true
+  },
+  {
+   "name": "BS2를 거울로 바꿈",
+   "expected": "서명 일치 < 0.999",
+   "observed": "0.5000",
+   "ok": true
+  },
+  {
+   "name": "LA1131 굴절률 +0.1 %",
+   "expected": "OPL 최대 > 제안 상한 0.660 파장",
+   "observed": "1.499 파장",
+   "ok": true
+  },
+  {
+   "name": "WGSL Snell 비율 +0.1 %",
+   "expected": "위치 > 제안 상한 2.30e-04 mm",
+   "observed": "위치 = 6.161e-03 mm",
+   "ok": true
+  }
+ ],
+ "checked_range": {
+  "kinds": [
+   "STANDARD LA1131 S1",
+   "EVENASPH AL100200G S1",
+   "ODDASPHE AX2510-A S2",
+   "TOROIDAL 45-940 S1",
+   "TOROIDAL 45-940 S2"
+  ],
+  "placements_mm": {
+   "origin": {
+    "position": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ]
+   },
+   "origin tilted": {
+    "position": [
+     0.0,
+     0.0,
+     0.0
+    ],
+    "axis": [
+     1.0,
+     2.0,
+     3.0
+    ]
+   },
+   "z +500": {
+    "position": [
+     0.0,
+     0.0,
+     499.93
+    ],
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ]
+   },
+   "z -500": {
+    "position": [
+     0.0,
+     0.0,
+     -499.93
+    ],
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ]
+   },
+   "xyz +500": {
+    "position": [
+     499.93,
+     499.87,
+     499.81
+    ],
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ]
+   },
+   "xyz -500": {
+    "position": [
+     -499.93,
+     -499.87,
+     -499.81
+    ],
+    "axis": [
+     0.0,
+     0.0,
+     1.0
+    ]
+   },
+   "+500 tilted": {
+    "position": [
+     499.93,
+     -499.87,
+     499.81
+    ],
+    "axis": [
+     1.0,
+     2.0,
+     3.0
+    ]
+   },
+   "-500 tilted": {
+    "position": [
+     -499.93,
+     499.87,
+     -499.81
+    ],
+    "axis": [
+     -2.0,
+     1.0,
+     2.0
+    ]
+   }
+  },
+  "points_per_case": {
+   "uniform": 100000,
+   "rim": 20000,
+   "vertex": 20000
+  },
+  "newton_rays": {
+   "n": 100000,
+   "theta_deg": [
+    30,
+    60
+   ],
+   "distance_mm": [
+    1,
+    1000
+   ]
+  },
+  "scenes": [
+   "S-Mich-L a=1",
+   "S-Mich-L a=0.1",
+   "S-MZ-L a=1",
+   "S-T a=1",
+   "S-S",
+   "S-S far",
+   "S-D L=10",
+   "S-L",
+   "S-L-AL",
+   "S-ML",
+   "S-L-B",
+   "S-TS",
+   "S-EV",
+   "S-LI",
+   "S-ML @500",
+   "S-MZ-L a=1 @500",
+   "S-L @500",
+   "S-LI @500"
+  ],
+  "rays_per_scene": 100000,
+  "not_checked": [
+   "구면·비구면을 두 번 지나는 현의 둘째 근 탐색(FastRays에 없음, plan 168은 PreciseRays 전용)",
+   "두께 0 면 순서 규칙(plan 164): t > -T_EPS 허용만, 부품 내 순서는 미구현",
+   "ODDASPHE r < 1e-6 mm, 정확한 꼭짓점 1점 외",
+   "광축에서 60°를 넘는 Newton 광선",
+   "NVIDIA·AMD (이 PC에 없음)"
+  ]
+ },
+ "timing": {
+  "official": false,
+  "samples_ms": [
+   7.3454000521451235,
+   6.1172000132501125,
+   5.855600000359118,
+   6.84070005081594,
+   5.510500050149858,
+   5.832800059579313,
+   5.27449999935925,
+   5.843100021593273,
+   5.650800070725381,
+   5.55920007172972,
+   5.860799923539162,
+   5.933700012974441,
+   5.913199973292649,
+   5.725499941036105,
+   5.885899998247623,
+   5.853999988175929,
+   7.541000028140843,
+   5.859500030055642,
+   6.443999940529466,
+   5.7518999092280865,
+   5.690700025297701,
+   5.587600055150688,
+   5.526400054804981,
+   5.61089999973774,
+   6.737199961207807,
+   5.743799963966012,
+   5.7900999672710896,
+   5.6368999648839235,
+   5.4293000139296055,
+   5.2535999566316605,
+   5.509200040251017,
+   5.256499978713691,
+   5.196199985221028,
+   5.371300037950277,
+   5.303999991156161,
+   5.937900044955313,
+   7.08660006057471,
+   5.694899940863252,
+   5.611000000499189,
+   7.007800042629242
+  ],
+  "p95_ms": 7.09954006015323,
+  "max_ms": 7.541000028140843,
+  "median_ms": 5.747849936597049,
+  "gpu": true,
+  "power": {
+   "source": "AC",
+   "battery_percent": 77
+  },
+  "lock_wait_s": 0.0,
+  "cpu_other_before": null,
+  "cpu_other_after": null,
+  "adapter": "Intel(R) Arc(TM) 140V GPU (16GB) | Vulkan",
+  "first_frame_ms": 18.828100059181452,
+  "fence_median_ms": 0.3665999975055456,
+  "depth_32_median_ms": 5.594950052909553,
+  "counters": {
+   "out_count": 0,
+   "seg_count": 361053,
+   "event_count": 0,
+   "total_rays": 3410186,
+   "max_generation": 800000,
+   "escaped": 403485,
+   "absorbed": 396499,
+   "vignetted": 0,
+   "rim_absorbed": 16,
+   "medium_mismatch": 0,
+   "depth_limited": 0,
+   "low_power": 0,
+   "tir": 0,
+   "ray_overflow": 0,
+   "newton_failed": 0,
+   "max_newton": 2,
+   "rays_traced": 3610186
+  },
+  "n_roots": 200000,
+  "n_display": 20000
+ },
+ "params": {
+  "sizes": {
+   "uniform": 100000,
+   "rim": 20000,
+   "vertex": 20000
+  },
+  "n_rays": 100000,
+  "t_eps_f32_mm": 0.0002,
+  "newton_tol_f32_mm": 1e-05,
+  "worst_scene": {
+   "pos_max_mm": 0.00015063648329142825,
+   "opl_rms_waves": 0.08346778637283238,
+   "opl_max_waves": 0.4370182690064281,
+   "dir_max": 1.5704292911589022e-06
+  },
+  "limits": {
+   "pos": 0.00023,
+   "opl_rms": 0.13,
+   "opl_max": 0.66
+  },
+  "facts": {
+   "g_min_grad_fail": 8.137344343988845,
+   "rod_g_min_input_floor_above_limit": 13.565321146663909,
+   "normal_max_uniform_rad": 2.4360624877237154e-05,
+   "normal_max_any_rad": 4.695093286578171e-05,
+   "z_max_any_stratum_mm": 7.049796961644539e-05,
+   "z_e2e_max_mm": {
+    "STANDARD LA1131 S1": 1.9191315438593648e-05,
+    "EVENASPH AL100200G S1": 2.4235876091793784e-05,
+    "ODDASPHE AX2510-A S2": 6.323378070494101e-06,
+    "TOROIDAL 45-940 S1": 0.004622456055430213,
+    "TOROIDAL 45-940 S2": 0.0021354412061305172
+   },
+   "n_z_e2e_fail": {
+    "STANDARD LA1131 S1": 0,
+    "EVENASPH AL100200G S1": 0,
+    "ODDASPHE AX2510-A S2": 0,
+    "TOROIDAL 45-940 S1": 405,
+    "TOROIDAL 45-940 S2": 395
+   },
+   "n_grad_fail": {
+    "STANDARD LA1131 S1": [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "EVENASPH AL100200G S1": [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "ODDASPHE AX2510-A S2": [
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "TOROIDAL 45-940 S1": [
+     128,
+     239,
+     128,
+     128,
+     131,
+     128,
+     212,
+     211
+    ],
+    "TOROIDAL 45-940 S2": [
+     128,
+     277,
+     128,
+     128,
+     131,
+     128,
+     218,
+     223
+    ]
+   },
+   "grad_max_vertex": {
+    "STANDARD LA1131 S1": 7.438516878843782e-09,
+    "EVENASPH AL100200G S1": 1.5348206143517285e-09,
+    "ODDASPHE AX2510-A S2": 3.40523931829928e-08,
+    "TOROIDAL 45-940 S1": 1.3377420027271825e-07,
+    "TOROIDAL 45-940 S2": 1.2251995684664507e-07
+   }
+  },
+  "demo_scene": {
+   "pos_max_mm": 0.03831749221070904,
+   "pos_p99_mm": 0.0002446557512404966,
+   "dir_max": 0.0006902610980638586,
+   "opl_rms_waves": 0.07594323210916212,
+   "opl_max_waves": 32.02060334114518,
+   "terminal_agreement": 0.9999975
+  },
+  "seed_scene": {
+   "pos_max_mm": 4.456011081346276e-06,
+   "opl_rms_waves": 0.00221620548583807,
+   "opl_max_waves": 0.012259149828721371
+  }
+ },
+ "notes_ko": [
+  "45-940은 막대 렌즈(R = 1.5 mm = 반구경)라 림에서 기울기가 무한대로 간다. 기울기 오차가 1e-4를 넘는 점은 균일 10만 점 중 128~277점이고, 실패가 시작되는 가장 작은 |g|는 8.1이다. f32 위치의 반 ulp 안에서 참 기울기가 이미 1e-4 넘게 변하는 경계가 |g| ≈ 13.6이므로, 그 위에서는 위치가 f32인 한 기울기를 이 상한까지 정할 수 없다.",
+  "같은 점의 단위 법선 각도 오차는 균일 표본 최대 2.44e-05 rad, 림 표본까지 최대 4.70e-05 rad이다. 추적은 법선을 쓰므로 기울기가 발산해도 안정하다. 결정 필요: AC-27의 기울기를 |g| 제한 구간에만 적용하고 그 밖은 법선 각도로 판정할지(proposals의 ac27.slope_gate_max_abs_g, ac27.max_normal_rad).",
+  "입력 반올림까지 포함한 z(반올림 전 점과 비교)는 45-940 최대 4.62e-03 mm, 초과 405점(±500 mm, 위치 반올림 × 기울기). 나머지 종은 LA1131 1.92e-05, AL100200G 2.42e-05, AX2510-A 6.32e-06 mm.",
+  "원뿔 꼭짓점(AX2510-A): 꼭짓점 표본(r ≥ 1e-6 mm)의 기울기 오차 최대 3.41e-08. r = 0에서 기울기는 정의상 0이고 방향은 불연속이다.",
+  "위치 상한 제안 2.30e-04 mm: 작은 부품 확대(45-940 높이 3 mm가 창 높이, 1 px = 2.78e-03 mm)에서 0.08 px, S-LI 검출면 ±0.15 mm 확대(1 px = 2.78e-04 mm)에서 0.83 px.",
+  "OPL 비교는 경로(서명, 면)마다 평균을 뺀 값이고 최대는 S-L-AL이다. OPL이 1024 mm를 넘으면 f32의 1 ulp는 1.2e-4 mm(0.6328 µm에서 0.19 파장)이고, 45° 면에서는 횡 오차가 그대로 OPL 차이가 된다. 시드 장면(LA1131, r = 10 mm, 상면까지 약 50 mm, 면이 모두 광축에 수직)을 이 추적기로 다시 재면 RMS 0.0022, 최대 0.0123 파장이다(시드 0.005, 0.019). f32 OPL은 표시 전용이다(spec L62).",
+  "demo_scene(기준 장면 아님, 원뿔 꼭짓점과 막대 림 포함): 위치 최대 3.83e-02 mm(99 % 2.45e-04), 방향 최대 6.90e-04, OPL 최대 32.02 파장, 서명 일치 0.999997. 방향 오차는 AX2510-A S2에서 1.59e-04, 45-940 S2에서 6.90e-04로 생기고(원뿔 꼭짓점, 막대 림), LA1131 S2에서는 6.10e-07이다.",
+  "Intel Vulkan 드라이버는 (p - hi) - lo를 p - (hi + lo)로 재결합한다: GPU 지역 좌표가 재결합한 식의 f32 재현과 1 ulp로 일치하고 원래 식과는 1e-5 mm 달랐다. 그래서 잔차를 회전 뒤 지역 좌표에서 뺀다(intersect.wgsl to_local, 대조 origin_lo). 다른 GPU는 미검증이다.",
+  "wgpu 0.32.0의 queue.on_submitted_work_done은 TypeError를 낸다(_api.py:4083 콜백 인자 3개, webgpu.h:1468은 4개). 시간은 4바이트 복사·매핑 펜스로 끝낸다(fence_median_ms). 계획 408의 측정법이므로 E4가 알아야 한다."
+ ],
+ "env": {
+  "git_commit": "42446fdcceb2ad117bc169f3b5d79822deeb75a5",
+  "git_dirty": false,
+  "python": "3.12.10",
+  "numpy": "2.5.4",
+  "scipy": "1.18.1",
+  "pygfx": "0.17.0",
+  "wgpu": "0.32.0",
+  "rendercanvas": "2.7.2",
+  "cadquery_ocp": "8.0.1.1.0",
+  "optray_file": "C:\\Users\\watqd\\AppData\\Local\\optray\\worktrees\\p0-wgsl\\src\\optray\\__init__.py",
+  "optray_in_repo": true,
+  "cpu": "Intel(R) Core(TM) Ultra 7 258V",
+  "cpu_logical": 8,
+  "cpu_physical": 8,
+  "ram_total_gb": 31.51043701171875,
+  "ram_available_gb": 13.715267181396484,
+  "power": {
+   "source": "AC",
+   "battery_percent": 77
+  },
+  "cpu_other": {
+   "others_pct": 53.41634556386677,
+   "window_s": 0.5,
+   "n_processes": 782,
+   "n_denied": 2,
+   "top": [
+    {
+     "pid": 23884,
+     "name": "python.exe",
+     "pct": 12.438950911214011
+    },
+    {
+     "pid": 27484,
+     "name": "python.exe",
+     "pct": 12.351246921683343
+    },
+    {
+     "pid": 46084,
+     "name": "python.exe",
+     "pct": 6.79783602443223
+    },
+    {
+     "pid": 34184,
+     "name": "MsMpEng.exe",
+     "pct": 3.8878565507285447
+    },
+    {
+     "pid": 25736,
+     "name": "python.exe",
+     "pct": 3.5916264286202315
+    }
+   ]
+  },
+  "quick": false,
+  "official": false,
+  "time_utc": "2026-11-04T11:11:59+00:00",
+  "checkpoints": {
+   "E5.jsonl": {
+    "entries": 307,
+    "hits": 80,
+    "puts": 103,
+    "hit_commits": [
+     "42446fdcceb2ad117bc169f3b5d79822deeb75a5"
+    ]
+   }
+  }
+ }
+}
