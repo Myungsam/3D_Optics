@@ -55,6 +55,7 @@ from tests.data import bench_scenes as bs
 from tests.data.bench_scenes import Scene
 
 REV = "sd-1"  # goes in every checkpoint key, with the driver's
+SCORE_REV = "demod2"  # e2_samples.score's v_demod_usage is job vs reference through one estimator: frames scored again
 EXP = "E2.S-D"
 EXTRA = "E2.S-D.extra"
 PREFIX = "S-D: "  # this script's criteria and controls, replaced on a re-run
@@ -192,7 +193,7 @@ def table_constants() -> dict[str, float]:
 
 
 def frame_row(ckpt: common.Checkpoint, label: str, scene: Scene, config: JobConfig, tag: str) -> dict[str, Any]:
-    key = {"rev": [e2.REV, REV], "frame": label, "tag": tag, "config": config.key()}
+    key = {"rev": [e2.REV, REV], "score": SCORE_REV, "frame": label, "tag": tag, "config": config.key()}
     found = ckpt.get(key)
     if found is None:
         run = e2.run_case(e2.Case(0, label, scene), config, e2.reference_maps(scene))
@@ -668,9 +669,15 @@ def case_notes() -> list[str]:
         grids += f", L3 규칙 {rule.get('decision')} ({rule.get('excursion_given_rad', float('nan')):.1e} rad)"
         margin = f"V 사용률 {score['v_pixel_usage']:.4f}, 세기 rel L2 {score['i_rel_l2_ref']:.2e}"
         ladder = "; ".join(lost) or "없음 (바닥까지 통과)"
+        detector = "; ".join(
+            f"{r['value']}²: |I| {r['change']['i_rel_l2']:.1e}, V {r['change']['v_usage']:.3f}, "
+            f"면적 {r['change']['area_usage']:.3f}"
+            for r in case["table"]
+            if r["factor"] == "det_n"
+        )
         notes.append(
             f"{NOTE_CASE} {case['label']}: {grids}. 조밀 기준 대비 {margin}; 잠정 {row['wall_s']:.2f} s. "
-            f"탈락한 사다리: {ladder}"
+            f"검출 행 {detector}. 탈락한 사다리: {ladder}"
         )
     if detail["direct"]:
         notes.append(
