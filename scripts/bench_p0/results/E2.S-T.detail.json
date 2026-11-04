@@ -394,161 +394,35 @@
     {
      "factor": "det_n",
      "value": 512,
-     "config": {
-      "field_n": 512,
-      "det_n": 512,
-      "levels": [
-       "L2",
-       "L4"
-      ],
-      "delta_sigma_div": 2.0,
-      "n_sigma": null,
-      "n_env": null,
-      "m": null,
-      "surface_model": "straight",
-      "promote": true,
-      "order": 3,
-      "defect": null,
-      "allow_tilt_violation": false,
-      "lut_per_fwhm": 64
-     },
      "det_n": 512,
-     "n_sigma": 22,
-     "n_sigma_rule": 12,
-     "n_nodes": 22,
-     "m": [
-      1,
-      1
-     ],
-     "rule": {
-      "x": null,
-      "y": null,
-      "w_detector_mm": 0.0
-     },
-     "d_max": {
-      "0,1": {
-       "d_max_um": 1.599729538763962e-11,
-       "raw_um": 1.599729538763962e-11,
-       "d_g_um": 0.0,
-       "d_spread_um": 0.0,
-       "window_um": 49.54151765827633
-      }
-     },
-     "field_tilt_rad": 0.0,
-     "field_dx_mm": 0.029332081948875627,
-     "n_replays": 0,
-     "n_builds": 46,
-     "seconds": {
-      "plan_paths": 0.15374999993946403,
-      "build": 11.765916799544357,
-      "trace": 0.09392700006719679,
-      "nyquist": 0.003784900065511465,
-      "lut": 2.900022082030773e-06,
-      "compose": 2.5129021004540846,
-      "total": 14.990472599980421
-     },
-     "warnings": {},
-     "defects": [],
-     "rejected": [],
-     "zero_mutual": false,
-     "intensity_untrusted": false,
-     "interp_hits": 44,
-     "interp_misses": 2,
-     "tau_residual_um": 0.0,
-     "score": {
-      "i_rel_l2_ref": 0.00023410010786976355,
-      "v_pixel_usage": 0.006350447775757172,
-      "v_pixel_max_err": 0.00012699282628891861,
-      "v_pixel_n": 421,
-      "v_pixel_usage_dim": 0.006350447775762725,
-      "v_pixel_lit_max": 1.0000000000000004,
-      "v_pixel_lit_max_ref": 0.9998730071738618
-     },
-     "wall_s": 14.990472599980421,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
      "change": {
-      "i_rel_l2": 0.0,
-      "v_usage": 0.0,
-      "v_max_err": 0.0
+      "i_rel_l2": 6.339005400158255e-08,
+      "v_usage": 4.996003610813207e-14,
+      "v_max_err": 9.992007221626409e-16,
+      "area_usage": 0.0
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 6.420562949304719e-05,
+      "i_rel_l2_fourier": 6.782892911340315e-08
      }
     },
     {
      "factor": "det_n",
      "value": 256,
-     "config": {
-      "field_n": 512,
-      "det_n": 256,
-      "levels": [
-       "L2",
-       "L4"
-      ],
-      "delta_sigma_div": 2.0,
-      "n_sigma": null,
-      "n_env": null,
-      "m": null,
-      "surface_model": "straight",
-      "promote": true,
-      "order": 3,
-      "defect": null,
-      "allow_tilt_violation": false,
-      "lut_per_fwhm": 64
-     },
      "det_n": 256,
-     "n_sigma": 22,
-     "n_sigma_rule": 12,
-     "n_nodes": 22,
-     "m": [
-      1,
-      1
-     ],
-     "rule": {
-      "x": null,
-      "y": null,
-      "w_detector_mm": 0.0
-     },
-     "d_max": {
-      "0,1": {
-       "d_max_um": 1.599729538763962e-11,
-       "raw_um": 1.599729538763962e-11,
-       "d_g_um": 0.0,
-       "d_spread_um": 0.0,
-       "window_um": 49.54151765827633
-      }
-     },
-     "field_tilt_rad": 0.0,
-     "field_dx_mm": 0.029332081948875627,
-     "n_replays": 0,
-     "n_builds": 46,
-     "seconds": {
-      "plan_paths": 0.12728170002810657,
-      "build": 10.663119499804452,
-      "trace": 0.07579810009337962,
-      "nyquist": 0.003252500086091459,
-      "lut": 3.8000289350748062e-06,
-      "compose": 0.9664904003730044,
-      "total": 11.9548238000134
-     },
-     "warnings": {},
-     "defects": [],
-     "rejected": [],
-     "zero_mutual": false,
-     "intensity_untrusted": false,
-     "interp_hits": 44,
-     "interp_misses": 2,
-     "tau_residual_um": 0.0,
-     "score": {
-      "i_rel_l2_ref": 0.00023410010786976355,
-      "v_pixel_usage": 0.006350447775757172,
-      "v_pixel_max_err": 0.00012699282628891861,
-      "v_pixel_n": 421,
-      "v_pixel_usage_dim": 0.006350447775762725,
-      "v_pixel_lit_max": 1.0000000000000004,
-      "v_pixel_lit_max_ref": 0.9998730071738618
-     },
-     "wall_s": 11.9548238000134,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
      "change": {
-      "i_rel_l2": 0.0,
-      "v_usage": 0.0,
-      "v_max_err": 0.0
+      "i_rel_l2": 8.499008104619694e-08,
+      "v_usage": 6.106226635438363e-14,
+      "v_max_err": 1.2212453270876722e-15,
+      "area_usage": 0.0
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.0002734188779973828,
+      "i_rel_l2_fourier": 8.951109377229385e-08
      }
     },
     {
@@ -1201,6 +1075,25 @@
       "v_max_err": 6.661338147750939e-16
      }
     }
+   ],
+   "det_controls": [
+    {
+     "title": "16²",
+     "failed": true,
+     "det_n": 16,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
+     "change": {
+      "i_rel_l2": 0.003827514343202295,
+      "v_usage": 6.106226635438363e-14,
+      "v_max_err": 1.2212453270876722e-15,
+      "area_usage": 0.0
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.06775741790280404,
+      "i_rel_l2_fourier": 2.2090119516680678e-05
+     }
+    }
    ]
   },
   {
@@ -1619,171 +1512,35 @@
     {
      "factor": "det_n",
      "value": 512,
-     "config": {
-      "field_n": 512,
-      "det_n": 512,
-      "levels": [
-       "L2",
-       "L4"
-      ],
-      "delta_sigma_div": 2.0,
-      "n_sigma": null,
-      "n_env": null,
-      "m": null,
-      "surface_model": "straight",
-      "promote": true,
-      "order": 3,
-      "defect": null,
-      "allow_tilt_violation": false,
-      "lut_per_fwhm": 64
-     },
      "det_n": 512,
-     "n_sigma": 24,
-     "n_sigma_rule": 13,
-     "n_nodes": 24,
-     "m": [
-      1,
-      1
-     ],
-     "rule": {
-      "x": null,
-      "y": null,
-      "w_detector_mm": 0.0
-     },
-     "d_max": {
-      "0,1": {
-       "d_max_um": 3.018749874638582,
-       "raw_um": 3.018749874638582,
-       "d_g_um": 0.018750001909211278,
-       "d_spread_um": 0.0,
-       "window_um": 49.54151765827633
-      }
-     },
-     "field_tilt_rad": 0.0,
-     "field_dx_mm": 0.029332081948875627,
-     "n_replays": 0,
-     "n_builds": 50,
-     "seconds": {
-      "plan_paths": 0.1300079000648111,
-      "build": 10.868440699880011,
-      "trace": 0.08215969998855144,
-      "nyquist": 0.0037764000007882714,
-      "lut": 3.300025127828121e-06,
-      "compose": 2.3986142998328432,
-      "total": 13.87380179995671
-     },
-     "warnings": {},
-     "defects": [],
-     "rejected": [],
-     "zero_mutual": false,
-     "intensity_untrusted": false,
-     "interp_hits": 48,
-     "interp_misses": 2,
-     "tau_residual_um": 0.0,
-     "score": {
-      "i_rel_l2_ref": 0.0004957038538891964,
-      "v_pixel_usage": 0.008440675827746663,
-      "v_pixel_max_err": 0.00016857568501771336,
-      "v_pixel_n": 236,
-      "v_pixel_usage_dim": 0.012010492443267512,
-      "v_pixel_lit_max": 0.9999846786616738,
-      "v_pixel_lit_max_ref": 0.9999817646111177,
-      "fringe_period_um": 1059.3311596374208,
-      "fringe_method": "phase_fit",
-      "fringe_period_ref_um": 1060.0000110416668,
-      "fringe_period_dev": 0.0006309918842252528,
-      "v_demod_usage": 1.3817091881758106
-     },
-     "wall_s": 13.87380179995671,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
      "change": {
-      "i_rel_l2": 0.0,
-      "v_usage": 0.0,
-      "v_max_err": 0.0
+      "i_rel_l2": 4.812835394485645e-07,
+      "v_usage": 7.433788100950052e-07,
+      "v_max_err": 1.4180315144329825e-08,
+      "area_usage": 1.0559218739777527e-07
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.0010325760151703737,
+      "i_rel_l2_fourier": 5.285516005586493e-08
      }
     },
     {
      "factor": "det_n",
      "value": 256,
-     "config": {
-      "field_n": 512,
-      "det_n": 256,
-      "levels": [
-       "L2",
-       "L4"
-      ],
-      "delta_sigma_div": 2.0,
-      "n_sigma": null,
-      "n_env": null,
-      "m": null,
-      "surface_model": "straight",
-      "promote": true,
-      "order": 3,
-      "defect": null,
-      "allow_tilt_violation": false,
-      "lut_per_fwhm": 64
-     },
      "det_n": 256,
-     "n_sigma": 24,
-     "n_sigma_rule": 13,
-     "n_nodes": 24,
-     "m": [
-      1,
-      1
-     ],
-     "rule": {
-      "x": null,
-      "y": null,
-      "w_detector_mm": 0.0
-     },
-     "d_max": {
-      "0,1": {
-       "d_max_um": 3.018749874638582,
-       "raw_um": 3.018749874638582,
-       "d_g_um": 0.018750001909211278,
-       "d_spread_um": 0.0,
-       "window_um": 49.54151765827633
-      }
-     },
-     "field_tilt_rad": 0.0,
-     "field_dx_mm": 0.029332081948875627,
-     "n_replays": 0,
-     "n_builds": 50,
-     "seconds": {
-      "plan_paths": 0.15224759990815073,
-      "build": 11.913109799847007,
-      "trace": 0.10823230003006756,
-      "nyquist": 0.003977099899202585,
-      "lut": 3.100023604929447e-06,
-      "compose": 1.0995820004027337,
-      "total": 13.416158700012602
-     },
-     "warnings": {},
-     "defects": [],
-     "rejected": [],
-     "zero_mutual": false,
-     "intensity_untrusted": false,
-     "interp_hits": 48,
-     "interp_misses": 2,
-     "tau_residual_um": 0.0,
-     "score": {
-      "i_rel_l2_ref": 0.0004957038538891964,
-      "v_pixel_usage": 0.008440675827746663,
-      "v_pixel_max_err": 0.00016857568501771336,
-      "v_pixel_n": 236,
-      "v_pixel_usage_dim": 0.012010492443267512,
-      "v_pixel_lit_max": 0.9999846786616738,
-      "v_pixel_lit_max_ref": 0.9999817646111177,
-      "fringe_period_um": 1059.3311598116322,
-      "fringe_method": "phase_fit",
-      "fringe_period_ref_um": 1060.0000110416668,
-      "fringe_period_dev": 0.0006309917198748428,
-      "v_demod_usage": 1.3817092055781734
-     },
-     "wall_s": 13.416158700012602,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
      "change": {
-      "i_rel_l2": 0.0,
-      "v_usage": 0.0,
-      "v_max_err": 0.0
+      "i_rel_l2": 7.08692065778821e-06,
+      "v_usage": 1.130132936741378e-06,
+      "v_max_err": 2.1654427029282886e-08,
+      "area_usage": 2.7103651714300186e-07
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.004264431273703392,
+      "i_rel_l2_fourier": 7.139867493293514e-08
      }
     },
     {
@@ -2476,6 +2233,25 @@
       "v_max_err": 0.00024205984065361896
      }
     }
+   ],
+   "det_controls": [
+    {
+     "title": "16²",
+     "failed": true,
+     "det_n": 16,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
+     "change": {
+      "i_rel_l2": 0.7586101466750625,
+      "v_usage": 0.0029715647133012773,
+      "v_max_err": 5.70634202659015e-05,
+      "area_usage": 13.108279779880679
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.6228355076879781,
+      "i_rel_l2_fourier": 0.8070646355949134
+     }
+    }
    ]
   },
   {
@@ -2894,171 +2670,35 @@
     {
      "factor": "det_n",
      "value": 512,
-     "config": {
-      "field_n": 512,
-      "det_n": 512,
-      "levels": [
-       "L2",
-       "L4"
-      ],
-      "delta_sigma_div": 2.0,
-      "n_sigma": null,
-      "n_env": null,
-      "m": null,
-      "surface_model": "straight",
-      "promote": true,
-      "order": 3,
-      "defect": null,
-      "allow_tilt_violation": false,
-      "lut_per_fwhm": 64
-     },
      "det_n": 512,
-     "n_sigma": 27,
-     "n_sigma_rule": 14,
-     "n_nodes": 27,
-     "m": [
-      1,
-      1
-     ],
-     "rule": {
-      "x": null,
-      "y": null,
-      "w_detector_mm": 0.0
-     },
-     "d_max": {
-      "0,1": {
-       "d_max_um": 6.074998993767079,
-       "raw_um": 6.074998993767079,
-       "d_g_um": 0.07500003121094778,
-       "d_spread_um": 0.0,
-       "window_um": 49.54151765827633
-      }
-     },
-     "field_tilt_rad": 0.0,
-     "field_dx_mm": 0.029332081948875627,
-     "n_replays": 0,
-     "n_builds": 54,
-     "seconds": {
-      "plan_paths": 0.19833490008022636,
-      "build": 16.77099739992991,
-      "trace": 0.10288720007520169,
-      "nyquist": 0.004428299958817661,
-      "lut": 3.600027412176132e-06,
-      "compose": 3.66659909975715,
-      "total": 21.227211399935186
-     },
-     "warnings": {},
-     "defects": [],
-     "rejected": [],
-     "zero_mutual": false,
-     "intensity_untrusted": false,
-     "interp_hits": 54,
-     "interp_misses": 2,
-     "tau_residual_um": 0.0,
-     "score": {
-      "i_rel_l2_ref": 0.0008253608762862351,
-      "v_pixel_usage": 0.008449331162716244,
-      "v_pixel_max_err": 0.00016356853750676414,
-      "v_pixel_n": 249,
-      "v_pixel_usage_dim": 0.08106062556383017,
-      "v_pixel_lit_max": 0.9997548858470416,
-      "v_pixel_lit_max_ref": 0.9996249343698125,
-      "fringe_period_um": 529.666131286221,
-      "fringe_method": "fft_peak",
-      "fringe_period_ref_um": 530.000022083334,
-      "fringe_period_dev": 0.0006299826098129608,
-      "v_demod_usage": 2.5947100307062816
-     },
-     "wall_s": 21.227211399935186,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
      "change": {
-      "i_rel_l2": 0.0,
-      "v_usage": 0.0,
-      "v_max_err": 0.0
+      "i_rel_l2": 6.735493607461793e-06,
+      "v_usage": 1.5660098598135832e-06,
+      "v_max_err": 2.594483095030853e-08,
+      "area_usage": 1.107617607578296e-07
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.003934313503637994,
+      "i_rel_l2_fourier": 5.442937324216997e-08
      }
     },
     {
      "factor": "det_n",
      "value": 256,
-     "config": {
-      "field_n": 512,
-      "det_n": 256,
-      "levels": [
-       "L2",
-       "L4"
-      ],
-      "delta_sigma_div": 2.0,
-      "n_sigma": null,
-      "n_env": null,
-      "m": null,
-      "surface_model": "straight",
-      "promote": true,
-      "order": 3,
-      "defect": null,
-      "allow_tilt_violation": false,
-      "lut_per_fwhm": 64
-     },
      "det_n": 256,
-     "n_sigma": 27,
-     "n_sigma_rule": 14,
-     "n_nodes": 27,
-     "m": [
-      1,
-      1
-     ],
-     "rule": {
-      "x": null,
-      "y": null,
-      "w_detector_mm": 0.0
-     },
-     "d_max": {
-      "0,1": {
-       "d_max_um": 6.074998993767079,
-       "raw_um": 6.074998993767079,
-       "d_g_um": 0.07500003121094778,
-       "d_spread_um": 0.0,
-       "window_um": 49.54151765827633
-      }
-     },
-     "field_tilt_rad": 0.0,
-     "field_dx_mm": 0.029332081948875627,
-     "n_replays": 0,
-     "n_builds": 54,
-     "seconds": {
-      "plan_paths": 0.17597929993644357,
-      "build": 12.505945100449026,
-      "trace": 0.09384440002031624,
-      "nyquist": 0.003414600039832294,
-      "lut": 2.00001522898674e-06,
-      "compose": 1.2071263996185735,
-      "total": 14.104271700023673
-     },
-     "warnings": {},
-     "defects": [],
-     "rejected": [],
-     "zero_mutual": false,
-     "intensity_untrusted": false,
-     "interp_hits": 54,
-     "interp_misses": 2,
-     "tau_residual_um": 0.0,
-     "score": {
-      "i_rel_l2_ref": 0.0008253608762862351,
-      "v_pixel_usage": 0.008449331162716244,
-      "v_pixel_max_err": 0.00016356853750676414,
-      "v_pixel_n": 249,
-      "v_pixel_usage_dim": 0.08106062556383017,
-      "v_pixel_lit_max": 0.9997548858470416,
-      "v_pixel_lit_max_ref": 0.9996249343698125,
-      "fringe_period_um": 529.6660930800136,
-      "fringe_method": "fft_peak",
-      "fringe_period_ref_um": 530.000022083334,
-      "fringe_period_dev": 0.000630054696993663,
-      "v_demod_usage": 2.594709742300395
-     },
-     "wall_s": 14.104271700023673,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
      "change": {
-      "i_rel_l2": 0.0,
-      "v_usage": 0.0,
-      "v_max_err": 0.0
+      "i_rel_l2": 0.0001050914594420142,
+      "v_usage": 2.1216022464431795e-06,
+      "v_max_err": 3.87250047584331e-08,
+      "area_usage": 1.7054050147804656e-07
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.01614824110169683,
+      "i_rel_l2_fourier": 7.137880290257478e-08
      }
     },
     {
@@ -3751,6 +3391,42 @@
       "v_max_err": 4.145249831533082e-05
      }
     }
+   ],
+   "det_controls": [
+    {
+     "title": "16²",
+     "failed": true,
+     "det_n": 16,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
+     "change": {
+      "i_rel_l2": 0.7111531877090886,
+      "v_usage": 0.004591208143526717,
+      "v_max_err": 8.060131959397587e-05,
+      "area_usage": 0.878003879884094
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.6351782407533939,
+      "i_rel_l2_fourier": 0.7515015841835917
+     }
+    },
+    {
+     "title": "32², 무늬당 1.27 px",
+     "failed": true,
+     "det_n": 32,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
+     "change": {
+      "i_rel_l2": 0.7742597158451904,
+      "v_usage": 5.9916553297370025e-05,
+      "v_max_err": 1.1976700574622967e-06,
+      "area_usage": 0.003489954794922268
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.652917058546028,
+      "i_rel_l2_fourier": 0.805060705832256
+     }
+    }
    ]
   },
   {
@@ -3883,13 +3559,13 @@
    },
    "chosen": {
     "field_n": 128,
-    "det_n": 256,
+    "det_n": 512,
     "n_env": 1,
     "delta_sigma_div": 0.5
    },
    "final": {
     "field_n": 128,
-    "det_n": 256,
+    "det_n": 512,
     "levels": [
      "L1",
      "L2",
@@ -3910,7 +3586,7 @@
    "final_row": {
     "config": {
      "field_n": 128,
-     "det_n": 256,
+     "det_n": 512,
      "levels": [
       "L1",
       "L2",
@@ -3928,7 +3604,7 @@
      "allow_tilt_violation": false,
      "lut_per_fwhm": 64
     },
-    "det_n": 256,
+    "det_n": 512,
     "n_sigma": 17,
     "n_sigma_rule": 17,
     "n_nodes": 1,
@@ -3955,13 +3631,13 @@
     "n_replays": 0,
     "n_builds": 2,
     "seconds": {
-     "plan_paths": 0.11342820001300424,
-     "build": 0.050520400051027536,
-     "trace": 0.10300589993130416,
-     "nyquist": 0.0007365000201389194,
-     "lut": 0.03146510000806302,
-     "compose": 0.008610299904830754,
-     "total": 0.3606520000612363
+     "plan_paths": 0.15233379998244345,
+     "build": 0.07183960010297596,
+     "trace": 0.13864039990585297,
+     "nyquist": 0.0013188999146223068,
+     "lut": 0.060884600039571524,
+     "compose": 0.0892069999827072,
+     "total": 0.9216197000350803
     },
     "warnings": {},
     "defects": [],
@@ -3980,19 +3656,19 @@
      "v_pixel_usage_dim": 0.05085655874727213,
      "v_pixel_lit_max": 0.9995898220923816,
      "v_pixel_lit_max_ref": 0.9996047749093745,
-     "fringe_period_um": 264.9115617884977,
+     "fringe_period_um": 264.91154351391884,
      "fringe_method": "fft_peak",
      "fringe_period_ref_um": 265.00004416667184,
-     "fringe_period_dev": 0.00033389571104560956,
-     "v_demod_usage": 0.0030249447341295184,
-     "v_demod_abs_usage": 2.7100285222495692,
-     "v_demod_bias_usage": 2.710095683147643
+     "fringe_period_dev": 0.0003339646717090191,
+     "v_demod_usage": 0.003062842578881645,
+     "v_demod_abs_usage": 2.7100652408919923,
+     "v_demod_bias_usage": 2.710104718278882
     },
-    "wall_s": 0.3606520000612363,
+    "wall_s": 0.9216197000350803,
     "change": {
-     "i_rel_l2": 6.217127618263896e-05,
-     "v_usage": 0.023214919117096847,
-     "v_max_err": 0.0002506655338241348
+     "i_rel_l2": 6.216264736465923e-05,
+     "v_usage": 0.023373981812996186,
+     "v_max_err": 0.00025376352963002446
     }
    },
    "table": [
@@ -4169,171 +3845,35 @@
     {
      "factor": "det_n",
      "value": 512,
-     "config": {
-      "field_n": 512,
-      "det_n": 512,
-      "levels": [
-       "L2",
-       "L4"
-      ],
-      "delta_sigma_div": 2.0,
-      "n_sigma": null,
-      "n_env": null,
-      "m": null,
-      "surface_model": "straight",
-      "promote": true,
-      "order": 3,
-      "defect": null,
-      "allow_tilt_violation": false,
-      "lut_per_fwhm": 64
-     },
      "det_n": 512,
-     "n_sigma": 32,
-     "n_sigma_rule": 17,
-     "n_nodes": 32,
-     "m": [
-      1,
-      1
-     ],
-     "rule": {
-      "x": null,
-      "y": null,
-      "w_detector_mm": 0.0
-     },
-     "d_max": {
-      "0,1": {
-       "d_max_um": 12.299991912452404,
-       "raw_um": 12.299991912452404,
-       "d_g_um": 0.30000049993395805,
-       "d_spread_um": 1.2398231774568558e-08,
-       "window_um": 49.54151767067456
-      }
-     },
-     "field_tilt_rad": 0.0,
-     "field_dx_mm": 0.029332081948875627,
-     "n_replays": 0,
-     "n_builds": 66,
-     "seconds": {
-      "plan_paths": 0.1450232999632135,
-      "build": 18.148702900274657,
-      "trace": 0.08833029994275421,
-      "nyquist": 0.0037010000087320805,
-      "lut": 2.600019797682762e-06,
-      "compose": 3.8302937992848456,
-      "total": 22.682780700037256
-     },
-     "warnings": {},
-     "defects": [],
-     "rejected": [],
-     "zero_mutual": false,
-     "intensity_untrusted": false,
-     "interp_hits": 64,
-     "interp_misses": 2,
-     "tau_residual_um": 0.0,
-     "score": {
-      "i_rel_l2_ref": 0.0012327445587373472,
-      "v_pixel_usage": 0.02612219931646279,
-      "v_pixel_max_err": 0.00029066265810717695,
-      "v_pixel_n": 265,
-      "v_pixel_usage_dim": 0.20537873085944153,
-      "v_pixel_lit_max": 0.9997548904913452,
-      "v_pixel_lit_max_ref": 0.9996047749093745,
-      "fringe_period_um": 264.91154564297074,
-      "fringe_method": "fft_peak",
-      "fringe_period_ref_um": 265.00004416667184,
-      "fringe_period_dev": 0.0003339566375522713,
-      "v_demod_usage": 2.6896937340509055
-     },
-     "wall_s": 22.682780700037256,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
      "change": {
-      "i_rel_l2": 0.0,
-      "v_usage": 0.0,
-      "v_max_err": 0.0
+      "i_rel_l2": 0.00010591462507952227,
+      "v_usage": 4.162263222495413e-06,
+      "v_max_err": 4.594875835373102e-08,
+      "area_usage": 7.628831114574697e-08
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.014933394808661874,
+      "i_rel_l2_fourier": 5.42515584839797e-08
      }
     },
     {
      "factor": "det_n",
      "value": 256,
-     "config": {
-      "field_n": 512,
-      "det_n": 256,
-      "levels": [
-       "L2",
-       "L4"
-      ],
-      "delta_sigma_div": 2.0,
-      "n_sigma": null,
-      "n_env": null,
-      "m": null,
-      "surface_model": "straight",
-      "promote": true,
-      "order": 3,
-      "defect": null,
-      "allow_tilt_violation": false,
-      "lut_per_fwhm": 64
-     },
      "det_n": 256,
-     "n_sigma": 32,
-     "n_sigma_rule": 17,
-     "n_nodes": 32,
-     "m": [
-      1,
-      1
-     ],
-     "rule": {
-      "x": null,
-      "y": null,
-      "w_detector_mm": 0.0
-     },
-     "d_max": {
-      "0,1": {
-       "d_max_um": 12.299991912452404,
-       "raw_um": 12.299991912452404,
-       "d_g_um": 0.30000049993395805,
-       "d_spread_um": 1.2398231774568558e-08,
-       "window_um": 49.54151767067456
-      }
-     },
-     "field_tilt_rad": 0.0,
-     "field_dx_mm": 0.029332081948875627,
-     "n_replays": 0,
-     "n_builds": 66,
-     "seconds": {
-      "plan_paths": 0.17414409993216395,
-      "build": 16.430476599955,
-      "trace": 0.10913640004582703,
-      "nyquist": 0.0036812000907957554,
-      "lut": 2.400018274784088e-06,
-      "compose": 1.3481231001205742,
-      "total": 18.195244200062007
-     },
-     "warnings": {},
-     "defects": [],
-     "rejected": [],
-     "zero_mutual": false,
-     "intensity_untrusted": false,
-     "interp_hits": 64,
-     "interp_misses": 2,
-     "tau_residual_um": 0.0,
-     "score": {
-      "i_rel_l2_ref": 0.0012327445587373472,
-      "v_pixel_usage": 0.02612219931646279,
-      "v_pixel_max_err": 0.00029066265810717695,
-      "v_pixel_n": 265,
-      "v_pixel_usage_dim": 0.20537873085944153,
-      "v_pixel_lit_max": 0.9997548904913452,
-      "v_pixel_lit_max_ref": 0.9996047749093745,
-      "fringe_period_um": 264.91156406642057,
-      "fringe_method": "fft_peak",
-      "fringe_period_ref_um": 265.00004416667184,
-      "fringe_period_dev": 0.00033388711511166743,
-      "v_demod_usage": 2.6896943367701796
-     },
-     "wall_s": 18.195244200062007,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
      "change": {
-      "i_rel_l2": 0.0,
-      "v_usage": 0.0,
-      "v_max_err": 0.0
+      "i_rel_l2": 0.002002450014072589,
+      "v_usage": 6.249605001222481e-06,
+      "v_max_err": 6.724054346651798e-08,
+      "area_usage": 1.557300373432057e-07
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.06031733872549925,
+      "i_rel_l2_fourier": 7.063061923230202e-08
      }
     },
     {
@@ -5026,6 +4566,42 @@
       "v_max_err": 3.3263399507044156e-05
      }
     }
+   ],
+   "det_controls": [
+    {
+     "title": "16²",
+     "failed": true,
+     "det_n": 16,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
+     "change": {
+      "i_rel_l2": 0.7848773265374043,
+      "v_usage": 0.018754107724629612,
+      "v_max_err": 0.0003713427575637862,
+      "area_usage": 101.21605809286206
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.7668988801179517,
+      "i_rel_l2_fourier": 0.7887233571536637
+     }
+    },
+    {
+     "title": "64², 무늬당 1.27 px",
+     "failed": true,
+     "det_n": 64,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
+     "change": {
+      "i_rel_l2": 0.7498483137222982,
+      "v_usage": 6.036419352705723e-05,
+      "v_max_err": 1.2066176821035057e-06,
+      "area_usage": 1.3807482980064534e-06
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.630059505138927,
+      "i_rel_l2_fourier": 0.7750732299347133
+     }
+    }
    ]
   },
   {
@@ -5158,13 +4734,12 @@
    },
    "chosen": {
     "field_n": 128,
-    "det_n": 256,
     "n_env": 1,
     "delta_sigma_div": 0.5
    },
    "final": {
     "field_n": 128,
-    "det_n": 256,
+    "det_n": 1024,
     "levels": [
      "L1",
      "L2",
@@ -5185,7 +4760,7 @@
    "final_row": {
     "config": {
      "field_n": 128,
-     "det_n": 256,
+     "det_n": 1024,
      "levels": [
       "L1",
       "L2",
@@ -5203,7 +4778,7 @@
      "allow_tilt_violation": false,
      "lut_per_fwhm": 64
     },
-    "det_n": 512,
+    "det_n": 1024,
     "n_sigma": 22,
     "n_sigma_rule": 22,
     "n_nodes": 1,
@@ -5230,13 +4805,13 @@
     "n_replays": 0,
     "n_builds": 2,
     "seconds": {
-     "plan_paths": 0.08129490003921092,
-     "build": 0.06039769994094968,
-     "trace": 0.08476959995459765,
-     "nyquist": 0.001207199995405972,
-     "lut": 0.06996170012280345,
-     "compose": 0.04781160003039986,
-     "total": 0.7575059999944642
+     "plan_paths": 0.10291769995819777,
+     "build": 0.07550460007041693,
+     "trace": 0.10555759991984814,
+     "nyquist": 0.0008334999438375235,
+     "lut": 0.32838369999080896,
+     "compose": 0.24885069986339658,
+     "total": 2.6287600999930874
     },
     "warnings": {},
     "defects": [],
@@ -5255,19 +4830,19 @@
      "v_pixel_usage_dim": 0.04589471868315931,
      "v_pixel_lit_max": 0.9910501973921271,
      "v_pixel_lit_max_ref": 0.9910498510207133,
-     "fringe_period_um": 132.53464207709106,
+     "fringe_period_um": 132.53462963836273,
      "fringe_method": "fft_peak",
      "fringe_period_ref_um": 132.50008833337458,
-     "fringe_period_dev": 0.00026078279758990117,
-     "v_demod_usage": 0.0060750410403446675,
-     "v_demod_abs_usage": 2.3776105571534507,
-     "v_demod_bias_usage": 2.3751604815885132
+     "fringe_period_dev": 0.0002606889204575157,
+     "v_demod_usage": 0.006304937349008627,
+     "v_demod_abs_usage": 2.3773297748575226,
+     "v_demod_bias_usage": 2.374956703356405
     },
-    "wall_s": 0.7575059999944642,
+    "wall_s": 2.6287600999930874,
     "change": {
-     "i_rel_l2": 7.253204298764185e-05,
+     "i_rel_l2": 7.252970180061604e-05,
      "v_usage": 0.06795069084782751,
-     "v_max_err": 0.0003076613149806118
+     "v_max_err": 0.0003088333715070557
     }
    },
    "table": [
@@ -5444,171 +5019,18 @@
     {
      "factor": "det_n",
      "value": 512,
-     "config": {
-      "field_n": 512,
-      "det_n": 512,
-      "levels": [
-       "L2",
-       "L4"
-      ],
-      "delta_sigma_div": 2.0,
-      "n_sigma": null,
-      "n_env": null,
-      "m": null,
-      "surface_model": "straight",
-      "promote": true,
-      "order": 3,
-      "defect": null,
-      "allow_tilt_violation": false,
-      "lut_per_fwhm": 64
-     },
      "det_n": 512,
-     "n_sigma": 42,
-     "n_sigma_rule": 22,
-     "n_nodes": 42,
-     "m": [
-      1,
-      1
-     ],
-     "rule": {
-      "x": null,
-      "y": null,
-      "w_detector_mm": 0.0
-     },
-     "d_max": {
-      "0,1": {
-       "d_max_um": 25.199934412501996,
-       "raw_um": 25.199934412501996,
-       "d_g_um": 1.2000079999561422,
-       "d_spread_um": 1.2398231774568558e-08,
-       "window_um": 49.54151767067456
-      }
-     },
-     "field_tilt_rad": 0.0,
-     "field_dx_mm": 0.029332081948875627,
-     "n_replays": 0,
-     "n_builds": 86,
-     "seconds": {
-      "plan_paths": 0.15188129991292953,
-      "build": 22.53397539933212,
-      "trace": 0.09044890000950545,
-      "nyquist": 0.0057249999372288585,
-      "lut": 3.700028173625469e-06,
-      "compose": 4.785956898354925,
-      "total": 28.199161599972285
-     },
-     "warnings": {},
-     "defects": [],
-     "rejected": [],
-     "zero_mutual": false,
-     "intensity_untrusted": false,
-     "interp_hits": 84,
-     "interp_misses": 2,
-     "tau_residual_um": 0.0,
-     "score": {
-      "i_rel_l2_ref": 0.0012545225782983147,
-      "v_pixel_usage": 0.0619130461438841,
-      "v_pixel_max_err": 0.0003445359665437686,
-      "v_pixel_n": 277,
-      "v_pixel_usage_dim": 0.19725310096121995,
-      "v_pixel_lit_max": 0.9912136223486486,
-      "v_pixel_lit_max_ref": 0.9910498510207133,
-      "fringe_period_um": 132.53468356872833,
-      "fringe_method": "fft_peak",
-      "fringe_period_ref_um": 132.50008833337458,
-      "fringe_period_dev": 0.0002610959418133041,
-      "v_demod_usage": 2.32791775792706
-     },
-     "wall_s": 28.199161599972285,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
      "change": {
-      "i_rel_l2": 0.0,
-      "v_usage": 0.0,
-      "v_max_err": 0.0
-     }
-    },
-    {
-     "factor": "det_n",
-     "value": 256,
-     "config": {
-      "field_n": 512,
-      "det_n": 256,
-      "levels": [
-       "L2",
-       "L4"
-      ],
-      "delta_sigma_div": 2.0,
-      "n_sigma": null,
-      "n_env": null,
-      "m": null,
-      "surface_model": "straight",
-      "promote": true,
-      "order": 3,
-      "defect": null,
-      "allow_tilt_violation": false,
-      "lut_per_fwhm": 64
+      "i_rel_l2": 0.0018629957768217136,
+      "v_usage": 1.5456963656929057e-05,
+      "v_max_err": 6.550736192378892e-08,
+      "area_usage": 7.620492569971614e-08
      },
-     "det_n": 512,
-     "n_sigma": 42,
-     "n_sigma_rule": 22,
-     "n_nodes": 42,
-     "m": [
-      1,
-      1
-     ],
-     "rule": {
-      "x": null,
-      "y": null,
-      "w_detector_mm": 0.0
-     },
-     "d_max": {
-      "0,1": {
-       "d_max_um": 25.199934412501996,
-       "raw_um": 25.199934412501996,
-       "d_g_um": 1.2000079999561422,
-       "d_spread_um": 1.2398231774568558e-08,
-       "window_um": 49.54151767067456
-      }
-     },
-     "field_tilt_rad": 0.0,
-     "field_dx_mm": 0.029332081948875627,
-     "n_replays": 0,
-     "n_builds": 86,
-     "seconds": {
-      "plan_paths": 0.16024609992746264,
-      "build": 25.86701859999448,
-      "trace": 0.11683740001171827,
-      "nyquist": 0.002677499898709357,
-      "lut": 1.700012944638729e-06,
-      "compose": 5.625049299211241,
-      "total": 32.43636890000198
-     },
-     "warnings": {},
-     "defects": [],
-     "rejected": [],
-     "zero_mutual": false,
-     "intensity_untrusted": false,
-     "interp_hits": 84,
-     "interp_misses": 2,
-     "tau_residual_um": 0.0,
-     "score": {
-      "i_rel_l2_ref": 0.0012545225782983147,
-      "v_pixel_usage": 0.0619130461438841,
-      "v_pixel_max_err": 0.0003445359665437686,
-      "v_pixel_n": 277,
-      "v_pixel_usage_dim": 0.19725310096121995,
-      "v_pixel_lit_max": 0.9912136223486486,
-      "v_pixel_lit_max_ref": 0.9910498510207133,
-      "fringe_period_um": 132.53468356872833,
-      "fringe_method": "fft_peak",
-      "fringe_period_ref_um": 132.50008833337458,
-      "fringe_period_dev": 0.0002610959418133041,
-      "v_demod_usage": 2.32791775792706
-     },
-     "wall_s": 32.43636890000198,
-     "change": {
-      "i_rel_l2": 0.0,
-      "v_usage": 0.0,
-      "v_max_err": 0.0
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.05214733092494354,
+      "i_rel_l2_fourier": 5.851331370140064e-08
      }
     },
     {
@@ -6301,6 +5723,42 @@
       "v_max_err": 2.3827283186617088e-05
      }
     }
+   ],
+   "det_controls": [
+    {
+     "title": "16²",
+     "failed": true,
+     "det_n": 16,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
+     "change": {
+      "i_rel_l2": 0.6137821225698719,
+      "v_usage": 0.8374437460599999,
+      "v_max_err": 0.010895430838687159,
+      "area_usage": 28.149971510169834
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.590497123232807,
+      "i_rel_l2_fourier": 0.6263456641536973
+     }
+    },
+    {
+     "title": "128², 무늬당 1.27 px",
+     "failed": true,
+     "det_n": 128,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
+     "change": {
+      "i_rel_l2": 0.670316268207125,
+      "v_usage": 0.00013101265023323928,
+      "v_max_err": 1.2046169821644526e-06,
+      "area_usage": 1.2241663624654016e-06
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.5626324512082244,
+      "i_rel_l2_fourier": 0.6919377659627084
+     }
+    }
    ]
   },
   {
@@ -6697,161 +6155,35 @@
     {
      "factor": "det_n",
      "value": 512,
-     "config": {
-      "field_n": 512,
-      "det_n": 512,
-      "levels": [
-       "L2",
-       "L4"
-      ],
-      "delta_sigma_div": 2.0,
-      "n_sigma": null,
-      "n_env": null,
-      "m": null,
-      "surface_model": "straight",
-      "promote": true,
-      "order": 3,
-      "defect": null,
-      "allow_tilt_violation": false,
-      "lut_per_fwhm": 64
-     },
      "det_n": 512,
-     "n_sigma": 62,
-     "n_sigma_rule": 32,
-     "n_nodes": 62,
-     "m": [
-      1,
-      1
-     ],
-     "rule": {
-      "x": null,
-      "y": null,
-      "w_detector_mm": 0.0
-     },
-     "d_max": {
-      "0,1": {
-       "d_max_um": 49.54151768307279,
-       "raw_um": 88.7059238508163,
-       "d_g_um": 67.20027200161712,
-       "d_spread_um": 1.2398231774568558e-08,
-       "window_um": 49.54151767067456
-      }
-     },
-     "field_tilt_rad": 0.0,
-     "field_dx_mm": 0.029332081948875627,
-     "n_replays": 0,
-     "n_builds": 126,
-     "seconds": {
-      "plan_paths": 0.13543300004675984,
-      "build": 31.33313930046279,
-      "trace": 0.09066689992323518,
-      "nyquist": 0.004282100009731948,
-      "lut": 2.499902620911598e-06,
-      "compose": 6.943750200560316,
-      "total": 39.11154170008376
-     },
-     "warnings": {},
-     "defects": [],
-     "rejected": [],
-     "zero_mutual": false,
-     "intensity_untrusted": false,
-     "interp_hits": 124,
-     "interp_misses": 2,
-     "tau_residual_um": 0.0,
-     "score": {
-      "i_rel_l2_ref": 0.00021690074507680672,
-      "v_pixel_usage": 6.002744196175384e-08,
-      "v_pixel_max_err": 2.4010976784701536e-10,
-      "v_pixel_n": 432,
-      "v_pixel_usage_dim": 6.002744321866933e-08,
-      "v_pixel_lit_max": 0.0,
-      "v_pixel_lit_max_ref": 2.4010976784701536e-10
-     },
-     "wall_s": 39.11154170008376,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
      "change": {
-      "i_rel_l2": 0.0,
-      "v_usage": 0.0,
-      "v_max_err": 0.0
+      "i_rel_l2": 5.200192249821506e-08,
+      "v_usage": 3.5644906662404614e-50,
+      "v_max_err": 1.4257962664961845e-52,
+      "area_usage": 5.3445883361266216e-11
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 6.145887039254425e-05,
+      "i_rel_l2_fourier": 5.6802191291195395e-08
      }
     },
     {
      "factor": "det_n",
      "value": 256,
-     "config": {
-      "field_n": 512,
-      "det_n": 256,
-      "levels": [
-       "L2",
-       "L4"
-      ],
-      "delta_sigma_div": 2.0,
-      "n_sigma": null,
-      "n_env": null,
-      "m": null,
-      "surface_model": "straight",
-      "promote": true,
-      "order": 3,
-      "defect": null,
-      "allow_tilt_violation": false,
-      "lut_per_fwhm": 64
-     },
-     "det_n": 512,
-     "n_sigma": 62,
-     "n_sigma_rule": 32,
-     "n_nodes": 62,
-     "m": [
-      1,
-      1
-     ],
-     "rule": {
-      "x": null,
-      "y": null,
-      "w_detector_mm": 0.0
-     },
-     "d_max": {
-      "0,1": {
-       "d_max_um": 49.54151768307279,
-       "raw_um": 88.7059238508163,
-       "d_g_um": 67.20027200161712,
-       "d_spread_um": 1.2398231774568558e-08,
-       "window_um": 49.54151767067456
-      }
-     },
-     "field_tilt_rad": 0.0,
-     "field_dx_mm": 0.029332081948875627,
-     "n_replays": 0,
-     "n_builds": 126,
-     "seconds": {
-      "plan_paths": 0.11958659999072552,
-      "build": 28.152729400317185,
-      "trace": 0.06962229998316616,
-      "nyquist": 0.0028147000120952725,
-      "lut": 1.200009137392044e-06,
-      "compose": 6.270970300654881,
-      "total": 35.27043440006673
-     },
-     "warnings": {},
-     "defects": [],
-     "rejected": [],
-     "zero_mutual": false,
-     "intensity_untrusted": false,
-     "interp_hits": 124,
-     "interp_misses": 2,
-     "tau_residual_um": 0.0,
-     "score": {
-      "i_rel_l2_ref": 0.00021690074507680672,
-      "v_pixel_usage": 6.002744196175384e-08,
-      "v_pixel_max_err": 2.4010976784701536e-10,
-      "v_pixel_n": 432,
-      "v_pixel_usage_dim": 6.002744321866933e-08,
-      "v_pixel_lit_max": 0.0,
-      "v_pixel_lit_max_ref": 2.4010976784701536e-10
-     },
-     "wall_s": 35.27043440006673,
+     "det_n": 256,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
      "change": {
-      "i_rel_l2": 0.0,
-      "v_usage": 0.0,
-      "v_max_err": 0.0
+      "i_rel_l2": 6.849539088125467e-08,
+      "v_usage": 1.3112093799460185e-27,
+      "v_max_err": 5.244837519784074e-30,
+      "area_usage": 4.1092210623823776e-10
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.0002617159077523871,
+      "i_rel_l2_fourier": 7.192458098041069e-08
      }
     },
     {
@@ -7504,6 +6836,29 @@
       "v_max_err": 0.0
      }
     }
+   ],
+   "det_controls": [
+    {
+     "title": "128², 무늬당 1.27 px",
+     "not_applicable": "밝은 픽셀의 V 최대 0.00e+00 < 0.2: 잃을 무늬가 없다"
+    },
+    {
+     "title": "16²",
+     "failed": true,
+     "det_n": 16,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
+     "change": {
+      "i_rel_l2": 0.0034381216316503862,
+      "v_usage": 6.186978434815019e-05,
+      "v_max_err": 2.4747913739260076e-07,
+      "area_usage": 2.5102653259895003e-09
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.0649862523156561,
+      "i_rel_l2_fourier": 3.806627658514572e-05
+     }
+    }
    ]
   },
   {
@@ -7636,13 +6991,13 @@
    },
    "chosen": {
     "field_n": 128,
-    "det_n": 256,
+    "det_n": 512,
     "n_env": 1,
     "delta_sigma_div": 0.75
    },
    "final": {
     "field_n": 128,
-    "det_n": 256,
+    "det_n": 512,
     "levels": [
      "L1",
      "L2",
@@ -7663,7 +7018,7 @@
    "final_row": {
     "config": {
      "field_n": 128,
-     "det_n": 256,
+     "det_n": 512,
      "levels": [
       "L1",
       "L2",
@@ -7708,13 +7063,13 @@
     "n_replays": 0,
     "n_builds": 2,
     "seconds": {
-     "plan_paths": 0.13041899993550032,
-     "build": 0.09366410004440695,
-     "trace": 0.154060099972412,
-     "nyquist": 0.0011626000050455332,
-     "lut": 0.13010759989265352,
-     "compose": 0.06427820003591478,
-     "total": 1.145826300024055
+     "plan_paths": 0.11385279998648912,
+     "build": 0.0761404000222683,
+     "trace": 0.12443990004248917,
+     "nyquist": 0.001787999994121492,
+     "lut": 0.07515059993602335,
+     "compose": 0.07177369995042682,
+     "total": 0.9161875999998301
     },
     "warnings": {},
     "defects": [],
@@ -7741,7 +7096,7 @@
      "v_demod_abs_usage": 1.178988166299624,
      "v_demod_bias_usage": 1.1608799921235566
     },
-    "wall_s": 1.145826300024055,
+    "wall_s": 0.9161875999998301,
     "change": {
      "i_rel_l2": 3.6985236457570435e-05,
      "v_usage": 0.06497590767671392,
@@ -7922,171 +7277,35 @@
     {
      "factor": "det_n",
      "value": 512,
-     "config": {
-      "field_n": 512,
-      "det_n": 512,
-      "levels": [
-       "L2",
-       "L4"
-      ],
-      "delta_sigma_div": 2.0,
-      "n_sigma": null,
-      "n_env": null,
-      "m": null,
-      "surface_model": "straight",
-      "promote": true,
-      "order": 3,
-      "defect": null,
-      "allow_tilt_violation": false,
-      "lut_per_fwhm": 64
-     },
      "det_n": 512,
-     "n_sigma": 50,
-     "n_sigma_rule": 26,
-     "n_nodes": 50,
-     "m": [
-      1,
-      1
-     ],
-     "rule": {
-      "x": null,
-      "y": null,
-      "w_detector_mm": 0.0
-     },
-     "d_max": {
-      "0,1": {
-       "d_max_um": 34.706139850512415,
-       "raw_um": 34.706139850512415,
-       "d_g_um": 13.200056000147015,
-       "d_spread_um": 1.2398231774568558e-08,
-       "window_um": 49.54151767067456
-      }
-     },
-     "field_tilt_rad": 0.0,
-     "field_dx_mm": 0.029332081948875627,
-     "n_replays": 0,
-     "n_builds": 102,
-     "seconds": {
-      "plan_paths": 0.1315666000591591,
-      "build": 24.62744110089261,
-      "trace": 0.07303769991267473,
-      "nyquist": 0.0038478999631479383,
-      "lut": 4.100031219422817e-06,
-      "compose": 5.318883599946275,
-      "total": 30.707541599986143
-     },
-     "warnings": {},
-     "defects": [],
-     "rejected": [],
-     "zero_mutual": false,
-     "intensity_untrusted": false,
-     "interp_hits": 100,
-     "interp_misses": 2,
-     "tau_residual_um": 0.0,
-     "score": {
-      "i_rel_l2_ref": 0.0014062700818401692,
-      "v_pixel_usage": 0.04723584167804634,
-      "v_pixel_max_err": 0.00030174008044381306,
-      "v_pixel_n": 432,
-      "v_pixel_usage_dim": 0.4725038455086983,
-      "v_pixel_lit_max": 0.5264919451763244,
-      "v_pixel_lit_max_ref": 0.5261902051425558,
-      "fringe_period_um": 133.03062802796063,
-      "fringe_method": "fft_peak",
-      "fringe_period_ref_um": 132.50008833337458,
-      "fringe_period_dev": 0.00400407049730562,
-      "v_demod_usage": 1.130081343604117
-     },
-     "wall_s": 30.707541599986143,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
      "change": {
-      "i_rel_l2": 0.0,
-      "v_usage": 0.0,
-      "v_max_err": 0.0
+      "i_rel_l2": 0.00016713652461841958,
+      "v_usage": 7.024738782543242e-05,
+      "v_max_err": 2.809895513017297e-07,
+      "area_usage": 2.255764350572746e-08
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.004717587485073487,
+      "i_rel_l2_fourier": 5.9184974400589636e-08
      }
     },
     {
      "factor": "det_n",
      "value": 256,
-     "config": {
-      "field_n": 512,
-      "det_n": 256,
-      "levels": [
-       "L2",
-       "L4"
-      ],
-      "delta_sigma_div": 2.0,
-      "n_sigma": null,
-      "n_env": null,
-      "m": null,
-      "surface_model": "straight",
-      "promote": true,
-      "order": 3,
-      "defect": null,
-      "allow_tilt_violation": false,
-      "lut_per_fwhm": 64
-     },
-     "det_n": 512,
-     "n_sigma": 50,
-     "n_sigma_rule": 26,
-     "n_nodes": 50,
-     "m": [
-      1,
-      1
-     ],
-     "rule": {
-      "x": null,
-      "y": null,
-      "w_detector_mm": 0.0
-     },
-     "d_max": {
-      "0,1": {
-       "d_max_um": 34.706139850512415,
-       "raw_um": 34.706139850512415,
-       "d_g_um": 13.200056000147015,
-       "d_spread_um": 1.2398231774568558e-08,
-       "window_um": 49.54151767067456
-      }
-     },
-     "field_tilt_rad": 0.0,
-     "field_dx_mm": 0.029332081948875627,
-     "n_replays": 0,
-     "n_builds": 102,
-     "seconds": {
-      "plan_paths": 0.2263112000655383,
-      "build": 24.499821099918336,
-      "trace": 0.09732509998138994,
-      "nyquist": 0.004835299914702773,
-      "lut": 1.200009137392044e-06,
-      "compose": 5.208728099940345,
-      "total": 30.73866180004552
-     },
-     "warnings": {},
-     "defects": [],
-     "rejected": [],
-     "zero_mutual": false,
-     "intensity_untrusted": false,
-     "interp_hits": 100,
-     "interp_misses": 2,
-     "tau_residual_um": 0.0,
-     "score": {
-      "i_rel_l2_ref": 0.0014062700818401692,
-      "v_pixel_usage": 0.04723584167804634,
-      "v_pixel_max_err": 0.00030174008044381306,
-      "v_pixel_n": 432,
-      "v_pixel_usage_dim": 0.4725038455086983,
-      "v_pixel_lit_max": 0.5264919451763244,
-      "v_pixel_lit_max_ref": 0.5261902051425558,
-      "fringe_period_um": 133.03062802796063,
-      "fringe_method": "fft_peak",
-      "fringe_period_ref_um": 132.50008833337458,
-      "fringe_period_dev": 0.00400407049730562,
-      "v_demod_usage": 1.130081343604117
-     },
-     "wall_s": 30.73866180004552,
+     "det_n": 256,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
      "change": {
-      "i_rel_l2": 0.0,
-      "v_usage": 0.0,
-      "v_max_err": 0.0
+      "i_rel_l2": 0.005377809151969758,
+      "v_usage": 0.0001796878888583904,
+      "v_max_err": 7.187515554335616e-07,
+      "area_usage": 3.9648019690389705e-09
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.017907863308537702,
+      "i_rel_l2_fourier": 7.522839135581159e-08
      }
     },
     {
@@ -8779,6 +7998,42 @@
       "v_max_err": 0.007456496693703947
      }
     }
+   ],
+   "det_controls": [
+    {
+     "title": "16²",
+     "failed": true,
+     "det_n": 16,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
+     "change": {
+      "i_rel_l2": 0.06373469872621622,
+      "v_usage": 0.6760019041246734,
+      "v_max_err": 0.0027040076164986937,
+      "area_usage": 1.8574354885316229
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.09023717237994415,
+      "i_rel_l2_fourier": 0.06684021204633324
+     }
+    },
+    {
+     "title": "128², 무늬당 1.27 px",
+     "failed": true,
+     "det_n": 128,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
+     "change": {
+      "i_rel_l2": 0.06093082561420646,
+      "v_usage": 0.0003741218446176532,
+      "v_max_err": 1.496487378470613e-06,
+      "area_usage": 1.4806495310131595e-07
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.051049075600631856,
+      "i_rel_l2_fourier": 0.06297942668729938
+     }
+    }
    ]
   }
  ],
@@ -9394,13 +8649,13 @@
   },
   {
    "label": "alpha_mrad=1",
-   "i_rel_l2": 6.202542648936558e-05,
-   "v_usage": 0.02288519978864273,
-   "v_max_err": 0.0002469695891185175,
+   "i_rel_l2": 6.20248750676418e-05,
+   "v_usage": 0.02304843904416677,
+   "v_max_err": 0.0002496846027449928,
    "brute_row": {
     "config": {
      "field_n": 128,
-     "det_n": 256,
+     "det_n": 512,
      "levels": [
       "L2",
       "L4"
@@ -9416,7 +8671,7 @@
      "allow_tilt_violation": false,
      "lut_per_fwhm": 64
     },
-    "det_n": 256,
+    "det_n": 512,
     "n_sigma": 17,
     "n_sigma_rule": 17,
     "n_nodes": 17,
@@ -9443,13 +8698,13 @@
     "n_replays": 0,
     "n_builds": 34,
     "seconds": {
-     "plan_paths": 0.06492959999013692,
-     "build": 5.615516299614683,
-     "trace": 0.0750276999315247,
-     "nyquist": 0.0018419999396428466,
-     "lut": 4.299916326999664e-06,
-     "compose": 0.29225519963074476,
-     "total": 6.154104299959727
+     "plan_paths": 0.2844348999205977,
+     "build": 9.003935900051147,
+     "trace": 0.26360579999163747,
+     "nyquist": 0.0014168000780045986,
+     "lut": 2.200016751885414e-06,
+     "compose": 2.72109550004825,
+     "total": 12.976615000050515
     },
     "warnings": {},
     "defects": [],
@@ -9459,6 +8714,7 @@
     "interp_hits": 34,
     "interp_misses": 2,
     "tau_residual_um": 0.0,
+    "lut_rule": null,
     "score": {
      "i_rel_l2_ref": 0.0012323563431066592,
      "v_pixel_usage": 0.025819879764263236,
@@ -9467,18 +8723,20 @@
      "v_pixel_usage_dim": 0.20538940753438845,
      "v_pixel_lit_max": 0.9997549084752966,
      "v_pixel_lit_max_ref": 0.9996047749093745,
-     "fringe_period_um": 264.91157884080155,
+     "fringe_period_um": 264.911560445647,
      "fringe_method": "fft_peak",
      "fringe_period_ref_um": 265.00004416667184,
-     "fringe_period_dev": 0.0003338313627398795,
-     "v_demod_usage": 2.6900854847040465
+     "fringe_period_dev": 0.00033390077840582324,
+     "v_demod_usage": 0.01962480557257219,
+     "v_demod_abs_usage": 2.6900848495581764,
+     "v_demod_bias_usage": 2.710104718278882
     },
-    "wall_s": 6.154104299959727
+    "wall_s": 12.976615000050515
    },
    "final_row": {
     "config": {
      "field_n": 128,
-     "det_n": 256,
+     "det_n": 512,
      "levels": [
       "L1",
       "L2",
@@ -9496,7 +8754,7 @@
      "allow_tilt_violation": false,
      "lut_per_fwhm": 64
     },
-    "det_n": 256,
+    "det_n": 512,
     "n_sigma": 17,
     "n_sigma_rule": 17,
     "n_nodes": 1,
@@ -9523,13 +8781,13 @@
     "n_replays": 0,
     "n_builds": 2,
     "seconds": {
-     "plan_paths": 0.109021499985829,
-     "build": 0.06251790001988411,
-     "trace": 0.09024759999010712,
-     "nyquist": 0.0015020000282675028,
-     "lut": 0.009714000043459237,
-     "compose": 0.004848699900321662,
-     "total": 0.3380209000315517
+     "plan_paths": 0.11801810003817081,
+     "build": 0.07138159999158233,
+     "trace": 0.11549240001477301,
+     "nyquist": 0.001389400102198124,
+     "lut": 0.06438159989193082,
+     "compose": 0.10302060004323721,
+     "total": 0.972911800025031
     },
     "warnings": {},
     "defects": [],
@@ -9539,6 +8797,7 @@
     "interp_hits": 2,
     "interp_misses": 2,
     "tau_residual_um": 0.0,
+    "lut_rule": null,
     "score": {
      "i_rel_l2_ref": 0.001231615533106896,
      "v_pixel_usage": 0.00532993281735519,
@@ -9547,24 +8806,26 @@
      "v_pixel_usage_dim": 0.05085655874727213,
      "v_pixel_lit_max": 0.9995898220923816,
      "v_pixel_lit_max_ref": 0.9996047749093745,
-     "fringe_period_um": 264.9115617884977,
+     "fringe_period_um": 264.91154351391884,
      "fringe_method": "fft_peak",
      "fringe_period_ref_um": 265.00004416667184,
-     "fringe_period_dev": 0.00033389571104560956,
-     "v_demod_usage": 2.7100285222495692
+     "fringe_period_dev": 0.0003339646717090191,
+     "v_demod_usage": 0.003062842578881645,
+     "v_demod_abs_usage": 2.7100652408919923,
+     "v_demod_bias_usage": 2.710104718278882
     },
-    "wall_s": 0.3380209000315517
+    "wall_s": 0.972911800025031
    }
   },
   {
    "label": "alpha_mrad=2",
-   "i_rel_l2": 7.240773159719942e-05,
+   "i_rel_l2": 7.240542539952303e-05,
    "v_usage": 0.06781202491339816,
-   "v_max_err": 0.00030987924270609035,
+   "v_max_err": 0.0003104058527592657,
    "brute_row": {
     "config": {
      "field_n": 128,
-     "det_n": 256,
+     "det_n": 1024,
      "levels": [
       "L2",
       "L4"
@@ -9580,7 +8841,7 @@
      "allow_tilt_violation": false,
      "lut_per_fwhm": 64
     },
-    "det_n": 512,
+    "det_n": 1024,
     "n_sigma": 22,
     "n_sigma_rule": 22,
     "n_nodes": 22,
@@ -9607,13 +8868,13 @@
     "n_replays": 0,
     "n_builds": 46,
     "seconds": {
-     "plan_paths": 0.04927099996712059,
-     "build": 6.617531499941833,
-     "trace": 0.1121165999211371,
-     "nyquist": 0.00153929996304214,
-     "lut": 6.100046448409557e-06,
-     "compose": 1.5594925999175757,
-     "total": 8.880871899891645
+     "plan_paths": 0.11244459997396916,
+     "build": 10.21259899996221,
+     "trace": 0.10288839996792376,
+     "nyquist": 0.0014316999586299062,
+     "lut": 1.600012183189392e-06,
+     "compose": 10.854442899813876,
+     "total": 24.05144349997863
     },
     "warnings": {},
     "defects": [],
@@ -9623,6 +8884,7 @@
     "interp_hits": 44,
     "interp_misses": 2,
     "tau_residual_um": 0.0,
+    "lut_rule": null,
     "score": {
      "i_rel_l2_ref": 0.0012543289859472684,
      "v_pixel_usage": 0.06187438861437328,
@@ -9631,18 +8893,20 @@
      "v_pixel_usage_dim": 0.19721836097649076,
      "v_pixel_lit_max": 0.9912140542485557,
      "v_pixel_lit_max_ref": 0.9910498510207133,
-     "fringe_period_um": 132.53468351298224,
+     "fringe_period_um": 132.5346710549341,
      "fringe_method": "fft_peak",
      "fringe_period_ref_um": 132.50008833337458,
-     "fringe_period_dev": 0.00026109552108841415,
-     "v_demod_usage": 2.327931173564758
+     "fringe_period_dev": 0.00026100149814632136,
+     "v_demod_usage": 0.06398827709014343,
+     "v_demod_abs_usage": 2.3279306794171744,
+     "v_demod_bias_usage": 2.374956703356405
     },
-    "wall_s": 8.880871899891645
+    "wall_s": 24.05144349997863
    },
    "final_row": {
     "config": {
      "field_n": 128,
-     "det_n": 256,
+     "det_n": 1024,
      "levels": [
       "L1",
       "L2",
@@ -9660,7 +8924,7 @@
      "allow_tilt_violation": false,
      "lut_per_fwhm": 64
     },
-    "det_n": 512,
+    "det_n": 1024,
     "n_sigma": 22,
     "n_sigma_rule": 22,
     "n_nodes": 1,
@@ -9687,13 +8951,13 @@
     "n_replays": 0,
     "n_builds": 2,
     "seconds": {
-     "plan_paths": 0.07695519994013011,
-     "build": 0.03459099994506687,
-     "trace": 0.050597600056789815,
-     "nyquist": 0.0015291000017896295,
-     "lut": 0.04296470002736896,
-     "compose": 0.036802199902012944,
-     "total": 0.524748400086537
+     "plan_paths": 0.09886280004866421,
+     "build": 0.07053520006593317,
+     "trace": 0.0917536000488326,
+     "nyquist": 0.0008493999484926462,
+     "lut": 0.3185301999328658,
+     "compose": 0.24589789984747767,
+     "total": 2.4596677999943495
     },
     "warnings": {},
     "defects": [],
@@ -9703,6 +8967,7 @@
     "interp_hits": 2,
     "interp_misses": 2,
     "tau_residual_um": 0.0,
+    "lut_rule": null,
     "score": {
      "i_rel_l2_ref": 0.001253524278452733,
      "v_pixel_usage": 0.008360188301177799,
@@ -9711,13 +8976,15 @@
      "v_pixel_usage_dim": 0.04589471868315931,
      "v_pixel_lit_max": 0.9910501973921271,
      "v_pixel_lit_max_ref": 0.9910498510207133,
-     "fringe_period_um": 132.53464207709106,
+     "fringe_period_um": 132.53462963836273,
      "fringe_method": "fft_peak",
      "fringe_period_ref_um": 132.50008833337458,
-     "fringe_period_dev": 0.00026078279758990117,
-     "v_demod_usage": 2.3776105571534507
+     "fringe_period_dev": 0.0002606889204575157,
+     "v_demod_usage": 0.006304937349008627,
+     "v_demod_abs_usage": 2.3773297748575226,
+     "v_demod_bias_usage": 2.374956703356405
     },
-    "wall_s": 0.524748400086537
+    "wall_s": 2.4596677999943495
    }
   },
   {
@@ -9882,7 +9149,7 @@
    "brute_row": {
     "config": {
      "field_n": 128,
-     "det_n": 256,
+     "det_n": 512,
      "levels": [
       "L2",
       "L4"
@@ -9925,13 +9192,13 @@
     "n_replays": 0,
     "n_builds": 54,
     "seconds": {
-     "plan_paths": 0.03813480003736913,
-     "build": 7.840911199920811,
-     "trace": 0.06988189998082817,
-     "nyquist": 0.0007302999729290605,
-     "lut": 1.800013706088066e-06,
-     "compose": 1.7593152000335976,
-     "total": 10.129786200006492
+     "plan_paths": 0.07060310000088066,
+     "build": 11.989929999923334,
+     "trace": 0.1723459999775514,
+     "nyquist": 0.0007935999892652035,
+     "lut": 1.500011421740055e-06,
+     "compose": 3.8780516990227625,
+     "total": 17.050903300056234
     },
     "warnings": {},
     "defects": [],
@@ -9941,6 +9208,7 @@
     "interp_hits": 52,
     "interp_misses": 2,
     "tau_residual_um": 0.0,
+    "lut_rule": null,
     "score": {
      "i_rel_l2_ref": 0.0014062403647331918,
      "v_pixel_usage": 0.047263123308813326,
@@ -9953,14 +9221,16 @@
      "fringe_method": "fft_peak",
      "fringe_period_ref_um": 132.50008833337458,
      "fringe_period_dev": 0.004004093569822882,
-     "v_demod_usage": 1.1300291533313325
+     "v_demod_usage": 0.04335097188450231,
+     "v_demod_abs_usage": 1.1300291533313325,
+     "v_demod_bias_usage": 1.1608799921235566
     },
-    "wall_s": 10.129786200006492
+    "wall_s": 17.050903300056234
    },
    "final_row": {
     "config": {
      "field_n": 128,
-     "det_n": 256,
+     "det_n": 512,
      "levels": [
       "L1",
       "L2",
@@ -10005,13 +9275,13 @@
     "n_replays": 0,
     "n_builds": 2,
     "seconds": {
-     "plan_paths": 0.06012829998508096,
-     "build": 0.04293120000511408,
-     "trace": 0.0700592000503093,
-     "nyquist": 0.0009336000075563788,
-     "lut": 0.033717700047418475,
-     "compose": 0.0369254999095574,
-     "total": 0.49599880003370345
+     "plan_paths": 0.10792159999255091,
+     "build": 0.14014179992955178,
+     "trace": 0.10577120003290474,
+     "nyquist": 0.0014040999813005328,
+     "lut": 0.1267756000161171,
+     "compose": 0.07686009991448373,
+     "total": 1.0987145999679342
     },
     "warnings": {},
     "defects": [],
@@ -10021,6 +9291,7 @@
     "interp_hits": 2,
     "interp_misses": 2,
     "tau_residual_um": 0.0,
+    "lut_rule": null,
     "score": {
      "i_rel_l2_ref": 0.0014049812027748122,
      "v_pixel_usage": 0.026269995360546864,
@@ -10033,9 +9304,11 @@
      "fringe_method": "fft_peak",
      "fringe_period_ref_um": 132.50008833337458,
      "fringe_period_dev": 0.004002966060473318,
-     "v_demod_usage": 1.178988166299624
+     "v_demod_usage": 0.040352355054967454,
+     "v_demod_abs_usage": 1.178988166299624,
+     "v_demod_bias_usage": 1.1608799921235566
     },
-    "wall_s": 0.49599880003370345
+    "wall_s": 1.0987145999679342
    }
   }
  ],
