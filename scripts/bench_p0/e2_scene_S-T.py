@@ -886,7 +886,8 @@ def notes_of(extra: dict[str, Any], detail: dict[str, Any]) -> list[str]:
         for c in detail["cases"]
     )
     notes.append(
-        "S-T 추가, 검출 격자(드라이버 detector_row, 작업 없이 기준 맵에서): 성긴 표본을 3차 B-spline으로 기준 격자에 재구성한 "
+        "S-T 추가, 검출 격자(드라이버 detector_row, 작업 없이 기준 맵에서): "
+        "성긴 표본을 3차 B-spline으로 기준 격자에 재구성한 "
         f"|I| rel L2가 ¼ 규칙({e2.QUARTER['i_rel_l2']:g}) 안인 최저 격자에 Nyquist 승격을 더한 값. "
         f"프레임별 최종 격자(격자별 값): {grids}."
     )
