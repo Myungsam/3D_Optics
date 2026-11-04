@@ -256,17 +256,31 @@ def detector_row(base: Maps, n: int) -> dict[str, Any]:
     }
 
 
+def fringes_survive(maps: Maps) -> tuple[bool, float]:
+    """``score``'s test: does any lit pixel hold a fringe worth reading? ``(answer, largest V there)``. A frame the
+    coherence window has emptied has a carrier in its geometry and nothing on the detector."""
+    background = maps.ia + maps.ib
+    largest = float(np.max(maps.v_map[background >= 0.1 * float(background.max())]))
+    return largest >= FRINGE_V_MIN, largest
+
+
 def det_controls(base: Maps, rule: dict[str, Any]) -> list[dict[str, Any]]:
     """Detectors that must fail ``passes_quarter``: 16², and the finest grid under 2 px per fringe at the band's short
-    edge when the scene has fringes (``rule`` from ``rule_of``)."""
+    edge when the scene has fringes (``rule`` from ``rule_of``). A frame with no surviving fringe has nothing a
+    sub-Nyquist grid could lose: that control is recorded as not applicable, with the reason."""
     grids = {16: "16²"}
+    rows: list[dict[str, Any]] = []
     px = rule.get("nyquist_px_per_fringe")
     if px is not None and px < FRINGE_PX_MAX:
         n = rule["det_n"]
         while n > DET_CONTROL_N and px * n / rule["det_n"] >= 2.0:
             n //= 2
-        grids.setdefault(n, f"{n}², 무늬당 {px * n / rule['det_n']:.2f} px")
-    rows = []
+        survive, largest = fringes_survive(base)
+        if survive:
+            grids.setdefault(n, f"{n}², 무늬당 {px * n / rule['det_n']:.2f} px")
+        else:
+            reason = f"밝은 픽셀의 V 최대 {largest:.2e} < {FRINGE_V_MIN}: 잃을 무늬가 없다"
+            rows.append({"title": f"{n}², 무늬당 {px * n / rule['det_n']:.2f} px", "not_applicable": reason})
     for n, title in grids.items():
         row = detector_row(base, n)
         rows.append({"title": title, "failed": not passes_quarter(row["change"]), **row})
@@ -326,7 +340,7 @@ def score(result: FringeResult, scene: Scene, reference: rf.ReferenceMaps | None
         # the reference through the estimator against the reference, and it does not gate. Nor does
         # ``v_demod_abs_usage``, the job through the estimator against the exact map.
         background = maps.ia + maps.ib
-        if float(np.max(maps.v_map[background >= 0.1 * float(background.max())])) >= FRINGE_V_MIN:
+        if fringes_survive(maps)[0]:
             period = src.wl_um / (2.0 * math.sin(alpha))
             dx, dy = result.det.dx, result.det.dy
             estimate = mt.fringe_period(i_map, dx, dy, background)
@@ -1034,6 +1048,7 @@ def write_scene_result(name: str, detail: dict[str, Any]) -> None:
             "시간은 lead drain 전까지 잠정(단일 스레드).",
             "기준점과 최종 조합은 펼친 거울 경로(accel.straight_path, 계획 표에 없는 속도 조치)를 쓴다. "
             "--brute가 surface_op.ray 대비를 닫는다.",
+            *_det_not_applicable(detail),
         ],
     )
 
@@ -1143,6 +1158,8 @@ def _det_negatives(detail: dict[str, Any]) -> list[dict[str, Any]]:
     rows = []
     for case in detail["cases"]:
         for row in case.get("det_controls", ()):
+            if "not_applicable" in row:
+                continue
             change = row["change"]
             observed = (
                 f"dI {change['i_rel_l2']:.2e}, V 사용률 {change['v_usage']:.2f}, 면적 V {change['area_usage']:.2f}"
@@ -1152,6 +1169,16 @@ def _det_negatives(detail: dict[str, Any]) -> list[dict[str, Any]]:
                 {"name": name, "expected": "기준 맵에서 ¼ 규칙 초과", "observed": observed, "ok": row["failed"]}
             )
     return rows
+
+
+def _det_not_applicable(detail: dict[str, Any]) -> list[str]:
+    """The controls a frame cannot run, and why: they stay in the report."""
+    return [
+        f"검출면 대조 {row['title']}, {case['label']}: 해당 없음. {row['not_applicable']}"
+        for case in detail["cases"]
+        for row in case.get("det_controls", ())
+        if "not_applicable" in row
+    ]
 
 
 def _scan_negatives(detail: dict[str, Any]) -> list[dict[str, Any]]:

@@ -387,6 +387,22 @@ def test_detector_controls_include_the_fringes_nyquist() -> None:
     assert only[0]["failed"]
 
 
+def test_a_windowed_frame_records_the_nyquist_control_as_not_applicable() -> None:
+    """S-T's 66 ± 24: a carrier in the geometry, no fringe on the detector, so a sub-Nyquist grid has nothing to lose
+    and that control could not fail. It says so, with the reason; the 16² control still runs and fails."""
+    scene = bs.s_t(2.0, 33.0)
+    maps = e2.Maps.of(run_scene(scene, JobConfig(field_n=128, det_n=1024, levels=BRUTE, n_env=None, **FAST)))
+    assert not e2.fringes_survive(maps)[0]
+    rows = e2.det_controls(maps, {"nyquist_px_per_fringe": 5.09, "det_n": 512})
+    assert [("not_applicable" in r) for r in rows] == [True, False]
+    assert "V 최대" in rows[0]["not_applicable"]
+    assert rows[1]["det_n"] == 16
+    assert rows[1]["failed"]
+    detail = {"cases": [{"label": "66±24", "det_controls": rows}]}
+    assert [n["ok"] for n in e2._det_negatives(detail)] == [True]
+    assert "해당 없음" in e2._det_not_applicable(detail)[0]
+
+
 def test_half_integer_u_against_the_sinc() -> None:
     """§6.4: S-S at u = 1.5 with the rule's M, against the area integral, with the shear overlap removed."""
     d_um = bs.d_for_u_um(1.5, 0.2)
