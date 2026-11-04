@@ -11,6 +11,8 @@ answers which scene serves AC-34, whether a per-emitter rebuild beats replay, wh
     uv run python scripts/bench_p0/e2_scene_extra.py --scene S-EV-lowtilt --rebuild  # per-emitter rebuild, grid ladder
     uv run python scripts/bench_p0/e2_scene_extra.py --scene S-EV --window           # tilt rule, walked beam
     uv run python scripts/bench_p0/e2_scene_extra.py --scene S-EV-lowtilt --report   # results/E2x.<scene>.json
+    uv run python scripts/bench_p0/e2_scene_extra.py --scene S-EV --same-m           # job vs reference at the job's M
+    uv run python scripts/bench_p0/e2_scene_extra.py --scene S-LI --protocol         # the driver's steps, corrected
     uv run python scripts/bench_p0/e2_scene_extra.py --answers                       # results/E2x.answers.json
 
 ``--scene`` takes S-EV, S-W, S-EV-lowtilt, S-W-lowtilt, S-LI. Everything is checkpointed and each step adds to the
@@ -41,6 +43,18 @@ What each step measures
     1024² (4.64 rad, over it); at 2048² on ±3 w (what the rule's 1.39 rad assumed) and at 256² on ±3 w (the plan's first
     number, 11.1 rad); all against 3072² and the rebuild. Records what the real replay warns.
 
+Two defects of ``proto/fringe_job`` this lane found on S-LI, whose first operator is not a shared collimator. Corrected
+here by ``corrected_plan_job`` until the file's owner fixes them; both only touch S-LI, every other scene comes out with
+the same bits. S-LI's result also keeps the job as it stands under ``as_is``.
+
+    ``EmitterFields`` gets the folded path's ``led.distance_mm`` (150 mm) while its plane is the straight twin's (400
+    mm), so every replay input of S-LI has the wrong sphere: the image of an off-axis emitter is defocused and loses
+    power. M = 18 against M = 36 still agrees, since both are wrong alike; the analytic image and the ``nyquist`` notes
+    catch it.
+
+    On the folded path (``surface_model`` thin, ray) the arms enter on different planes (BS at 150 mm, M2 at 250 mm) and
+    ``point_field`` sets each plane's peak to 1, so the arms' power differs by (250/150)²: V 0.882 instead of 1.
+
 Limits (never relaxed; plan 276, 778, 780, §6.4): V per pixel ``usage ≤ 1`` on pixels with ``I ≥ 10 %`` of the peak;
 area V ``≤ 0.02·max(V_ref, 0.2)``; intensity vs dense reference rel L2 ``≤ 5e-3``; S-LI rule vs M = 36 × 36 rel L2
 ``≤ 5e-3`` and ±1 % against the analytic image.
@@ -66,10 +80,10 @@ import common
 import e2_samples as e2
 import numpy as np
 import psutil
+from proto import accel, paraxial_patch
 from proto import compose as cmp
 from proto import fringe_job as fj
 from proto import metrics as mt
-from proto import paraxial_patch
 from proto import references as rf
 from proto.bridge import BenchOptions, BridgeRejected, chief_opl_mm, emitter_input, pipeline, run_arm
 from proto.fringe_job import JobConfig
@@ -81,6 +95,7 @@ from optray.wave import fft as wfft
 from tests.data import bench_scenes as bs
 
 REV = "e2x-1"  # goes in every checkpoint key of this script
+JOB_FIX = "fields+scale-1"  # S-LI's keys under ``corrected_plan_job``: its rows without this are the job as it stands
 SCENES = ("S-EV", "S-W", "S-EV-lowtilt", "S-W-lowtilt", "S-LI")
 CONVERGE_MX = 321  # the reference again at this many emitters on the long axis: its own margin
 CONVERGE_LIMIT = 2e-3  # a tenth of §6.4's tolerance at V = 1: the reference must be this far inside it
@@ -112,6 +127,56 @@ PLAN_CONTROLS = {
 }
 
 paraxial_patch.install()
+_plain_plan_job = fj.plan_job
+
+
+def arm_distance_mm(arm) -> float:
+    """``r0`` of ``point_field`` for this arm: from the on-axis emitter to the plane its fields enter on."""
+    path = arm.path if arm.twin is None else arm.twin.straight
+    return plane_distance_mm(arm.plane, path)
+
+
+def fix_twin_fields(plan: fj.JobPlan) -> None:
+    """``EmitterFields`` of a straight twin's plane with the twin's distance (module docstring)."""
+    made: dict[int, accel.EmitterFields] = {}
+    for arm in plan.arms:
+        if arm.twin is None or arm.fields is None:
+            continue
+        distance = float(arm.twin.straight.source.distance_mm)
+        if distance != float(plan.led.distance_mm):
+            key = id(arm.fields)
+            if key not in made:
+                made[key] = accel.EmitterFields(arm.plane, replace(plan.led, distance_mm=distance), plan.na)
+            arm.fields = made[key]
+
+
+def scale_arms(plan: fj.JobPlan) -> None:
+    """The same source for every arm: ``point_field`` sets the peak to 1 on each arm's plane, the true amplitude is
+    ``∝ 1/r0`` (module docstring)."""
+    if plan.led is None:
+        return
+    distance = [arm_distance_mm(arm) for arm in plan.arms]
+    for arm, r0 in zip(plan.arms, distance, strict=True):
+        arm.coeff = arm.coeff * distance[0] / r0
+
+
+def corrected_plan_job(scene_in: bs.Scene, config: JobConfig) -> fj.JobPlan:
+    plan = _plain_plan_job(scene_in, config)
+    fix_twin_fields(plan)
+    scale_arms(plan)
+    return plan
+
+
+fj.plan_job = corrected_plan_job
+
+
+@contextlib.contextmanager
+def job_as_it_stands() -> Iterator[None]:
+    fj.plan_job = _plain_plan_job
+    try:
+        yield
+    finally:
+        fj.plan_job = corrected_plan_job
 
 
 def table_config(scene: bs.Scene, **changes: Any) -> JobConfig:
@@ -148,16 +213,26 @@ def usage(value: float, reference: float) -> float:
 
 
 def job_row(
-    ckpt: common.Checkpoint, name: str, case: e2.Case, config: JobConfig, tag: str, reference: rf.ReferenceMaps | None
+    ckpt: common.Checkpoint,
+    name: str,
+    case: e2.Case,
+    config: JobConfig,
+    tag: str,
+    reference: rf.ReferenceMaps | None,
+    *,
+    as_is: bool = False,
 ) -> tuple[dict[str, Any], e2.Maps]:
     """One job, from the checkpoint when it is there; the maps stay beside the checkpoints for later comparisons."""
     key = {"rev": REV, "scene": name, "tag": tag, "config": config.key()}
+    if name == "S-LI" and not as_is:
+        key["job"] = JOB_FIX
     path = e2.map_dir(name) / f"{common.param_hash(key)}.npz"
     found = ckpt.get(key)
     if found is not None and path.is_file():
         return found, e2.Maps.load(path)
     wfft.clear_caches()
-    run = e2.run_case(case, config, reference, keep_maps=True)
+    with job_as_it_stands() if as_is else contextlib.nullcontext():
+        run = e2.run_case(case, config, reference, keep_maps=True)
     run.maps.save(path)
     row = {
         **run.row,
@@ -288,12 +363,11 @@ def li_values(maps: e2.Maps, brute: e2.Maps | None, scene: bs.Scene) -> dict[str
 
 def arm_balance(scene: bs.Scene) -> list[dict[str, Any]]:
     """The arms' power on the on-axis emitter per surface model. Both arms of S-LI cross the same parts, so 1 is right.
-    On the folded path the arms enter on different planes (BS at 150 mm, M2 at 250 mm) and ``point_field`` sets each
-    plane's peak to 1, so the arms' power differs by (250/150)²; ``corrected`` scales each arm by its distance."""
+    ``corrected`` scales each arm by its distance (module docstring)."""
     rows = []
     for model, corrected in (("straight", False), ("thin", False), ("ray", False), ("thin", True)):
         config = JobConfig(field_n=256, det_n=256, levels=e2.BRUTE_LEVELS, m=(1, 1), surface_model=model)
-        plan = fj.plan_job(scene, config)
+        plan = _plain_plan_job(scene, config)
         if corrected:
             scale_arms(plan)
         result = fj.run_job(plan)
@@ -303,7 +377,7 @@ def arm_balance(scene: bs.Scene) -> list[dict[str, Any]]:
                 "surface_model": model,
                 "corrected": corrected,
                 "power_b_over_a": float(np.sum(maps.ib) / np.sum(maps.ia)),
-                "plane_r_mm": [plane_distance_mm(arm.plane, arm.path) for arm in plan.arms],
+                "plane_r_mm": [arm_distance_mm(arm) for arm in plan.arms],
                 **visibilities(maps.mutual, maps.ia, maps.ib),
             }
         )
@@ -311,12 +385,10 @@ def arm_balance(scene: bs.Scene) -> list[dict[str, Any]]:
 
 
 def folded_corrected(scene: bs.Scene, straight: e2.Maps) -> dict[str, Any]:
-    """The rule's job on the real folded path, each arm scaled by its plane's distance (``scale_arms``), against the
-    straight twin: what ``--brute`` would close if the arms shared a normalization."""
+    """The rule's job on the real folded path under ``corrected_plan_job``, against the straight twin."""
     config = JobConfig(field_n=scene.field_n, det_n=scene.detector.n_px, levels=e2.BRUTE_LEVELS, surface_model="thin")
     start = time.perf_counter()
     plan = fj.plan_job(scene, config)
-    scale_arms(plan)
     maps = e2.Maps.of(fj.run_job(plan))
     return {
         "wall_s": time.perf_counter() - start,
@@ -330,14 +402,6 @@ def plane_distance_mm(plane, path) -> float:
     """``r0`` of ``point_field``: from the on-axis emitter to the plane's origin."""
     origin = np.asarray(plane.frame.matrix, dtype=np.float64)[:3, 3]
     return float(np.linalg.norm(origin - np.array([0.0, 0.0, -float(path.source.distance_mm)])))
-
-
-def scale_arms(plan: fj.JobPlan) -> None:
-    """The same source for every arm: ``point_field`` sets the peak to 1 on each arm's plane, the true amplitude is
-    ``∝ 1/r0``. A correction on this script's side only: it shows what a shared normalization would give."""
-    distance = [plane_distance_mm(arm.plane, arm.path) for arm in plan.arms]
-    for arm, r0 in zip(plan.arms, distance, strict=True):
-        arm.coeff = arm.coeff * distance[0] / r0
 
 
 def sign_check(scene_in: bs.Scene) -> dict[str, Any]:
@@ -466,6 +530,8 @@ def rebuild_row(
     key = {"rev": REV, "scene": name, "tag": "rebuild", "n": n, "half": half, "m": list(m), "patch": patch}
     if freeze_opl:
         key["freeze_opl"] = True
+    if name == "S-LI":
+        key["job"] = JOB_FIX
     found = ckpt.get(key)
     if found is not None:
         return found
@@ -597,6 +663,15 @@ def run_window(name: str) -> None:
                 )
                 rebuilds.append((n_rebuild, x, info, held))
     ref = maps[reference_tag]
+    x_axis = fj.detector_of(scene, scene.detector.n_px).axes_xy()[0]
+
+    def centre_error_um(ia: np.ndarray, x_e: float) -> float:
+        """The arm's beam centre against ``c_e = x_e(1 − L/f)``, µm (F41)."""
+        profile = ia.sum(axis=0)
+        f_mm = scene.part("COL").params["f_mm"]
+        length = bs._arm_legs(scene, scene.arms[0])[1]
+        return 1e3 * (float(profile @ x_axis / profile.sum()) - x_e * (1.0 - length / f_mm))
+
     for row in rows:
         row["against"] = {}
         for x in WINDOW_X_MM:
@@ -606,6 +681,7 @@ def run_window(name: str) -> None:
                 "i_a_rel_l2": mt.rel_l2(ia, ra),
                 "i_b_rel_l2": mt.rel_l2(ib, rb),
                 "mutual_rel_l2": mt.rel_l2(mutual, rm),
+                "centre_error_um": centre_error_um(ia, x),
             }
     rebuild_rows = [
         {
@@ -616,6 +692,7 @@ def run_window(name: str) -> None:
             "i_a_rel_l2": mt.rel_l2(held.ia, ref[x][0]),
             "i_b_rel_l2": mt.rel_l2(held.ib, ref[x][1]),
             "mutual_rel_l2": mt.rel_l2(held.mutual, ref[x][2]),
+            "centre_error_um": centre_error_um(held.ia, x),
         }
         for n_rebuild, x, info, held in rebuilds
     ]
@@ -649,11 +726,35 @@ def run_measure(name: str) -> None:
             extra["li_brute_analytic"] = li_values(brute, None, plain)
             extra["li_m3"] = li_values(maps_m3, brute, plain)
             extra["li_no_beam_shift"] = li_values(maps_still, brute, plain)
+            as_is, maps_as_is = job_row(ckpt, name, case, table_config(scene), "table", reference, as_is=True)
+            brute_as_is = job_row(ckpt, name, case, brute_config, "brute36", None, as_is=True)
+            against_as_is = li_values(maps_as_is, brute_as_is[1], plain)
+            extra["as_is"] = {
+                "wall_s": as_is["wall_s"],
+                "warnings": as_is["warnings"],
+                "defects": as_is["defects"],
+                "power": as_is["power"],
+                "power_corrected": row["power"],
+                "brute36_wall_s": brute_as_is[0]["wall_s"],
+                **against_as_is,
+            }
             negatives = [
                 _li_row("M = 3", "M = 36 × 36 대비 세기에서 탈락", extra["li_m3"]),
                 _li_row("빔 이동 끔", "M = 36 × 36 대비 세기에서 탈락", extra["li_no_beam_shift"]),
+                {
+                    "name": "지금의 작업 (EmitterFields 거리 결함, 실제 발견)",
+                    "expected": "해석식 대비에서 탈락. M = 36 대비는 둘 다 틀려서 통과",
+                    "observed": (
+                        f"해석식 rel L2 {against_as_is['analytic_rel_l2']:.3g}, "
+                        f"M = 36 대비 {against_as_is['i_rel_l2_brute']:.3g}, 경고 {as_is['warnings']}"
+                    ),
+                    "ok": bool(
+                        against_as_is["analytic_rel_l2"] > LIMIT_ANALYTIC
+                        and against_as_is["i_rel_l2_brute"] <= e2.LIMIT_I
+                    ),
+                },
             ]
-            key = {"rev": REV, "scene": name, "tag": "folded_corrected"}
+            key = {"rev": REV, "scene": name, "tag": "folded_corrected", "job": JOB_FIX}
             extra["li_folded"] = ckpt.get(key) or ckpt.put(key, folded_corrected(scene, maps))
             key = {"rev": REV, "scene": name, "tag": "arm_balance"}
             extra["arm_balance"] = ckpt.get(key) or ckpt.put(key, {"rows": arm_balance(scene)})
@@ -707,6 +808,60 @@ def run_rebuild(name: str) -> None:
     detail = e2.load_detail(name)
     detail.setdefault("extra", {})["rebuild"] = {"rule_m": list(rule_m), "rows": rows}
     common.write_detail(e2.exp_name(name), detail)
+
+
+def same_grid(maps: e2.Maps, model: rf.UnfoldedScene, m: tuple[int, int]) -> dict[str, Any]:
+    """A job against the reference at the job's own emitters: what is left is the model, not the quadrature."""
+    ref = model.pixel_maps(e2.REF_N, m[0], m[1])
+    sub_maps = maps.at(e2.REF_N)
+    i_ref = ref.intensity
+    scale = float(np.sum(sub_maps.intensity * i_ref) / np.sum(i_ref * i_ref))
+    compare = mt.compare_v_pixels(sub_maps.v_map, ref.v_map, i_ref)
+    return {
+        "m": list(m),
+        "i_rel_l2": mt.rel_l2(sub_maps.intensity / scale, i_ref),
+        "v_usage": compare.max_usage,
+        "v_max_err": compare.max_abs_err,
+        "vis": visibilities(sub_maps.mutual, sub_maps.ia, sub_maps.ib),
+        "vis_ref": visibilities(ref.mutual, *ref.arm_intensity),
+    }
+
+
+def run_same_m(name: str) -> None:
+    case = e2.scene_cases(name)[0]
+    scene = case.scene
+    ckpt = common.checkpoint(e2.exp_name(name))
+    key = {"rev": REV, "scene": name, "tag": "same_m"}
+    found = ckpt.get(key)
+    if found is None:
+        with common.cpu_slots(1):
+            reference = e2.reference_maps(scene)
+            row, maps = job_row(ckpt, name, case, table_config(scene), "table", reference)
+            m = tuple(row["m"])
+            model = rf.UnfoldedScene(scene)
+            n = REBUILD_LADDER[name][1]
+            rebuilt, info = rebuild_job(scene, n, rebuild_half_mm(scene), maps.n, emitter_list(scene, m))
+            found = ckpt.put(
+                key,
+                {
+                    "replay": same_grid(maps, model, m),
+                    "rebuild": same_grid(rebuilt, model, m),
+                    "rebuild_n": n,
+                    "rebuild_s": info["seconds"]["total"],
+                    "rebuild_vs_replay_i": mt.rel_l2(rebuilt.intensity, maps.intensity),
+                    "rebuild_vs_replay_mutual": mt.rel_l2(rebuilt.mutual, maps.mutual),
+                },
+            )
+    detail = e2.load_detail(name)
+    detail.setdefault("extra", {})["same_m"] = found
+    common.write_detail(e2.exp_name(name), detail)
+
+
+def run_protocol(name: str) -> None:
+    """The driver's own ``--accuracy`` and ``--brute`` under ``corrected_plan_job``, with their own checkpoint keys."""
+    e2.REV = f"{e2.REV}+{JOB_FIX}"
+    e2.run_accuracy(name, None)
+    e2.run_brute(name, None)
 
 
 # --- report ----------------------------------------------------------------------------------------------------------
@@ -838,9 +993,11 @@ def _summary(extra: dict[str, Any]) -> dict[str, Any]:
         "li_brute_analytic",
         "li_m3",
         "li_no_beam_shift",
+        "as_is",
         "arm_balance",
         "li_folded",
         "sign_check",
+        "same_m",
         "rebuild",
         "window",
     ):
@@ -931,6 +1088,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--measure", action="store_true")
     parser.add_argument("--rebuild", action="store_true")
     parser.add_argument("--window", action="store_true")
+    parser.add_argument("--same-m", action="store_true")
+    parser.add_argument("--protocol", action="store_true")
+    parser.add_argument("--timed", action="store_true")
     parser.add_argument("--report", action="store_true")
     parser.add_argument("--answers", action="store_true")
     args = parser.parse_args(argv)
@@ -945,8 +1105,14 @@ def main(argv: list[str] | None = None) -> int:
         run_rebuild(args.scene)
     if args.window:
         run_window(args.scene)
+    if args.same_m:
+        run_same_m(args.scene)
+    if args.protocol:
+        run_protocol(args.scene)
     if args.report:
         run_report(args.scene)
+    if args.timed:
+        e2.run_timed(args.scene, None)
     return 0
 
 
