@@ -67,8 +67,8 @@ Rules (plan §3.2, numbered as there)
        aperture on every part sized at 5 physical w, so with ``emission_half_angle_rad`` the rule starts from
        w = r·tan θ (F36's w is the 1/e² radius). A ZMX surface with an explicit aperture already clips and gets none.
        R of a ZMX surface is its non-auto ``semi_diameter``, else the value of the same glass run. **No known extent
-       (the "3w" fallback of plan §3.1's non-sequential table) adds no aperture here:** an iris at 3 w would be a hard
-       edge no physical part has. The image surface and transmissive air planes are excluded.
+       (the "3w" fallback of plan §3.1's non-sequential table) adds no aperture here:** 3 w is not a physical edge
+       (lead decision 2026-11-04). The image surface and transmissive air planes are excluded.
        ``extent_apertures=False`` is for E1a, B′ and AC-50.
     7. The first ``is_stop`` on the path stays the stop, others are cleared; without one the anchor is the stop and
        ``enpd_mm`` carries the beam size. ``chief_ray(path, wl_um=None)`` is the one chief definition: the axis ray for

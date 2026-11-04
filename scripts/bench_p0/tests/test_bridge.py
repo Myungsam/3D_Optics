@@ -36,6 +36,7 @@ from proto.bridge import (
     rigid,
     run_arm,
     whole_file,
+    with_wavelength,
 )
 from proto.scene_path import arm_elements, arm_path, lens_values, resolved, scene_led, scene_source
 
@@ -915,6 +916,22 @@ def test_led_rule6_starts_from_the_1_over_e2_angle_not_from_the_cone() -> None:
     assert {r.part for r in cone.extents if r.added} == {"COL", "BS", "M1"}  # negative control
     _, off = _gaussian_led_arm(scene, OFF)
     assert rel_l2(off.field, on.field) <= LIMIT_U
+
+
+def test_another_wavelength_changes_only_the_media() -> None:
+    """``chief_opl_mm(path, wl)`` and ``with_wavelength``: the dense-σ OPL of §3.3, against the kernel's dispersion."""
+    scene = s_d(2.0)
+    air, plate = arm_path(scene, 0), arm_path(scene, 1)
+    assert not isinstance(air, BridgeRejected) and not isinstance(plate, BridgeRejected)
+    for wl in (0.50, 0.53, 0.56):
+        assert chief_opl_mm(air, wl) == pytest.approx(chief_leaf(scene, scene.arms[0], wl_um=wl).opl, abs=1e-9)
+        assert chief_opl_mm(plate, wl) == pytest.approx(chief_leaf(scene, scene.arms[1], wl_um=wl).opl, abs=1e-9)
+    assert chief_opl_mm(air, 0.50) == chief_opl_mm(air, 0.56)  # no glass on that arm
+    assert chief_opl_mm(plate, 0.50) > chief_opl_mm(plate, 0.56)  # normal dispersion
+    other = with_wavelength(plate, 0.50)
+    assert other.system is plate.system and other.source.wl_um == 0.50
+    assert chief_opl_mm(other) == chief_opl_mm(plate, 0.50)
+    assert chief_ray(other).wl_um == 0.50
 
 
 def test_led_scene_runs_and_replays_an_off_axis_emitter_point() -> None:
