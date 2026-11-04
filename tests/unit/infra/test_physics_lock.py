@@ -7,9 +7,11 @@ Negative controls, each next to the harmless change that has to keep passing:
   tolerance   every locked constant, changed by 1 ulp, by 1e-9 relative and by x10 (numbers also as text, strings by
               case and trailing space, lists reversed); a removed or added key. Formatting only (comments, spacing,
               key order, number spelling, 10 vs 10.0), CRLF and tables outside the lock pass.
-  AC body     every whole-file test; every enforced AC-7 node (function, constant, a shadowing assignment, deletion).
-              The AC-7 GUI rendering part may change.
-  exceptions  a GUI exception lets exactly its target through; malformed ones are rejected.
+  AC body     every whole-file test; every enforced node of the four AC files with a GUI part (AC-7, 11, 12, 17):
+              function, constant, import, decorator, a shadowing assignment, deletion. Their GUI parts may change.
+  data        a planted change in each of nominal_values.csv, glass_fixture.json and zmx/MANIFEST.csv.
+  exceptions  a GUI exception lets exactly its target through; malformed ones are rejected; none can waive a
+              physics test.
   wave diff   modified, added, deleted and untracked files; no, partial or wrong-gate rationale.
 """
 
@@ -33,7 +35,34 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 LOCK_PATH = ROOT / "tests" / "data" / "physics_lock_v11.json"
 AC7 = "tests/ac/test_ac07_sideview.py"
-GUI_NODES = {"_grab_gray", "test_rendered_surf1_outline_matches_view_transform_within_one_pixel"}
+AC11 = "tests/ac/test_ac11_wave_vs_abcd.py"
+AC12 = "tests/ac/test_ac12_sources.py"
+AC17 = "tests/ac/test_ac17_mask_io.py"
+WHOLE_FILE = "tests/ac/test_ac13_led_coherent.py"  # an AC file without a GUI part: hashed whole
+OTHER_WHOLE_FILE = "tests/ac/test_ac14_2f2f.py"
+# The GUI part of each node-hashed AC file: what may change without an exception.
+GUI_PARTS = {
+    AC7: {"_grab_gray", "test_rendered_surf1_outline_matches_view_transform_within_one_pixel"},
+    AC11: {
+        "_section_view",
+        "test_section_view_fetches_the_wave_ideal_pair_at_the_cursor_s",
+        "test_section_view_redraws_both_wave_and_ideal_images_when_the_cursor_moves",
+        "test_section_view_on_the_real_session_shows_the_full_pair_at_the_focus",
+    },
+    AC12: {
+        "_qapp",
+        "_widget",
+        "_set",
+        "test_laser_gui_inputs_reach_the_session_laser_source_within_roundtrip_tolerance",
+        "test_led_gui_inputs_reach_the_session_led_source_within_roundtrip_tolerance",
+        "test_panel_shows_session_laser_values_back_in_widgets_without_drift",
+    },
+    AC17: {
+        "test_mask_tab_is_a_session_panel_with_injected_loader",
+        "test_mask_tab_open_button_loads_the_chosen_file_and_previews_it",
+    },
+}
+DATA = ["tests/data/glass_fixture.json", "tests/data/nominal_values.csv", "tests/data/zmx/MANIFEST.csv"]
 
 
 def _load(name: str):
@@ -58,7 +87,7 @@ def lock():
 @pytest.fixture
 def tree(tmp_path):
     """A copy of every file the lock looks at, for a test to damage."""
-    for rel in [*COMMITTED["files"], *COMMITTED["nodes"], COMMITTED["toml"]["file"]]:
+    for rel in [*COMMITTED["files"], *COMMITTED["nodes"], *COMMITTED["data"], COMMITTED["toml"]["file"]]:
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / rel, tmp_path / rel)
     return tmp_path
@@ -72,16 +101,26 @@ def write(tree: Path, rel: str, text: str) -> None:
     (tree / rel).write_text(text, encoding="utf-8", newline="\n")
 
 
-def edit_node(tree: Path, label: str, change) -> None:
-    """Apply ``change(segment) -> segment`` to the source lines of one top-level AC-7 node."""
-    text = read(tree, AC7)
+def edit_node(tree: Path, label: str, change, path: str = AC7) -> None:
+    """Apply ``change(segment) -> segment`` to the source lines of one top-level node of an AC file."""
+    text = read(tree, path)
     node = next(n for n in lockmod.top_level_nodes(text) if n.label == label)
     lines = text.split("\n")
     segment = "\n".join(lines[node.start - 1 : node.end])
     changed = change(segment)
     assert changed != segment
     lines[node.start - 1 : node.end] = changed.split("\n")
-    write(tree, AC7, "\n".join(lines))
+    write(tree, path, "\n".join(lines))
+
+
+def physics_test(path: str) -> str:
+    """Label of the first enforced (non-GUI) test function of the file that contains an assert."""
+    text = (ROOT / path).read_text(encoding="utf-8")
+    lines = text.split("\n")
+    for node in lockmod.top_level_nodes(text):
+        if node.label.startswith("test_") and not node.gui and "assert " in "\n".join(lines[node.start - 1 : node.end]):
+            return node.label
+    raise AssertionError(f"{path} has no enforced test with an assert")
 
 
 def set_key(text: str, table: str, key: str, literal: str) -> str:
@@ -180,7 +219,8 @@ def test_lock_covers_each_ac_from_2_to_17_once_and_the_locked_tables():
     paths = [*COMMITTED["files"], *COMMITTED["nodes"]]
     numbers = sorted(int(re.fullmatch(r"tests/ac/test_ac(\d\d)_.+\.py", p).group(1)) for p in paths)
     assert numbers == list(range(2, 18))
-    assert list(COMMITTED["nodes"]) == [AC7]
+    assert list(COMMITTED["nodes"]) == sorted(GUI_PARTS)
+    assert list(COMMITTED["data"]) == DATA
     assert COMMITTED["toml"]["scope"] == [
         *(f"ac{n:02d}" for n in range(2, 18)),
         "ac22.tol_rel",
@@ -199,11 +239,16 @@ def test_lock_covers_each_ac_from_2_to_17_once_and_the_locked_tables():
     )
 
 
-def test_ac7_gui_part_is_exactly_the_rendering_test_and_its_helper():
-    entry = COMMITTED["nodes"][AC7]
-    assert set(entry["gui_excluded"]) == GUI_NODES
-    assert not GUI_NODES & set(entry["hashes"])
-    enforced = set(entry["hashes"])
+@pytest.mark.parametrize("path", sorted(GUI_PARTS))
+def test_gui_part_is_exactly_the_expected_nodes_and_the_physics_tests_are_enforced(path):
+    entry = COMMITTED["nodes"][path]
+    assert set(entry["gui_excluded"]) == GUI_PARTS[path]
+    assert not GUI_PARTS[path] & set(entry["hashes"])
+    assert len([label for label in entry["hashes"] if label.startswith("test_")]) >= 10
+
+
+def test_ac7_enforces_its_oracle_and_constants():
+    enforced = set(COMMITTED["nodes"][AC7]["hashes"])
     assert {
         "test_ray_vertices_lie_on_surface_sag",
         "assign:TOL_SAG",
@@ -230,18 +275,30 @@ def test_tag_v1_1_still_points_at_the_locked_commit():
 
 def test_lock_is_built_from_the_tag_not_the_working_tree(tmp_path):
     repo = tmp_path / "gen"
-    files = {f"tests/ac/test_ac{n:02d}_x.py": f"VALUE = {n}\n" for n in range(2, 18) if n != 7}
-    files[AC7] = "TOL = 1\n\n\ndef test_a():\n    assert TOL\n"
+    node_hashed = {AC7, AC11, AC12, AC17}
+    files = {f"tests/ac/test_ac{n:02d}_x.py": f"VALUE = {n}\n" for n in range(2, 18) if n not in (7, 11, 12, 17)}
+    files.update(
+        {
+            path: "TOL = 1\n\n\ndef test_a():\n    assert TOL\n\n\ndef test_view(qtbot):\n    pass\n"
+            for path in node_hashed
+        }
+    )
     files["tests/ac/test_ac21_cov.py"] = "OUT_OF_RANGE = 1\n"
     files[lockmod.TOML_PATH] = "[ac05]\ntol = 1e-6\n\n[ac18]\nmax = 1.0\n"
+    files.update({path: f"first,second\r\n{path},1\r\n" for path in DATA})
     _make_repo(repo, files)
-    for rel in ("tests/ac/test_ac05_x.py", AC7, lockmod.TOML_PATH):
+    for rel in ("tests/ac/test_ac05_x.py", *node_hashed, lockmod.TOML_PATH, *DATA):
         (repo / rel).write_text("# damaged after the tag\n", encoding="utf-8")
     built = lockmod.build_lock(repo, "v1.1")
     assert built["files"]["tests/ac/test_ac05_x.py"] == hashlib.sha256(b"VALUE = 5\n").hexdigest()
-    assert "tests/ac/test_ac21_cov.py" not in built["files"] and AC7 not in built["files"]
-    assert built["nodes"][AC7]["hashes"]["test_a"] == hashlib.sha256(b"def test_a():\n    assert TOL").hexdigest()
+    assert not {"tests/ac/test_ac21_cov.py", *node_hashed} & set(built["files"])
+    assert set(built["nodes"]) == node_hashed
+    for entry in built["nodes"].values():
+        assert entry["hashes"]["test_a"] == hashlib.sha256(b"def test_a():\n    assert TOL").hexdigest()
+        assert entry["gui_excluded"] == ["test_view"]
     assert built["toml"]["values"] == {"ac05.tol": lockmod.value_hash(1e-6)}
+    for path, digest in built["data"].items():  # the CRLF in the tag is folded; the damaged working copy is not read
+        assert digest == hashlib.sha256(f"first,second\n{path},1\n".encode()).hexdigest()
     assert built["base"]["commit"] == lockmod.git(repo, "rev-parse", "HEAD").decode().strip()
     (repo / "tests/ac/test_ac09_x.py").unlink()
     _git(repo, "commit", "-aqm", "drop AC-9")
@@ -254,7 +311,7 @@ def test_cli_write_reproduces_the_lock_keeps_exceptions_and_check_reports_drift(
     out = tmp_path / "lock.json"
     assert lockmod.main(["--write", "--lock", str(out)]) == 0
     assert out.read_text(encoding="utf-8") == lockmod.render({**COMMITTED, "exceptions": []})
-    exception = {"kind": "gui", "target": "file:tests/ac/test_ac12_sources.py", "reason": "GUI: 소스 패널을 옮겼다"}
+    exception = {"kind": "gui", "target": f"node:{AC12}::_new_panel", "reason": "GUI: 소스 패널을 옮겼다"}
     out.write_text(lockmod.render({**COMMITTED, "exceptions": [exception]}), encoding="utf-8")
     assert lockmod.main(["--write", "--lock", str(out)]) == 0
     assert json.loads(out.read_text(encoding="utf-8"))["exceptions"] == [exception]
@@ -366,11 +423,14 @@ def test_tables_outside_the_lock_may_change(tree):
 
 
 def test_line_endings_do_not_matter(tree):
-    for rel in [*COMMITTED["files"], *COMMITTED["nodes"], COMMITTED["toml"]["file"]]:
-        raw = (tree / rel).read_bytes()
-        assert b"\r" not in raw
-        (tree / rel).write_bytes(raw.replace(b"\n", b"\r\n"))
-    assert lockmod.check_lock(COMMITTED, tree) == []
+    """Every locked file as LF only, then as CRLF only: a checkout's line endings are not a change."""
+    paths = [*COMMITTED["files"], *COMMITTED["nodes"], *COMMITTED["data"], COMMITTED["toml"]["file"]]
+    for to_crlf in (False, True):
+        for rel in paths:
+            lf = (tree / rel).read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+            assert b"\n" in lf
+            (tree / rel).write_bytes(lf.replace(b"\n", b"\r\n") if to_crlf else lf)
+        assert lockmod.check_lock(COMMITTED, tree) == [], "CRLF" if to_crlf else "LF"
 
 
 # --------------------------------------------------------------------------- AC body
@@ -387,8 +447,38 @@ def test_changed_body_of_a_whole_file_ac_test_fails(tree, rel):
 
 
 def test_missing_ac_test_fails(tree):
-    (tree / "tests/ac/test_ac13_led_coherent.py").unlink()
-    assert lockmod.check_lock(COMMITTED, tree) == ["tests/ac/test_ac13_led_coherent.py: missing"]
+    (tree / WHOLE_FILE).unlink()
+    assert lockmod.check_lock(COMMITTED, tree) == [f"{WHOLE_FILE}: missing"]
+
+
+def flip_first_sha256(raw: bytes) -> bytes:
+    """The last hex digit of the first 64-digit hash in the file."""
+    found = re.search(rb"\b[0-9a-f]{64}\b", raw)
+    assert found is not None
+    flipped = b"1" if raw[found.end() - 1 : found.end()] == b"0" else b"0"
+    return raw[: found.end() - 1] + flipped + raw[found.end() :]
+
+
+# The data behind the physics ACs: one planted change each, the kind that no other test would notice.
+PLANTED = {
+    # LA1131's nominal EFL moved by 0.1 mm (AC-6 compares the lens against this row)
+    "tests/data/nominal_values.csv": lambda raw: raw.replace(b",efl,49.8,", b",efl,49.9,", 1),
+    # N-BK7 Sellmeier B1 changed in the 8th digit: an index shift of about 1e-8, far below the AC-4 tolerance of 1e-5
+    "tests/data/glass_fixture.json": lambda raw: raw.replace(b"1.03961212", b"1.03961213", 1),
+    # one hex digit of the first recorded fixture hash, which would hide a changed ZMX fixture
+    "tests/data/zmx/MANIFEST.csv": flip_first_sha256,
+}
+
+
+@pytest.mark.parametrize("rel", DATA)
+def test_planted_change_in_a_data_file_fails(tree, rel):
+    raw = (tree / rel).read_bytes()
+    planted = PLANTED[rel](raw)
+    assert planted != raw and len(planted) == len(raw)
+    (tree / rel).write_bytes(planted)
+    assert lockmod.check_lock(COMMITTED, tree) == [f"{rel}: changed"]
+    (tree / rel).unlink()
+    assert lockmod.check_lock(COMMITTED, tree) == [f"{rel}: missing"]
 
 
 def test_missing_or_unparsable_inputs_fail(tree):
@@ -409,7 +499,7 @@ def test_missing_or_unparsable_inputs_fail(tree):
 
 
 def test_a_lock_that_is_empty_or_malformed_is_reported_not_trusted(tree, lock):
-    sections = ("base", "files", "nodes", "toml")
+    sections = ("base", "files", "nodes", "toml", "data")
     assert lockmod.check_lock({}, tree) == [
         *(f"lock: no '{k}' section" for k in sections),
         "lock: schema None, expected 1",
@@ -417,12 +507,51 @@ def test_a_lock_that_is_empty_or_malformed_is_reported_not_trusted(tree, lock):
     assert lockmod.check_lock({**lock, "schema": 2}, tree) == ["lock: schema 2, expected 1"]
     assert lockmod.check_lock({**lock, "files": {}, "nodes": {}}, tree) == ["lock: no AC test is locked"]
     assert lockmod.check_lock({**lock, "toml": {**lock["toml"], "values": {}}}, tree) == ["lock: no constant is locked"]
+    assert lockmod.check_lock({**lock, "data": {}}, tree) == ["lock: no data file is locked"]
 
 
-def test_changed_ac7_function_fails(tree):
-    label = "test_ray_vertices_lie_on_surface_sag"
-    edit_node(tree, label, lambda s: s.replace("assert worst <= TOL_SAG", "assert worst <= 10 * TOL_SAG"))
-    assert lockmod.check_lock(COMMITTED, tree) == [f"{AC7}::{label}: changed"]
+@pytest.mark.parametrize("path", sorted(GUI_PARTS))
+def test_changed_physics_test_of_a_node_hashed_file_fails(tree, path):
+    label = physics_test(path)
+    edit_node(tree, label, lambda s: s.replace("assert ", "assert True or ", 1), path)
+    assert lockmod.check_lock(COMMITTED, tree) == [f"{path}::{label}: changed"]
+
+
+@pytest.mark.parametrize("path", sorted(GUI_PARTS))
+def test_removed_physics_test_of_a_node_hashed_file_fails(tree, path):
+    label = physics_test(path)
+    text = read(tree, path)
+    node = next(n for n in lockmod.top_level_nodes(text) if n.label == label)
+    lines = text.split("\n")
+    write(tree, path, "\n".join(lines[: node.start - 1] + lines[node.end :]))
+    assert lockmod.check_lock(COMMITTED, tree) == [f"{path}::{label}: removed"]
+
+
+@pytest.mark.parametrize("path", sorted(GUI_PARTS))
+def test_gui_part_of_a_node_hashed_file_may_change(tree, path):
+    for label in sorted(GUI_PARTS[path]):
+        edit_node(tree, label, lambda s: s.partition("\n")[0] + "  # reworked\n" + s.partition("\n")[2], path)
+    assert lockmod.check_lock(COMMITTED, tree) == []
+
+
+@pytest.mark.parametrize("path", sorted(GUI_PARTS))
+def test_new_assignment_that_shadows_a_constant_fails(tree, path):
+    labels = COMMITTED["nodes"][path]["hashes"]
+    name = next(m.group(1) for m in map(re.compile(r"assign:(?!pytestmark)([A-Za-z_]\w*)").fullmatch, labels) if m)
+    write(tree, path, read(tree, path) + f"\n{name} = 1.0\n")
+    assert lockmod.check_lock(COMMITTED, tree) == [
+        f"{path}::assign:{name}#2: new non-GUI node that the lock does not have"
+    ]
+
+
+@pytest.mark.parametrize("path", sorted(GUI_PARTS))
+def test_new_non_gui_test_fails_but_a_new_gui_test_does_not(tree, path):
+    plain = "\n\ndef test_extra():\n    assert True\n"
+    write(tree, path, read(tree, path) + plain)
+    assert lockmod.check_lock(COMMITTED, tree) == [f"{path}::test_extra: new non-GUI node that the lock does not have"]
+    gui = "\n\ndef test_extra_view(qtbot):\n    assert True\n\n\ndef test_extra_lazy():\n    import pygfx\n    assert pygfx\n"
+    write(tree, path, read(tree, path).replace(plain, "") + gui)
+    assert lockmod.check_lock(COMMITTED, tree) == []
 
 
 @pytest.mark.parametrize(
@@ -455,22 +584,7 @@ def test_changed_ac7_import_fails(tree):
     }
 
 
-def test_new_ac7_assignment_that_shadows_a_constant_fails(tree):
-    write(tree, AC7, read(tree, AC7) + "\nTOL_SAG = 1.0\n")
-    assert lockmod.check_lock(COMMITTED, tree) == [
-        f"{AC7}::assign:TOL_SAG#2: new non-GUI node that the lock does not have"
-    ]
-
-
-def test_new_non_gui_ac7_test_fails_but_a_new_gui_test_does_not(tree):
-    write(tree, AC7, read(tree, AC7) + "\n\ndef test_extra():\n    assert True\n")
-    assert lockmod.check_lock(COMMITTED, tree) == [f"{AC7}::test_extra: new non-GUI node that the lock does not have"]
-    gui = "\n\ndef test_extra_view(qtbot):\n    assert True\n\n\ndef test_extra_lazy():\n    import pygfx\n    assert pygfx\n"
-    write(tree, AC7, read(tree, AC7).replace("\n\ndef test_extra():\n    assert True\n", "") + gui)
-    assert lockmod.check_lock(COMMITTED, tree) == []
-
-
-def test_removed_or_renamed_ac7_function_fails(tree):
+def test_renamed_ac7_function_fails(tree):
     text = read(tree, AC7)
     node = next(n for n in lockmod.top_level_nodes(text) if n.label == "test_unknown_fan_is_rejected")
     lines = text.split("\n")
@@ -532,16 +646,21 @@ def _exception(target: str, reason: str = "GUI: the panel was rebuilt on pygfx")
 
 
 def test_gui_exception_lets_exactly_its_target_through(tree, lock):
-    write(tree, "tests/ac/test_ac12_sources.py", read(tree, "tests/ac/test_ac12_sources.py") + "\n# GUI rework\n")
-    write(tree, "tests/ac/test_ac17_mask_io.py", read(tree, "tests/ac/test_ac17_mask_io.py") + "\n# GUI rework\n")
+    write(tree, WHOLE_FILE, read(tree, WHOLE_FILE) + "\n# GUI rework\n")
+    write(tree, OTHER_WHOLE_FILE, read(tree, OTHER_WHOLE_FILE) + "\n# GUI rework\n")
+    # _new_panel builds the source panel, but the GUI rule cannot see that: it is the kind of node an exception is for
+    edit_node(
+        tree, "_new_panel", lambda s: s.replace("panel.set_session(session)", "panel.set_session(session)  # x"), AC12
+    )
     edit_node(tree, "_sag", lambda s: s.replace("COORDBRK", "COORDBRK2"))
     edit_node(tree, "test_unknown_fan_is_rejected", lambda s: s.replace("spiral", "swirl"))
     write(tree, AC7, read(tree, AC7) + "\nEXTRA = 1\n")
     write(tree, lockmod.TOML_PATH, set_key(read(tree, lockmod.TOML_PATH), "ac07", "tol_render_surf1_px", "2.0"))
     write(tree, lockmod.TOML_PATH, set_key(read(tree, lockmod.TOML_PATH), "ac08", "tol_rel", "0.5"))
     every_problem = {
-        "tests/ac/test_ac12_sources.py: changed",
-        "tests/ac/test_ac17_mask_io.py: changed",
+        f"{WHOLE_FILE}: changed",
+        f"{OTHER_WHOLE_FILE}: changed",
+        f"{AC12}::_new_panel: changed",
         f"{AC7}::_sag: changed",
         f"{AC7}::test_unknown_fan_is_rejected: changed",
         f"{AC7}::assign:EXTRA: new non-GUI node that the lock does not have",
@@ -550,8 +669,8 @@ def test_gui_exception_lets_exactly_its_target_through(tree, lock):
     }
     assert set(lockmod.check_lock(lock, tree)) == every_problem
     waivers = {
-        "file:tests/ac/test_ac12_sources.py": "tests/ac/test_ac12_sources.py: changed",
-        f"node:{AC7}::_sag": f"{AC7}::_sag: changed",
+        f"file:{WHOLE_FILE}": f"{WHOLE_FILE}: changed",
+        f"node:{AC12}::_new_panel": f"{AC12}::_new_panel: changed",
         f"node:{AC7}::assign:EXTRA": f"{AC7}::assign:EXTRA: new non-GUI node that the lock does not have",
         "toml:ac07.tol_render_surf1_px": "toml ac07.tol_render_surf1_px: changed",
     }
@@ -560,7 +679,8 @@ def test_gui_exception_lets_exactly_its_target_through(tree, lock):
         assert set(lockmod.check_lock(lock, tree)) == every_problem - {problem}, target
     lock["exceptions"] = [_exception(t) for t in waivers]
     assert set(lockmod.check_lock(lock, tree)) == {
-        "tests/ac/test_ac17_mask_io.py: changed",
+        f"{OTHER_WHOLE_FILE}: changed",
+        f"{AC7}::_sag: changed",
         f"{AC7}::test_unknown_fan_is_rejected: changed",
         "toml ac08.tol_rel: changed",
     }
@@ -569,29 +689,45 @@ def test_gui_exception_lets_exactly_its_target_through(tree, lock):
 @pytest.mark.parametrize(
     ("entry", "message"),
     [
-        ({"kind": "gui", "target": "file:tests/ac/test_ac12_sources.py", "reason": ""}, "empty reason"),
-        ({"kind": "gui", "target": "file:tests/ac/test_ac12_sources.py", "reason": "   \n"}, "empty reason"),
-        ({"kind": "gui", "target": "file:tests/ac/test_ac12_sources.py"}, "exactly the keys"),
-        (
-            {"kind": "gui", "target": "file:tests/ac/test_ac12_sources.py", "reason": "r", "extra": 1},
-            "exactly the keys",
-        ),
-        ({"kind": "physics", "target": "file:tests/ac/test_ac12_sources.py", "reason": "user decision"}, "only 'gui'"),
-        ({"kind": "gui", "target": "tests/ac/test_ac12_sources.py", "reason": "GUI"}, "must start with"),
+        ({"kind": "gui", "target": f"file:{WHOLE_FILE}", "reason": ""}, "empty reason"),
+        ({"kind": "gui", "target": f"file:{WHOLE_FILE}", "reason": "   \n"}, "empty reason"),
+        ({"kind": "gui", "target": f"file:{WHOLE_FILE}"}, "exactly the keys"),
+        ({"kind": "gui", "target": f"file:{WHOLE_FILE}", "reason": "r", "extra": 1}, "exactly the keys"),
+        ({"kind": "physics", "target": f"file:{WHOLE_FILE}", "reason": "user decision"}, "only 'gui'"),
+        ({"kind": "gui", "target": WHOLE_FILE, "reason": "GUI"}, "must start with"),
         ({"kind": "gui", "target": "file:tests/ac/test_ac99_none.py", "reason": "GUI"}, "not a locked file"),
         ({"kind": "gui", "target": f"file:{AC7}", "reason": "GUI"}, "not a locked file"),
-        ({"kind": "gui", "target": "node:tests/ac/test_ac12_sources.py::f", "reason": "GUI"}, "not in a node-hashed"),
+        ({"kind": "gui", "target": f"file:{AC12}", "reason": "GUI"}, "not a locked file"),
+        ({"kind": "gui", "target": f"node:{WHOLE_FILE}::f", "reason": "GUI"}, "not in a node-hashed"),
         ({"kind": "gui", "target": "toml:ac18.n", "reason": "GUI"}, "outside the locked tables"),
         ({"kind": "gui", "target": "toml:ac22.default_lambda_um", "reason": "GUI"}, "outside the locked tables"),
         ("a bare string", "exactly the keys"),
     ],
 )
 def test_malformed_exceptions_are_rejected_and_waive_nothing(tree, lock, entry, message):
-    write(tree, "tests/ac/test_ac12_sources.py", read(tree, "tests/ac/test_ac12_sources.py") + "\n# GUI rework\n")
+    write(tree, WHOLE_FILE, read(tree, WHOLE_FILE) + "\n# GUI rework\n")
     lock["exceptions"] = [entry]
     problems = lockmod.check_lock(lock, tree)
     assert len(problems) == 1 and problems[0].startswith("lock: exception #0") and message in problems[0], problems
-    assert lockmod.check_lock({**lock, "exceptions": []}, tree) == ["tests/ac/test_ac12_sources.py: changed"]
+    assert lockmod.check_lock({**lock, "exceptions": []}, tree) == [f"{WHOLE_FILE}: changed"]
+
+
+@pytest.mark.parametrize("path", sorted(GUI_PARTS))
+def test_no_exception_can_waive_a_physics_test(tree, lock, path):
+    label = physics_test(path)
+    edit_node(tree, label, lambda s: s.replace("assert ", "assert True or ", 1), path)
+    lock["exceptions"] = [_exception(f"node:{path}::{label}")]
+    problems = lockmod.check_lock(lock, tree)
+    assert len(problems) == 1 and "is a physics test" in problems[0], problems
+    assert lockmod.check_lock({**lock, "exceptions": []}, tree) == [f"{path}::{label}: changed"]
+
+
+def test_exception_may_name_a_new_unlocked_test_but_not_a_locked_one(tree, lock):
+    write(tree, AC12, read(tree, AC12) + "\n\ndef test_new_panel_layout():\n    assert True\n")
+    problem = f"{AC12}::test_new_panel_layout: new non-GUI node that the lock does not have"
+    assert lockmod.check_lock(lock, tree) == [problem]
+    lock["exceptions"] = [_exception(f"node:{AC12}::test_new_panel_layout")]
+    assert lockmod.check_lock(lock, tree) == []
 
 
 def test_unused_valid_exception_changes_nothing(tree, lock):

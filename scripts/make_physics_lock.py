@@ -8,19 +8,23 @@ Plan 370-375 (optical-bench P0, lane p0-lock). The lock is built from the tag, n
 
 files       sha256 of each ``tests/ac/test_acNN_*.py`` for NN = 2..17 (CRLF/CR folded to LF, nothing else
             normalized: a comment edit counts as a change).
-nodes       AC-7 only: sha256 per top-level node (def, class, assignment, import, ``with``, ...) of the source lines,
-            decorators included. The module docstring is not a node. A node is GUI when its body imports a GUI
-            module, requests a GUI fixture or carries ``pytest.mark.gui`` (the AC-21 rule): GUI nodes are listed in
-            ``gui_excluded`` without a hash and may change freely, also new GUI nodes. Every other node is enforced,
-            and a new non-GUI node fails too (a later assignment would shadow a locked constant).
+nodes       the AC files that have a GUI part (AC-7, 11, 12, 17): sha256 per top-level node (def, class, assignment,
+            import, ``with``, ...) of the source lines, decorators included. The module docstring is not a node. A
+            node is GUI when its body imports a GUI module, requests a GUI fixture or carries ``pytest.mark.gui``
+            (the AC-21 rule): GUI nodes are listed in ``gui_excluded`` without a hash and may change freely, also new
+            GUI nodes. Every other node is enforced, and a new non-GUI node fails too (a later assignment would
+            shadow a locked constant).
 toml        sha256 per leaf key of tests/data/ac_constants.toml for the tables ``ac02``..``ac17``, ``ac22.tol_rel``,
             ``operator.*`` and ``decisions.*`` (every sub-table, ``source`` strings included). The hash is taken of the
             parsed value, so comments, whitespace, key order, number spelling (``1e-5`` / ``0.00001``) and
             ``10`` versus ``10.0`` do not matter; a changed, removed or added key does.
+data        sha256 (line endings folded) of the data behind the physics ACs: tests/data/nominal_values.csv,
+            glass_fixture.json and zmx/MANIFEST.csv (which carries the sha256 of every ZMX fixture).
 exceptions  the only way to let a GUI-reason change through, edited by hand in the lock file. Each entry is
             ``{"kind": "gui", "target": ..., "reason": ...}`` with a non-empty reason and a target of the form
-            ``file:<path>`` (a ``files`` entry), ``node:<path>::<label>`` (AC-7 node) or ``toml:<key path>``.
-            Anything else is rejected, and so is any other kind.
+            ``file:<path>`` (a ``files`` entry), ``node:<path>::<label>`` (a node of a ``nodes`` file) or
+            ``toml:<key path>``. A node exception cannot name a locked physics test (a non-GUI ``test_*`` function):
+            those are never waived. Anything else is rejected, and so is any other kind.
 """
 
 from __future__ import annotations
@@ -43,7 +47,13 @@ TOML_PATH = "tests/data/ac_constants.toml"
 SCHEMA = 1
 AC_FIRST, AC_LAST = 2, 17
 AC_FILE = re.compile(r"tests/ac/test_ac(\d\d)_[^/]+\.py")
-NODE_HASHED = ("tests/ac/test_ac07_sideview.py",)
+NODE_HASHED = (
+    "tests/ac/test_ac07_sideview.py",
+    "tests/ac/test_ac11_wave_vs_abcd.py",
+    "tests/ac/test_ac12_sources.py",
+    "tests/ac/test_ac17_mask_io.py",
+)
+DATA_FILES = ("tests/data/nominal_values.csv", "tests/data/glass_fixture.json", "tests/data/zmx/MANIFEST.csv")
 TOML_SCOPE = (*(f"ac{n:02d}" for n in range(AC_FIRST, AC_LAST + 1)), "ac22.tol_rel", "operator", "decisions")
 # AC-21's GUI rule (tests/ac/test_ac21_coverage.py) plus the view libraries the plan adds to it
 GUI_MODULES = ("PySide6", "pyqtgraph", "pytestqt", "optray.gui", "pygfx", "rendercanvas")
@@ -53,6 +63,7 @@ RECIPE = {
     "files": "sha256 of the file with CRLF and CR folded to LF",
     "nodes": "sha256 of the node's source lines (decorators included) after the same line-ending fold",
     "toml": "sha256 of the canonical JSON of the parsed value (sorted keys; integral floats below 2**53 as ints)",
+    "data": "sha256 of the file with CRLF and CR folded to LF",
 }
 
 
@@ -224,6 +235,7 @@ def build_lock(repo: Path = ROOT, rev: str = DEFAULT_REV) -> dict[str, Any]:
         "files": files,
         "nodes": nodes,
         "toml": {"file": TOML_PATH, "scope": list(TOML_SCOPE), "values": toml_hashes(data)},
+        "data": {path: text_hash(git(repo, "show", f"{rev}:{path}")) for path in DATA_FILES},
         "exceptions": [],
     }
 
@@ -236,7 +248,7 @@ def render(lock: dict[str, Any]) -> str:
 
 
 def validate_lock(lock: dict[str, Any]) -> list[str]:
-    problems = [f"lock: no '{k}' section" for k in ("base", "files", "nodes", "toml") if k not in lock]
+    problems = [f"lock: no '{k}' section" for k in ("base", "files", "nodes", "toml", "data") if k not in lock]
     if lock.get("schema") != SCHEMA:
         problems.append(f"lock: schema {lock.get('schema')!r}, expected {SCHEMA}")
     if problems:
@@ -245,6 +257,8 @@ def validate_lock(lock: dict[str, Any]) -> list[str]:
         problems.append("lock: no AC test is locked")
     if not lock["toml"].get("values"):
         problems.append("lock: no constant is locked")
+    if not lock["data"]:
+        problems.append("lock: no data file is locked")
     if problems:
         return problems
     for i, exc in enumerate(lock.get("exceptions", [])):
@@ -259,10 +273,13 @@ def validate_lock(lock: dict[str, Any]) -> list[str]:
         target = exc["target"]
         prefix = next((p for p in EXCEPTION_PREFIXES if isinstance(target, str) and target.startswith(p)), None)
         body = target[len(prefix) :] if prefix else ""
+        path, _, label = body.partition("::")
         if prefix == "file:" and body not in lock["files"]:
             problems.append(f"{who}: {target!r} is not a locked file")
-        elif prefix == "node:" and body.partition("::")[0] not in lock["nodes"]:
+        elif prefix == "node:" and path not in lock["nodes"]:
             problems.append(f"{who}: {target!r} is not in a node-hashed file")
+        elif prefix == "node:" and label in lock["nodes"][path]["hashes"] and label.startswith(("test_", "Test")):
+            problems.append(f"{who}: {target!r} is a physics test, which no exception can waive")
         elif prefix == "toml:" and not in_scope(body, lock["toml"]["scope"]):
             problems.append(f"{who}: {target!r} is outside the locked tables")
         elif prefix is None:
@@ -326,6 +343,11 @@ def check_lock(lock: dict[str, Any], root: Path = ROOT) -> list[str]:
             problems += node_problems(path, entry, source, waived)
         except SyntaxError as err:
             problems.append(f"{path}: does not parse ({err.msg}, line {err.lineno})")
+    for path, locked in lock["data"].items():
+        if not (root / path).is_file():
+            problems.append(f"{path}: missing")
+        elif text_hash((root / path).read_bytes()) != locked:
+            problems.append(f"{path}: changed")
     toml_file = root / lock["toml"]["file"]
     if not toml_file.is_file():
         problems.append(f"{lock['toml']['file']}: missing")
