@@ -496,38 +496,48 @@ def test_paraxial_focuses_at_plus_f_and_agrees_with_trace() -> None:
     assert np.all(t > 0.0)
 
 
-def test_the_worst_value_is_traced_to_trace_and_not_to_the_nonsequential_tracer() -> None:
-    """Plan line 410 wants a cause per file. On plate_coordbrk20 the exact crossing shows which tracer lost it."""
-    name = "plate_coordbrk20.zmx"
+def test_the_gap_on_the_far_ray_comes_from_trace_and_both_tracers_share_a_larger_error() -> None:
+    """Plan line 410 wants a cause per file. From the tree's own last segment only the last step's rounding shows: that
+    says which tracer the gap comes from. How far both are from the truth takes a trace from the launch. That number,
+    from p0-v-nonseq check 03, shows in f64 too: a plate in air must keep the input direction, and what it loses over
+    the path to the plane is the size of the shared error."""
+    name = e6_nonseq.VERIFIED_FAR_RAY["file"]
     system = e6_nonseq.load_system(name)
     table = build_table(system, system.wavelengths_um[system.primary_wl_index], GLASS)
     pos, dirs, _ = e6_nonseq.launch_rays(system, table, np.random.default_rng(e6_nonseq.seed_of(name)))
     case = e6_nonseq.compare(system, table, pos, dirs, GLASS)
-    assert case["surfaces"]["pos_max"] < 1e-12  # the real surfaces are not where the value comes from
+    assert case["surfaces"]["pos_max"] < 1e-12  # the real surfaces are not where the gap comes from
+    ray = case["worst"]["pos"]["ray"]
+    assert ray == e6_nonseq.VERIFIED_FAR_RAY["ray"]
+    assert case["pos_max"] == pytest.approx(e6_nonseq.VERIFIED_FAR_RAY["gap_mm"], rel=0.05)
     cause = e6_nonseq.cause_of(system, table, pos, dirs, GLASS, case["worst"]["pos"])
-    assert cause["surface"] == 5 and cause["exact"]["t_mm"] > 1e4
-    assert cause["exact"]["trace_pos_err_mm"] == pytest.approx(case["pos_max"], rel=0.01)
-    assert cause["exact"]["nonseq_pos_err_mm"] < 1e-2 * cause["exact"]["trace_pos_err_mm"]
+    segment = cause["same_last_segment"]
+    assert cause["surface"] == 5 and segment["t_mm"] > 1e4
+    assert segment["trace_pos_err_mm"] == pytest.approx(case["pos_max"], rel=0.05)
+    assert segment["nonseq_pos_err_mm"] < 1e-2 * segment["trace_pos_err_mm"]
+    exit_dir = chains(trace_nonseq(table, pos[[ray]], dirs[[ray]]), 1).dir[1, 0]
+    shared = abs(exit_dir[2] - dirs[ray, 2]) / abs(dirs[ray, 2]) * segment["t_mm"]
+    assert shared == pytest.approx(e6_nonseq.VERIFIED_FAR_RAY["nonseq_pos_err_mm"], rel=0.1)
 
 
 def test_cause_reads_a_probe_before_the_first_real_surface() -> None:
     """PS810-A's S1 dummy comes first: its crossing starts at the launch, not at the last surface of the table."""
     system, table = table_of("PS810-A")
     p, d = np.array([[0.0, 1.0, -20.0]]), unit([[0.0, 0.01, 1.0]])
-    exact = e6_nonseq.cause_of(system, table, p, d, GLASS, {"ray": 0, "surface": 1, "value": 0.0})["exact"]
+    exact = e6_nonseq.cause_of(system, table, p, d, GLASS, {"ray": 0, "surface": 1, "value": 0.0})["same_last_segment"]
     assert exact["t_mm"] == pytest.approx(20.0 / d[0, 2], rel=1e-12)
     assert exact["trace_pos_err_mm"] < 1e-12 and exact["nonseq_pos_err_mm"] < 1e-12
 
 
-def test_near_parallel_trend_shows_traces_error_growing_and_the_trees_staying_small() -> None:
+def test_near_parallel_trend_agrees_with_the_gap_the_verifier_measured_from_the_launch() -> None:
     trend = e6_nonseq.near_parallel_trend(GLASS)
     assert all(row["valid"] for row in trend)
-    errors = [row["trace_pos_err_mm"] for row in trend]
-    assert errors[-1] > 1e3 * errors[1] > 0.0
-    assert all(row["nonseq_pos_err_mm"] < 1e-14 * row["t_image_mm"] + 1e-12 for row in trend)
-    inside = [row for row in trend if row["t_image_mm"] <= e6_nonseq.CROSSING_CAP_MM]
-    assert 900.0 < inside[-1]["t_image_mm"]  # the table reaches right up to the cap, and trace holds the limit there
-    assert all(row["trace_pos_err_mm"] <= e6_nonseq.LIMIT_POS_MM for row in inside)
+    gaps = [row["gap_pos_mm"] for row in trend]
+    assert gaps[-1] > 1e3 * gaps[3] > 0.0
+    for row, verified in zip(trend, e6_nonseq.VERIFIED_TREND, strict=True):
+        assert row["elevation_rad"] == verified["elevation_rad"]
+        if verified["gap_mm"] >= 1e-10:  # below this it is a few ulps
+            assert row["gap_pos_mm"] == pytest.approx(verified["gap_mm"], rel=0.5)
 
 
 def far_ray_through_the_plate(table):
@@ -535,6 +545,45 @@ def far_ray_through_the_plate(table):
     elevation = 1e-5
     d = np.array([[0.0, -math.cos(elevation), math.sin(elevation)]])
     return -e6_nonseq.LAUNCH_MM * d, d
+
+
+def test_gate_a_judges_by_the_smallest_cos_i_up_to_each_row() -> None:
+    """A real surface before the ray turns grazing stays judged, on the same ray whose far plane gate A drops."""
+    system, table = table_of("plate_coordbrk20")
+    p, d = far_ray_through_the_plate(table)
+    clean = e6_nonseq.compare(system, table, p, d, GLASS)
+    assert clean["comparisons"] == 3 and clean["a"]["dropped"] == 1
+    assert clean["a"]["pos_max"] <= 1e-9 < clean["a"]["dropped_pos_max"]
+    assert clean["a"]["dropped_pos_max"] == clean["pos_max"]
+    assert clean["cos_i_min"] < 1e-4
+    row = table.rows[1]
+    shifted = dataclasses.replace(row, origin=row.origin + np.array([0.0, 0.0, 1e-8]))
+    planted = dataclasses.replace(table, rows=(table.rows[0], shifted))
+    defect = e6_nonseq.compare(system, planted, p, d, GLASS, filter_table=table)
+    assert defect["a"]["dropped"] == 1 and defect["a"]["pos_max"] > 1e-9
+
+    seq = T.trace(system, RayBundle(p, d, table.wl_um), GLASS)
+    cos = e6_nonseq._row_cos(system, seq)
+    assert set(cos) == {s.index for s in system.surfaces[1:]}  # the COORDBRK rows count too
+    assert cos[4][0] < 1e-4 and cos[3][0] > 0.1
+
+
+def test_gate_a_is_read_from_trace_so_the_tree_cannot_move_a_comparison_out() -> None:
+    system, table = table_of("LA1131")
+    p, d = np.array([[0.0, 1.0, -20.0]]), unit([[0.0, 0.01, 1.0]])
+    image = table.probes[-1]
+    moved = dataclasses.replace(image, origin=image.origin + np.array([0.0, 0.0, 5000.0]))
+    planted = e6_nonseq.compare(system, dataclasses.replace(table, probes=(moved,)), p, d, GLASS, filter_table=table)
+    assert planted["a"]["dropped"] == 0 and planted["a"]["pos_max"] > 1000.0
+
+
+def test_the_point_family_stays_off_the_edge_of_the_range() -> None:
+    """p0-v-nonseq check 15: exactly on the edge a ray's route hangs on the last bit."""
+    system, table = table_of("LA1131")
+    pos, dirs, family = e6_nonseq.launch_rays(system, table, np.random.default_rng(1), scale=0.05)
+    seq = T.trace(system, RayBundle(pos, dirs, table.wl_um), GLASS)
+    radius = np.hypot(seq.pos[1, family == 2, 0], seq.pos[1, family == 2, 1])
+    assert 12.7 * (1.0 - 2e-9) < np.nanmax(radius) < 12.7 * (1.0 - 5e-10)
 
 
 def test_the_cap_removes_a_far_plane_and_keeps_the_uncapped_value_beside_it() -> None:
@@ -900,12 +949,21 @@ def test_e6_runs_end_to_end_and_an_official_run_keeps_the_accuracy_result(monkey
         assert row["speed"]["nonseq_rays_per_s_equivalent"] > 0.0
         assert {"pos_max_mm", "dir_max", "opl_max_mm", "rim_absorbed", "medium_mismatch"} <= set(row)
         assert {"capped_pos_max_mm", "capped_dir_max", "capped_opl_max_mm", "cap_rays_removed"} <= set(row)
+        assert {"comparisons", "a_pos_max_mm", "a_dir_max", "a_opl_max_mm", "a_dropped"} <= set(row)
         assert "missed_root_rate_worst" in row
-    assert first["proposals"]["ac25.crossing_cap_mm"] == e6_nonseq.CROSSING_CAP_MM
-    assert {f"{quantity}, {e6_nonseq.CAP_LABEL}" for quantity in ("위치 오차", "방향 오차", "OPL 오차")} <= {
+    assert "ac25.crossing_cap_mm" not in first["proposals"]
+    assert first["proposals"]["ac25.min_cos_i"] == e6_nonseq.MIN_COS_I
+    assert first["proposals"]["ac25.ceiling_pos_mm"] == e6_nonseq.RECOVERY_MAX_MM
+    assert "ac25.option_b_max_pos_mm" in first["proposals"]
+    assert {f"{quantity}, {e6_nonseq.GATE_A}" for quantity in ("위치 오차", "방향 오차", "OPL 오차")} <= {
         c["name"] for c in first["criteria"]
     }
-    assert any("forward_roots" in note and "%" in note for note in first["notes_ko"])
+    gates = first["params"]["gates"]
+    assert gates["comparisons"] == sum(row["comparisons"] for row in first["params"]["files"]) > 0
+    assert gates["retired_crossing_cap"]["cap_mm"] == e6_nonseq.CROSSING_CAP_MM
+    assert any("plan 168" in note and "%" in note for note in first["notes_ko"])
+    assert any("forward_hits_fixed" in note and "check 04" in note for note in first["notes_ko"])
+    assert any("tracer.py:193-196" in note and "check 12" in note for note in first["notes_ko"])
 
     monkeypatch.setattr(e6_nonseq, "_timing_only", lambda: True)
     e6_nonseq.main()

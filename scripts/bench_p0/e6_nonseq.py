@@ -18,11 +18,19 @@ value over all rays and wavelengths. Rows in the table compare the tree's nodes;
 crossing of the segment that leads to them. The whole order of surfaces must match too: ``order_diverged`` counts rays
 that took any other route. ``surfaces`` holds the same errors for the real surfaces alone.
 
-**Crossing cap** (lead's decision for AC-25, 2026-11-04): ``capped`` compares the real surfaces always, and a plane
-outside the table (the ZMX image plane, an air-air surface without aperture) only where its crossing lies within
-``CROSSING_CAP_MM`` of the last real surface or the launch. ``trace``'s own rows decide the distance, so a defect in the
-tree cannot move a crossing out of the comparison. AC-25 uses these values; the uncapped ones stay beside them, with
-what the cap removed per surface in ``cap_removed_by_surface``.
+**Gates**, each read over every comparison, one comparison being one ray at one compared row. ``trace``'s own rows
+decide which comparisons a gate judges, so a defect in the tree cannot move one out.
+
+- A: where cos i ≥ ``MIN_COS_I``, position and OPL ≤ 1e-9 mm and direction ≤ 1e-12. cos i is the smallest ``|d·N|`` over
+  every row of ``trace`` up to the compared one, COORDBRK and planes included (p0-v-nonseq §2: the gap scales as
+  ``eps·(L + |p|)/cos²``, so this is what bounds it, and distance is not).
+- The row's ceiling: everything ≤ 1e-6 mm. A with this ceiling is the verifier's option C, the proposal for AC-25.
+- B: the row's own recovery, limit = measured × 2, within 1e-6 mm.
+
+The verdict follows the row, B. C is not literally in the row, so the lead takes C vs B to the user at G0.
+
+``capped`` is the retired distance cap: planes outside the table compared only within ``CROSSING_CAP_MM``. It stays as a
+record and because p0-v-nonseq's checks read it; nothing is decided on it.
 
 **Ray families** (``launch_rays``): ``fan`` on a polar grid from the axis to 1 − 1e-12 of the range at field angles 0 to
 45°; ``random`` to 60° and to 1.02 of the range; ``point`` sources at 5 to 1000 mm, which reach almost 90° off the axis.
@@ -30,8 +38,9 @@ All wavelengths of the file. The result gives counts and errors per angle bin, s
 
 **Also measured**: the missed-root rate of ``forward_roots`` against a dense sign scan with no seeds and no Newton
 (``root_survey``), the T_EPS margin (``self_root_survey``), planted defects (``planted_defects``), the positive tests of
-plan line 163, what caused any value above a limit (``cause_of``, ``near_parallel_trend``, against exact decimal
-arithmetic), and non-sequential rays/s (provisional outside the lead's drain).
+plan line 163, what caused any value above a limit (``cause_of``, ``near_parallel_trend``), and non-sequential rays/s
+(provisional outside the lead's drain). E6 measures agreement only: how far both tracers are from the truth takes a
+trace from the launch at 60 digits, which the verifier's checks do with mpmath, so ``VERIFIED_*`` quotes them.
 
 Under ``OPTRAY_BENCH_OFFICIAL=1`` only the timing runs, and the rest comes from the previous result.
 """
@@ -59,7 +68,7 @@ from optray.trace import tracer as T
 from optray.zmx.load import load_zmx
 
 EXP = "E6"
-REV_COMPARE = 9  # raise when the code behind a checkpointed value changes
+REV_COMPARE = 10  # raise when the code behind a checkpointed value changes
 REV_ROOTS = 8  # apart: proto/ and the survey have not changed, and that survey takes most of the run
 EXPECTED_FILES = 21
 LIMIT_POS_MM = 1e-9
@@ -71,6 +80,32 @@ LAUNCH_MM = 200.0
 CROSSING_CAP_MM = 1000.0
 CAP_LABEL = f"교차 거리 ≤ {CROSSING_CAP_MM:g} mm"
 MIN_ELIGIBLE = 1000
+MIN_COS_I = 0.1
+GATE_A = f"A: cos i ≥ {MIN_COS_I:g}"
+CEILING_DIR = 2e-10
+"""Direction limit below ``MIN_COS_I`` in option C: twice the 2-ulp floor of 9.0e-11 (p0-v-nonseq §3, check 13)."""
+VERIFIED_FAR_RAY = {
+    "source": "p0-v-nonseq check 03",
+    "file": "plate_coordbrk20.zmx",
+    "ray": 45395,
+    "trace_pos_err_mm": 2.335e-7,
+    "nonseq_pos_err_mm": 2.319e-7,
+    "gap_mm": 1.66e-9,
+}
+VERIFIED_TREND = tuple(
+    {"elevation_rad": e, "crossing_mm": c, "trace_pos_err_mm": a, "nonseq_pos_err_mm": b, "gap_mm": g}
+    for e, c, a, b, g in (
+        (0.1, 200.0, 9.53e-13, 9.53e-13, 0.0),
+        (0.023, 870.0, 2.36e-12, 2.82e-12, 4.5e-13),
+        (0.01, 2.0e3, 2.55e-11, 2.45e-11, 9.1e-13),
+        (1e-3, 2.0e4, 1.06e-8, 1.07e-8, 1.2e-10),
+        (1e-4, 2.0e5, 9.13e-8, 7.93e-8, 1.2e-8),
+        (1e-5, 2.0e6, 7.84e-5, 7.72e-5, 1.2e-6),
+        (1e-6, 2.0e7, 3.94e-5, 1.59e-4, 1.2e-4),
+    )
+)
+"""Both tracers against a full trace from the launch at 60 digits: scripts/bench_p0/verify/p0-v-nonseq_03_cause.py and
+``_07_cap.py --part a``. They need mpmath, which is not a project dependency, so E6 quotes them."""
 SURVEY_FAMILIES = ("axial", "on_surface", "grazing", "chord", "tangent")
 SURVEY_BINS = (16, 64, 256)
 """Parts of the bracket search compared on non-exact surfaces, beside the plan's own."""
@@ -132,7 +167,9 @@ def launch_rays(
     dirs.append(d)
     family.append(np.full(n, 1))
 
-    rho_p = np.repeat(np.linspace(0.05, 1.0, 10), n_az)
+    rho_ends = np.linspace(0.05, 1.0, 10)
+    rho_ends[-1] = 1.0 - 1e-9  # exactly on the range's edge a ray's route hangs on the last bit (p0-v-nonseq check 15)
+    rho_p = np.repeat(rho_ends, n_az)
     phi_p = np.tile(phi_t, 10)
     targets = on_target(rho_p, phi_p)
     for distance in (5.0, 20.0, 100.0, 1000.0):
@@ -202,9 +239,11 @@ def compare(
 
     live = np.flatnonzero(eligible & order_ok)
     quantities = ("pos", "dir", "opl")
-    errors = {stat: {name: np.zeros(n) for name in quantities} for stat in ("all", "surfaces", "capped")}
+    errors = {
+        stat: {name: np.zeros(n) for name in quantities} for stat in ("all", "surfaces", "capped", "a", "below_a")
+    }
     worst = {
-        stat: {name: {"value": 0.0, "surface": -1, "ray": -1} for name in quantities} for stat in ("all", "capped")
+        stat: {name: {"value": 0.0, "surface": -1, "ray": -1} for name in quantities} for stat in ("all", "capped", "a")
     }
 
     def record(stat: str, name: str, k: int, value: np.ndarray) -> None:
@@ -214,10 +253,20 @@ def compare(
 
     removed = np.zeros(n, dtype=bool)
     removed_by_surface = {}
+    cos_rows = _row_cos(system, seq)
+    running = np.ones(live.size)
+    next_row = 1
+    comparisons = dropped = 0
     prev_pos, prev_dir, prev_opl = pos[live], dirs[live], np.zeros(live.size)
     seq_start, seq_along = pos[live], dirs[live]  # the segment that leads to a plane, as trace has it
     level = 0
     for k, kind, position in table.sequence if live.size else ():
+        for row_k in range(next_row, k + 1):  # a COORDBRK row counts too: trace re-bases there
+            running = np.fmin(running, cos_rows[row_k][live])
+        next_row = k + 1
+        judged = running >= MIN_COS_I
+        comparisons += live.size
+        dropped += int(np.count_nonzero(~judged))
         far = np.zeros(live.size, dtype=bool)
         if kind == "row":
             here_pos, here_dir, here_opl = chain.pos[level, live], chain.dir[level, live], chain.opl[level, live]
@@ -241,6 +290,8 @@ def compare(
         for name, value in new.items():
             record("all", name, k, value)
             record("capped", name, k, np.where(far, 0.0, value))
+            record("a", name, k, np.where(judged, value, 0.0))
+            record("below_a", name, k, np.where(judged, 0.0, value))
             if kind == "row":
                 record("surfaces", name, k, value)
         if far.any():
@@ -280,6 +331,17 @@ def compare(
             "dir_max": float(errors["surfaces"]["dir"].max(initial=0.0)),
             "opl_max": float(errors["surfaces"]["opl"].max(initial=0.0)),
         },
+        "comparisons": comparisons,
+        "a": {
+            "pos_max": float(errors["a"]["pos"].max(initial=0.0)),
+            "dir_max": float(errors["a"]["dir"].max(initial=0.0)),
+            "opl_max": float(errors["a"]["opl"].max(initial=0.0)),
+            "worst": worst["a"],
+            "dropped": dropped,
+            "dropped_pos_max": float(errors["below_a"]["pos"].max(initial=0.0)),
+            "dropped_dir_max": float(errors["below_a"]["dir"].max(initial=0.0)),
+            "dropped_opl_max": float(errors["below_a"]["opl"].max(initial=0.0)),
+        },
         "capped": {
             "pos_max": float(errors["capped"]["pos"].max(initial=0.0)),
             "dir_max": float(errors["capped"]["dir"].max(initial=0.0)),
@@ -289,7 +351,7 @@ def compare(
             "removed_by_surface": removed_by_surface,
         },
         "theta_max_deg": float(theta[eligible].max(initial=0.0)),
-        "cos_i_min": _smallest_cos_i(table, seq, eligible),
+        "cos_i_min": float(running.min(initial=1.0)),
         "longest_segment_mm": float(longest[eligible].max(initial=0.0)),
         "order_diverged": int(np.count_nonzero(eligible & ~order_ok)),
         "rim_absorbed": int(tree.rim_absorbed[eligible].sum()),
@@ -307,19 +369,19 @@ def compare(
     }
 
 
-def _smallest_cos_i(table: SurfaceTable, seq, eligible: np.ndarray) -> float:
-    """How near to grazing the compared rays get on the real surfaces."""
-    smallest = 1.0
-    for k, kind, position in table.sequence:
-        if kind == "row" and eligible.any():
-            row = table.rows[position]
-            hit = (seq.pos[k, eligible] - row.origin) @ row.rot
-            _, gx, gy = T._sag_fn(row.surface.kind)(row.surface, hit[:, 0], hit[:, 1])
-            normal = T._normals(np.stack([gx, gy], axis=1))
-            smallest = min(
-                smallest, float(np.min(np.abs(np.sum((seq.dir[k - 1, eligible] @ row.rot) * normal, axis=1))))
-            )
-    return smallest
+def _row_cos(system: LensSystem, seq) -> dict[int, np.ndarray]:
+    """``|d·N|`` of ``trace``'s incoming ray at each of its rows, COORDBRK and planes included."""
+    frames = surface_frames(system)
+    out = {}
+    for s in system.surfaces[1:]:
+        m = np.array(frames[s.index].matrix)
+        rot, origin = m[:3, :3], m[:3, 3]
+        hit = (seq.pos[s.index] - origin) @ rot
+        _, gx, gy = T._sag_fn(s.kind)(s, hit[:, 0], hit[:, 1])
+        grad = np.stack([np.broadcast_to(gx, hit[:, 0].shape), np.broadcast_to(gy, hit[:, 0].shape)], axis=1)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            out[s.index] = np.abs(np.sum((seq.dir[s.index - 1] @ rot) * T._normals(grad), axis=1))
+    return out
 
 
 # ---- what caused a value above a limit -------------------------------------------
@@ -328,7 +390,9 @@ def _smallest_cos_i(table: SurfaceTable, seq, eligible: np.ndarray) -> float:
 def _exact_crossing(
     probe: Probe, p: np.ndarray, d: np.ndarray, opl: float
 ) -> tuple[list[decimal.Decimal], decimal.Decimal, decimal.Decimal]:
-    """Where the f64 line (p, d) crosses a flat probe, in 60-digit decimals: the reference both tracers are held to."""
+    """Where the f64 line (p, d) crosses a flat probe, in 60-digit decimals. ``cause_of`` gives it the tree's own last
+    segment, so it sees only the last step's rounding: which tracer a gap comes from, not how far either is from the
+    truth."""
     with decimal.localcontext(prec=60):
         dec = decimal.Decimal
         normal = [dec(float(v)) for v in probe.rot[:, 2]]
@@ -348,7 +412,7 @@ def _distance(exact: list[decimal.Decimal], approx: np.ndarray) -> float:
 
 
 def cause_of(system: LensSystem, table: SurfaceTable, pos: np.ndarray, dirs: np.ndarray, glass, worst: dict) -> dict:
-    """The facts behind a worst position: the ray, its rows, and both tracers against the exact crossing."""
+    """The facts behind a worst position: the ray, its rows, and both tracers from the same last segment."""
     ray = worst["ray"]
     surface = worst["surface"]
     p, d = pos[[ray]], dirs[[ray]]
@@ -387,7 +451,7 @@ def cause_of(system: LensSystem, table: SurfaceTable, pos: np.ndarray, dirs: np.
         exact, exact_opl, t = _exact_crossing(probe, start[0], along[0], opl[0])
         here_pos, here_opl, _ = probe_crossing(probe, start, along, opl, probe.n_before)
         with decimal.localcontext(prec=60):
-            out["exact"] = {
+            out["same_last_segment"] = {
                 "t_mm": float(t),
                 "trace_pos_err_mm": _distance(exact, seq.pos[surface, 0]),
                 "nonseq_pos_err_mm": _distance(exact, here_pos[0]),
@@ -398,12 +462,11 @@ def cause_of(system: LensSystem, table: SurfaceTable, pos: np.ndarray, dirs: np.
 
 
 def near_parallel_trend(
-    glass: GlassProvider, elevations: tuple[float, ...] = (1e-1, 0.023, 1e-2, 1e-3, 1e-4, 1e-5, 1e-6)
+    glass: GlassProvider, elevations: tuple[float, ...] = tuple(row["elevation_rad"] for row in VERIFIED_TREND)
 ) -> list:
-    """plate_coordbrk20, rays almost parallel to the image plane: both tracers against the exact crossing, by elevation.
+    """plate_coordbrk20, rays almost parallel to the image plane: how far ``trace`` and the tree part, by elevation.
 
-    Not in any criterion: a table of what ``trace``'s COORDBRK step costs as the crossing moves away. 0.023 rad is the
-    row just inside ``CROSSING_CAP_MM``."""
+    Agreement only, in no criterion. How far both are from the truth is in ``VERIFIED_TREND``."""
     system = load_system("plate_coordbrk20.zmx")
     wl = system.wavelengths_um[system.primary_wl_index]
     table = build_table(system, wl, glass)
@@ -416,22 +479,18 @@ def near_parallel_trend(
         level = len(table.rows) - 1
         k, _, position = table.sequence[-1]
         probe = table.probes[position]
-        exact, exact_opl, t = _exact_crossing(probe, chain.pos[level, 0], chain.dir[level, 0], chain.opl[level, 0])
-        here_pos, here_opl, _ = probe_crossing(
+        here_pos, here_opl, t = probe_crossing(
             probe, chain.pos[level], chain.dir[level], chain.opl[level], probe.n_before
         )
-        with decimal.localcontext(prec=60):
-            out.append(
-                {
-                    "elevation_rad": elevation,
-                    "t_image_mm": float(t),
-                    "valid": bool(seq.valid[0]),
-                    "trace_pos_err_mm": _distance(exact, seq.pos[k, 0]),
-                    "nonseq_pos_err_mm": _distance(exact, here_pos[0]),
-                    "trace_opl_err_mm": float(abs(exact_opl - decimal.Decimal(float(seq.opl[k, 0])))),
-                    "nonseq_opl_err_mm": float(abs(exact_opl - decimal.Decimal(float(here_opl[0])))),
-                }
-            )
+        out.append(
+            {
+                "elevation_rad": elevation,
+                "t_image_mm": float(t[0]),
+                "valid": bool(seq.valid[0]),
+                "gap_pos_mm": float(np.linalg.norm(here_pos[0] - seq.pos[k, 0])),
+                "gap_opl_mm": float(abs(here_opl[0] - seq.opl[k, 0])),
+            }
+        )
     return out
 
 
@@ -711,9 +770,18 @@ def planted_defects(glass: GlassProvider, *, scale: float = 0.1) -> list[dict]:
     out.append(
         {
             "name": "심은 결함: LA1131 S2 꼭짓점 1e-8 mm 이동",
-            "expected": f"cap을 적용해도 위치 오차 > {LIMIT_POS_MM:g} mm",
-            "observed": f"위치 {case['capped']['pos_max']:.3g} mm, OPL {case['capped']['opl_max']:.3g} mm",
-            "ok": case["capped"]["pos_max"] > LIMIT_POS_MM,
+            "expected": f"A에서 위치 오차 > {LIMIT_POS_MM:g} mm",
+            "observed": f"위치 {case['a']['pos_max']:.3g} mm, OPL {case['a']['opl_max']:.3g} mm",
+            "ok": case["a"]["pos_max"] > LIMIT_POS_MM,
+        }
+    )
+    case = check(planted(1, origin=table.rows[1].origin + np.array([0.0, 0.0, 2e-6])))
+    out.append(
+        {
+            "name": "심은 결함: LA1131 S2 꼭짓점 2e-6 mm 이동",
+            "expected": f"전체 비교에서 위치 오차 > {RECOVERY_MAX_MM:g} mm",
+            "observed": f"위치 {case['pos_max']:.3g} mm",
+            "ok": case["pos_max"] > RECOVERY_MAX_MM,
         }
     )
     image = table.probes[-1]
@@ -722,9 +790,9 @@ def planted_defects(glass: GlassProvider, *, scale: float = 0.1) -> list[dict]:
     out.append(
         {
             "name": "심은 결함: LA1131 이미지 면 1e-8 mm 이동",
-            "expected": f"cap 안쪽 비교로 위치 오차 > {LIMIT_POS_MM:g} mm, 실제 면은 0",
-            "observed": f"위치 {case['capped']['pos_max']:.3g} mm, 실제 면 {case['surfaces']['pos_max']:.3g} mm",
-            "ok": case["capped"]["pos_max"] > LIMIT_POS_MM and case["surfaces"]["pos_max"] <= LIMIT_POS_MM,
+            "expected": f"A에서 위치 오차 > {LIMIT_POS_MM:g} mm, 실제 면은 0",
+            "observed": f"위치 {case['a']['pos_max']:.3g} mm, 실제 면 {case['surfaces']['pos_max']:.3g} mm",
+            "ok": case["a"]["pos_max"] > LIMIT_POS_MM and case["surfaces"]["pos_max"] <= LIMIT_POS_MM,
         }
     )
     dn = 1e-9
@@ -846,7 +914,7 @@ def measure_file(name: str, glass: GlassProvider, ckpt, *, scale: float, n_surve
             case = compare(system, table, pos, dirs, glass)
             found = [
                 cause_of(system, table, pos, dirs, glass, stat["worst"]["pos"])
-                for stat in (case, case["capped"])
+                for stat in (case, case["a"])
                 if stat["pos_max"] > LIMIT_POS_MM or stat["opl_max"] > LIMIT_OPL_MM or stat["dir_max"] > LIMIT_DIR
             ]
             entry = ckpt.put(key, {"case": case, "causes": found})
@@ -963,6 +1031,14 @@ def summarize(file_result: dict) -> dict:
         "opl_max_mm": max(c["opl_max"] for c in cases),
         "surfaces_pos_max_mm": max(c["surfaces"]["pos_max"] for c in cases),
         "surfaces_opl_max_mm": max(c["surfaces"]["opl_max"] for c in cases),
+        "comparisons": sum(c["comparisons"] for c in cases),
+        "a_pos_max_mm": max(c["a"]["pos_max"] for c in cases),
+        "a_dir_max": max(c["a"]["dir_max"] for c in cases),
+        "a_opl_max_mm": max(c["a"]["opl_max"] for c in cases),
+        "a_dropped": sum(c["a"]["dropped"] for c in cases),
+        "a_dropped_pos_max_mm": max(c["a"]["dropped_pos_max"] for c in cases),
+        "a_dropped_dir_max": max(c["a"]["dropped_dir_max"] for c in cases),
+        "a_dropped_opl_max_mm": max(c["a"]["dropped_opl_max"] for c in cases),
         "capped_pos_max_mm": max(c["capped"]["pos_max"] for c in cases),
         "capped_dir_max": max(c["capped"]["dir_max"] for c in cases),
         "capped_opl_max_mm": max(c["capped"]["opl_max"] for c in cases),
@@ -1007,60 +1083,61 @@ def _merged_removals(cases: list[dict]) -> dict:
 
 
 def verdict_of(
-    criteria: list[common.Criterion], worst_pos: float, worst_opl: float, counters_clean: bool
+    criteria: list[common.Criterion], b_pos: float, b_opl: float, counters_clean: bool
 ) -> tuple[str, list[str]]:
-    """Plan line 410: pass, or recovery within 1e-6 mm with both counters at 0; anything else goes to the user.
-
-    A capped value above its limit stays on the recovery path, with its limit at the capped value × 2."""
+    """Plan line 410: pass, or B (limit = measured × 2, within 1e-6 mm) with both counters at 0; else the user."""
     if all(c.passed for c in criteria):
         return "합격", []
-    if counters_clean and worst_pos <= RECOVERY_MAX_MM and worst_opl <= RECOVERY_MAX_MM:
+    if counters_clean and b_pos <= RECOVERY_MAX_MM and b_opl <= RECOVERY_MAX_MM:
         recovery = [
-            "plan 410: 파일별 원인 기록(notes_ko). 보고서에 항상 표시",
-            f"lead 결정 2026-11-04: AC-25 상한은 1e-9 mm 유지. 고정 광선 집합에서 실제 면은 항상, 표 밖의 면은 "
-            f"교차 거리 ≤ {CROSSING_CAP_MM:g} mm일 때만 비교",
+            f"plan 410 복구(B): 파일별 원인 기록(notes_ko), 상한 = 측정 × 2: 위치 {b_pos:.3g} mm, OPL {b_opl:.3g} mm. "
+            "보고서에 항상 표시",
+            "AC-25 gate는 G0에서 사용자 결정: C(제안, ac25.min_cos_i + 상한) 또는 B(ac25.option_b_*). "
+            "C는 row 문구에 그대로 있지 않다",
         ]
-        over = [c.name for c in criteria if c.name.endswith(CAP_LABEL) and not c.passed]
+        over = [c.name for c in criteria if c.name.endswith(GATE_A) and not c.passed]
         if over:
-            recovery.append(f"cap을 적용해도 상한을 넘는 값: {', '.join(over)}. 그 상한 = cap 측정 × 2")
+            recovery.append(f"A의 상한을 넘는 값: {', '.join(over)}")
         return "복구", recovery
     return "사용자 보고", []
 
 
 def cause_notes(causes: dict[str, list[dict]], trend: list[dict]) -> list[str]:
-    """Plan line 410 asks for the cause per file: one Korean line per case above a limit, from the measured values."""
+    """Plan line 410 asks for the cause per file. The difference between the tracers is measured here; how far both are
+    from the truth comes from ``VERIFIED_*``."""
     notes = []
     for file, entries in causes.items():
         for cause in entries:
-            exact = cause.get("exact")
-            if exact is None:
-                notes.append(
-                    f"{file} ({cause['wl_um']} µm): S{cause['surface']} 위치 {cause['pos_err_mm']:.3g} mm, 원인 미규명"
-                )
+            segment = cause.get("same_last_segment")
+            head = f"{file} ({cause['wl_um']} µm) S{cause['surface']}, 광선 {cause['ray']}"
+            if segment is None:
+                notes.append(f"{head}: 두 추적기 차이 {cause['pos_err_mm']:.3g} mm, 원인 미규명")
                 continue
-            notes.append(
-                f"{file} ({cause['wl_um']} µm) 원인: 광선 {cause['ray']}, 광축에서 "
-                f"{cause['input_theta_deg']:.2f}°, S{cause['surface']}까지 {exact['t_mm']:.3g} mm. 60자리 정확 교차 "
-                f"기준 trace {exact['trace_pos_err_mm']:.3g} mm, 비순차 {exact['nonseq_pos_err_mm']:.3g} mm. "
-                "trace가 먼 COORDBRK 평면을 거치며 잃는 정밀도이고 비순차 결함이 아니다."
+            text = (
+                f"{head} 원인: 광축에서 {cause['input_theta_deg']:.2f}°, S{cause['surface']}까지 "
+                f"{segment['t_mm']:.3g} mm, 두 추적기 차이 {cause['pos_err_mm']:.3g} mm. 같은 마지막 구간에서 출발하면 "
+                f"trace {segment['trace_pos_err_mm']:.3g} mm, 비순차 {segment['nonseq_pos_err_mm']:.3g} mm이므로 "
+                "차이는 trace의 먼 COORDBRK 재기준에서 온다."
             )
-    over = [row for row in trend if row["trace_pos_err_mm"] > RECOVERY_MAX_MM]
-    if over:
-        first = over[0]
-        notes.append(
-            f"표본 밖 추세(판정 미반영): plate_coordbrk20에서 이미지 면과 {first['elevation_rad']:g} rad로 "
-            f"나란한 광선은 이미지 면이 {first['t_image_mm']:.3g} mm 떨어지고 trace 오차가 "
-            f"{first['trace_pos_err_mm']:.3g} mm로 복구 한도 {RECOVERY_MAX_MM:g} mm를 넘는다. "
-            f"같은 광선의 비순차 오차는 {first['nonseq_pos_err_mm']:.3g} mm. "
-            "그래서 AC-25는 고정 광선 집합과 교차 거리 cap을 함께 쓴다(lead 결정)."
-        )
-    inside = [row for row in trend if row["t_image_mm"] <= CROSSING_CAP_MM]
-    if inside:
-        last = inside[-1]
-        notes.append(
-            f"cap 바로 안쪽의 같은 추세: 이미지 면 {last['t_image_mm']:.3g} mm에서 trace 오차 "
-            f"{last['trace_pos_err_mm']:.3g} mm, 비순차 {last['nonseq_pos_err_mm']:.3g} mm."
-        )
+            verified = VERIFIED_FAR_RAY
+            if file == verified["file"] and cause["ray"] == verified["ray"]:
+                text += (
+                    f" 이 값들은 절대 오차가 아니다. 발사점부터 60자리로 추적하면({verified['source']}) "
+                    f"trace {verified['trace_pos_err_mm']:g} mm, 비순차 {verified['nonseq_pos_err_mm']:g} mm이고 "
+                    f"둘의 차이는 {verified['gap_mm']:g} mm다. 공통 2.3e-7 mm는 두 추적기가 bit까지 공유해 "
+                    "E6에 보이지 않는다."
+                )
+            notes.append(text)
+    rows = " / ".join(
+        f"{row['elevation_rad']:g} rad: trace {row['trace_pos_err_mm']:g}, 비순차 {row['nonseq_pos_err_mm']:g}, "
+        f"차이 {row['gap_mm']:g} (이 실행 {own['gap_pos_mm']:.2g})"
+        for row, own in zip(VERIFIED_TREND, trend, strict=True)
+    )
+    notes.append(
+        f"이미지 면과 거의 나란한 광선(plate_coordbrk20, 판정 미반영), 발사점부터 60자리 대비 mm(p0-v-nonseq check 07 "
+        f"--part a): {rows}. 비순차도 정확값에서 멀어진다. 1e-5 rad부터 두 추적기 차이가 복구 한도 "
+        f"{RECOVERY_MAX_MM:g} mm를 넘으므로 이런 광선이 표본에 들어오면 B는 판정이 바뀐다."
+    )
     return notes
 
 
@@ -1139,9 +1216,10 @@ def main() -> None:
             "pos_max_mm",
             "dir_max",
             "opl_max_mm",
+            "a_pos_max_mm",
+            "a_dir_max",
+            "a_opl_max_mm",
             "capped_pos_max_mm",
-            "capped_dir_max",
-            "capped_opl_max_mm",
             "rim_absorbed",
             "medium_mismatch",
             "order_diverged",
@@ -1151,45 +1229,78 @@ def main() -> None:
     worst_pos = worst["pos_max_mm"]["pos_max_mm"]
     worst_dir = worst["dir_max"]["dir_max"]
     worst_opl = worst["opl_max_mm"]["opl_max_mm"]
-    capped_pos = worst["capped_pos_max_mm"]["capped_pos_max_mm"]
-    capped_dir = worst["capped_dir_max"]["capped_dir_max"]
-    capped_opl = worst["capped_opl_max_mm"]["capped_opl_max_mm"]
-    uncapped_note = "cap 없음, plan 410 표 그대로"
-    capped_note = "lead 결정 2026-11-04, AC-25가 쓰는 값: 실제 면은 항상, 표 밖의 면은 교차 거리 ≤ cap일 때만"
+    a_pos = worst["a_pos_max_mm"]["a_pos_max_mm"]
+    a_dir = worst["a_dir_max"]["a_dir_max"]
+    a_opl = worst["a_opl_max_mm"]["a_opl_max_mm"]
+
+    def proposal(measured: float, limit: float) -> float:
+        return limit if measured <= limit else 2.0 * measured
+
+    b_pos = proposal(worst_pos, LIMIT_POS_MM)
+    b_dir = proposal(worst_dir, LIMIT_DIR)
+    b_opl = proposal(worst_opl, LIMIT_OPL_MM)
+    row_note = "전체 비교, plan 410 표 그대로"
+    a_note = "제안(C의 앞 단): 그 행까지 모든 행의 cos i가 문턱 이상인 비교만. row 문구에는 없다"
+    ceiling_note = "전체 비교, plan 410의 1e-6 mm(C의 뒤 단)"
     criteria = [
         common.Criterion("로드 가능한 사본 수", len(names), EXPECTED_FILES, "==", note="plan 410"),
         common.Criterion(
-            "위치 오차", worst_pos, LIMIT_POS_MM, "<=", case=worst["pos_max_mm"]["file"], unit="mm", note=uncapped_note
+            "위치 오차", worst_pos, LIMIT_POS_MM, "<=", case=worst["pos_max_mm"]["file"], unit="mm", note=row_note
         ),
-        common.Criterion("방향 오차", worst_dir, LIMIT_DIR, "<=", case=worst["dir_max"]["file"], note=uncapped_note),
+        common.Criterion("방향 오차", worst_dir, LIMIT_DIR, "<=", case=worst["dir_max"]["file"], note=row_note),
         common.Criterion(
-            "OPL 오차", worst_opl, LIMIT_OPL_MM, "<=", case=worst["opl_max_mm"]["file"], unit="mm", note=uncapped_note
+            "OPL 오차", worst_opl, LIMIT_OPL_MM, "<=", case=worst["opl_max_mm"]["file"], unit="mm", note=row_note
         ),
         common.Criterion(
-            f"위치 오차, {CAP_LABEL}",
-            capped_pos,
+            f"위치 오차, {GATE_A}",
+            a_pos,
             LIMIT_POS_MM,
             "<=",
-            case=worst["capped_pos_max_mm"]["file"],
+            case=worst["a_pos_max_mm"]["file"],
             unit="mm",
-            note=capped_note,
+            note=a_note,
         ),
+        common.Criterion(f"방향 오차, {GATE_A}", a_dir, LIMIT_DIR, "<=", case=worst["a_dir_max"]["file"], note=a_note),
         common.Criterion(
-            f"방향 오차, {CAP_LABEL}",
-            capped_dir,
-            LIMIT_DIR,
-            "<=",
-            case=worst["capped_dir_max"]["file"],
-            note=capped_note,
-        ),
-        common.Criterion(
-            f"OPL 오차, {CAP_LABEL}",
-            capped_opl,
+            f"OPL 오차, {GATE_A}",
+            a_opl,
             LIMIT_OPL_MM,
             "<=",
-            case=worst["capped_opl_max_mm"]["file"],
+            case=worst["a_opl_max_mm"]["file"],
             unit="mm",
-            note=capped_note,
+            note=a_note,
+        ),
+        common.Criterion(
+            "위치 오차, 상한",
+            worst_pos,
+            RECOVERY_MAX_MM,
+            "<=",
+            case=worst["pos_max_mm"]["file"],
+            unit="mm",
+            note=ceiling_note,
+        ),
+        common.Criterion(
+            "OPL 오차, 상한",
+            worst_opl,
+            RECOVERY_MAX_MM,
+            "<=",
+            case=worst["opl_max_mm"]["file"],
+            unit="mm",
+            note=ceiling_note,
+        ),
+        common.Criterion(
+            "방향 오차, C의 상한",
+            worst_dir,
+            CEILING_DIR,
+            "<=",
+            case=worst["dir_max"]["file"],
+            note="전체 비교. p0-v-nonseq §3의 2 ulp 바닥 9.0e-11 × 2. row에는 없다",
+        ),
+        common.Criterion(
+            "B 상한(측정 × 2), 위치", b_pos, RECOVERY_MAX_MM, "<=", unit="mm", note="plan 410 복구: 1e-6 mm 이내"
+        ),
+        common.Criterion(
+            "B 상한(측정 × 2), OPL", b_opl, RECOVERY_MAX_MM, "<=", unit="mm", note="plan 410 복구: 1e-6 mm 이내"
         ),
         common.Criterion(
             "rim_absorbed", worst["rim_absorbed"]["rim_absorbed"], 0, "==", case=worst["rim_absorbed"]["file"]
@@ -1220,7 +1331,7 @@ def main() -> None:
     ]
     clean = all(worst[key][key] == 0 for key in ("rim_absorbed", "medium_mismatch", "order_diverged"))
     clean = clean and len(names) == EXPECTED_FILES and fewest["eligible"] >= MIN_ELIGIBLE  # only an error can recover
-    verdict, recovery = verdict_of(criteria, worst_pos, worst_opl, clean)
+    verdict, recovery = verdict_of(criteria, b_pos, b_opl, clean)
 
     missed_rows = {}
     for r in results:
@@ -1253,14 +1364,17 @@ def main() -> None:
                 slot["self_root_max_mm"] = max(slot["self_root_max_mm"], entry["self_root_max_mm"])
                 slot["beyond_t_eps"] += entry["beyond_t_eps"]
 
-    def proposal(measured: float, limit: float) -> float:
-        return limit if measured <= limit else 2.0 * measured
-
     proposals = {
-        "ac25.crossing_cap_mm": CROSSING_CAP_MM,
-        "ac25.max_pos_mm": proposal(capped_pos, LIMIT_POS_MM),
-        "ac25.max_dir": proposal(capped_dir, LIMIT_DIR),
-        "ac25.max_opl_mm": proposal(capped_opl, LIMIT_OPL_MM),
+        "ac25.min_cos_i": MIN_COS_I,
+        "ac25.max_pos_mm": proposal(a_pos, LIMIT_POS_MM),
+        "ac25.max_dir": proposal(a_dir, LIMIT_DIR),
+        "ac25.max_opl_mm": proposal(a_opl, LIMIT_OPL_MM),
+        "ac25.ceiling_pos_mm": RECOVERY_MAX_MM,
+        "ac25.ceiling_opl_mm": RECOVERY_MAX_MM,
+        "ac25.ceiling_dir": CEILING_DIR,
+        "ac25.option_b_max_pos_mm": b_pos,
+        "ac25.option_b_max_dir": b_dir,
+        "ac25.option_b_max_opl_mm": b_opl,
         "ac25.max_rim_absorbed": 0,
         "ac25.max_medium_mismatch": 0,
         "ac25.n_files": len(names),
@@ -1286,33 +1400,54 @@ def main() -> None:
         (entry["crossing_max_mm"] for r in rows for entry in r["cap_removed_by_surface"].values()), default=0.0
     )
     causes = {r["file"]: r["causes"] for r in results if r["causes"]}
+    comparisons = sum(r["comparisons"] for r in rows)
+    a_dropped = sum(r["a_dropped"] for r in rows)
+    capped_pos = worst["capped_pos_max_mm"]["capped_pos_max_mm"]
     summary = (
-        f"사본 {len(names)}개, {CAP_LABEL}: 위치 {capped_pos:.3g} mm, 방향 {capped_dir:.3g}, OPL {capped_opl:.3g} mm. "
-        f"cap 없음: 위치 {worst_pos:.3g} mm, 방향 {worst_dir:.3g}, OPL {worst_opl:.3g} mm. "
+        f"사본 {len(names)}개, 비교 {comparisons}개. 표 상한 1e-9 mm: 위치 {worst_pos:.3g} mm, OPL {worst_opl:.3g} mm, "
+        f"방향 {worst_dir:.3g}. {GATE_A}: 위치 {a_pos:.3g} mm, 방향 {a_dir:.3g}, OPL {a_opl:.3g} mm, "
+        f"제외 {a_dropped}개. "
+        f"B 상한: 위치 {b_pos:.3g} mm, OPL {b_opl:.3g} mm. "
         f"rim {worst['rim_absorbed']['rim_absorbed']}, mismatch {worst['medium_mismatch']['medium_mismatch']}"
     )
     notes = [
         "등가 광선 판정은 trace 결과와 면 범위만 쓴다. 비순차 결과는 쓰지 않는다.",
-        f"실제 면(표의 면)만의 최악: 위치 {surfaces_pos:.3g} mm, OPL {surfaces_opl:.3g} mm. "
-        "이미지·dummy 면을 합한 cap 없는 값은 criteria에 함께 있다.",
-        f"교차 거리 cap(lead 결정 2026-11-04): 실제 면은 항상, 표 밖의 면(ZMX 이미지 면, 구경 없는 공기-공기 면)은 "
-        f"trace 구간 거리 ≤ {CROSSING_CAP_MM:g} mm일 때만 비교한다. 최악: 위치 {capped_pos:.3g} mm, "
-        f"방향 {capped_dir:.3g}, OPL {capped_opl:.3g} mm. cap이 뺀 광선 {cap_removed}개, 가장 먼 교차 "
-        f"{cap_farthest:.3g} mm. 파일·면별로 무엇을 뺐는지는 params.files의 cap_removed_by_surface. "
-        f"cap 없는 값의 측정 × 2({2.0 * worst_pos:.3g} mm)는 더 이상 제안하지 않는다.",
-        "AC-25는 이 광선 집합을 그대로 쓴다(launch_rays, 파일 이름에서 만든 시드).",
+        "E6은 두 추적기의 일치만 잰다. 16개 파일은 trace와 bit를 공유해 차이가 0이므로 산술이 아니라 경로와 근 선택의 "
+        "시험이다. 산술이 갈리는 파일은 MPD124-M01, PS810-A, plate_coordbrk20, mirror_fold, cyl45다(p0-v-nonseq §2).",
+        f"실제 면(표의 면)만의 최악: 위치 {surfaces_pos:.3g} mm, OPL {surfaces_opl:.3g} mm.",
+        f"gate, 비교 {comparisons}개 전부에 대해. {GATE_A}(그 행까지 COORDBRK·평면을 포함한 모든 행의 최솟값): "
+        f"위치 {a_pos:.3g} mm, 방향 {a_dir:.3g}, OPL {a_opl:.3g} mm, 제외 {a_dropped}개. "
+        f"row 상한 {RECOVERY_MAX_MM:g} mm: 위치 {worst_pos:.3g} mm, OPL {worst_opl:.3g} mm. "
+        f"B(측정 × 2): 위치 {b_pos:.3g} mm, OPL {b_opl:.3g} mm.",
+        "제안은 p0-v-nonseq의 C(A + 상한, 나머지 방향 2e-10). B는 trace와 bit 공유를 전제한다"
+        "(1-2 ulp에서 2.8e-7 ~ 1.0e-6 mm, check 13). C는 row 문구에 그대로 있지 않아 lead가 G0에서 사용자에게 묻는다.",
+        f"거리 cap {CROSSING_CAP_MM:g} mm는 폐기하고 ac25.crossing_cap_mm 제안을 철회한다. 거리는 오차를 묶지 못한다: "
+        f"1000 mm 안쪽에서 mirror_fold 1.4e-6 mm(p0-v-nonseq R5, check 13). 기록: 위치 {capped_pos:.3g} mm, "
+        f"뺀 비교 {cap_removed}개(광선이 아니라 비교), 가장 먼 교차 {cap_farthest:.3g} mm. 값은 params.gates.",
+        "AC-25는 이 광선 집합을 그대로 쓴다(launch_rays, 파일 이름에서 만든 시드). plan에는 광선 집합이 없고 이 lane이 "
+        "정했다. point 족의 끝은 1 − 1e-9로 고쳤다: 범위 가장자리에 정확히 놓이면 경로가 마지막 bit에 달린다"
+        "(check 15).",
         *cause_notes(causes, trend),
-        f"T_EPS 여유(F39 재측정, 판정 미반영): cos i ≥ 1e-5에서 자기 근 최대 {self_margin:.3g} mm, cos i < 1e-5에서 "
-        f"{self_root['cos_lt_1e-5']['self_root_max_mm']:.3g} mm이고 "
+        f"T_EPS 여유(판정 미반영): F39의 3.9e-9는 낮고 5.04e-9 mm다(p0-v-nonseq check 08, 이 실행 {self_margin:.3g}). "
+        f"cos i < 1e-5에서는 {self_root['cos_lt_1e-5']['self_root_max_mm']:.3g} mm이고 "
         f"{self_root['cos_lt_1e-5']['beyond_t_eps']}개가 T_EPS를 넘는다. "
         f"등가 광선의 최소 cos i는 {min(r['cos_i_min'] for r in rows):.3g}.",
-        f"M1의 forward_roots 필수(lead 채택 2026-11-04, plan 168 본문에는 없다): 극값 탐색과 단조 현 건너뛰기. "
-        f"plan 168 규칙은 {plan_rule_case}에서 근을 {plan_rule_rate:.1%} 놓친다({plan_rule_row['bins']}등분). "
-        f"극값 탐색을 더한 시제품 규칙은 같은 광선에서 {plan_rule_row['rate']:.3g}, 전체 최악 "
-        f"{worst_missed[1]['rate']:.3g}. 단조 현 건너뛰기는 {skip_case}의 보조 탐색 비율을 "
+        f"면 근 놓침(판정 미반영): plan 168 규칙은 {plan_rule_case}에서 근을 {plan_rule_rate:.1%} 놓친다"
+        f"({plan_rule_row['bins']}등분, 값은 광선족에 달렸다). 시제품 규칙(극값 탐색 + 단조 현 건너뛰기)은 "
+        "이 lane의 광선족에서 "
+        f"{worst_missed[1]['rate']:.3g}, 단조 현 건너뛰기는 {skip_case}의 보조 탐색 비율을 "
         f"{skip_row['bracket_fraction_without_mono']:.3g}에서 {skip_row['bracket_fraction']:.3g}로 줄인다. "
-        f"축 근처 광선족(axial) 놓침 최악: 시제품 규칙 {max(r['missed_root_sequential'] for r in rows):.3g}, "
-        f"plan 규칙 {max(r['missed_root_plan_rule_sequential'] for r in rows):.3g}. 판정에는 넣지 않았다.",
+        f"축 근처 광선족 놓침: 시제품 규칙 {max(r['missed_root_sequential'] for r in rows):.3g}, "
+        f"plan 규칙 {max(r['missed_root_plan_rule_sequential'] for r in rows):.3g}.",
+        "시제품 규칙은 측정한 그대로 둔다. 0은 이 광선족에서만 맞다: 다른 광선에서 AX2510-A 3240개 중 94개, "
+        "사본 밖 합성 비정확면 55008개 중 2221개가 근을 잃고 그중 첫 근이 1개, 1351개다"
+        "(p0-v-nonseq check 04, 12). 그래서 M1의 "
+        "forward_roots는 plan 168 본문에 없는 forward_hits_fixed를 따른다(check 14, 같은 광선에서 3개, 10개).",
+        "v1.1 결함 보고(수정 안 함, 결정은 lead·사용자): tracer.py:193-196 Newton의 자유 마지막 단계. 정확한 중근에서 "
+        "g = 3.3e-16, den = 2.2e-16이라 dt = −1.5 mm인데 같은 den으로 나눈 floor가 8.6 mm라 수렴으로 판정한다. "
+        "45-940 S1 재현(p0-v-nonseq check 12): _intersect가 fail = 0, t = 2.8780(정확한 중근 4.3780), 표면에서 "
+        "0.349 mm 벗어난 hit를 돌려준다. proto/roots.py 사본도 같다. E6 광선은 여기 닿지 않고, 두 추적기가 같은 단계를 "
+        "공유해 E6로는 보이지 않는다.",
         "plan 158의 22-155 시험은 S1에 명시 구경(CLAP 2.7)이 있어 빔이 렌즈를 비켜 가는 경우로 읽었다: "
         "렌즈 옆 통과, 흡수 0.",
     ]
@@ -1335,7 +1470,7 @@ def main() -> None:
                 label: sum(r["eligible_by_angle"][label] for r in rows) for _, _, label in ANGLE_BINS_DEG
             },
             "zero_gap_rays": sum(r["zero_gap"] for r in rows),
-            "crossing_cap": {"cap_mm": CROSSING_CAP_MM, "rays_removed": cap_removed, "farthest_mm": cap_farthest},
+            "cos_i_min": min(r["cos_i_min"] for r in rows),
             "self_root": self_root,
             "not_checked": "역방향 추적의 순차 비교(trace에는 역방향이 없다, 시험은 빛의 가역성으로 대신), "
             "한 면이 두 번 나오는 ZMX(사본에 없음), 부품 여러 개, Fresnel 분기, Jones. "
@@ -1346,6 +1481,40 @@ def main() -> None:
             "files": rows,
             "rejected": rejected,
             "causes": causes,
+            "gates": {
+                "comparisons": comparisons,
+                "A": {
+                    "min_cos_i": MIN_COS_I,
+                    "pos_max_mm": a_pos,
+                    "dir_max": a_dir,
+                    "opl_max_mm": a_opl,
+                    "dropped": a_dropped,
+                    "dropped_pos_max_mm": max(r["a_dropped_pos_max_mm"] for r in rows),
+                    "dropped_dir_max": max(r["a_dropped_dir_max"] for r in rows),
+                    "dropped_opl_max_mm": max(r["a_dropped_opl_max_mm"] for r in rows),
+                },
+                "ceiling": {
+                    "limit_mm": RECOVERY_MAX_MM,
+                    "dir_limit": CEILING_DIR,
+                    "pos_max_mm": worst_pos,
+                    "dir_max": worst_dir,
+                    "opl_max_mm": worst_opl,
+                },
+                "B": {"pos_limit_mm": b_pos, "dir_limit": b_dir, "opl_limit_mm": b_opl},
+                "C": "A + 상한(p0-v-nonseq §3). row 문구에 그대로 있지 않아 lead가 G0에서 B와 함께 사용자에게 묻는다",
+                "retired_crossing_cap": {
+                    "cap_mm": CROSSING_CAP_MM,
+                    "pos_max_mm": capped_pos,
+                    "dir_max": max(r["capped_dir_max"] for r in rows),
+                    "opl_max_mm": max(r["capped_opl_max_mm"] for r in rows),
+                    "comparisons_removed": cap_removed,
+                    "farthest_mm": cap_farthest,
+                    "why": "거리는 오차를 묶지 못한다: 1000 mm 안쪽에서 mirror_fold 1.4e-6 mm "
+                    "(p0-v-nonseq R5, check 13)",
+                },
+            },
+            "verified_far_ray": VERIFIED_FAR_RAY,
+            "verified_trend": VERIFIED_TREND,
             "near_parallel_trend": trend,
             "root_survey": {
                 "reference": "brute_roots: 시드·Newton 없는 조밀한 부호 변화 탐색",
