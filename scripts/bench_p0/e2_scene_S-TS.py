@@ -570,8 +570,8 @@ def notes_of(extra: dict[str, Any]) -> list[str]:
         )
     if extra.get("det"):
         notes.append(
-            f"{NOTE_PREFIX}드라이버의 det_n 사다리는 dI = dV = 0이 구조상 정해져 있다(같은 픽셀만 비교). "
-            "검출 격자 판단은 det 단계의 보간 비교와 Nyquist 시험으로 한다."
+            f"{NOTE_PREFIX}드라이버의 det_n 사다리는 기준 맵으로 판정한다(391fc95, 그 전에는 같은 픽셀끼리 비교해 "
+            "구조상 0이었다). det 단계의 보간 비교와 Nyquist 시험은 이 장면의 추가 확인이다."
         )
     runs = {k: v for k, v in (extra.get("bits") or {}).items() if k != "control"}
     if runs:
