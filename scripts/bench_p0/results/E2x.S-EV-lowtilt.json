@@ -1,7 +1,7 @@
 {
  "exp": "E2x.S-EV-lowtilt",
- "verdict": "미완료",
- "summary_ko": "S-EV-lowtilt: 프레임 1개, 음성 대조 2개. 시간은 잠정, 판정은 공식 측정 뒤 (비차단)",
+ "verdict": "합격",
+ "summary_ko": "S-EV-lowtilt: 최종 조합 시간 측정 (공식), 최악 1.3 s",
  "criteria": [
   {
    "name": "픽셀 V 허용치 사용률 (세기 ≥ 10 %)",
@@ -182,6 +182,16 @@
    "unit": "",
    "passed": true,
    "note": ""
+  },
+  {
+   "name": "완성 시간",
+   "case": "base",
+   "value": 1.2800377999665216,
+   "limit": 60.0,
+   "op": "<=",
+   "unit": "s",
+   "passed": true,
+   "note": "5회 최대값"
   }
  ],
  "recovery": [],
@@ -242,46 +252,110 @@
   "not_checked": "광대역 없음(단색 장면). 2축 격자는 규칙 M만, 발광면 y 범위 0.01 mm(S-EV 계열)라 y축 효과는 사실상 없음. "
  },
  "timing": {
-  "official": false,
+  "official": true,
   "samples_ms": [
-   8385.477499919944,
-   9089.427900034934,
-   7995.726500055753,
-   9002.572700032033,
-   7793.352500069886
+   1280.0377999665216,
+   1197.9895000113174,
+   1186.6399000864476,
+   1168.1099000852555,
+   1158.8748000795022
   ],
-  "p95_ms": 9072.056860034354,
-  "max_ms": 9089.427900034934,
-  "median_ms": 8385.477499919944,
+  "p95_ms": 1263.6281399754807,
+  "max_ms": 1280.0377999665216,
+  "median_ms": 1186.6399000864476,
   "gpu": false,
   "power": {
    "source": "AC",
    "battery_percent": 77
   },
-  "lock_wait_s": 0.0,
-  "cpu_other_before": null,
-  "cpu_other_after": null,
+  "lock_wait_s": 0.015999999945051968,
+  "cpu_other_before": {
+   "others_pct": 4.489014283371759,
+   "window_s": 0.5,
+   "n_processes": 744,
+   "n_denied": 0,
+   "top": [
+    {
+     "pid": 49992,
+     "name": "Taskmgr.exe",
+     "pct": 1.1389954364769619
+    },
+    {
+     "pid": 34376,
+     "name": "claude.exe",
+     "pct": 0.9044757279747218
+    },
+    {
+     "pid": 4,
+     "name": "System",
+     "pct": 0.541541535035588
+    },
+    {
+     "pid": 11076,
+     "name": "wpmsvc.exe",
+     "pct": 0.4459421886586245
+    },
+    {
+     "pid": 41124,
+     "name": "WmiPrvSE.exe",
+     "pct": 0.3405121255864221
+    }
+   ]
+  },
+  "cpu_other_after": {
+   "others_pct": 5.031272767559639,
+   "window_s": 0.5,
+   "n_processes": 744,
+   "n_denied": 0,
+   "top": [
+    {
+     "pid": 49992,
+     "name": "Taskmgr.exe",
+     "pct": 2.0570815593223197
+    },
+    {
+     "pid": 34376,
+     "name": "claude.exe",
+     "pct": 0.7999842131869017
+    },
+    {
+     "pid": 15872,
+     "name": "WindowsTerminal.exe",
+     "pct": 0.45865845001590405
+    },
+    {
+     "pid": 4,
+     "name": "System",
+     "pct": 0.45758871567905707
+    },
+    {
+     "pid": 21372,
+     "name": "remoting_network.exe",
+     "pct": 0.22899404301928544
+    }
+   ]
+  },
   "per_case": [
    {
     "label": "base",
     "samples_ms": [
-     8385.477499919944,
-     9089.427900034934,
-     7995.726500055753,
-     9002.572700032033,
-     7793.352500069886
+     1280.0377999665216,
+     1197.9895000113174,
+     1186.6399000864476,
+     1168.1099000852555,
+     1158.8748000795022
     ],
-    "max_ms": 9089.427900034934,
+    "max_ms": 1280.0377999665216,
     "seconds": {
-     "plan_paths": 0.17352960002608597,
-     "build": 0.18124890001490712,
-     "trace": 0.2540865996852517,
-     "nyquist": 0.34047000005375594,
-     "lut": 4.400033503770828e-06,
-     "input": 0.26382769912015647,
-     "replay": 3.2706817009020597,
-     "compose": 3.0079797992948443,
-     "total": 7.79004710004665
+     "plan_paths": 0.04758609994314611,
+     "build": 0.05622779997065663,
+     "trace": 0.09669409994967282,
+     "nyquist": 0.08772599999792874,
+     "lut": 1.100008375942707e-06,
+     "input": 0.24229460139758885,
+     "replay": 1.616816199151799,
+     "compose": 1.6514984994428232,
+     "total": 1.1576476000482216
     },
     "m": [
      25,
@@ -290,7 +364,8 @@
     "n_sigma": 1,
     "n_nodes": 1,
     "n_replays": 148,
-    "workers": 1
+    "workers": 4,
+    "final_commit": "9f57cbded40b55459dcd7c7c2946414e59312290"
    }
   ]
  },
@@ -854,7 +929,7 @@
   "비차단. 세 질문의 답은 E2x.answers."
  ],
  "env": {
-  "git_commit": "5f7eaed48eeb0b761bc98e86e2e771dd85b3032f",
+  "git_commit": "0a1c598a027bbcda7af1fac2985a2ffe7dcafebe",
   "git_dirty": false,
   "python": "3.12.10",
   "numpy": "2.5.4",
@@ -863,53 +938,59 @@
   "wgpu": "0.32.0",
   "rendercanvas": "2.7.2",
   "cadquery_ocp": "8.0.1.1.0",
-  "optray_file": "C:\\Users\\watqd\\AppData\\Local\\optray\\worktrees\\p0-e2-extra\\src\\optray\\__init__.py",
+  "optray_file": "C:\\Users\\watqd\\AppData\\Local\\optray\\worktrees\\int-bench\\src\\optray\\__init__.py",
   "optray_in_repo": true,
   "cpu": "Intel(R) Core(TM) Ultra 7 258V",
   "cpu_logical": 8,
   "cpu_physical": 8,
   "ram_total_gb": 31.51043701171875,
-  "ram_available_gb": 16.169418334960938,
+  "ram_available_gb": 16.52417755126953,
   "power": {
    "source": "AC",
    "battery_percent": 77
   },
   "cpu_other": {
-   "others_pct": 72.17440473940592,
+   "others_pct": 4.668290709284171,
    "window_s": 0.5,
-   "n_processes": 788,
+   "n_processes": 744,
    "n_denied": 0,
    "top": [
     {
-     "pid": 54520,
-     "name": "python.exe",
-     "pct": 12.221793354889986
+     "pid": 49992,
+     "name": "Taskmgr.exe",
+     "pct": 1.595324857205467
     },
     {
-     "pid": 3248,
-     "name": "python.exe",
-     "pct": 12.218619457289165
+     "pid": 15872,
+     "name": "WindowsTerminal.exe",
+     "pct": 0.9086217299288548
     },
     {
-     "pid": 28624,
-     "name": "python.exe",
-     "pct": 12.135612494708907
+     "pid": 11076,
+     "name": "wpmsvc.exe",
+     "pct": 0.4549891003729514
     },
     {
-     "pid": 57440,
-     "name": "python.exe",
-     "pct": 12.09701051905184
+     "pid": 34184,
+     "name": "MsMpEng.exe",
+     "pct": 0.34205305563551336
     },
     {
-     "pid": 11340,
-     "name": "python.exe",
-     "pct": 11.88917112715314
+     "pid": 34376,
+     "name": "claude.exe",
+     "pct": 0.22803628896466885
     }
    ]
   },
   "quick": false,
-  "official": false,
-  "time_utc": "2026-11-05T00:49:35+00:00",
+  "official": true,
+  "time_utc": "2026-11-05T08:23:06+00:00",
+  "measured_from": {
+   "git_commit": "5f7eaed48eeb0b761bc98e86e2e771dd85b3032f",
+   "git_dirty": false,
+   "official": false,
+   "time_utc": "2026-11-05T00:49:35+00:00"
+  },
   "checkpoints": {}
  }
 }

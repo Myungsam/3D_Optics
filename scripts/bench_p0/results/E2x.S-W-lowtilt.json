@@ -1,7 +1,7 @@
 {
  "exp": "E2x.S-W-lowtilt",
- "verdict": "미완료",
- "summary_ko": "S-W-lowtilt: 프레임 1개, 음성 대조 2개. 시간은 잠정, 판정은 공식 측정 뒤 (비차단)",
+ "verdict": "합격",
+ "summary_ko": "S-W-lowtilt: 최종 조합 시간 측정 (공식), 최악 0.9 s",
  "criteria": [
   {
    "name": "세기 rel L2 (조밀 기준)",
@@ -72,6 +72,16 @@
    "unit": "",
    "passed": true,
    "note": ""
+  },
+  {
+   "name": "완성 시간",
+   "case": "base",
+   "value": 0.8799935999559239,
+   "limit": 60.0,
+   "op": "<=",
+   "unit": "s",
+   "passed": true,
+   "note": "5회 최대값"
   }
  ],
  "recovery": [],
@@ -132,46 +142,110 @@
   "not_checked": "광대역 없음(단색 장면). 2축 격자는 규칙 M만, 발광면 y 범위 0.01 mm(S-EV 계열)라 y축 효과는 사실상 없음. "
  },
  "timing": {
-  "official": false,
+  "official": true,
   "samples_ms": [
-   3790.3254999546334,
-   3548.439300036989,
-   4083.8608000194654,
-   4489.704200066626,
-   4607.111499994062
+   879.9935999559239,
+   840.3326999396086,
+   843.5260000405833,
+   810.2236000122502,
+   787.781999912113
   ],
-  "p95_ms": 4583.630040008575,
-  "max_ms": 4607.111499994062,
-  "median_ms": 4083.8608000194654,
+  "p95_ms": 872.7000799728557,
+  "max_ms": 879.9935999559239,
+  "median_ms": 840.3326999396086,
   "gpu": false,
   "power": {
    "source": "AC",
    "battery_percent": 77
   },
   "lock_wait_s": 0.0,
-  "cpu_other_before": null,
-  "cpu_other_after": null,
+  "cpu_other_before": {
+   "others_pct": 5.818041713877156,
+   "window_s": 0.5,
+   "n_processes": 744,
+   "n_denied": 0,
+   "top": [
+    {
+     "pid": 49992,
+     "name": "Taskmgr.exe",
+     "pct": 1.6860280355137904
+    },
+    {
+     "pid": 34376,
+     "name": "claude.exe",
+     "pct": 1.123879565817241
+    },
+    {
+     "pid": 4,
+     "name": "System",
+     "pct": 0.550875746097053
+    },
+    {
+     "pid": 15872,
+     "name": "WindowsTerminal.exe",
+     "pct": 0.4456053219481125
+    },
+    {
+     "pid": 2304,
+     "name": "svchost.exe",
+     "pct": 0.22163642434868824
+    }
+   ]
+  },
+  "cpu_other_after": {
+   "others_pct": 5.3201307748413775,
+   "window_s": 0.5,
+   "n_processes": 744,
+   "n_denied": 0,
+   "top": [
+    {
+     "pid": 49992,
+     "name": "Taskmgr.exe",
+     "pct": 2.032467917965417
+    },
+    {
+     "pid": 33768,
+     "name": "claude.exe",
+     "pct": 0.5652085662511132
+    },
+    {
+     "pid": 34376,
+     "name": "claude.exe",
+     "pct": 0.5649880373875349
+    },
+    {
+     "pid": 15872,
+     "name": "WindowsTerminal.exe",
+     "pct": 0.45506025839880965
+    },
+    {
+     "pid": 2304,
+     "name": "svchost.exe",
+     "pct": 0.2272195430222812
+    }
+   ]
+  },
   "per_case": [
    {
     "label": "base",
     "samples_ms": [
-     3790.3254999546334,
-     3548.439300036989,
-     4083.8608000194654,
-     4489.704200066626,
-     4607.111499994062
+     879.9935999559239,
+     840.3326999396086,
+     843.5260000405833,
+     810.2236000122502,
+     787.781999912113
     ],
-    "max_ms": 4607.111499994062,
+    "max_ms": 879.9935999559239,
     "seconds": {
-     "plan_paths": 0.11048510007094592,
-     "build": 0.20132180000655353,
-     "trace": 0.08855749934446067,
-     "nyquist": 0.2846089000813663,
-     "lut": 2.00001522898674e-06,
-     "input": 0.13556189998053014,
-     "replay": 1.8729779000859708,
-     "compose": 1.7312062998535112,
-     "total": 4.605214099981822
+     "plan_paths": 0.04434330004733056,
+     "build": 0.054086799966171384,
+     "trace": 0.07057689968496561,
+     "nyquist": 0.08752810000441968,
+     "lut": 1.300009898841381e-06,
+     "input": 0.13684940000530332,
+     "replay": 0.9638423997676,
+     "compose": 0.9850773003417999,
+     "total": 0.7867424000287428
     },
     "m": [
      15,
@@ -180,7 +254,8 @@
     "n_sigma": 1,
     "n_nodes": 1,
     "n_replays": 88,
-    "workers": 1
+    "workers": 4,
+    "final_commit": "9f57cbded40b55459dcd7c7c2946414e59312290"
    }
   ]
  },
@@ -706,7 +781,7 @@
   "비차단. 세 질문의 답은 E2x.answers."
  ],
  "env": {
-  "git_commit": "5f7eaed48eeb0b761bc98e86e2e771dd85b3032f",
+  "git_commit": "0a1c598a027bbcda7af1fac2985a2ffe7dcafebe",
   "git_dirty": false,
   "python": "3.12.10",
   "numpy": "2.5.4",
@@ -715,53 +790,59 @@
   "wgpu": "0.32.0",
   "rendercanvas": "2.7.2",
   "cadquery_ocp": "8.0.1.1.0",
-  "optray_file": "C:\\Users\\watqd\\AppData\\Local\\optray\\worktrees\\p0-e2-extra\\src\\optray\\__init__.py",
+  "optray_file": "C:\\Users\\watqd\\AppData\\Local\\optray\\worktrees\\int-bench\\src\\optray\\__init__.py",
   "optray_in_repo": true,
   "cpu": "Intel(R) Core(TM) Ultra 7 258V",
   "cpu_logical": 8,
   "cpu_physical": 8,
   "ram_total_gb": 31.51043701171875,
-  "ram_available_gb": 16.067798614501953,
+  "ram_available_gb": 16.523014068603516,
   "power": {
    "source": "AC",
    "battery_percent": 77
   },
   "cpu_other": {
-   "others_pct": 71.3250347613028,
+   "others_pct": 5.771366764035472,
    "window_s": 0.5,
-   "n_processes": 786,
-   "n_denied": 1,
+   "n_processes": 744,
+   "n_denied": 0,
    "top": [
     {
-     "pid": 54520,
-     "name": "python.exe",
-     "pct": 12.357436900020708
+     "pid": 49992,
+     "name": "Taskmgr.exe",
+     "pct": 1.8109164477307638
     },
     {
-     "pid": 57440,
-     "name": "python.exe",
-     "pct": 12.329081616474982
+     "pid": 15872,
+     "name": "WindowsTerminal.exe",
+     "pct": 0.5685868008531791
     },
     {
-     "pid": 28624,
-     "name": "python.exe",
-     "pct": 12.244940988657905
+     "pid": 34376,
+     "name": "claude.exe",
+     "pct": 0.5661615889253322
     },
     {
-     "pid": 11340,
-     "name": "python.exe",
-     "pct": 12.23988075544674
+     "pid": 60252,
+     "name": "remoting_desktop.exe",
+     "pct": 0.4527250717250792
     },
     {
-     "pid": 3248,
-     "name": "python.exe",
-     "pct": 12.167924929501643
+     "pid": 4,
+     "name": "System",
+     "pct": 0.33733699875257556
     }
    ]
   },
   "quick": false,
-  "official": false,
-  "time_utc": "2026-11-05T00:49:50+00:00",
+  "official": true,
+  "time_utc": "2026-11-05T08:23:20+00:00",
+  "measured_from": {
+   "git_commit": "5f7eaed48eeb0b761bc98e86e2e771dd85b3032f",
+   "git_dirty": false,
+   "official": false,
+   "time_utc": "2026-11-05T00:49:50+00:00"
+  },
   "checkpoints": {}
  }
 }
