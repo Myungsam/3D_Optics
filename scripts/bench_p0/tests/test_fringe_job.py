@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import math
 from dataclasses import replace
+from types import SimpleNamespace
 
 import common
 import e2_samples as e2
@@ -348,6 +349,166 @@ def test_a_rung_equal_to_the_base_is_not_run_and_says_so(monkeypatch: pytest.Mon
     assert [row["row"] for row in entry["not_applicable_rows"]] == ["m_scale = 1"]
     assert all(row.get("value") != 1.0 for row in entry["table"] if row["factor"] == "m_scale")
     assert entry["chosen"]["m_scale"] == 0.5
+
+
+class _FakeRecord:
+    """``timed_section``'s record with every sample this long."""
+
+    def __init__(self, ms: float) -> None:
+        self.ms = ms
+        self.samples_ms: list[float] = []
+
+    @contextlib.contextmanager
+    def sample(self):
+        yield
+        self.samples_ms.append(self.ms)
+
+    def timing(self, **extra) -> dict:
+        return {"official": True, **extra}
+
+
+def _run_timed(monkeypatch: pytest.MonkeyPatch, ms: float, *, official: bool = True) -> dict:
+    """``run_timed`` of one case with the clock, the job and the files replaced: what it would have written."""
+    entry = {
+        "label": e2.scene_cases("S-L")[0].label,
+        "final": JobConfig(field_n=128, det_n=128, surface_model="straight").key(),
+        "final_row": {},
+        "final_commit": "abc",
+    }
+    prior = {
+        "criteria": [common.Criterion("세기 rel L2 (조밀 기준)", 1e-3, 5e-3, "<=").to_dict()],
+        "negative_controls": [{"name": "control", "expected": "", "observed": "", "ok": True}],
+        "notes_ko": ["kept"],
+    }
+    written: dict = {}
+    stub = SimpleNamespace(seconds={"total": 1.0}, m=(1, 1), n_sigma=1, n_nodes=1, n_replays=0)
+
+    def write(exp, verdict, summary, criteria, **rest) -> None:
+        written.update(verdict=verdict, summary=summary, criteria=criteria, **rest)
+
+    monkeypatch.setattr(common, "official", lambda: official)
+    monkeypatch.setattr(common, "timed_section", lambda: contextlib.nullcontext(_FakeRecord(ms)))
+    monkeypatch.setattr(common, "cpu_slots", lambda n: contextlib.nullcontext())
+    monkeypatch.setattr(common, "read_result", lambda exp: prior)
+    monkeypatch.setattr(common, "write_result", write)
+    monkeypatch.setattr(e2, "load_detail", lambda name: {"cases": [entry], "l5": {}})
+    monkeypatch.setattr(e2, "job_changes_since", lambda commit: [])
+    monkeypatch.setattr(e2, "run_scene", lambda scene, config: stub)
+    e2.run_timed("S-L", None)
+    return written
+
+
+def test_an_official_run_past_60_s_goes_to_the_user_with_the_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Plan row E2 and RK2. 미완료 would say that the measurement has yet to happen."""
+    written = _run_timed(monkeypatch, 61e3)
+    assert written["verdict"] == "사용자 보고"
+    assert "60 s 불가" in written["summary"]
+    assert written["timing"]["per_case"][0]["max_ms"] == 61e3
+    assert written["timing"]["per_case"][0]["final_commit"] == "abc"
+    assert "kept" in written["notes_ko"]
+    assert any("61.0 s" in note for note in written["notes_ko"])
+
+
+def test_an_official_run_inside_60_s_passes_and_an_unofficial_one_stays_open(monkeypatch: pytest.MonkeyPatch) -> None:
+    good = _run_timed(monkeypatch, 59e3)
+    assert good["verdict"] == "합격"
+    assert "60 s 불가" not in good["summary"]
+    assert good["notes_ko"] == ["kept"]
+    assert _run_timed(monkeypatch, 61e3, official=False)["verdict"] == "미완료"
+
+
+def _timed_entries(name: str) -> list[dict]:
+    return [{"label": c.label, "final": {"field_n": 128}, "final_commit": "abc"} for c in e2.scene_cases(name)]
+
+
+def test_an_official_run_refuses_a_missing_case_before_any_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A case missing from ``detail`` would go untimed and the scene could still pass."""
+    monkeypatch.setattr(e2, "job_changes_since", lambda commit: [])
+    entries = _timed_entries("S-T")
+    assert e2.timed_refusals("S-T", {"cases": entries}) == []
+    gone = entries[0]["label"]
+    assert gone in " ".join(e2.timed_refusals("S-T", {"cases": entries[1:]}))
+    no_final = [{k: v for k, v in entries[0].items() if k != "final"}, *entries[1:]]
+    assert gone in " ".join(e2.timed_refusals("S-T", {"cases": no_final}))
+    unknown = {**entries[0], "label": "old frame"}
+    assert "old frame" in " ".join(e2.timed_refusals("S-T", {"cases": [*entries, unknown]}))
+
+    def no_job(scene, config):
+        raise AssertionError("an official run started on a refused result")
+
+    monkeypatch.setattr(e2, "run_scene", no_job)
+    monkeypatch.setattr(e2, "load_detail", lambda name: {"cases": entries[1:], "l5": {}})
+    monkeypatch.setattr(common, "official", lambda: True)
+    with pytest.raises(SystemExit, match="official"):
+        e2.run_timed("S-T", None)
+
+
+def test_an_official_run_refuses_a_final_older_than_the_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    entries = _timed_entries("S-T")
+    monkeypatch.setattr(e2, "job_changes_since", lambda commit: ["f00d"])
+    refusals = e2.timed_refusals("S-T", {"cases": entries})
+    assert len(refusals) == len(entries)
+    assert "f00d" in refusals[0]
+    monkeypatch.setattr(e2, "job_changes_since", lambda commit: [])
+    unstamped = [{k: v for k, v in entries[0].items() if k != "final_commit"}, *entries[1:]]
+    assert "--stamp" in " ".join(e2.timed_refusals("S-T", {"cases": unstamped}))
+
+
+def test_job_changes_read_the_three_job_files_and_not_the_listed_commits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A change only to the driver's scoring does not count: the log is limited to these paths."""
+    listed = next(iter(e2.NO_NUMBER_CHANGE))
+    calls: list[tuple[str, ...]] = []
+    answers = {"log": "new1\n" + listed, "status": ""}
+
+    def git(*args: str) -> str | None:
+        calls.append(args)
+        return answers[args[0]]
+
+    monkeypatch.setattr(common, "_git", git)
+    assert e2.job_changes_since("abc") == ["new1"]
+    log = next(c for c in calls if c[0] == "log")
+    assert "abc..HEAD" in log
+    assert log[-3:] == e2.JOB_SOURCES
+    assert all(name.rsplit("/", 1)[1] in ("fringe_job.py", "accel.py", "references.py") for name in e2.JOB_SOURCES)
+    answers.update(log="", status=" M scripts/bench_p0/proto/accel.py")
+    assert e2.job_changes_since("abc") == ["uncommitted edit"]
+    answers.update(log=None, status="")
+    assert e2.job_changes_since("gone") == ["git cannot compare gone"]
+
+
+def test_final_commit_is_the_row_s_and_not_head(tmp_path) -> None:
+    """``env`` stamps HEAD over rows older than that, so the commit comes from the checkpoint entry. An adopted L5's
+    final row is its measurement's ``l5_row`` with ``change`` added."""
+    ckpt = common.Checkpoint("E2.x", tmp_path / "x.jsonl")
+    row = ckpt.put({"a": 1}, {"seconds": {"total": 1.5}})
+    measured = ckpt.put({"a": 2}, {"l5_row": {"seconds": {"total": 2.5}}, "i_rel_l2": 1e-5})
+    ckpt._entries[common.param_hash({"a": 1})]["commit"] = "older"
+    ckpt._entries[common.param_hash({"a": 2})]["commit"] = "measured"
+    assert e2._commit_of_row(ckpt, row) == "older"
+    assert e2._commit_of_row(ckpt, {**measured["l5_row"], "change": {}}) == "measured"
+    assert e2._commit_of_row(ckpt, {"seconds": {"total": 9.0}}) is None
+    assert e2._commit_of_row(ckpt, None) is None
+
+
+def test_stamping_runs_no_job_and_writes_only_the_detail(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    ckpt = common.Checkpoint("E2.x", tmp_path / "x.jsonl")
+    row = ckpt.put({"a": 1}, {"seconds": {"total": 1.5}})
+    ckpt._entries[common.param_hash({"a": 1})]["commit"] = "older"
+    detail = {
+        "cases": [
+            {"label": "found", "final_row": row},
+            {"label": "kept", "final_row": {"seconds": {"total": 9.0}}, "final_commit": "stored"},
+            {"label": "none", "final_row": {"seconds": {"total": 8.0}}},
+        ]
+    }
+    details: list[dict] = []
+    monkeypatch.setattr(e2, "load_detail", lambda name: detail)
+    monkeypatch.setattr(common, "checkpoint", lambda exp: ckpt)
+    monkeypatch.setattr(common, "write_detail", lambda exp, d: details.append(d))
+    monkeypatch.setattr(common, "write_result", lambda *a, **k: pytest.fail("the result must not be rewritten"))
+    e2.stamp_final("S-L")
+    commits = {c["label"]: c.get("final_commit") for c in details[0]["cases"]}
+    assert commits == {"found": "older", "kept": "stored", "none": None}
 
 
 def test_d_max_from_the_frame_centre_is_caught_by_the_pixels() -> None:
