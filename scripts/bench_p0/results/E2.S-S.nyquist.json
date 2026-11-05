@@ -1,0 +1,1339 @@
+{
+ "exp": "E2.S-S.nyquist",
+ "verdict": "사용자 보고",
+ "summary_ko": "원거리 S-S의 nyquist는 a2 면의 벡터 기울기 경고다. 격자 규칙은 축별로 1.424 rad ≤ π/2로 지켜지고, 벡터로 읽으면 모서리에서 2.013 rad로 넘는다",
+ "criteria": [
+  {
+   "name": "격자 규칙, 축별 k·α_max·dx",
+   "case": "모든 사례의 최종 격자",
+   "value": 1.4236804467883635,
+   "limit": 1.5707963267948966,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "모서리 입력의 축별 위상 계단 측정",
+   "case": "u = 2.5, 512²",
+   "value": 1.3894104957580566,
+   "limit": 1.5707963267948966,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "한 발광점 U_aU_b* rel L2, 512² vs 1024²",
+   "case": "u = 41.5",
+   "value": 3.2580185141329476e-05,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "한 발광점 V 오차 상한, 512² vs 1024²",
+   "case": "u = 41.5",
+   "value": 0.000874517736474918,
+   "limit": 0.004,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "작업 |I| rel L2, 512² vs 1024²",
+   "case": "u = 2.5",
+   "value": 3.097047020327598e-07,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "작업 픽셀 V 사용률, 512² vs 1024²",
+   "case": "u = 2.5",
+   "value": 0.00014095748044252378,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "경고 수: 규칙 vs 측정",
+   "case": "13개 실행",
+   "value": 0.6240601503759399,
+   "limit": 0.1,
+   "op": "<=",
+   "unit": "",
+   "passed": false,
+   "note": ""
+  }
+ ],
+ "recovery": [],
+ "proposals": {},
+ "negative_controls": [
+  {
+   "name": "축별 규칙을 깬 격자로 작업 전체 실행 (u = 2.5)",
+   "expected": "π를 넘는 192²에서 |I| 또는 픽셀 V 한도를 넘는다",
+   "observed": [
+    {
+     "n": 384,
+     "axis_step": 1.8525588252295404,
+     "i_rel_l2": 2.564567079187017e-07,
+     "v_usage": 3.59920310638584e-05,
+     "v_max_err": 1.8103598969920753e-07,
+     "warnings": {
+      "nyquist": 220
+     }
+    },
+    {
+     "n": 256,
+     "axis_step": 2.7788382378443104,
+     "i_rel_l2": 3.271689801142427e-07,
+     "v_usage": 5.9053435606803983e-05,
+     "v_max_err": 2.638445944225243e-07,
+     "warnings": {
+      "nyquist": 564
+     }
+    },
+    {
+     "n": 192,
+     "axis_step": 3.705117650459081,
+     "i_rel_l2": 0.10647388655508568,
+     "v_usage": 58.52454442238783,
+     "v_max_err": 0.29421367890737704,
+     "warnings": {
+      "nyquist": 688
+     }
+    }
+   ],
+   "ok": true
+  },
+  {
+   "name": "192²에서 벡터 기울기와 축별 기울기가 갈리는 발광점",
+   "expected": "축별 > π(벡터 3.71)는 깨지고, 축별 2.97 < π(벡터 4.20)는 깨지지 않는다: 접힘은 축별 기울기를 따른다",
+   "observed": {
+    "past_pi": [
+     {
+      "model": "straight",
+      "emitter": "corner",
+      "axis_step": 3.711573408165602,
+      "vector_step": 5.248957451571125,
+      "mutual": 1.385089059294766
+     },
+     {
+      "model": "straight",
+      "emitter": "corner2",
+      "axis_step": 3.711573408165602,
+      "vector_step": 5.248957451571125,
+      "mutual": 1.414598088387601
+     },
+     {
+      "model": "straight",
+      "emitter": "edge_x",
+      "axis_step": 3.711573408165602,
+      "vector_step": 3.711573408165602,
+      "mutual": 1.3025369502829132
+     },
+     {
+      "model": "straight",
+      "emitter": "edge_y",
+      "axis_step": 3.711573408165602,
+      "vector_step": 3.711573408165602,
+      "mutual": 1.2696990482762187
+     },
+     {
+      "model": "ray",
+      "emitter": "corner",
+      "axis_step": 3.711573408165602,
+      "vector_step": 5.248957451571125,
+      "mutual": 1.3850890394033177
+     },
+     {
+      "model": "ray",
+      "emitter": "corner2",
+      "axis_step": 3.711573408165602,
+      "vector_step": 5.248957451571125,
+      "mutual": 1.4145985880905694
+     },
+     {
+      "model": "ray",
+      "emitter": "edge_x",
+      "axis_step": 3.711573408165602,
+      "vector_step": 3.711573408165602,
+      "mutual": 1.3025368189799258
+     },
+     {
+      "model": "ray",
+      "emitter": "edge_y",
+      "axis_step": 3.711573408165602,
+      "vector_step": 3.711573408165602,
+      "mutual": 1.2696989701245902
+     }
+    ],
+    "below_pi": [
+     {
+      "model": "straight",
+      "emitter": "inner",
+      "axis_step": 2.9692587265324817,
+      "vector_step": 4.1991659612569014,
+      "mutual": 9.295083339239541e-05
+     },
+     {
+      "model": "ray",
+      "emitter": "inner",
+      "axis_step": 2.9692587265324817,
+      "vector_step": 4.1991659612569014,
+      "mutual": 9.874076170418647e-05
+     }
+    ]
+   },
+   "ok": true
+  },
+  {
+   "name": "작업이 규칙을 깬 256²를 거부",
+   "expected": "GridRuleViolation",
+   "observed": "S-S: field 256² on ±6.001 mm has k·α_max·dx = 2.779 rad > π/2; the walked beam needs ±6.001 mm",
+   "ok": true
+  },
+  {
+   "name": "같은 창의 640²: 축별로는 더 여유 있어도 벡터 기울기가 넘으면 경고가 남는다",
+   "expected": "512²의 비 1.29 × 512/640 = 1.032: 경고가 남는다",
+   "observed": 1.04,
+   "ok": true
+  }
+ ],
+ "checked_range": {
+  "u": [
+   2.5,
+   41.5
+  ],
+  "field_n": [
+   192,
+   384,
+   512,
+   600,
+   640,
+   660,
+   720,
+   800,
+   864,
+   1024
+  ],
+  "emitter_mm": [
+   1.0,
+   1.0
+  ],
+  "models": [
+   "straight",
+   "ray"
+  ],
+  "not_checked": "작업 전체 비교는 u = 2.5뿐이다. u = 41.5는 한 발광점씩 비교했다. 근거리 128²는 --brute의 경고 수만 본다"
+ },
+ "timing": null,
+ "params": {
+  "rev": "ss-nyq-1",
+  "warning_counts": "ray_a2_warnings: inverse_aim._nyquist_ratio의 벡터 읽기. straight 경로에는 a2 면이 없다",
+  "per_case": [
+   {
+    "case": "d_um=0",
+    "field_n": 128,
+    "field_dx_mm": 0.12009046365951245,
+    "axis_step": 1.4236804467883635,
+    "corner_step": 2.013388196333491,
+    "straight_warnings": {},
+    "ray_a2_warnings": {
+     "nyquist": 16
+    }
+   },
+   {
+    "case": "d_um=132.5",
+    "field_n": 128,
+    "field_dx_mm": 0.12009046365951245,
+    "axis_step": 1.4236804467883635,
+    "corner_step": 2.013388196333491,
+    "straight_warnings": {},
+    "ray_a2_warnings": {
+     "nyquist": 48
+    }
+   },
+   {
+    "case": "d_um=397.5",
+    "field_n": 128,
+    "field_dx_mm": 0.12009046365951245,
+    "axis_step": 1.4236804467883635,
+    "corner_step": 2.013388196333491,
+    "straight_warnings": {},
+    "ray_a2_warnings": {
+     "nyquist": 80
+    }
+   },
+   {
+    "case": "d_um=1457.5",
+    "field_n": 128,
+    "field_dx_mm": 0.12009046365951245,
+    "axis_step": 1.4236804467883635,
+    "corner_step": 2.013388196333491,
+    "straight_warnings": {},
+    "ray_a2_warnings": {
+     "nyquist": 133
+    }
+   },
+   {
+    "case": "d_um=132.5,far=1",
+    "field_n": 512,
+    "field_dx_mm": 0.023440089605101785,
+    "axis_step": 1.3894191189221552,
+    "corner_step": 1.9649353618001881,
+    "straight_warnings": {},
+    "ray_a2_warnings": {
+     "nyquist": 192
+    }
+   },
+   {
+    "case": "d_um=291.5,far=1",
+    "field_n": 512,
+    "field_dx_mm": 0.02344320165742866,
+    "axis_step": 1.3896035868604137,
+    "corner_step": 1.9651962388602964,
+    "straight_warnings": {},
+    "ray_a2_warnings": {
+     "nyquist": 290
+    }
+   },
+   {
+    "case": "d_um=556.5,far=1",
+    "field_n": 512,
+    "field_dx_mm": 0.02344839938377464,
+    "axis_step": 1.3899116838208645,
+    "corner_step": 1.9656319537602918,
+    "straight_warnings": {},
+    "ray_a2_warnings": {
+     "nyquist": 390
+    }
+   },
+   {
+    "case": "d_um=1616.5,far=1",
+    "field_n": 512,
+    "field_dx_mm": 0.02346932743179381,
+    "axis_step": 1.3911522008380532,
+    "corner_step": 1.9673863097503548,
+    "straight_warnings": {},
+    "ray_a2_warnings": {
+     "nyquist": 667
+    }
+   },
+   {
+    "case": "d_um=2199.5,far=1",
+    "field_n": 512,
+    "field_dx_mm": 0.02348093136868005,
+    "axis_step": 1.391840028062101,
+    "corner_step": 1.9683590443391727,
+    "straight_warnings": {},
+    "ray_a2_warnings": {
+     "nyquist": 777
+    }
+   }
+  ],
+  "thresholds": {
+   "0:3": {
+    "clean_max": 1.5318340119887415,
+    "warned_min": 1.5325664404133934,
+    "delta": 0.03859610059382912,
+    "n_warned": 48
+   },
+   "0:4": {
+    "clean_max": 1.5318340119887415,
+    "warned_min": 1.5325664404133934,
+    "delta": 0.03859610059382912,
+    "n_warned": 48
+   },
+   "1:3": {
+    "clean_max": 1.5318340119887415,
+    "warned_min": 1.5325664404133934,
+    "delta": 0.03859610059382912,
+    "n_warned": 48
+   },
+   "1:4": {
+    "clean_max": 1.5318340119887415,
+    "warned_min": 1.5325664404133934,
+    "delta": 0.03859610059382912,
+    "n_warned": 48
+   }
+  },
+  "counts": [
+   {
+    "run": "E3",
+    "case": "u=2.5",
+    "m": [
+     29,
+     5
+    ],
+    "measured": 48,
+    "rule": 48
+   },
+   {
+    "run": "E3",
+    "case": "u=5.5",
+    "m": [
+     43,
+     5
+    ],
+    "measured": 80,
+    "rule": 80
+   },
+   {
+    "run": "E3",
+    "case": "u=10.5",
+    "m": [
+     59,
+     5
+    ],
+    "measured": 112,
+    "rule": 112
+   },
+   {
+    "run": "E3",
+    "case": "u=30.5",
+    "m": [
+     100,
+     5
+    ],
+    "measured": 191,
+    "rule": 192
+   },
+   {
+    "run": "E3",
+    "case": "u=41.5",
+    "m": [
+     116,
+     5
+    ],
+    "measured": 223,
+    "rule": 224
+   },
+   {
+    "run": "brute",
+    "case": "d_um=0",
+    "m": [
+     5,
+     5
+    ],
+    "measured": 16,
+    "rule": 16,
+    "fit": false
+   },
+   {
+    "run": "brute",
+    "case": "d_um=132.5",
+    "m": [
+     15,
+     5
+    ],
+    "measured": 48,
+    "rule": 64,
+    "fit": false
+   },
+   {
+    "run": "brute",
+    "case": "d_um=397.5",
+    "m": [
+     23,
+     5
+    ],
+    "measured": 80,
+    "rule": 96,
+    "fit": false
+   },
+   {
+    "run": "brute",
+    "case": "d_um=1457.5",
+    "m": [
+     43,
+     5
+    ],
+    "measured": 133,
+    "rule": 216,
+    "fit": false
+   },
+   {
+    "run": "brute",
+    "case": "d_um=132.5,far=1",
+    "m": [
+     29,
+     15
+    ],
+    "measured": 192,
+    "rule": 192,
+    "fit": true
+   },
+   {
+    "run": "brute",
+    "case": "d_um=291.5,far=1",
+    "m": [
+     43,
+     15
+    ],
+    "measured": 290,
+    "rule": 288,
+    "fit": false
+   },
+   {
+    "run": "brute",
+    "case": "d_um=556.5,far=1",
+    "m": [
+     59,
+     15
+    ],
+    "measured": 390,
+    "rule": 384,
+    "fit": false
+   },
+   {
+    "run": "brute",
+    "case": "d_um=1616.5,far=1",
+    "m": [
+     100,
+     15
+    ],
+    "measured": 667,
+    "rule": 656,
+    "fit": false
+   },
+   {
+    "run": "brute",
+    "case": "d_um=2199.5,far=1",
+    "m": [
+     117,
+     15
+    ],
+    "measured": 777,
+    "rule": 752,
+    "fit": false
+   }
+  ],
+  "emitters_u_41_5": [
+   {
+    "model": "straight",
+    "n": 512,
+    "emitter": "corner",
+    "axis_step": 1.391840028062101,
+    "vector_step": 1.9683590443391723,
+    "i_a": 1.3030712450564255e-05,
+    "i_b": 1.2740882991743811e-05,
+    "mutual": 2.5455420968678444e-05,
+    "v_bound": 0.00027594214551484583,
+    "a2_warned": false
+   },
+   {
+    "model": "straight",
+    "n": 512,
+    "emitter": "corner2",
+    "axis_step": 1.391840028062101,
+    "vector_step": 1.9683590443391723,
+    "i_a": 1.359490888041347e-05,
+    "i_b": 1.2810256669259734e-05,
+    "mutual": 2.461106217296535e-05,
+    "v_bound": 0.00026295271810433766,
+    "a2_warned": false
+   },
+   {
+    "model": "straight",
+    "n": 512,
+    "emitter": "inner",
+    "axis_step": 1.1134720224496808,
+    "vector_step": 1.574687235471338,
+    "i_a": 9.55974079325545e-06,
+    "i_b": 1.0145539863028517e-05,
+    "mutual": 1.8861110670351905e-05,
+    "v_bound": 0.0001401933836752257,
+    "a2_warned": false
+   },
+   {
+    "model": "straight",
+    "n": 512,
+    "emitter": "edge_x",
+    "axis_step": 1.391840028062101,
+    "vector_step": 1.391840028062101,
+    "i_a": 9.321335778213129e-06,
+    "i_b": 9.615185501581947e-06,
+    "mutual": 2.4313572769863615e-05,
+    "v_bound": 0.00015496786677826534,
+    "a2_warned": false
+   },
+   {
+    "model": "straight",
+    "n": 512,
+    "emitter": "edge_y",
+    "axis_step": 1.391840028062101,
+    "vector_step": 1.391840028062101,
+    "i_a": 9.960210924997748e-06,
+    "i_b": 9.617480203026355e-06,
+    "mutual": 1.0370291295862242e-05,
+    "v_bound": 0.0002686194886698563,
+    "a2_warned": false
+   },
+   {
+    "model": "straight",
+    "n": 512,
+    "emitter": "low",
+    "axis_step": 0.2783680056124202,
+    "vector_step": 0.3936718088678345,
+    "i_a": 5.067205642922405e-06,
+    "i_b": 5.152792145490107e-06,
+    "mutual": 8.20373732173503e-06,
+    "v_bound": 4.9172295981782455e-05,
+    "a2_warned": false
+   },
+   {
+    "model": "straight",
+    "n": 384,
+    "emitter": "corner",
+    "axis_step": 1.855786704082801,
+    "vector_step": 2.6244787257855626,
+    "i_a": 1.2987879409127107e-05,
+    "i_b": 1.2903990057462866e-05,
+    "mutual": 2.8429141336771993e-05,
+    "v_bound": 0.00029669701517424864,
+    "a2_warned": false
+   },
+   {
+    "model": "straight",
+    "n": 384,
+    "emitter": "corner2",
+    "axis_step": 1.855786704082801,
+    "vector_step": 2.6244787257855626,
+    "i_a": 1.354727798508447e-05,
+    "i_b": 1.2855407849635247e-05,
+    "mutual": 2.7697148793624153e-05,
+    "v_bound": 0.00024495745666963534,
+    "a2_warned": false
+   },
+   {
+    "model": "straight",
+    "n": 384,
+    "emitter": "inner",
+    "axis_step": 1.4846293632662408,
+    "vector_step": 2.0995829806284507,
+    "i_a": 9.397008324661256e-06,
+    "i_b": 1.0090552776919753e-05,
+    "mutual": 2.0982167852343058e-05,
+    "v_bound": 0.0002153833132692737,
+    "a2_warned": false
+   },
+   {
+    "model": "straight",
+    "n": 384,
+    "emitter": "edge_x",
+    "axis_step": 1.855786704082801,
+    "vector_step": 1.855786704082801,
+    "i_a": 9.276218018692581e-06,
+    "i_b": 9.726351741983211e-06,
+    "mutual": 2.740712829355201e-05,
+    "v_bound": 0.0002968782511531566,
+    "a2_warned": false
+   },
+   {
+    "model": "straight",
+    "n": 384,
+    "emitter": "edge_y",
+    "axis_step": 1.855786704082801,
+    "vector_step": 1.855786704082801,
+    "i_a": 9.973744730785857e-06,
+    "i_b": 9.732459596446117e-06,
+    "mutual": 1.107496841196321e-05,
+    "v_bound": 0.00022633772164067981,
+    "a2_warned": false
+   },
+   {
+    "model": "straight",
+    "n": 384,
+    "emitter": "low",
+    "axis_step": 0.3711573408165602,
+    "vector_step": 0.5248957451571127,
+    "i_a": 5.058404266069156e-06,
+    "i_b": 5.2003359942227035e-06,
+    "mutual": 9.233904589367225e-06,
+    "v_bound": 7.485358082366818e-05,
+    "a2_warned": false
+   },
+   {
+    "model": "straight",
+    "n": 256,
+    "emitter": "corner",
+    "axis_step": 2.783680056124202,
+    "vector_step": 3.9367180886783446,
+    "i_a": 1.3165647480676302e-05,
+    "i_b": 1.3349501685648008e-05,
+    "mutual": 3.065306413473362e-05,
+    "v_bound": 0.0017306943779718826,
+    "a2_warned": false
+   },
+   {
+    "model": "straight",
+    "n": 256,
+    "emitter": "corner2",
+    "axis_step": 2.783680056124202,
+    "vector_step": 3.9367180886783446,
+    "i_a": 1.3636752918220071e-05,
+    "i_b": 1.3063744898718937e-05,
+    "mutual": 3.0703971884459325e-05,
+    "v_bound": 0.001452531961178482,
+    "a2_warned": false
+   },
+   {
+    "model": "straight",
+    "n": 256,
+    "emitter": "inner",
+    "axis_step": 2.2269440448993616,
+    "vector_step": 3.149374470942676,
+    "i_a": 9.427826260658061e-06,
+    "i_b": 1.0109691845394985e-05,
+    "mutual": 2.1814728358068433e-05,
+    "v_bound": 0.0005306985773799283,
+    "a2_warned": false
+   },
+   {
+    "model": "straight",
+    "n": 256,
+    "emitter": "edge_x",
+    "axis_step": 2.783680056124202,
+    "vector_step": 2.783680056124202,
+    "i_a": 9.362654033206528e-06,
+    "i_b": 1.0014955952552727e-05,
+    "mutual": 2.9636195362582234e-05,
+    "v_bound": 0.0017289800398709117,
+    "a2_warned": false
+   },
+   {
+    "model": "straight",
+    "n": 256,
+    "emitter": "edge_y",
+    "axis_step": 2.783680056124202,
+    "vector_step": 2.783680056124202,
+    "i_a": 1.012811869673408e-05,
+    "i_b": 1.0008787692498035e-05,
+    "mutual": 1.1538447361971007e-05,
+    "v_bound": 0.00021536181493055448,
+    "a2_warned": false
+   },
+   {
+    "model": "straight",
+    "n": 256,
+    "emitter": "low",
+    "axis_step": 0.5567360112248404,
+    "vector_step": 0.787343617735669,
+    "i_a": 5.064524671276746e-06,
+    "i_b": 5.202654450584704e-06,
+    "mutual": 9.641283382972795e-06,
+    "v_bound": 0.00015957250944526575,
+    "a2_warned": false
+   },
+   {
+    "model": "straight",
+    "n": 192,
+    "emitter": "corner",
+    "axis_step": 3.711573408165602,
+    "vector_step": 5.248957451571125,
+    "i_a": 1.3871804691064464,
+    "i_b": 1.3858495708933483,
+    "mutual": 1.385089059294766,
+    "v_bound": 91.25215815218371,
+    "a2_warned": false
+   },
+   {
+    "model": "straight",
+    "n": 192,
+    "emitter": "corner2",
+    "axis_step": 3.711573408165602,
+    "vector_step": 5.248957451571125,
+    "i_a": 1.38718158346896,
+    "i_b": 1.3858504004834171,
+    "mutual": 1.414598088387601,
+    "v_bound": 94.24635554034741,
+    "a2_warned": false
+   },
+   {
+    "model": "straight",
+    "n": 192,
+    "emitter": "inner",
+    "axis_step": 2.9692587265324817,
+    "vector_step": 4.1991659612569014,
+    "i_a": 6.773264303068585e-05,
+    "i_b": 6.72881643982672e-05,
+    "mutual": 9.295083339239541e-05,
+    "v_bound": 0.0015996752804455238,
+    "a2_warned": false
+   },
+   {
+    "model": "straight",
+    "n": 192,
+    "emitter": "edge_x",
+    "axis_step": 3.711573408165602,
+    "vector_step": 3.711573408165602,
+    "i_a": 1.2690764128090228,
+    "i_b": 1.2653843483715461,
+    "mutual": 1.3025369502829132,
+    "v_bound": 28.40575193969651,
+    "a2_warned": false
+   },
+   {
+    "model": "straight",
+    "n": 192,
+    "emitter": "edge_y",
+    "axis_step": 3.711573408165602,
+    "vector_step": 3.711573408165602,
+    "i_a": 1.2690779879775504,
+    "i_b": 1.2653843587647193,
+    "mutual": 1.2696990482762187,
+    "v_bound": 82.90062869726437,
+    "a2_warned": false
+   },
+   {
+    "model": "straight",
+    "n": 192,
+    "emitter": "low",
+    "axis_step": 0.7423146816331204,
+    "vector_step": 1.0497914903142254,
+    "i_a": 5.054502573334717e-06,
+    "i_b": 5.241610643270995e-06,
+    "mutual": 9.73525391931265e-06,
+    "v_bound": 0.00015766871076159324,
+    "a2_warned": false
+   },
+   {
+    "model": "ray",
+    "n": 512,
+    "emitter": "corner",
+    "axis_step": 1.391840028062101,
+    "vector_step": 1.9683590443391723,
+    "i_a": 1.3292125606909325e-05,
+    "i_b": 1.2934203032350818e-05,
+    "mutual": 3.2580185141329476e-05,
+    "v_bound": 0.000874517736474918,
+    "a2_warned": true
+   },
+   {
+    "model": "ray",
+    "n": 512,
+    "emitter": "corner2",
+    "axis_step": 1.391840028062101,
+    "vector_step": 1.9683590443391723,
+    "i_a": 1.3781974413750955e-05,
+    "i_b": 1.3086326043893339e-05,
+    "mutual": 2.71507236325047e-05,
+    "v_bound": 0.00026459924599132536,
+    "a2_warned": true
+   },
+   {
+    "model": "ray",
+    "n": 512,
+    "emitter": "inner",
+    "axis_step": 1.1134720224496808,
+    "vector_step": 1.574687235471338,
+    "i_a": 9.713071997812392e-06,
+    "i_b": 1.0329507429640064e-05,
+    "mutual": 2.2204596138660283e-05,
+    "v_bound": 0.0006499689620978145,
+    "a2_warned": true
+   },
+   {
+    "model": "ray",
+    "n": 512,
+    "emitter": "edge_x",
+    "axis_step": 1.391840028062101,
+    "vector_step": 1.391840028062101,
+    "i_a": 9.444502530979699e-06,
+    "i_b": 9.90711011364862e-06,
+    "mutual": 3.1667588601487605e-05,
+    "v_bound": 0.0008714651843624169,
+    "a2_warned": false
+   },
+   {
+    "model": "ray",
+    "n": 512,
+    "emitter": "edge_y",
+    "axis_step": 1.391840028062101,
+    "vector_step": 1.391840028062101,
+    "i_a": 1.0166017959951516e-05,
+    "i_b": 9.685537901342237e-06,
+    "mutual": 1.0916249385274911e-05,
+    "v_bound": 0.00027003385955283015,
+    "a2_warned": false
+   },
+   {
+    "model": "ray",
+    "n": 512,
+    "emitter": "low",
+    "axis_step": 0.2783680056124202,
+    "vector_step": 0.3936718088678345,
+    "i_a": 5.081947193245789e-06,
+    "i_b": 5.722701096330238e-06,
+    "mutual": 8.874720983720942e-06,
+    "v_bound": 0.0001137448335213496,
+    "a2_warned": false
+   },
+   {
+    "model": "ray",
+    "n": 384,
+    "emitter": "corner",
+    "axis_step": 1.855786704082801,
+    "vector_step": 2.6244787257855626,
+    "i_a": 1.3239514279905123e-05,
+    "i_b": 1.304307935107481e-05,
+    "mutual": 3.6074420215137725e-05,
+    "v_bound": 0.0013846532797016872,
+    "a2_warned": true
+   },
+   {
+    "model": "ray",
+    "n": 384,
+    "emitter": "corner2",
+    "axis_step": 1.855786704082801,
+    "vector_step": 2.6244787257855626,
+    "i_a": 1.3736386596653616e-05,
+    "i_b": 1.3081858356814178e-05,
+    "mutual": 2.999239759691631e-05,
+    "v_bound": 0.00023974297184348268,
+    "a2_warned": true
+   },
+   {
+    "model": "ray",
+    "n": 384,
+    "emitter": "inner",
+    "axis_step": 1.4846293632662408,
+    "vector_step": 2.0995829806284507,
+    "i_a": 9.541815217521512e-06,
+    "i_b": 1.0305211946434758e-05,
+    "mutual": 2.4251636096605123e-05,
+    "v_bound": 0.0010206532890530333,
+    "a2_warned": true
+   },
+   {
+    "model": "ray",
+    "n": 384,
+    "emitter": "edge_x",
+    "axis_step": 1.855786704082801,
+    "vector_step": 1.855786704082801,
+    "i_a": 9.394404626651046e-06,
+    "i_b": 9.973441363290866e-06,
+    "mutual": 3.523471322097028e-05,
+    "v_bound": 0.001379891055803212,
+    "a2_warned": true
+   },
+   {
+    "model": "ray",
+    "n": 384,
+    "emitter": "edge_y",
+    "axis_step": 1.855786704082801,
+    "vector_step": 1.855786704082801,
+    "i_a": 1.0163432349158349e-05,
+    "i_b": 9.74836176714597e-06,
+    "mutual": 1.1569291653221285e-05,
+    "v_bound": 0.0002350636679864679,
+    "a2_warned": true
+   },
+   {
+    "model": "ray",
+    "n": 384,
+    "emitter": "low",
+    "axis_step": 0.3711573408165602,
+    "vector_step": 0.5248957451571127,
+    "i_a": 5.075874250096753e-06,
+    "i_b": 5.747350283758826e-06,
+    "mutual": 1.0040545442840632e-05,
+    "v_bound": 0.0001544851225252733,
+    "a2_warned": false
+   },
+   {
+    "model": "ray",
+    "n": 256,
+    "emitter": "corner",
+    "axis_step": 2.783680056124202,
+    "vector_step": 3.9367180886783446,
+    "i_a": 1.3748992871152278e-05,
+    "i_b": 1.3393607754973301e-05,
+    "mutual": 4.655513067846002e-05,
+    "v_bound": 0.0032077878871903864,
+    "a2_warned": true
+   },
+   {
+    "model": "ray",
+    "n": 256,
+    "emitter": "corner2",
+    "axis_step": 2.783680056124202,
+    "vector_step": 3.9367180886783446,
+    "i_a": 1.4250854383398813e-05,
+    "i_b": 1.3364948090473645e-05,
+    "mutual": 3.5862288302141935e-05,
+    "v_bound": 0.001459626703785467,
+    "a2_warned": true
+   },
+   {
+    "model": "ray",
+    "n": 256,
+    "emitter": "inner",
+    "axis_step": 2.2269440448993616,
+    "vector_step": 3.149374470942676,
+    "i_a": 9.579732459712716e-06,
+    "i_b": 1.0215115415213466e-05,
+    "mutual": 2.7006007206856333e-05,
+    "v_bound": 0.002390284645218082,
+    "a2_warned": true
+   },
+   {
+    "model": "ray",
+    "n": 256,
+    "emitter": "edge_x",
+    "axis_step": 2.783680056124202,
+    "vector_step": 2.783680056124202,
+    "i_a": 9.658851338535985e-06,
+    "i_b": 1.0165098450780575e-05,
+    "mutual": 4.586502168527692e-05,
+    "v_bound": 0.0032029258104911114,
+    "a2_warned": true
+   },
+   {
+    "model": "ray",
+    "n": 256,
+    "emitter": "edge_y",
+    "axis_step": 2.783680056124202,
+    "vector_step": 2.783680056124202,
+    "i_a": 1.0562403880163684e-05,
+    "i_b": 1.0047091202169937e-05,
+    "mutual": 1.2170984872915198e-05,
+    "v_bound": 0.00022451669784423567,
+    "a2_warned": true
+   },
+   {
+    "model": "ray",
+    "n": 256,
+    "emitter": "low",
+    "axis_step": 0.5567360112248404,
+    "vector_step": 0.787343617735669,
+    "i_a": 5.0858886539370074e-06,
+    "i_b": 5.75824817861507e-06,
+    "mutual": 1.0607012017898528e-05,
+    "v_bound": 0.00016320216887832556,
+    "a2_warned": false
+   },
+   {
+    "model": "ray",
+    "n": 192,
+    "emitter": "corner",
+    "axis_step": 3.711573408165602,
+    "vector_step": 5.248957451571125,
+    "i_a": 1.3871804869110909,
+    "i_b": 1.3858495474863477,
+    "mutual": 1.3850890394033177,
+    "v_bound": 91.25205054524527,
+    "a2_warned": true
+   },
+   {
+    "model": "ray",
+    "n": 192,
+    "emitter": "corner2",
+    "axis_step": 3.711573408165602,
+    "vector_step": 5.248957451571125,
+    "i_a": 1.3871815371447527,
+    "i_b": 1.3858506136475717,
+    "mutual": 1.4145985880905694,
+    "v_bound": 94.24479642161347,
+    "a2_warned": true
+   },
+   {
+    "model": "ray",
+    "n": 192,
+    "emitter": "inner",
+    "axis_step": 2.9692587265324817,
+    "vector_step": 4.1991659612569014,
+    "i_a": 6.789352345901503e-05,
+    "i_b": 6.875256639885856e-05,
+    "mutual": 9.874076170418647e-05,
+    "v_bound": 0.004016154040807844,
+    "a2_warned": true
+   },
+   {
+    "model": "ray",
+    "n": 192,
+    "emitter": "edge_x",
+    "axis_step": 3.711573408165602,
+    "vector_step": 3.711573408165602,
+    "i_a": 1.2690763663854656,
+    "i_b": 1.2653839547651684,
+    "mutual": 1.3025368189799258,
+    "v_bound": 28.405084267601904,
+    "a2_warned": true
+   },
+   {
+    "model": "ray",
+    "n": 192,
+    "emitter": "edge_y",
+    "axis_step": 3.711573408165602,
+    "vector_step": 3.711573408165602,
+    "i_a": 1.2690779337674545,
+    "i_b": 1.2653843919650016,
+    "mutual": 1.2696989701245902,
+    "v_bound": 82.90084651321659,
+    "a2_warned": true
+   },
+   {
+    "model": "ray",
+    "n": 192,
+    "emitter": "low",
+    "axis_step": 0.7423146816331204,
+    "vector_step": 1.0497914903142254,
+    "i_a": 5.093376360523674e-06,
+    "i_b": 5.789885138125175e-06,
+    "mutual": 1.0736222974500614e-05,
+    "v_bound": 0.0002026489975663982,
+    "a2_warned": false
+   }
+  ],
+  "jobs_u_2_5": [
+   {
+    "model": "straight",
+    "n": 1024,
+    "role": "reference",
+    "m": [
+     29,
+     15
+    ],
+    "field_tilt_rad": 0.9716635409275437,
+    "field_dx_mm": 0.016392375889444033,
+    "n_replays": 868,
+    "warnings": {},
+    "defects": [],
+    "wall_s": 426.18355069996323
+   },
+   {
+    "model": "straight",
+    "n": 512,
+    "role": "final",
+    "change": {
+     "i_rel_l2": 3.094543506894276e-07,
+     "v_usage": 0.00014095748044252378,
+     "v_max_err": 7.086127344346771e-07
+    },
+    "m": [
+     29,
+     15
+    ],
+    "field_tilt_rad": 1.3894191189221552,
+    "field_dx_mm": 0.023440089605101785,
+    "n_replays": 868,
+    "warnings": {},
+    "defects": [],
+    "wall_s": 92.3776754999999
+   },
+   {
+    "model": "straight",
+    "n": 384,
+    "role": "planted",
+    "change": {
+     "i_rel_l2": 2.564567079187017e-07,
+     "v_usage": 3.59920310638584e-05,
+     "v_max_err": 1.8103598969920753e-07
+    },
+    "m": [
+     29,
+     15
+    ],
+    "field_tilt_rad": 1.8525588252295404,
+    "field_dx_mm": 0.03125345280680238,
+    "n_replays": 868,
+    "warnings": {
+     "nyquist": 220
+    },
+    "defects": [
+     "field tilt rule broken: k·α_max·dx = 1.853 rad",
+     "nyquist: 220 replay(s)"
+    ],
+    "wall_s": 65.63739799999166
+   },
+   {
+    "model": "straight",
+    "n": 256,
+    "role": "planted",
+    "change": {
+     "i_rel_l2": 3.271689801142427e-07,
+     "v_usage": 5.9053435606803983e-05,
+     "v_max_err": 2.638445944225243e-07
+    },
+    "m": [
+     29,
+     15
+    ],
+    "field_tilt_rad": 2.7788382378443104,
+    "field_dx_mm": 0.04688017921020357,
+    "n_replays": 868,
+    "warnings": {
+     "nyquist": 564
+    },
+    "defects": [
+     "field tilt rule broken: k·α_max·dx = 2.779 rad",
+     "nyquist: 564 replay(s)"
+    ],
+    "wall_s": 26.178184999967925
+   },
+   {
+    "model": "straight",
+    "n": 192,
+    "role": "planted",
+    "change": {
+     "i_rel_l2": 0.10647388655508568,
+     "v_usage": 58.52454442238783,
+     "v_max_err": 0.29421367890737704
+    },
+    "m": [
+     29,
+     15
+    ],
+    "field_tilt_rad": 3.705117650459081,
+    "field_dx_mm": 0.06250690561360477,
+    "n_replays": 868,
+    "warnings": {
+     "nyquist": 688
+    },
+    "defects": [
+     "field tilt rule broken: k·α_max·dx = 3.705 rad",
+     "nyquist: 688 replay(s)"
+    ],
+    "wall_s": 18.1312423000345
+   },
+   {
+    "model": "ray",
+    "n": 1024,
+    "role": "reference",
+    "m": [
+     29,
+     15
+    ],
+    "field_tilt_rad": 0.9716635409275437,
+    "field_dx_mm": 0.016392375889444033,
+    "n_replays": 868,
+    "warnings": {},
+    "defects": [],
+    "wall_s": 2119.782473500003
+   },
+   {
+    "model": "ray",
+    "n": 512,
+    "role": "final",
+    "change": {
+     "i_rel_l2": 3.097047020327598e-07,
+     "v_usage": 0.00013796102655006716,
+     "v_max_err": 6.935492363746576e-07
+    },
+    "m": [
+     29,
+     15
+    ],
+    "field_tilt_rad": 1.3894191189221552,
+    "field_dx_mm": 0.023440089605101785,
+    "n_replays": 868,
+    "warnings": {
+     "nyquist": 192
+    },
+    "defects": [
+     "nyquist: 192 replay(s)"
+    ],
+    "wall_s": 481.6380282000173
+   },
+   {
+    "model": "straight",
+    "n": 256,
+    "role": "rule",
+    "refused": "S-S: field 256² on ±6.001 mm has k·α_max·dx = 2.779 rad > π/2; the walked beam needs ±6.001 mm"
+   }
+  ]
+ },
+ "notes_ko": [
+  "경고의 정체: '면 3', '면 4 a2 잔여 위상이 Nyquist 한계를 넘음'. u = 2.5에서 팔 replay 868회 중 96회, 경고 192개(거울과 BS2, 팔 replay당 2개), 입력 기울기 경고 0개, 그 밖의 경고 0개. fringe_job의 'nyquist: N replay(s)'는 replay 수가 아니라 경고 수다.",
+  "조건은 inverse_aim._nyquist_ratio의 np.hypot(tx, ty) > π/2, 곧 벡터 노름이다. 계획 §6.4와 bench_scenes.input_tilt_phase의 α_max는 한 축의 a/(2f)다. 그래서 격자 규칙은 이 replay에서 정의대로 지켜지고(최대 1.424 rad), 벡터로 읽으면 모서리에서 넘는다(최대 2.013 rad).",
+  "경고가 난 replay와 나지 않은 replay의 오차: u = 41.5, a2 경로, 512² vs 1024²에서 모서리(경고) U_aU_b* 3.26e-05, 가장자리(경고 없음, 같은 축별 기울기) 3.17e-05.",
+  "모서리 경고 비, 격자별: fixed n = 512, ±6.01 mm: 1.29; fixed n = 640, ±6.01 mm: 1.04; fixed n = 660, ±6.01 mm: 1.0; fixed n = 720, ±6.01 mm: None; fixed n = 1024, ±6.01 mm: None; job n = 600, ±6.01 mm: 1.11; job n = 800, ±8.39 mm: 1.13; job n = 864, ±8.39 mm: 1.05. job 창의 1024²는 경고 {}, 펼친 경로의 시간은 512²의 4.6배(u = 2.5). 같은 창의 720²는 깨끗하지만 job의 field_grid는 창을 넓힌다.",
+  "펼친 경로(surface_model=straight)에는 a2 면이 없어 이 경고가 나지 않는다. 경고가 없다는 사실이 벡터 기준을 지켰다는 뜻은 아니다. --brute의 a2 경로만 이 경고를 볼 수 있고, M1의 a2 경로에서는 사용자가 본다.",
+  "측정이 한도를 넘었다: criteria를 보라. lead의 축별 유지 결정(2026-11-05)은 이 측정을 전제로 했다."
+ ],
+ "env": {
+  "git_commit": "ebd1a48fb79977b09cc8907324343b7f94a2799c",
+  "git_dirty": false,
+  "python": "3.12.10",
+  "numpy": "2.5.4",
+  "scipy": "1.18.1",
+  "pygfx": "0.17.0",
+  "wgpu": "0.32.0",
+  "rendercanvas": "2.7.2",
+  "cadquery_ocp": "8.0.1.1.0",
+  "optray_file": "C:\\Users\\watqd\\AppData\\Local\\optray\\worktrees\\p0-e2-ss\\src\\optray\\__init__.py",
+  "optray_in_repo": true,
+  "cpu": "Intel(R) Core(TM) Ultra 7 258V",
+  "cpu_logical": 8,
+  "cpu_physical": 8,
+  "ram_total_gb": 31.51043701171875,
+  "ram_available_gb": 17.239795684814453,
+  "power": {
+   "source": "AC",
+   "battery_percent": 77
+  },
+  "cpu_other": {
+   "others_pct": 32.26425604425175,
+   "window_s": 0.5,
+   "n_processes": 756,
+   "n_denied": 0,
+   "top": [
+    {
+     "pid": 26332,
+     "name": "python.exe",
+     "pct": 12.496941066564153
+    },
+    {
+     "pid": 54868,
+     "name": "python.exe",
+     "pct": 12.107031919252197
+    },
+    {
+     "pid": 4,
+     "name": "System",
+     "pct": 2.711382342118235
+    },
+    {
+     "pid": 49992,
+     "name": "Taskmgr.exe",
+     "pct": 2.0984186049703366
+    },
+    {
+     "pid": 34376,
+     "name": "claude.exe",
+     "pct": 0.3981302123533472
+    }
+   ]
+  },
+  "quick": false,
+  "official": false,
+  "time_utc": "2026-11-05T02:46:46+00:00",
+  "checkpoints": {
+   "E2.S-S.nyquist.jsonl": {
+    "entries": 28,
+    "hits": 18,
+    "puts": 0,
+    "hit_commits": [
+     "08a68e9b2779b64c3b7515804000c680238bd3b1",
+     "c7e027c668949334a31d26a25902dc89974f40a7"
+    ]
+   },
+   "E2.S-S.jsonl": {
+    "entries": 95,
+    "hits": 0,
+    "puts": 0,
+    "hit_commits": []
+   }
+  }
+ }
+}

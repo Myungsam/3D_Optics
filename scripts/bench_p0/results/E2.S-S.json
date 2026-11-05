@@ -1,0 +1,1226 @@
+{
+ "exp": "E2.S-S",
+ "verdict": "미완료",
+ "summary_ko": "S-S: 프레임 9개, 음성 대조 4개. 시간은 잠정, 판정은 공식 측정 뒤",
+ "criteria": [
+  {
+   "name": "픽셀 V 허용치 사용률 (세기 ≥ 10 %)",
+   "case": "d_um=556.5,far=1",
+   "value": 0.6612045660343498,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "면적 V 허용치 사용률",
+   "case": "d_um=2199.5,far=1",
+   "value": 0.4524191096001069,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "세기 rel L2 (조밀 기준)",
+   "case": "d_um=291.5,far=1",
+   "value": 0.0006414208689824809,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "최종 vs 기준점 |I| rel L2",
+   "case": "d_um=397.5",
+   "value": 0.0008339497939830469,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "최종 vs 브루트포스 |I| rel L2",
+   "case": "d_um=132.5,far=1",
+   "value": 4.1303080583702467e-07,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "2축 교차 |I| rel L2",
+   "case": "",
+   "value": 0.00022240086379572162,
+   "limit": 0.00125,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "2축 교차 V 사용률",
+   "case": "",
+   "value": 3.485952770717976e-05,
+   "limit": 0.25,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "L5 vs 브루트포스 |I| rel L2",
+   "case": "d_um=2199.5,far=1",
+   "value": 3.5214430445710787e-06,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "L5 vs 브루트포스 V 사용률",
+   "case": "d_um=2199.5,far=1",
+   "value": 0.0001753680528820533,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "L5 픽셀 V 사용률 (조밀 기준)",
+   "case": "d_um=2199.5,far=1",
+   "value": 0.27843328220138425,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "L5 vs 브루트포스 |I| rel L2",
+   "case": "d_um=397.5",
+   "value": 3.8139113024184826e-07,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "L5 vs 브루트포스 V 사용률",
+   "case": "d_um=397.5",
+   "value": 3.066565128933095e-05,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "L5 픽셀 V 사용률 (조밀 기준)",
+   "case": "d_um=397.5",
+   "value": 0.32158729706837724,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "L5 vs 브루트포스 |I| rel L2",
+   "case": "d_um=1616.5,far=1",
+   "value": 3.91325696308478e-06,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "L5 vs 브루트포스 V 사용률",
+   "case": "d_um=1616.5,far=1",
+   "value": 0.00031135904343193924,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "L5 픽셀 V 사용률 (조밀 기준)",
+   "case": "d_um=1616.5,far=1",
+   "value": 0.3566428742188274,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "L5 vs 브루트포스 |I| rel L2",
+   "case": "d_um=556.5,far=1",
+   "value": 4.875145524369664e-06,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "L5 vs 브루트포스 V 사용률",
+   "case": "d_um=556.5,far=1",
+   "value": 0.0005968678079906753,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "L5 픽셀 V 사용률 (조밀 기준)",
+   "case": "d_um=556.5,far=1",
+   "value": 0.6612087331113493,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "L5 vs 브루트포스 |I| rel L2",
+   "case": "d_um=291.5,far=1",
+   "value": 4.031279742611495e-06,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "L5 vs 브루트포스 V 사용률",
+   "case": "d_um=291.5,far=1",
+   "value": 0.0006455329397275777,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "L5 픽셀 V 사용률 (조밀 기준)",
+   "case": "d_um=291.5,far=1",
+   "value": 0.6469124040184084,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "L5 vs 브루트포스 |I| rel L2",
+   "case": "d_um=132.5,far=1",
+   "value": 5.676151843872348e-06,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "L5 vs 브루트포스 V 사용률",
+   "case": "d_um=132.5,far=1",
+   "value": 0.0007819868593033079,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "L5 픽셀 V 사용률 (조밀 기준)",
+   "case": "d_um=132.5,far=1",
+   "value": 0.5710613719901586,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  }
+ ],
+ "recovery": [
+  "L5 적용, 브루트포스 대비 측정 후"
+ ],
+ "proposals": {
+  "ac38.S-S.d_um=0.field_n": 128,
+  "ac38.S-S.d_um=0.det_n": 256,
+  "ac38.S-S.d_um=0.n_env": 1,
+  "ac38.S-S.d_um=0.n_sigma": 1,
+  "ac38.S-S.d_um=0.m": [
+   5,
+   5
+  ],
+  "ac38.S-S.d_um=0.levels": [
+   "L2",
+   "L4"
+  ],
+  "ac38.S-S.d_um=132.5.field_n": 128,
+  "ac38.S-S.d_um=132.5.det_n": 256,
+  "ac38.S-S.d_um=132.5.n_env": 1,
+  "ac38.S-S.d_um=132.5.n_sigma": 1,
+  "ac38.S-S.d_um=132.5.m": [
+   15,
+   5
+  ],
+  "ac38.S-S.d_um=132.5.levels": [
+   "L2",
+   "L4"
+  ],
+  "ac38.S-S.d_um=397.5.field_n": 128,
+  "ac38.S-S.d_um=397.5.det_n": 256,
+  "ac38.S-S.d_um=397.5.n_env": 1,
+  "ac38.S-S.d_um=397.5.n_sigma": 1,
+  "ac38.S-S.d_um=397.5.m": [
+   23,
+   5
+  ],
+  "ac38.S-S.d_um=397.5.levels": [
+   "L2",
+   "L4"
+  ],
+  "ac38.S-S.d_um=1457.5.field_n": 128,
+  "ac38.S-S.d_um=1457.5.det_n": 256,
+  "ac38.S-S.d_um=1457.5.n_env": 1,
+  "ac38.S-S.d_um=1457.5.n_sigma": 1,
+  "ac38.S-S.d_um=1457.5.m": [
+   43,
+   5
+  ],
+  "ac38.S-S.d_um=1457.5.levels": [
+   "L2",
+   "L4"
+  ],
+  "ac38.S-S.d_um=132.5,far=1.field_n": 512,
+  "ac38.S-S.d_um=132.5,far=1.det_n": 256,
+  "ac38.S-S.d_um=132.5,far=1.n_env": 1,
+  "ac38.S-S.d_um=132.5,far=1.n_sigma": 1,
+  "ac38.S-S.d_um=132.5,far=1.m": [
+   29,
+   15
+  ],
+  "ac38.S-S.d_um=132.5,far=1.levels": [
+   "L2",
+   "L4"
+  ],
+  "ac38.S-S.d_um=291.5,far=1.field_n": 512,
+  "ac38.S-S.d_um=291.5,far=1.det_n": 256,
+  "ac38.S-S.d_um=291.5,far=1.n_env": 1,
+  "ac38.S-S.d_um=291.5,far=1.n_sigma": 1,
+  "ac38.S-S.d_um=291.5,far=1.m": [
+   43,
+   15
+  ],
+  "ac38.S-S.d_um=291.5,far=1.levels": [
+   "L2",
+   "L4"
+  ],
+  "ac38.S-S.d_um=556.5,far=1.field_n": 512,
+  "ac38.S-S.d_um=556.5,far=1.det_n": 256,
+  "ac38.S-S.d_um=556.5,far=1.n_env": 1,
+  "ac38.S-S.d_um=556.5,far=1.n_sigma": 1,
+  "ac38.S-S.d_um=556.5,far=1.m": [
+   59,
+   15
+  ],
+  "ac38.S-S.d_um=556.5,far=1.levels": [
+   "L2",
+   "L4"
+  ],
+  "ac38.S-S.d_um=1616.5,far=1.field_n": 512,
+  "ac38.S-S.d_um=1616.5,far=1.det_n": 256,
+  "ac38.S-S.d_um=1616.5,far=1.n_env": 1,
+  "ac38.S-S.d_um=1616.5,far=1.n_sigma": 1,
+  "ac38.S-S.d_um=1616.5,far=1.m": [
+   100,
+   15
+  ],
+  "ac38.S-S.d_um=1616.5,far=1.levels": [
+   "L2",
+   "L4"
+  ],
+  "ac38.S-S.d_um=2199.5,far=1.field_n": 512,
+  "ac38.S-S.d_um=2199.5,far=1.det_n": 256,
+  "ac38.S-S.d_um=2199.5,far=1.n_env": 1,
+  "ac38.S-S.d_um=2199.5,far=1.n_sigma": 1,
+  "ac38.S-S.d_um=2199.5,far=1.m": [
+   117,
+   15
+  ],
+  "ac38.S-S.d_um=2199.5,far=1.levels": [
+   "L2",
+   "L4",
+   "L5"
+  ]
+ },
+ "negative_controls": [
+  {
+   "name": "고정 M, u = M",
+   "expected": "V ≈ 1 (plan 666)",
+   "observed": "u = M = 5: V = 0.802, 참값 0",
+   "ok": true
+  },
+  {
+   "name": "M = 3",
+   "expected": "픽셀 V 또는 세기에서 탈락",
+   "observed": "V 사용률 186.04, 문턱 1e-3에서 186.60, 세기 rel L2 1.49e-02",
+   "ok": true
+  },
+  {
+   "name": "빔 이동 끔",
+   "expected": "픽셀 V 또는 세기에서 탈락 (F41)",
+   "observed": "V 사용률 10.41, 문턱 1e-3에서 29.77, 세기 rel L2 1.47e-01",
+   "ok": true
+  },
+  {
+   "name": "L5 J×−1, d + λ/4",
+   "expected": "브루트포스 대비 세기가 J의 부호를 잡는다 (정수 λ 프레임은 못 본다)",
+   "observed": "u = 1.5, d + λ/4: |I| rel L2 J×−1 1.23e-02, J×1 5.34e-07",
+   "ok": true
+  },
+  {
+   "name": "L5 J×0, d_um=2199.5,far=1",
+   "expected": "브루트포스 비교가 잡는다",
+   "observed": "|I| rel L2 1.78e-01, V 사용률 0.97",
+   "ok": true
+  },
+  {
+   "name": "L5 J×0.5, d_um=2199.5,far=1",
+   "expected": "브루트포스 비교가 잡는다",
+   "observed": "|I| rel L2 1.28e-01, V 사용률 0.67",
+   "ok": true
+  },
+  {
+   "name": "L5 J×0, d_um=397.5",
+   "expected": "브루트포스 비교가 잡는다",
+   "observed": "|I| rel L2 7.01e-03, V 사용률 2.33",
+   "ok": true
+  },
+  {
+   "name": "L5 J×0.5, d_um=397.5",
+   "expected": "브루트포스 비교가 잡는다",
+   "observed": "|I| rel L2 5.25e-03, V 사용률 1.74",
+   "ok": true
+  },
+  {
+   "name": "L5 J×0, d_um=1616.5,far=1",
+   "expected": "브루트포스 비교가 잡는다",
+   "observed": "|I| rel L2 1.86e-01, V 사용률 1.53",
+   "ok": true
+  },
+  {
+   "name": "L5 J×0.5, d_um=1616.5,far=1",
+   "expected": "브루트포스 비교가 잡는다",
+   "observed": "|I| rel L2 1.34e-01, V 사용률 1.09",
+   "ok": true
+  },
+  {
+   "name": "L5 J×0, d_um=556.5,far=1",
+   "expected": "브루트포스 비교가 잡는다",
+   "observed": "|I| rel L2 2.31e-01, V 사용률 7.33",
+   "ok": true
+  },
+  {
+   "name": "L5 J×0.5, d_um=556.5,far=1",
+   "expected": "브루트포스 비교가 잡는다",
+   "observed": "|I| rel L2 1.66e-01, V 사용률 4.71",
+   "ok": true
+  },
+  {
+   "name": "L5 J×0, d_um=291.5,far=1",
+   "expected": "브루트포스 비교가 잡는다",
+   "observed": "|I| rel L2 2.16e-01, V 사용률 13.55",
+   "ok": true
+  },
+  {
+   "name": "L5 J×0.5, d_um=291.5,far=1",
+   "expected": "브루트포스 비교가 잡는다",
+   "observed": "|I| rel L2 1.55e-01, V 사용률 8.47",
+   "ok": true
+  },
+  {
+   "name": "L5 J×0, d_um=132.5,far=1",
+   "expected": "브루트포스 비교가 잡는다",
+   "observed": "|I| rel L2 2.58e-01, V 사용률 24.79",
+   "ok": true
+  },
+  {
+   "name": "L5 J×0.5, d_um=132.5,far=1",
+   "expected": "브루트포스 비교가 잡는다",
+   "observed": "|I| rel L2 1.85e-01, V 사용률 15.48",
+   "ok": true
+  },
+  {
+   "name": "검출면 16², d_um=0",
+   "expected": "기준 맵에서 ¼ 규칙 초과",
+   "observed": "dI 1.49e-02, V 사용률 0.02, 면적 V 0.00",
+   "ok": true
+  },
+  {
+   "name": "검출면 16², d_um=132.5",
+   "expected": "기준 맵에서 ¼ 규칙 초과",
+   "observed": "dI 1.49e-02, V 사용률 0.01, 면적 V 0.00",
+   "ok": true
+  },
+  {
+   "name": "검출면 16², d_um=397.5",
+   "expected": "기준 맵에서 ¼ 규칙 초과",
+   "observed": "dI 1.47e-02, V 사용률 0.02, 면적 V 0.00",
+   "ok": true
+  },
+  {
+   "name": "검출면 16², d_um=1457.5",
+   "expected": "기준 맵에서 ¼ 규칙 초과",
+   "observed": "dI 1.16e-02, V 사용률 0.10, 면적 V 0.00",
+   "ok": true
+  },
+  {
+   "name": "검출면 16², d_um=132.5,far=1",
+   "expected": "기준 맵에서 ¼ 규칙 초과",
+   "observed": "dI 1.57e-02, V 사용률 1.00, 면적 V 0.00",
+   "ok": true
+  },
+  {
+   "name": "검출면 16², d_um=291.5,far=1",
+   "expected": "기준 맵에서 ¼ 규칙 초과",
+   "observed": "dI 1.71e-02, V 사용률 0.44, 면적 V 0.00",
+   "ok": true
+  },
+  {
+   "name": "검출면 16², d_um=556.5,far=1",
+   "expected": "기준 맵에서 ¼ 규칙 초과",
+   "observed": "dI 1.54e-02, V 사용률 0.14, 면적 V 0.00",
+   "ok": true
+  },
+  {
+   "name": "검출면 16², d_um=1616.5,far=1",
+   "expected": "기준 맵에서 ¼ 규칙 초과",
+   "observed": "dI 1.24e-02, V 사용률 0.04, 면적 V 0.00",
+   "ok": true
+  },
+  {
+   "name": "검출면 16², d_um=2199.5,far=1",
+   "expected": "기준 맵에서 ¼ 규칙 초과",
+   "observed": "dI 1.38e-02, V 사용률 0.01, 면적 V 0.00",
+   "ok": true
+  }
+ ],
+ "checked_range": {
+  "cases": [
+   "d_um=0",
+   "d_um=132.5",
+   "d_um=397.5",
+   "d_um=1457.5",
+   "d_um=132.5,far=1",
+   "d_um=291.5,far=1",
+   "d_um=556.5,far=1",
+   "d_um=1616.5,far=1",
+   "d_um=2199.5,far=1"
+  ],
+  "l5_cases": [
+   "d_um=132.5,far=1",
+   "d_um=1616.5,far=1",
+   "d_um=2199.5,far=1",
+   "d_um=291.5,far=1",
+   "d_um=397.5",
+   "d_um=556.5,far=1"
+  ]
+ },
+ "timing": {
+  "official": false,
+  "samples_ms": [],
+  "note": "단일 스레드"
+ },
+ "params": {
+  "cases": [
+   {
+    "label": "d_um=0",
+    "final": {
+     "field_n": 128,
+     "det_n": 256,
+     "levels": [
+      "L2",
+      "L4"
+     ],
+     "delta_sigma_div": 1.0,
+     "n_sigma": null,
+     "n_env": null,
+     "m": null,
+     "surface_model": "straight",
+     "promote": true,
+     "order": 3,
+     "defect": null,
+     "allow_tilt_violation": false,
+     "lut_per_fwhm": 64
+    },
+    "chosen": {
+     "field_n": 128,
+     "det_n": 256,
+     "m_scale": 0.75
+    },
+    "n_nodes": 1,
+    "n_sigma": 1,
+    "m": [
+     5,
+     5
+    ],
+    "wall_s": 0.9207660000538453,
+    "score": {
+     "i_rel_l2_ref": 0.0003642691437251711,
+     "v_pixel_usage": 1.9984014443252737e-13,
+     "v_pixel_max_err": 3.9968028886505635e-15,
+     "v_pixel_n": 241,
+     "v_pixel_usage_dim": 2.275957200481581e-13,
+     "v_pixel_lit_max": 1.0000000000000002,
+     "v_pixel_lit_max_ref": 1.000000000000004,
+     "v_area": 1.0,
+     "v_area_ref": 1.0000000000000002,
+     "v_area_ref_1d": 1.0,
+     "v_area_usage": 1.1102230246251564e-14
+    },
+    "change": {
+     "i_rel_l2": 0.00022151472782828722,
+     "v_usage": 3.3306690738754715e-14,
+     "v_max_err": 6.661338147750939e-16
+    },
+    "seconds": {
+     "plan_paths": 0.04885529994498938,
+     "build": 0.03470680001191795,
+     "trace": 0.059082200517877936,
+     "nyquist": 0.026675599976442754,
+     "lut": 1.200009137392044e-06,
+     "input": 0.0181232001632452,
+     "replay": 0.15178689977619797,
+     "compose": 0.509425799944438,
+     "total": 0.9207660000538453
+    },
+    "not_applicable": {
+     "v_pixel_usage": "두 팔이 한 경로다(모든 픽셀, 발광점, 파장에서 OPD 0): 어떤 표본으로도 V = 1",
+     "v_area_usage": "두 팔이 한 경로다(모든 픽셀, 발광점, 파장에서 OPD 0): 어떤 표본으로도 V = 1"
+    }
+   },
+   {
+    "label": "d_um=132.5",
+    "final": {
+     "field_n": 128,
+     "det_n": 256,
+     "levels": [
+      "L2",
+      "L4"
+     ],
+     "delta_sigma_div": 1.0,
+     "n_sigma": null,
+     "n_env": null,
+     "m": null,
+     "surface_model": "straight",
+     "promote": true,
+     "order": 3,
+     "defect": null,
+     "allow_tilt_violation": false,
+     "lut_per_fwhm": 64
+    },
+    "chosen": {
+     "field_n": 128,
+     "det_n": 256,
+     "m_scale": 0.75
+    },
+    "n_nodes": 1,
+    "n_sigma": 1,
+    "m": [
+     15,
+     5
+    ],
+    "wall_s": 1.9307617000304163,
+    "score": {
+     "i_rel_l2_ref": 0.0002890729243572301,
+     "v_pixel_usage": 0.08510229420102135,
+     "v_pixel_max_err": 0.001086837493127879,
+     "v_pixel_n": 233,
+     "v_pixel_usage_dim": 0.08510229420102135,
+     "v_pixel_lit_max": 0.646532872739615,
+     "v_pixel_lit_max_ref": 0.6461641497579995,
+     "v_area": 0.6377803917255652,
+     "v_area_ref": 0.636659937342805,
+     "v_area_ref_1d": 0.636619888351281,
+     "v_area_usage": 0.08799472976394497
+    },
+    "change": {
+     "i_rel_l2": 0.0005473968050750159,
+     "v_usage": 0.06822705141451874,
+     "v_max_err": 0.0008813605121779089
+    },
+    "seconds": {
+     "plan_paths": 0.05173730000387877,
+     "build": 0.03809749998617917,
+     "trace": 0.10076610033866018,
+     "nyquist": 0.031607799930498004,
+     "lut": 1.8998980522155762e-06,
+     "input": 0.054172700038179755,
+     "replay": 0.42625140002928674,
+     "compose": 1.1168559993384406,
+     "total": 1.9307617000304163
+    },
+    "not_applicable": {}
+   },
+   {
+    "label": "d_um=397.5",
+    "final": {
+     "field_n": 128,
+     "det_n": 256,
+     "levels": [
+      "L2",
+      "L4"
+     ],
+     "delta_sigma_div": 1.0,
+     "n_sigma": null,
+     "n_env": null,
+     "m": null,
+     "surface_model": "straight",
+     "promote": true,
+     "order": 3,
+     "defect": null,
+     "allow_tilt_violation": false,
+     "lut_per_fwhm": 64
+    },
+    "chosen": {
+     "field_n": 128,
+     "det_n": 256,
+     "m_scale": 1.0
+    },
+    "n_nodes": 1,
+    "n_sigma": 1,
+    "m": [
+     23,
+     5
+    ],
+    "wall_s": 3.27308269997593,
+    "score": {
+     "i_rel_l2_ref": 0.0003077345274292289,
+     "v_pixel_usage": 0.3215757365284494,
+     "v_pixel_max_err": 0.0013495312272391868,
+     "v_pixel_n": 242,
+     "v_pixel_usage_dim": 0.3215757365284494,
+     "v_pixel_lit_max": 0.2111805405266295,
+     "v_pixel_lit_max_ref": 0.2098310092993903,
+     "v_area": 0.2136852992884235,
+     "v_area_ref": 0.21232680850022986,
+     "v_area_ref_1d": 0.21220706055166838,
+     "v_area_usage": 0.31990562044174664
+    },
+    "change": {
+     "i_rel_l2": 0.0008339497939830469,
+     "v_usage": 0.1577645423781428,
+     "v_max_err": 0.0006625271741275696
+    },
+    "seconds": {
+     "plan_paths": 0.08775340009015054,
+     "build": 0.056414199993014336,
+     "trace": 0.2619550002273172,
+     "nyquist": 0.05305510002654046,
+     "lut": 1.400010660290718e-06,
+     "input": 0.09180399891920388,
+     "replay": 0.7405810983618721,
+     "compose": 1.8000550995348021,
+     "total": 3.27308269997593
+    },
+    "not_applicable": {}
+   },
+   {
+    "label": "d_um=1457.5",
+    "final": {
+     "field_n": 128,
+     "det_n": 256,
+     "levels": [
+      "L2",
+      "L4"
+     ],
+     "delta_sigma_div": 1.0,
+     "n_sigma": null,
+     "n_env": null,
+     "m": null,
+     "surface_model": "straight",
+     "promote": true,
+     "order": 3,
+     "defect": null,
+     "allow_tilt_violation": false,
+     "lut_per_fwhm": 64
+    },
+    "chosen": {
+     "field_n": 128,
+     "det_n": 256
+    },
+    "n_nodes": 1,
+    "n_sigma": 1,
+    "m": [
+     43,
+     5
+    ],
+    "wall_s": 4.97125890001189,
+    "score": {
+     "i_rel_l2_ref": 0.0003492208335312819,
+     "v_pixel_usage": 0.3748817441135161,
+     "v_pixel_max_err": 0.0014995269764540645,
+     "v_pixel_n": 301,
+     "v_pixel_usage_dim": 0.3748817441135161,
+     "v_pixel_lit_max": 0.058463140674250805,
+     "v_pixel_lit_max_ref": 0.05696361369779674,
+     "v_area": 0.05940295052572156,
+     "v_area_ref": 0.05793297811167153,
+     "v_area_ref_1d": 0.057875194697893255,
+     "v_area_usage": 0.3674931035125076
+    },
+    "change": {
+     "i_rel_l2": 6.044638594423185e-07,
+     "v_usage": 1.5978100138119844e-05,
+     "v_max_err": 6.391240055247938e-08
+    },
+    "seconds": {
+     "plan_paths": 0.043035599985159934,
+     "build": 0.02884710009675473,
+     "trace": 0.23752910050097853,
+     "nyquist": 0.027244099997915328,
+     "lut": 1.100008375942707e-06,
+     "input": 0.14253470010589808,
+     "replay": 1.1707928996765986,
+     "compose": 3.0669930004514754,
+     "total": 4.97125890001189
+    },
+    "not_applicable": {}
+   },
+   {
+    "label": "d_um=132.5,far=1",
+    "final": {
+     "field_n": 512,
+     "det_n": 256,
+     "levels": [
+      "L2",
+      "L4"
+     ],
+     "delta_sigma_div": 1.0,
+     "n_sigma": null,
+     "n_env": null,
+     "m": null,
+     "surface_model": "straight",
+     "promote": true,
+     "order": 3,
+     "defect": null,
+     "allow_tilt_violation": false,
+     "lut_per_fwhm": 64
+    },
+    "chosen": {
+     "det_n": 256,
+     "m_scale": 1.0
+    },
+    "n_nodes": 1,
+    "n_sigma": 1,
+    "m": [
+     29,
+     15
+    ],
+    "wall_s": 66.57075499999337,
+    "score": {
+     "i_rel_l2_ref": 0.0004704252618724582,
+     "v_pixel_usage": 0.5717622100222599,
+     "v_pixel_max_err": 0.002714171842890134,
+     "v_pixel_n": 229,
+     "v_pixel_usage_dim": 0.6653940381176322,
+     "v_pixel_lit_max": 0.24491282638040526,
+     "v_pixel_lit_max_ref": 0.24219865453751513,
+     "v_area": 0.12889383203213994,
+     "v_area_ref": 0.12745587874768355,
+     "v_area_ref_1d": 0.12732884511244547,
+     "v_area_usage": 0.3594883211140987
+    },
+    "change": {
+     "i_rel_l2": 0.00016381378699650693,
+     "v_usage": 0.07717219789248857,
+     "v_max_err": 0.0003873574203940855
+    },
+    "seconds": {
+     "plan_paths": 0.10408889991231263,
+     "build": 0.3778450000099838,
+     "trace": 0.37027630012016743,
+     "nyquist": 0.8035796000622213,
+     "lut": 2.100015990436077e-06,
+     "input": 8.493128301692195,
+     "replay": 37.088584400713444,
+     "compose": 18.789702199865133,
+     "total": 66.57075499999337
+    },
+    "not_applicable": {}
+   },
+   {
+    "label": "d_um=291.5,far=1",
+    "final": {
+     "field_n": 512,
+     "det_n": 256,
+     "levels": [
+      "L2",
+      "L4"
+     ],
+     "delta_sigma_div": 1.0,
+     "n_sigma": null,
+     "n_env": null,
+     "m": null,
+     "surface_model": "straight",
+     "promote": true,
+     "order": 3,
+     "defect": null,
+     "allow_tilt_violation": false,
+     "lut_per_fwhm": 64
+    },
+    "chosen": {
+     "det_n": 256
+    },
+    "n_nodes": 1,
+    "n_sigma": 1,
+    "m": [
+     43,
+     15
+    ],
+    "wall_s": 153.9374277999159,
+    "score": {
+     "i_rel_l2_ref": 0.0006414208689824809,
+     "v_pixel_usage": 0.6471338702832771,
+     "v_pixel_max_err": 0.0025885354811331085,
+     "v_pixel_n": 224,
+     "v_pixel_usage_dim": 1.1399669770508838,
+     "v_pixel_lit_max": 0.10060305156467512,
+     "v_pixel_lit_max_ref": 0.09804539997239958,
+     "v_area": 0.059456449045909625,
+     "v_area_ref": 0.0579315116358159,
+     "v_area_ref_1d": 0.05787726183487275,
+     "v_area_usage": 0.3812343525234317
+    },
+    "change": {
+     "i_rel_l2": 0.0,
+     "v_usage": 0.0,
+     "v_max_err": 0.0
+    },
+    "seconds": {
+     "plan_paths": 0.22592130000703037,
+     "build": 0.5131630001123995,
+     "trace": 0.974771000794135,
+     "nyquist": 2.3129511000588536,
+     "lut": 5.400041118264198e-06,
+     "input": 17.599309198441915,
+     "replay": 87.2017187003512,
+     "compose": 43.86902910005301,
+     "total": 153.9374277999159
+    },
+    "not_applicable": {
+     "final_vs_base": "최종과 기준점은 det_n만 다른 같은 작업이라 공통 픽셀이 같다. 검출면은 detector_row가 판정한다"
+    }
+   },
+   {
+    "label": "d_um=556.5,far=1",
+    "final": {
+     "field_n": 512,
+     "det_n": 256,
+     "levels": [
+      "L2",
+      "L4"
+     ],
+     "delta_sigma_div": 1.0,
+     "n_sigma": null,
+     "n_env": null,
+     "m": null,
+     "surface_model": "straight",
+     "promote": true,
+     "order": 3,
+     "defect": null,
+     "allow_tilt_violation": false,
+     "lut_per_fwhm": 64
+    },
+    "chosen": {
+     "det_n": 256
+    },
+    "n_nodes": 1,
+    "n_sigma": 1,
+    "m": [
+     59,
+     15
+    ],
+    "wall_s": 225.36546739994083,
+    "score": {
+     "i_rel_l2_ref": 0.0005012974489834268,
+     "v_pixel_usage": 0.6612045660343498,
+     "v_pixel_max_err": 0.0026448182641373996,
+     "v_pixel_n": 233,
+     "v_pixel_usage_dim": 0.8931445316311647,
+     "v_pixel_lit_max": 0.052210473041054056,
+     "v_pixel_lit_max_ref": 0.04956624358818976,
+     "v_area": 0.031941475521642414,
+     "v_area_ref": 0.030338698643205656,
+     "v_area_ref_1d": 0.03031729940446531,
+     "v_area_usage": 0.4006942196091894
+    },
+    "change": {
+     "i_rel_l2": 0.0,
+     "v_usage": 0.0,
+     "v_max_err": 0.0
+    },
+    "seconds": {
+     "plan_paths": 0.23718110006302595,
+     "build": 0.7747428000438958,
+     "trace": 1.6371429992141202,
+     "nyquist": 1.554828199907206,
+     "lut": 3.00002284348011e-06,
+     "input": 27.659949599183165,
+     "replay": 127.58205829793587,
+     "compose": 64.09903650369961,
+     "total": 225.36546739994083
+    },
+    "not_applicable": {
+     "final_vs_base": "최종과 기준점은 det_n만 다른 같은 작업이라 공통 픽셀이 같다. 검출면은 detector_row가 판정한다"
+    }
+   },
+   {
+    "label": "d_um=1616.5,far=1",
+    "final": {
+     "field_n": 512,
+     "det_n": 256,
+     "levels": [
+      "L2",
+      "L4"
+     ],
+     "delta_sigma_div": 1.0,
+     "n_sigma": null,
+     "n_env": null,
+     "m": null,
+     "surface_model": "straight",
+     "promote": true,
+     "order": 3,
+     "defect": null,
+     "allow_tilt_violation": false,
+     "lut_per_fwhm": 64
+    },
+    "chosen": {
+     "det_n": 256
+    },
+    "n_nodes": 1,
+    "n_sigma": 1,
+    "m": [
+     100,
+     15
+    ],
+    "wall_s": 249.27397829992697,
+    "score": {
+     "i_rel_l2_ref": 0.0004828600714231084,
+     "v_pixel_usage": 0.35675316437250565,
+     "v_pixel_max_err": 0.0014270126574900226,
+     "v_pixel_n": 279,
+     "v_pixel_usage_dim": 0.35675316437250565,
+     "v_pixel_lit_max": 0.009881863969894582,
+     "v_pixel_lit_max_ref": 0.008466322450775372,
+     "v_area": 0.012177060314014741,
+     "v_area_ref": 0.010421180637778986,
+     "v_area_ref_1d": 0.010438319580433906,
+     "v_area_usage": 0.43896991905893873
+    },
+    "change": {
+     "i_rel_l2": 0.0,
+     "v_usage": 0.0,
+     "v_max_err": 0.0
+    },
+    "seconds": {
+     "plan_paths": 0.11609520006459206,
+     "build": 0.41347390005830675,
+     "trace": 1.4745871006743982,
+     "nyquist": 0.8714256000239402,
+     "lut": 1.1998927220702171e-06,
+     "input": 32.32392899971455,
+     "replay": 141.51657920051366,
+     "compose": 70.72752030461561,
+     "total": 249.27397829992697
+    },
+    "not_applicable": {
+     "final_vs_base": "최종과 기준점은 det_n만 다른 같은 작업이라 공통 픽셀이 같다. 검출면은 detector_row가 판정한다"
+    }
+   },
+   {
+    "label": "d_um=2199.5,far=1",
+    "final": {
+     "l5_j_scale": 1.0,
+     "field_n": 512,
+     "det_n": 256,
+     "levels": [
+      "L2",
+      "L4",
+      "L5"
+     ],
+     "delta_sigma_div": 1.0,
+     "n_sigma": null,
+     "n_env": null,
+     "m": null,
+     "surface_model": "straight",
+     "promote": true,
+     "order": 3,
+     "defect": null,
+     "allow_tilt_violation": false,
+     "lut_per_fwhm": 64
+    },
+    "chosen": {
+     "det_n": 256,
+     "l5": true
+    },
+    "n_nodes": 1,
+    "n_sigma": 1,
+    "m": [
+     117,
+     15
+    ],
+    "wall_s": 38.07371000002604,
+    "score": {
+     "i_rel_l2_ref": 0.0004775720645518769,
+     "v_pixel_usage": 0.27843328220138425,
+     "v_pixel_max_err": 0.001113733128805537,
+     "v_pixel_n": 327,
+     "v_pixel_usage_dim": 0.27843328220138425,
+     "v_pixel_lit_max": 0.005777535188407712,
+     "v_pixel_lit_max_ref": 0.004679238985091616,
+     "v_area": 0.009452133064989647,
+     "v_area_ref": 0.0076424566265892195,
+     "v_area_ref_1d": 0.007672025670516453,
+     "v_area_usage": 0.4524191096001069
+    },
+    "change": {
+     "i_rel_l2": 3.5214430445710787e-06,
+     "v_usage": 0.0001753680528820533,
+     "v_max_err": 7.014722115282132e-07
+    },
+    "seconds": {
+     "plan_paths": 0.17536330001894385,
+     "build": 0.41134239989332855,
+     "trace": 1.755410497658886,
+     "l5_plan": 0.48380120005458593,
+     "nyquist": 1.1454355000751093,
+     "lut": 5.999929271638393e-06,
+     "l5": 18.26526810240466,
+     "compose": 13.640591505216435,
+     "total": 38.07371000002604
+    },
+    "not_applicable": {}
+   }
+  ],
+  "rev": "e2-2"
+ },
+ "notes_ko": [
+  "시간은 lead drain 전까지 잠정(단일 스레드).",
+  "기준점과 최종 조합은 펼친 거울 경로(accel.straight_path, 계획 표에 없는 속도 조치)를 쓴다. --brute가 surface_op.ray 대비를 닫는다.",
+  "검출면 대조 16², 무늬당 26.99 px, d_um=1457.5: 해당 없음. 밝은 픽셀의 V 최대 5.85e-02 < 0.2: 잃을 무늬가 없다",
+  "검출면 대조 16², 무늬당 55.58 px, d_um=291.5,far=1: 해당 없음. 밝은 픽셀의 V 최대 1.12e-01 < 0.2: 잃을 무늬가 없다",
+  "검출면 대조 16², 무늬당 45.44 px, d_um=556.5,far=1: 해당 없음. 밝은 픽셀의 V 최대 5.52e-02 < 0.2: 잃을 무늬가 없다",
+  "검출면 대조 16², 무늬당 21.92 px, d_um=1616.5,far=1: 해당 없음. 밝은 픽셀의 V 최대 9.90e-03 < 0.2: 잃을 무늬가 없다",
+  "검출면 대조 16², 무늬당 19.50 px, d_um=2199.5,far=1: 해당 없음. 밝은 픽셀의 V 최대 5.78e-03 < 0.2: 잃을 무늬가 없다",
+  "픽셀 V, 면적 V, d_um=0: 해당 없음. 두 팔이 한 경로다(모든 픽셀, 발광점, 파장에서 OPD 0): 어떤 표본으로도 V = 1",
+  "m_scale = 1, d_um=1457.5: 해당 없음. 기준점과 같은 설정이라 자기 자신과 비교한다",
+  "최종 vs 기준점, d_um=291.5,far=1: 해당 없음. 최종과 기준점은 det_n만 다른 같은 작업이라 공통 픽셀이 같다. 검출면은 detector_row가 판정한다",
+  "m_scale = 1, d_um=291.5,far=1: 해당 없음. 기준점과 같은 설정이라 자기 자신과 비교한다",
+  "최종 vs 기준점, d_um=556.5,far=1: 해당 없음. 최종과 기준점은 det_n만 다른 같은 작업이라 공통 픽셀이 같다. 검출면은 detector_row가 판정한다",
+  "m_scale = 1, d_um=556.5,far=1: 해당 없음. 기준점과 같은 설정이라 자기 자신과 비교한다",
+  "최종 vs 기준점, d_um=1616.5,far=1: 해당 없음. 최종과 기준점은 det_n만 다른 같은 작업이라 공통 픽셀이 같다. 검출면은 detector_row가 판정한다",
+  "m_scale = 1, d_um=1616.5,far=1: 해당 없음. 기준점과 같은 설정이라 자기 자신과 비교한다",
+  "m_scale = 1, d_um=2199.5,far=1: 해당 없음. 기준점과 같은 설정이라 자기 자신과 비교한다",
+  "nyquist 경고: 원거리 S-S의 nyquist는 a2 면의 벡터 기울기 경고다. 격자 규칙은 축별로 1.424 rad ≤ π/2로 지켜지고, 벡터로 읽으면 모서리에서 2.013 rad로 넘는다. 자세한 내용은 E2.S-S.nyquist.json",
+  "nyquist 경고: 조건은 inverse_aim._nyquist_ratio의 np.hypot(tx, ty) > π/2, 곧 벡터 노름이다. 계획 §6.4와 bench_scenes.input_tilt_phase의 α_max는 한 축의 a/(2f)다. 그래서 격자 규칙은 이 replay에서 정의대로 지켜지고(최대 1.424 rad), 벡터로 읽으면 모서리에서 넘는다(최대 2.013 rad).",
+  "nyquist 경고: 사례별 수, inverse_aim._nyquist_ratio의 벡터 읽기, ray 경로 --brute만 볼 수 있다(straight 경로에는 a2 면이 없어 0): d_um=0: 16; d_um=132.5: 48; d_um=397.5: 80; d_um=1457.5: 133; d_um=132.5,far=1: 192; d_um=291.5,far=1: 290; d_um=556.5,far=1: 390; d_um=1616.5,far=1: 667; d_um=2199.5,far=1: 777",
+  "L5 J 민감도, d_um=2199.5,far=1: J×0 |I| 1.8e-01 V 0.97 잡음, J×0.5 |I| 1.3e-01 V 0.67 잡음, J×0.9 |I| 3.0e-02 V 0.14 잡음, J×1.1 |I| 3.1e-02 V 0.14 잡음, J×-1 |I| 2.7e-05 V 0.01 못 잡음; 한 발광점 최악 2.4e-05",
+  "L5 J 민감도, d_um=397.5: J×0 |I| 7.0e-03 V 2.33 잡음, J×0.5 |I| 5.3e-03 V 1.74 잡음, J×0.9 |I| 1.3e-03 V 0.44 못 잡음, J×1.1 |I| 1.5e-03 V 0.48 못 잡음, J×-1 |I| 1.3e-04 V 0.15 못 잡음; 한 발광점 최악 4.1e-07",
+  "L5 J 민감도, d_um=1616.5,far=1: J×0 |I| 1.9e-01 V 1.53 잡음, J×0.5 |I| 1.3e-01 V 1.09 잡음, J×0.9 |I| 3.2e-02 V 0.25 잡음, J×1.1 |I| 3.3e-02 V 0.26 잡음, J×-1 |I| 5.4e-05 V 0.02 못 잡음; 한 발광점 최악 2.4e-05",
+  "L5 J 민감도, d_um=556.5,far=1: J×0 |I| 2.3e-01 V 7.33 잡음, J×0.5 |I| 1.7e-01 V 4.71 잡음, J×0.9 |I| 3.8e-02 V 0.89 잡음, J×1.1 |I| 4.0e-02 V 0.82 잡음, J×-1 |I| 2.3e-04 V 0.14 못 잡음; 한 발광점 최악 2.4e-05",
+  "L5 J 민감도, d_um=291.5,far=1: J×0 |I| 2.2e-01 V 13.55 잡음, J×0.5 |I| 1.6e-01 V 8.47 잡음, J×0.9 |I| 3.6e-02 V 1.53 잡음, J×1.1 |I| 3.8e-02 V 1.38 잡음, J×-1 |I| 5.0e-04 V 0.28 못 잡음; 한 발광점 최악 2.4e-05",
+  "L5 J 민감도, d_um=132.5,far=1: J×0 |I| 2.6e-01 V 24.79 잡음, J×0.5 |I| 1.8e-01 V 15.48 잡음, J×0.9 |I| 4.2e-02 V 2.82 잡음, J×1.1 |I| 4.4e-02 V 2.56 잡음, J×-1 |I| 9.8e-04 V 0.52 못 잡음; 한 발광점 최악 2.5e-05",
+  "직접 측정: S-S는 단색이라 파장 축이 없다. 두 표시 모두 한 파장으로 돈다(사례 u = 0.5): 225×3×2 256→256 ray 39.2 s, replay 448, 225×3×2 256→256 straight 13.0 s, replay 448, 45×21×2 256→256 ray 7.9 s, replay 88, 45×21×2 256→256 straight 2.4 s, replay 88, 225×3×2 512→512 ray 157.9 s, replay 448, 225×3×2 512→512 straight 68.0 s, replay 448, 45×21×2 512→512 ray 41.4 s, replay 88, 45×21×2 512→512 straight 14.3 s, replay 88, 225×3×2 512→1024 ray 221.8 s, replay 448, 225×3×2 512→1024 straight 123.5 s, replay 448, 45×21×2 512→1024 ray 48.3 s, replay 88, 45×21×2 512→1024 straight 27.3 s, replay 88"
+ ],
+ "env": {
+  "git_commit": "ebd1a48fb79977b09cc8907324343b7f94a2799c",
+  "git_dirty": false,
+  "python": "3.12.10",
+  "numpy": "2.5.4",
+  "scipy": "1.18.1",
+  "pygfx": "0.17.0",
+  "wgpu": "0.32.0",
+  "rendercanvas": "2.7.2",
+  "cadquery_ocp": "8.0.1.1.0",
+  "optray_file": "C:\\Users\\watqd\\AppData\\Local\\optray\\worktrees\\p0-e2-ss\\src\\optray\\__init__.py",
+  "optray_in_repo": true,
+  "cpu": "Intel(R) Core(TM) Ultra 7 258V",
+  "cpu_logical": 8,
+  "cpu_physical": 8,
+  "ram_total_gb": 31.51043701171875,
+  "ram_available_gb": 17.25008773803711,
+  "power": {
+   "source": "AC",
+   "battery_percent": 77
+  },
+  "cpu_other": {
+   "others_pct": 34.28522941573983,
+   "window_s": 0.5,
+   "n_processes": 756,
+   "n_denied": 0,
+   "top": [
+    {
+     "pid": 26332,
+     "name": "python.exe",
+     "pct": 12.467426690384922
+    },
+    {
+     "pid": 54868,
+     "name": "python.exe",
+     "pct": 12.293981045790458
+    },
+    {
+     "pid": 4,
+     "name": "System",
+     "pct": 3.8828075989807282
+    },
+    {
+     "pid": 49992,
+     "name": "Taskmgr.exe",
+     "pct": 1.574202780939527
+    },
+    {
+     "pid": 34376,
+     "name": "claude.exe",
+     "pct": 1.0898752991305305
+    }
+   ]
+  },
+  "quick": false,
+  "official": false,
+  "time_utc": "2026-11-05T02:46:50+00:00",
+  "checkpoints": {
+   "E2.S-S.nyquist.jsonl": {
+    "entries": 28,
+    "hits": 18,
+    "puts": 0,
+    "hit_commits": [
+     "08a68e9b2779b64c3b7515804000c680238bd3b1",
+     "c7e027c668949334a31d26a25902dc89974f40a7"
+    ]
+   },
+   "E2.S-S.jsonl": {
+    "entries": 95,
+    "hits": 0,
+    "puts": 0,
+    "hit_commits": []
+   }
+  }
+ }
+}
