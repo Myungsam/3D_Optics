@@ -12,6 +12,7 @@
     uv run python scripts/bench_p0/e2_samples.py --scene S-S --adopt-l5 --case 8  # its final takes L5, if it passed
     uv run python scripts/bench_p0/e2_samples.py --scene S-TS --direct            # 225×3×2, 45×21×2, time split
     uv run python scripts/bench_p0/e2_samples.py --scene S-TS --timed             # final combination, 5 cold runs
+    uv run python scripts/bench_p0/e2_samples.py --scene S-TS --stamp             # final_commit from the checkpoints
     uv run python scripts/bench_p0/e2_samples.py --scene S-TS --case 1 --one '{"field_n": 256, "n_env": 3}'
     uv run python scripts/bench_p0/e2_samples.py --proof                          # this lane's proof: results/E2.core
 
@@ -87,8 +88,15 @@ Rows that cannot fail
     only in ``det_n``. A rung equal to the base (``m_scale = 1`` once the rule's M is past the base's floor) runs no job
     and goes in ``not_applicable_rows``.
 
-A verdict from here is a proposal: ``미완료`` until a timed official run, then ``합격``, or ``복구`` when L1′ is in the
-final combination (plan row E2).
+A verdict from here is a proposal: ``미완료`` until a timed official run, then ``합격``, ``복구`` when L1′ is in the
+final combination, or ``사용자 보고`` with the table when a limit fails, 60 s among them (plan row E2, RK2).
+
+The official run (``run_timed``) reads ``final`` from ``results/``, no checkpoint, and refuses to start on a result it
+cannot stand behind (``timed_refusals``): a scene case with no final combination, or a final written before a change to
+``JOB_SOURCES``. ``write_scene_result`` records each final's own commit as ``final_commit``, from its checkpoint entry;
+``--stamp`` adds it to a result written before it existed, and changes nothing else. A job change that moves numbers
+bumps ``REV``, so its finals run again. One that moves none goes in ``NO_NUMBER_CHANGE`` after re-running a final
+against its stored row. A change to this file alone does not count: scoring moves no job's number.
 """
 
 from __future__ import annotations
@@ -120,6 +128,7 @@ REV_BY_SCENE = {"S-LI": "e2-3"}  # a scene whose numbers moved alone: EmitterFie
 EXTRAS = ("S-EV", "S-W", "S-LI", "S-EV-lowtilt", "S-W-lowtilt", "S-L-AL", "S-ML")
 REF_N = 64  # reference grid; every detector grid here is a multiple, so pixels coincide
 TIMED_RUNS = 5
+TIMED_TABLE = "공식 측정, 프레임별 5회 최대:"
 LIMIT_S = 60.0
 LIMIT_I = 5e-3
 PEAK_ABS_UM = 1.0  # plan §6.5, [ac35].tol_abs_peak_um
@@ -127,6 +136,13 @@ DIM_FRAC = 1e-3  # the pixels of the plan's lit test (line 268), for the 10 % th
 FRINGE_V_MIN = 0.2  # below this on every lit pixel a frame has no fringe to fit: the window's frames
 DEMOD_GATE_WIDTH = 0.4  # σ_f/|f| of the absolute demodulated gate, background removed: worst estimator alone 0.74
 ARMS_SAME_MM = 1e-9  # two arms' unfolded maps this close are one path
+JOB_SOURCES = tuple(f"scripts/bench_p0/proto/{name}.py" for name in ("fringe_job", "accel", "references"))
+NO_NUMBER_CHANGE = {  # commits that touched JOB_SOURCES and moved no number of a job already running
+    "05f4b702462817574eee2eec0aac82b4aa9eac24": "L5 and L3's rule, both off unless a job asks for them",
+    "17a3a2b31c733bd8627bbbe226efb8e957480aa2": "a docstring",
+    "2da2cd1ab63944efef7afc5deb5c7b1051d9d00c": "S-LI's numbers only, and REV_BY_SCENE moved its rows",
+    "5573af0c7a686cf72ca4c2ef6b4d5229fe88295b": "L5's check of J, which raises or does nothing",
+}
 DET_KERNEL = (
     "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)"  # what a detector row reconstructs with
 )
@@ -1144,11 +1160,46 @@ def _recovery(detail: dict[str, Any]) -> list[str]:
     return [text for key, text in (("L1p", "L1′ 적용"), ("L5", "L5 적용, 브루트포스 대비 측정 후")) if key in levels]
 
 
+def _commit_of_row(ckpt: common.Checkpoint, row: dict[str, Any] | None) -> str | None:
+    """The commit that wrote this job's row, from its checkpoint entry: a result's ``env`` stamps HEAD at the time of
+    the write, over rows older than that. A job's ``seconds`` are its fingerprint; an adopted L5's final row is its
+    measurement's ``l5_row``."""
+    if not row or "seconds" not in row:
+        return None
+    found = [
+        entry["commit"]
+        for entry in ckpt._entries.values()
+        if isinstance(entry["value"], dict)
+        and row["seconds"] in (entry["value"].get("seconds"), entry["value"].get("l5_row", {}).get("seconds"))
+    ]
+    return found[-1] if found else None
+
+
+def _stamp_final_commits(detail: dict[str, Any], ckpt: common.Checkpoint) -> None:
+    """A final whose row is not in this worktree's checkpoints keeps the commit it has."""
+    for c in detail["cases"]:
+        commit = _commit_of_row(ckpt, c.get("final_row"))
+        if commit is not None:
+            c["final_commit"] = commit
+
+
+def stamp_final(name: str) -> None:
+    """``final_commit`` on a result written before it existed: no job, and only the detail changes. From the worktree
+    that ran the scene, or with ``OPTRAY_BENCH_CKPT_DIR`` on its checkpoint folder."""
+    exp = exp_name(name)
+    detail = load_detail(name)
+    _stamp_final_commits(detail, common.checkpoint(exp))
+    common.write_detail(exp, detail)
+    for c in detail["cases"]:
+        print(f"  {c['label']}: {c.get('final_commit')}", flush=True)
+
+
 def write_scene_result(name: str, detail: dict[str, Any]) -> None:
     exp = exp_name(name)
     scenes = {c.label: c.scene for c in scene_cases(name)}
     for c in detail["cases"]:
         c["not_applicable"] = frame_not_applicable(c, scenes[c["label"]])
+    _stamp_final_commits(detail, common.checkpoint(exp))
     common.write_detail(exp, detail)
     cases = detail["cases"]
     prior = common.read_result(exp) or {}
@@ -1508,17 +1559,54 @@ def run_direct(name: str) -> None:
     write_scene_result(name, detail)
 
 
+def job_changes_since(commit: str) -> list[str]:
+    """What moved in ``JOB_SOURCES`` after ``commit``: commits not in ``NO_NUMBER_CHANGE``, an edit not committed, or
+    that git cannot tell. Empty when the final's job is the job now."""
+    log = common._git("log", "--full-history", "--no-merges", "--format=%H", f"{commit}..HEAD", "--", *JOB_SOURCES)
+    status = common._git("status", "--porcelain", "--", *JOB_SOURCES)
+    if log is None or status is None:
+        return [f"git cannot compare {commit}"]
+    return [*(c[:10] for c in log.split() if c not in NO_NUMBER_CHANGE), *(["uncommitted edit"] if status else [])]
+
+
+def timed_refusals(name: str, detail: dict[str, Any]) -> list[str]:
+    """Why an official run must not start on this result (module docstring): empty when it may."""
+    known = {c.label for c in scene_cases(name)}
+    have = {c["label"] for c in detail["cases"] if c.get("final")}
+    out = []
+    if known - have:
+        out.append(f"no final combination for {sorted(known - have)}: run --accuracy")
+    if have - known:
+        out.append(f"cases the scene does not have: {sorted(have - known)}")
+    for c in detail["cases"]:
+        commit = c.get("final_commit")
+        if commit is None:
+            out.append(f"{c['label']}: no final_commit: run --stamp")
+            continue
+        changed = job_changes_since(commit)
+        if changed:
+            out.append(f"{c['label']}: final from {commit[:10]}, job files changed since: {changed}")
+    return out
+
+
 def run_timed(name: str, workers: int | None) -> None:
     """Only the final combination, ``TIMED_RUNS`` cold runs per case, through ``timed_section`` (preamble rule 7)."""
     detail = load_detail(name)
     if not detail["cases"]:
         raise SystemExit(f"{name}: no final combination yet: run --accuracy first")
+    refusals = timed_refusals(name, detail)
+    if refusals and common.official():
+        raise SystemExit(f"{name}: an official run refuses this result: " + "; ".join(refusals))
+    for text in refusals:
+        print(f"  not official, going on: {text}", flush=True)
     cases = {c.label: c for c in scene_cases(name)}
     per_case: list[dict[str, Any]] = []
     with common.timed_section() as rec, common.cpu_slots(1):
         for entry in detail["cases"]:
+            case = cases.get(entry["label"])
+            if case is None or not entry.get("final"):
+                continue
             config = replace(config_from(entry["final"]), workers=workers)
-            case = cases[entry["label"]]
             first = len(rec.samples_ms)
             for _ in range(1 if common.quick() else TIMED_RUNS):
                 with rec.sample():
@@ -1535,6 +1623,7 @@ def run_timed(name: str, workers: int | None) -> None:
                     "n_nodes": result.n_nodes,
                     "n_replays": result.n_replays,
                     "workers": workers or wfft.fft_threads(),
+                    "final_commit": entry.get("final_commit"),
                 }
             )
             print(f"  timed {entry['label']}: {max(samples) / 1e3:.1f} s {result.seconds}", flush=True)
@@ -1549,12 +1638,26 @@ def run_timed(name: str, workers: int | None) -> None:
     criteria.append(
         common.Criterion("완성 시간", worst["max_ms"] / 1e3, LIMIT_S, "<=", case=worst["label"], unit="s", note=note)
     )
-    good = common.official() and all(c.passed for c in criteria) and bool(prior.get("negative_controls"))
-    verdict = "미완료" if not good else ("복구" if _recovery(detail) else "합격")
+    failed = [c.name for c in criteria if not c.passed]
+    if not common.official() or (not failed and not prior.get("negative_controls")):
+        verdict = "미완료"
+    elif failed:
+        verdict = "사용자 보고"  # plan row E2, RK2: measured and out of reach, not still to do
+    else:
+        verdict = "복구" if _recovery(detail) else "합격"
+    summary = (
+        f"{name}: 최종 조합 시간 측정 ({'공식' if common.official() else '잠정'}), 최악 {worst['max_ms'] / 1e3:.1f} s"
+    )
+    notes = prior.get("notes_ko", [])
+    if verdict == "사용자 보고":
+        missed = "60 s 불가, " if worst["max_ms"] / 1e3 > LIMIT_S else ""
+        summary += f". {missed}기준 미달: {', '.join(failed)}. 표는 timing.per_case와 notes_ko"
+        table = "; ".join(f"{c['label']} {c['max_ms'] / 1e3:.1f} s" for c in per_case)
+        notes = [*(n for n in notes if not n.startswith(TIMED_TABLE)), f"{TIMED_TABLE} {table}"]
     common.write_result(
         exp,
         verdict,
-        f"{name}: 최종 조합 시간 측정 ({'공식' if common.official() else '잠정'}), 최악 {worst['max_ms'] / 1e3:.1f} s",
+        summary,
         criteria,
         recovery=prior.get("recovery", []),
         proposals=prior.get("proposals", {}),
@@ -1562,7 +1665,7 @@ def run_timed(name: str, workers: int | None) -> None:
         checked_range=prior.get("checked_range", {}),
         timing=rec.timing(per_case=per_case),
         params=prior.get("params", {}),
-        notes_ko=prior.get("notes_ko", []),
+        notes_ko=notes,
     )
 
 
@@ -1744,6 +1847,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--direct", action="store_true")
     parser.add_argument("--timed", action="store_true")
     parser.add_argument("--workers", type=int, help="--timed: job threads, 4 by default in an official section")
+    parser.add_argument("--stamp", action="store_true", help="final_commit from the checkpoints: no job")
     parser.add_argument("--one")
     parser.add_argument("--proof", action="store_true")
     args = parser.parse_args(argv)
@@ -1760,6 +1864,8 @@ def main(argv: list[str] | None = None) -> int:
         run_one(name, args.case or 0, args.one)
     elif args.timed:
         run_timed(name, args.workers)
+    elif args.stamp:
+        stamp_final(name)
     elif args.l5:
         run_l5_measure(name, args.case)
     elif args.adopt_l5:
