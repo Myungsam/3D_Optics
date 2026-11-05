@@ -1664,6 +1664,11 @@ def test_report_marks_a_missing_result_not_run_and_has_no_empty_tables():
         (lambda d: d["env"].update(quick=True), "quick 결과"),
         (lambda d: d["env"].update(checkpoints={"E1a.jsonl": {"hit_commits": ["old"]}}), "이전 커밋의 값"),
         (lambda d: d.update(timing={"official": True, "power": {"source": "battery"}}), "배터리"),
+        (lambda d: d["env"].update(git_commit=None), "커밋 기록이 없음"),
+        (lambda d: d["env"].update(git_dirty=None), "커밋 기록이 없음"),
+        (lambda d: d["env"].update(measured_from={"git_commit": "old", "git_dirty": True}), "재사용한 값이 커밋되지"),
+        (lambda d: d["env"].update(measured_from={"git_commit": None, "git_dirty": False}), "재사용한 값의 커밋 기록"),
+        (lambda d: d.update(timing={"official": False}), "공식 시간 측정 전"),
     ],
 )
 def test_report_names_a_result_that_contradicts_itself(change, message):
@@ -1671,6 +1676,33 @@ def test_report_names_a_result_that_contradicts_itself(change, message):
     edit_result("E1a", lambda d: d["env"].update(git_dirty=False, optray_in_repo=True))
     edit_result("E1a", change)
     assert message in section(report_of(), "2.")
+
+
+def test_an_official_run_keeps_where_its_inherited_numbers_were_measured(monkeypatch):
+    common.write_result("E5", "합격", "요약", [PASSING], **GOOD)
+    edit_result("E5", lambda d: d["env"].update(git_commit="measured", git_dirty=False, time_utc="then"))
+    monkeypatch.setenv("OPTRAY_BENCH_OFFICIAL", "1")
+    common.write_result("E5", "합격", "요약", [PASSING], **GOOD)
+    first = common.read_result("E5")["env"]["measured_from"]
+    assert first == {"git_commit": "measured", "git_dirty": False, "official": False, "time_utc": "then"}
+    common.write_result("E5", "합격", "요약", [PASSING], **GOOD)  # a second drain: still the first run's numbers
+    assert common.read_result("E5")["env"]["measured_from"] == first
+
+
+def test_a_provisional_run_records_no_inherited_source():
+    common.write_result("E5", "합격", "요약", [PASSING], **GOOD)
+    common.write_result("E5", "합격", "요약", [PASSING], **GOOD)
+    assert "measured_from" not in common.read_result("E5")["env"]
+
+
+def test_report_lists_results_outside_the_registry():
+    common.write_result("E2.core", "합격", "구동기 증명", [PASSING], **GOOD)
+    common.write_result("E2x.answers", "미완료", "답", [FAILING])
+    common.write_detail("E2.core", {"rows": []})
+    extra = section(report_of(), "9.")
+    assert "| E2.core | 합격 | 구동기 증명 | 1/1 |" in extra
+    assert "| E2x.answers | 미완료 | 답 | 0/1 |" in extra
+    assert "detail" not in extra
 
 
 def test_report_has_nothing_to_say_about_a_clean_pass():
