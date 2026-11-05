@@ -1,18 +1,8 @@
 {
  "exp": "E2x.S-W-lowtilt",
  "verdict": "미완료",
- "summary_ko": "S-W-lowtilt: 최종 조합 시간 측정 (잠정), 최악 4.6 s",
+ "summary_ko": "S-W-lowtilt: 프레임 1개, 음성 대조 2개. 시간은 잠정, 판정은 공식 측정 뒤 (비차단)",
  "criteria": [
-  {
-   "name": "픽셀 V 허용치 사용률 (세기 ≥ 10 %)",
-   "case": "base",
-   "value": 1.8873791418627732e-13,
-   "limit": 1.0,
-   "op": "<=",
-   "unit": "",
-   "passed": true,
-   "note": ""
-  },
   {
    "name": "세기 rel L2 (조밀 기준)",
    "case": "base",
@@ -54,56 +44,6 @@
    "note": "단일 스레드, 잠정"
   },
   {
-   "name": "중심 V vs 조밀 기준",
-   "case": "",
-   "value": 0.0,
-   "limit": 1.0,
-   "op": "<=",
-   "unit": "",
-   "passed": true,
-   "note": "V 1.0000, 기준 1.0000"
-  },
-  {
-   "name": "세기 가중 V vs 조밀 기준",
-   "case": "",
-   "value": 1.1102230246251564e-14,
-   "limit": 1.0,
-   "op": "<=",
-   "unit": "",
-   "passed": true,
-   "note": "V 1.0000, 기준 1.0000"
-  },
-  {
-   "name": "면적 V vs 조밀 기준",
-   "case": "",
-   "value": 1.1102230246251564e-14,
-   "limit": 1.0,
-   "op": "<=",
-   "unit": "",
-   "passed": true,
-   "note": "V_area 1.0000, 기준 1.0000"
-  },
-  {
-   "name": "기준 자체 수렴, V",
-   "case": "",
-   "value": 2.220446049250313e-16,
-   "limit": 0.002,
-   "op": "<=",
-   "unit": "",
-   "passed": true,
-   "note": "발광점 321 × 3 대비"
-  },
-  {
-   "name": "표 격자 픽셀 V 사용률",
-   "case": "",
-   "value": 1.8873791418627732e-13,
-   "limit": 1.0,
-   "op": "<=",
-   "unit": "",
-   "passed": true,
-   "note": ""
-  },
-  {
    "name": "표 격자 세기 rel L2",
    "case": "",
    "value": 0.0028191909042087587,
@@ -132,16 +72,6 @@
    "unit": "",
    "passed": true,
    "note": ""
-  },
-  {
-   "name": "완성 시간",
-   "case": "base",
-   "value": 4.607111499994062,
-   "limit": 60.0,
-   "op": "<=",
-   "unit": "s",
-   "passed": true,
-   "note": "5회 최대값, 잠정 단일 스레드"
   }
  ],
  "recovery": [],
@@ -311,6 +241,9 @@
      "replay": 0.6174060000339523,
      "compose": 0.6774211007868871,
      "total": 1.693756900029257
+    },
+    "not_applicable": {
+     "v_pixel_usage": "두 팔이 한 경로다(모든 픽셀, 발광점, 파장에서 OPD 0): 어떤 표본으로도 V = 1"
     }
    }
   ],
@@ -769,10 +702,11 @@
  "notes_ko": [
   "시간은 lead drain 전까지 잠정(단일 스레드).",
   "기준점과 최종 조합은 펼친 거울 경로(accel.straight_path, 계획 표에 없는 속도 조치)를 쓴다. --brute가 surface_op.ray 대비를 닫는다.",
+  "픽셀 V, base: 해당 없음. 두 팔이 한 경로다(모든 픽셀, 발광점, 파장에서 OPD 0): 어떤 표본으로도 V = 1",
   "비차단. 세 질문의 답은 E2x.answers."
  ],
  "env": {
-  "git_commit": "c4d80d6d02fbb423a62082457b72cccc16a5644f",
+  "git_commit": "5f7eaed48eeb0b761bc98e86e2e771dd85b3032f",
   "git_dirty": false,
   "python": "3.12.10",
   "numpy": "2.5.4",
@@ -787,47 +721,47 @@
   "cpu_logical": 8,
   "cpu_physical": 8,
   "ram_total_gb": 31.51043701171875,
-  "ram_available_gb": 8.76409912109375,
+  "ram_available_gb": 16.067798614501953,
   "power": {
    "source": "AC",
    "battery_percent": 77
   },
   "cpu_other": {
-   "others_pct": 82.20967331478771,
+   "others_pct": 71.3250347613028,
    "window_s": 0.5,
-   "n_processes": 960,
-   "n_denied": 4,
+   "n_processes": 786,
+   "n_denied": 1,
    "top": [
     {
-     "pid": 56956,
+     "pid": 54520,
      "name": "python.exe",
-     "pct": 9.423514899639503
+     "pct": 12.357436900020708
     },
     {
-     "pid": 34988,
+     "pid": 57440,
      "name": "python.exe",
-     "pct": 8.919939807822738
+     "pct": 12.329081616474982
     },
     {
-     "pid": 48628,
+     "pid": 28624,
      "name": "python.exe",
-     "pct": 7.931445310174044
+     "pct": 12.244940988657905
     },
     {
-     "pid": 61388,
+     "pid": 11340,
      "name": "python.exe",
-     "pct": 7.645822731283116
+     "pct": 12.23988075544674
     },
     {
-     "pid": 46196,
+     "pid": 3248,
      "name": "python.exe",
-     "pct": 7.574334256676236
+     "pct": 12.167924929501643
     }
    ]
   },
   "quick": false,
   "official": false,
-  "time_utc": "2026-11-04T21:13:32+00:00",
+  "time_utc": "2026-11-05T00:49:50+00:00",
   "checkpoints": {}
  }
 }
