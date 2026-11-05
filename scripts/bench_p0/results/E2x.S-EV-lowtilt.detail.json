@@ -394,195 +394,35 @@
     {
      "factor": "det_n",
      "value": 512,
-     "config": {
-      "field_n": 512,
-      "det_n": 512,
-      "levels": [
-       "L2",
-       "L4"
-      ],
-      "delta_sigma_div": 1.0,
-      "n_sigma": null,
-      "n_env": null,
-      "m": [
-       31,
-       3
-      ],
-      "surface_model": "straight",
-      "promote": true,
-      "order": 3,
-      "defect": null,
-      "allow_tilt_violation": false,
-      "lut_per_fwhm": 64
-     },
      "det_n": 512,
-     "n_sigma": 1,
-     "n_sigma_rule": 1,
-     "n_nodes": 1,
-     "m": [
-      31,
-      3
-     ],
-     "rule": {
-      "x": {
-       "m": 25,
-       "u": 1.8115065587926382,
-       "s_over_w": 5.2249297535205805,
-       "m_quad": 15,
-       "m_coherence": 25,
-       "m_shift": 16,
-       "m_local": 11
-      },
-      "y": {
-       "m": 3,
-       "u": 0.00018156865538395976,
-       "s_over_w": 0.052249297538613536,
-       "m_quad": 3,
-       "m_coherence": 0,
-       "m_shift": 0,
-       "m_local": 1
-      },
-      "w_detector_mm": 0.41952717135058626
-     },
-     "d_max": {},
-     "field_tilt_rad": 0.4920554811980482,
-     "field_dx_mm": 0.00830118458346184,
-     "n_replays": 184,
-     "n_builds": 2,
-     "seconds": {
-      "plan_paths": 0.09199440001975745,
-      "build": 0.2840908000944182,
-      "trace": 1.2712838997831568,
-      "nyquist": 0.7240784999448806,
-      "lut": 1.100008375942707e-06,
-      "input": 1.6612784005701542,
-      "replay": 7.153315000818111,
-      "compose": 8.518040599301457,
-      "total": 20.241234299959615
-     },
-     "warnings": {},
-     "defects": [],
-     "rejected": [],
-     "zero_mutual": false,
-     "intensity_untrusted": false,
-     "interp_hits": 186,
-     "interp_misses": 2,
-     "tau_residual_um": 6.250139706654371e-06,
-     "score": {
-      "i_rel_l2_ref": 0.0010415204644489784,
-      "v_pixel_usage": 0.16309965400422524,
-      "v_pixel_max_err": 0.0028317402087035815,
-      "v_pixel_n": 315,
-      "v_pixel_usage_dim": 0.16309965400422524,
-      "v_pixel_lit_max": 0.9881712339608592,
-      "v_pixel_lit_max_ref": 0.9881709271911254,
-      "v_area": 0.6816838327363047,
-      "v_area_ref": 0.6809444868133931,
-      "v_area_ref_1d": 0.6853920943161054,
-      "v_area_usage": 0.054288267048866946
-     },
-     "wall_s": 20.241234299959615,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
      "change": {
-      "i_rel_l2": 0.0,
-      "v_usage": 0.0,
-      "v_max_err": 0.0
+      "i_rel_l2": 6.385573389887724e-08,
+      "v_usage": 2.9138964785865435e-06,
+      "v_max_err": 5.0419756147945805e-08,
+      "area_usage": 2.6023059248529234e-08
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.000199689998423187,
+      "i_rel_l2_fourier": 6.200573539972631e-08
      }
     },
     {
      "factor": "det_n",
      "value": 256,
-     "config": {
-      "field_n": 512,
-      "det_n": 256,
-      "levels": [
-       "L2",
-       "L4"
-      ],
-      "delta_sigma_div": 1.0,
-      "n_sigma": null,
-      "n_env": null,
-      "m": [
-       31,
-       3
-      ],
-      "surface_model": "straight",
-      "promote": true,
-      "order": 3,
-      "defect": null,
-      "allow_tilt_violation": false,
-      "lut_per_fwhm": 64
-     },
      "det_n": 256,
-     "n_sigma": 1,
-     "n_sigma_rule": 1,
-     "n_nodes": 1,
-     "m": [
-      31,
-      3
-     ],
-     "rule": {
-      "x": {
-       "m": 25,
-       "u": 1.8115065587926382,
-       "s_over_w": 5.224929761271898,
-       "m_quad": 15,
-       "m_coherence": 25,
-       "m_shift": 16,
-       "m_local": 11
-      },
-      "y": {
-       "m": 3,
-       "u": 0.00018156865538395976,
-       "s_over_w": 0.05224929761612671,
-       "m_quad": 3,
-       "m_coherence": 0,
-       "m_shift": 0,
-       "m_local": 1
-      },
-      "w_detector_mm": 0.4195271707282069
-     },
-     "d_max": {},
-     "field_tilt_rad": 0.4920554811980482,
-     "field_dx_mm": 0.00830118458346184,
-     "n_replays": 184,
-     "n_builds": 2,
-     "seconds": {
-      "plan_paths": 0.1038759999210015,
-      "build": 0.290106900036335,
-      "trace": 0.07873739930801094,
-      "nyquist": 0.7396309999749064,
-      "lut": 1.100008375942707e-06,
-      "input": 1.6600055989110842,
-      "replay": 7.1575783006846905,
-      "compose": 3.4958824993809685,
-      "total": 13.676484699943103
-     },
-     "warnings": {},
-     "defects": [],
-     "rejected": [],
-     "zero_mutual": false,
-     "intensity_untrusted": false,
-     "interp_hits": 186,
-     "interp_misses": 2,
-     "tau_residual_um": 6.250139706654371e-06,
-     "score": {
-      "i_rel_l2_ref": 0.0010415204644489784,
-      "v_pixel_usage": 0.16309965400422524,
-      "v_pixel_max_err": 0.0028317402087035815,
-      "v_pixel_n": 315,
-      "v_pixel_usage_dim": 0.16309965400422524,
-      "v_pixel_lit_max": 0.9881712339608592,
-      "v_pixel_lit_max_ref": 0.9881709271911254,
-      "v_area": 0.6816838324635522,
-      "v_area_ref": 0.6809444868133931,
-      "v_area_ref_1d": 0.6853920943161054,
-      "v_area_usage": 0.054288247021354236
-     },
-     "wall_s": 13.676484699943103,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
      "change": {
-      "i_rel_l2": 0.0,
-      "v_usage": 0.0,
-      "v_max_err": 0.0
+      "i_rel_l2": 3.6144419984526e-07,
+      "v_usage": 3.9670529109354845e-06,
+      "v_max_err": 6.514129258228252e-08,
+      "area_usage": 6.01727626792318e-09
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.0008439097393796554,
+      "i_rel_l2_fourier": 8.189756909446221e-08
      }
     },
     {
@@ -779,7 +619,28 @@
       "v_max_err": 0.005486321602484523
      }
     }
-   ]
+   ],
+   "det_controls": [
+    {
+     "title": "16²",
+     "failed": true,
+     "det_n": 16,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
+     "change": {
+      "i_rel_l2": 0.019614355039226077,
+      "v_usage": 0.818354756606046,
+      "v_max_err": 0.014144526252169554,
+      "area_usage": 0.00046242779727178403
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.1630937435343879,
+      "i_rel_l2_fourier": 0.05489513799160653
+     }
+    }
+   ],
+   "not_applicable_rows": [],
+   "not_applicable": {}
   }
  ],
  "negatives": [

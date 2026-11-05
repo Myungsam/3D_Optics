@@ -4,16 +4,6 @@
  "summary_ko": "S-W: 프레임 1개, 음성 대조 2개. 시간은 잠정, 판정은 공식 측정 뒤 (비차단, 기준 미달 있음: criteria)",
  "criteria": [
   {
-   "name": "픽셀 V 허용치 사용률 (세기 ≥ 10 %)",
-   "case": "base",
-   "value": 1.4432899320126992e-13,
-   "limit": 1.0,
-   "op": "<=",
-   "unit": "",
-   "passed": true,
-   "note": ""
-  },
-  {
    "name": "세기 rel L2 (조밀 기준)",
    "case": "base",
    "value": 0.0032064829027971175,
@@ -32,56 +22,6 @@
    "unit": "s",
    "passed": false,
    "note": "단일 스레드, 잠정"
-  },
-  {
-   "name": "중심 V vs 조밀 기준",
-   "case": "",
-   "value": 0.0,
-   "limit": 1.0,
-   "op": "<=",
-   "unit": "",
-   "passed": true,
-   "note": "V 1.0000, 기준 1.0000"
-  },
-  {
-   "name": "세기 가중 V vs 조밀 기준",
-   "case": "",
-   "value": 1.1102230246251567e-14,
-   "limit": 1.0,
-   "op": "<=",
-   "unit": "",
-   "passed": true,
-   "note": "V 1.0000, 기준 1.0000"
-  },
-  {
-   "name": "면적 V vs 조밀 기준",
-   "case": "",
-   "value": 1.1102230246251567e-14,
-   "limit": 1.0,
-   "op": "<=",
-   "unit": "",
-   "passed": true,
-   "note": "V_area 1.0000, 기준 1.0000"
-  },
-  {
-   "name": "기준 자체 수렴, V",
-   "case": "",
-   "value": 4.440892098500626e-16,
-   "limit": 0.002,
-   "op": "<=",
-   "unit": "",
-   "passed": true,
-   "note": "발광점 321 × 3 대비"
-  },
-  {
-   "name": "표 격자 픽셀 V 사용률",
-   "case": "",
-   "value": 1.4432899320126992e-13,
-   "limit": 1.0,
-   "op": "<=",
-   "unit": "",
-   "passed": true,
-   "note": ""
   },
   {
    "name": "표 격자 세기 rel L2",
@@ -228,6 +168,9 @@
      "replay": 99.86628040031064,
      "compose": 33.79802409908734,
      "total": 238.19194490008522
+    },
+    "not_applicable": {
+     "v_pixel_usage": "두 팔이 한 경로다(모든 픽셀, 발광점, 파장에서 OPD 0): 어떤 표본으로도 V = 1"
     }
    }
   ],
@@ -698,10 +641,11 @@
  "notes_ko": [
   "시간은 lead drain 전까지 잠정(단일 스레드).",
   "기준점과 최종 조합은 펼친 거울 경로(accel.straight_path, 계획 표에 없는 속도 조치)를 쓴다. --brute가 surface_op.ray 대비를 닫는다.",
+  "픽셀 V, base: 해당 없음. 두 팔이 한 경로다(모든 픽셀, 발광점, 파장에서 OPD 0): 어떤 표본으로도 V = 1",
   "비차단. 세 질문의 답은 E2x.answers."
  ],
  "env": {
-  "git_commit": "c4d80d6d02fbb423a62082457b72cccc16a5644f",
+  "git_commit": "5f7eaed48eeb0b761bc98e86e2e771dd85b3032f",
   "git_dirty": false,
   "python": "3.12.10",
   "numpy": "2.5.4",
@@ -716,47 +660,47 @@
   "cpu_logical": 8,
   "cpu_physical": 8,
   "ram_total_gb": 31.51043701171875,
-  "ram_available_gb": 8.79336929321289,
+  "ram_available_gb": 16.05154800415039,
   "power": {
    "source": "AC",
    "battery_percent": 77
   },
   "cpu_other": {
-   "others_pct": 75.25633555366417,
+   "others_pct": 73.95925118376286,
    "window_s": 0.5,
-   "n_processes": 952,
-   "n_denied": 1,
+   "n_processes": 788,
+   "n_denied": 0,
    "top": [
     {
-     "pid": 48304,
+     "pid": 57440,
      "name": "python.exe",
-     "pct": 10.94944434542799
+     "pct": 12.437827776537443
     },
     {
-     "pid": 40224,
+     "pid": 54520,
      "name": "python.exe",
-     "pct": 10.880457918015267
+     "pct": 12.417295946047908
     },
     {
-     "pid": 61388,
+     "pid": 3248,
      "name": "python.exe",
-     "pct": 10.828498001267358
+     "pct": 12.324575347081547
     },
     {
-     "pid": 34988,
+     "pid": 28624,
      "name": "python.exe",
-     "pct": 10.740109622500075
+     "pct": 12.206022998178595
     },
     {
-     "pid": 46196,
+     "pid": 11340,
      "name": "python.exe",
-     "pct": 10.588893958844935
+     "pct": 12.129842886072883
     }
    ]
   },
   "quick": false,
   "official": false,
-  "time_utc": "2026-11-04T21:09:55+00:00",
+  "time_utc": "2026-11-05T00:50:04+00:00",
   "checkpoints": {}
  }
 }

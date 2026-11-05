@@ -1,7 +1,7 @@
 {
  "exp": "E2x.answers",
  "verdict": "사용자 보고",
- "summary_ko": "AC-34는 S-EV′, S-W′ 권장. 재구축은 S-EV, S-W에서만 이김. S-EV′ 픽셀 값 수정 권장. S-LI 결함 2건 수정됨 (비차단)",
+ "summary_ko": "AC-34는 S-EV′, S-W′ 권장. 재구축은 S-EV, S-W에서만 이김. S-EV′ 픽셀 값 수정 권장. S-LI 결함 수정됨 (비차단)",
  "criteria": [
   {
    "name": "입력 기울기 규칙",
@@ -1055,7 +1055,7 @@
   "재구축의 S-LI 세기는 replay와 1.9e-04로 같지만 mutual은 2.8e-02 다르다(V 0.99986): 팔마다 입력 평면이 달라 point_field의 피스톤이 상쇄되지 않는 것으로 추정한다(k·x_e²/2·(1/150 − 1/250)와 크기가 맞는다, 별도 시험 안 함). 재구축을 제품 경로로 쓴다면 고쳐야 한다."
  ],
  "env": {
-  "git_commit": "c4d80d6d02fbb423a62082457b72cccc16a5644f",
+  "git_commit": "5f7eaed48eeb0b761bc98e86e2e771dd85b3032f",
   "git_dirty": false,
   "python": "3.12.10",
   "numpy": "2.5.4",
@@ -1070,47 +1070,47 @@
   "cpu_logical": 8,
   "cpu_physical": 8,
   "ram_total_gb": 31.51043701171875,
-  "ram_available_gb": 8.270111083984375,
+  "ram_available_gb": 16.025142669677734,
   "power": {
    "source": "AC",
    "battery_percent": 77
   },
   "cpu_other": {
-   "others_pct": 84.88281693417812,
+   "others_pct": 71.65975455408493,
    "window_s": 0.5,
-   "n_processes": 960,
-   "n_denied": 4,
+   "n_processes": 790,
+   "n_denied": 0,
    "top": [
     {
-     "pid": 48628,
+     "pid": 28624,
      "name": "python.exe",
-     "pct": 9.99018215153129
+     "pct": 12.404237209598437
     },
     {
-     "pid": 34988,
+     "pid": 54520,
      "name": "python.exe",
-     "pct": 9.509605053837266
+     "pct": 12.397103989494177
     },
     {
-     "pid": 22864,
+     "pid": 11340,
      "name": "python.exe",
-     "pct": 9.41655916240962
+     "pct": 12.227637366590391
     },
     {
-     "pid": 22796,
+     "pid": 57440,
      "name": "python.exe",
-     "pct": 9.349694331058442
+     "pct": 12.221179786883734
     },
     {
-     "pid": 40140,
+     "pid": 3248,
      "name": "python.exe",
-     "pct": 9.224032704433126
+     "pct": 12.196004300870007
     }
    ]
   },
   "quick": false,
   "official": false,
-  "time_utc": "2026-11-04T21:16:41+00:00",
+  "time_utc": "2026-11-05T00:50:12+00:00",
   "checkpoints": {}
  }
 }

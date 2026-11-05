@@ -381,187 +381,35 @@
     {
      "factor": "det_n",
      "value": 512,
-     "config": {
-      "field_n": 512,
-      "det_n": 512,
-      "levels": [
-       "L2",
-       "L4"
-      ],
-      "delta_sigma_div": 1.0,
-      "n_sigma": null,
-      "n_env": null,
-      "m": [
-       31,
-       3
-      ],
-      "surface_model": "straight",
-      "promote": true,
-      "order": 3,
-      "defect": null,
-      "allow_tilt_violation": false,
-      "lut_per_fwhm": 64
-     },
      "det_n": 512,
-     "n_sigma": 1,
-     "n_sigma_rule": 1,
-     "n_nodes": 1,
-     "m": [
-      31,
-      3
-     ],
-     "rule": {
-      "x": {
-       "m": 15,
-       "u": 2.7686239045600436e-08,
-       "s_over_w": 4.76727167292027,
-       "m_quad": 15,
-       "m_coherence": 0,
-       "m_shift": 15,
-       "m_local": 10
-      },
-      "y": {
-       "m": 3,
-       "u": 3.9656077164190206e-08,
-       "s_over_w": 0.04767271673247851,
-       "m_quad": 3,
-       "m_coherence": 0,
-       "m_shift": 0,
-       "m_local": 1
-      },
-      "w_detector_mm": 0.41952717135058626
-     },
-     "d_max": {},
-     "field_tilt_rad": 0.4920554811980482,
-     "field_dx_mm": 0.00830118458346184,
-     "n_replays": 184,
-     "n_builds": 2,
-     "seconds": {
-      "plan_paths": 0.09322599996812642,
-      "build": 0.28357680002227426,
-      "trace": 1.2701095001539215,
-      "nyquist": 0.7284396999748424,
-      "lut": 1.00000761449337e-06,
-      "input": 1.6781299995491281,
-      "replay": 7.214155699242838,
-      "compose": 8.584447299828753,
-      "total": 20.386839300044812
-     },
-     "warnings": {},
-     "defects": [],
-     "rejected": [],
-     "zero_mutual": false,
-     "intensity_untrusted": false,
-     "interp_hits": 186,
-     "interp_misses": 2,
-     "tau_residual_um": 6.250139706654371e-06,
-     "score": {
-      "i_rel_l2_ref": 0.0005706520169207017,
-      "v_pixel_usage": 1.8873791418627732e-13,
-      "v_pixel_max_err": 3.774758283725532e-15,
-      "v_pixel_n": 331,
-      "v_pixel_usage_dim": 3.38618022510675e-13,
-      "v_pixel_lit_max": 1.0000000000000004,
-      "v_pixel_lit_max_ref": 1.0000000000000036
-     },
-     "wall_s": 20.386839300044812,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
      "change": {
-      "i_rel_l2": 0.0,
-      "v_usage": 0.0,
-      "v_max_err": 0.0
+      "i_rel_l2": 6.910386793918374e-08,
+      "v_usage": 4.996003610813207e-14,
+      "v_max_err": 9.992007221626409e-16,
+      "area_usage": 2.2204460492503128e-14
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.0001730911180329927,
+      "i_rel_l2_fourier": 6.856383271134297e-08
      }
     },
     {
      "factor": "det_n",
      "value": 256,
-     "config": {
-      "field_n": 512,
-      "det_n": 256,
-      "levels": [
-       "L2",
-       "L4"
-      ],
-      "delta_sigma_div": 1.0,
-      "n_sigma": null,
-      "n_env": null,
-      "m": [
-       31,
-       3
-      ],
-      "surface_model": "straight",
-      "promote": true,
-      "order": 3,
-      "defect": null,
-      "allow_tilt_violation": false,
-      "lut_per_fwhm": 64
-     },
      "det_n": 256,
-     "n_sigma": 1,
-     "n_sigma_rule": 1,
-     "n_nodes": 1,
-     "m": [
-      31,
-      3
-     ],
-     "rule": {
-      "x": {
-       "m": 15,
-       "u": 2.7686239045600436e-08,
-       "s_over_w": 4.767271679992641,
-       "m_quad": 15,
-       "m_coherence": 0,
-       "m_shift": 15,
-       "m_local": 10
-      },
-      "y": {
-       "m": 3,
-       "u": 3.9656077164190206e-08,
-       "s_over_w": 0.04767271680320222,
-       "m_quad": 3,
-       "m_coherence": 0,
-       "m_shift": 0,
-       "m_local": 1
-      },
-      "w_detector_mm": 0.4195271707282069
-     },
-     "d_max": {},
-     "field_tilt_rad": 0.4920554811980482,
-     "field_dx_mm": 0.00830118458346184,
-     "n_replays": 184,
-     "n_builds": 2,
-     "seconds": {
-      "plan_paths": 0.09378670004662126,
-      "build": 0.2837613000301644,
-      "trace": 0.1324005003552884,
-      "nyquist": 0.7228811000240967,
-      "lut": 1.300009898841381e-06,
-      "input": 1.6824463005177677,
-      "replay": 7.275448100059293,
-      "compose": 3.5740270010428503,
-      "total": 13.917291199904867
-     },
-     "warnings": {},
-     "defects": [],
-     "rejected": [],
-     "zero_mutual": false,
-     "intensity_untrusted": false,
-     "interp_hits": 186,
-     "interp_misses": 2,
-     "tau_residual_um": 6.250139706654371e-06,
-     "score": {
-      "i_rel_l2_ref": 0.0005706520169207017,
-      "v_pixel_usage": 1.8873791418627732e-13,
-      "v_pixel_max_err": 3.774758283725532e-15,
-      "v_pixel_n": 331,
-      "v_pixel_usage_dim": 3.38618022510675e-13,
-      "v_pixel_lit_max": 1.0000000000000004,
-      "v_pixel_lit_max_ref": 1.0000000000000036
-     },
-     "wall_s": 13.917291199904867,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
      "change": {
-      "i_rel_l2": 0.0,
-      "v_usage": 0.0,
-      "v_max_err": 0.0
+      "i_rel_l2": 3.389415807901289e-07,
+      "v_usage": 6.66133814775094e-14,
+      "v_max_err": 1.3322676295501878e-15,
+      "area_usage": 1.1102230246251564e-14
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.0007202720055527334,
+      "i_rel_l2_fourier": 8.323782344334843e-08
      }
     },
     {
@@ -657,7 +505,30 @@
       "v_max_err": 7.771561172376096e-16
      }
     }
-   ]
+   ],
+   "det_controls": [
+    {
+     "title": "16²",
+     "failed": true,
+     "det_n": 16,
+     "no_job": true,
+     "kernel": "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)",
+     "change": {
+      "i_rel_l2": 0.013992500064959237,
+      "v_usage": 0.4906842846725712,
+      "v_max_err": 0.009813685693451424,
+      "area_usage": 1.1102230246251564e-14
+     },
+     "other_kernels": {
+      "i_rel_l2_bilinear": 0.13443190237610061,
+      "i_rel_l2_fourier": 0.05396833091663385
+     }
+    }
+   ],
+   "not_applicable_rows": [],
+   "not_applicable": {
+    "v_pixel_usage": "두 팔이 한 경로다(모든 픽셀, 발광점, 파장에서 OPD 0): 어떤 표본으로도 V = 1"
+   }
   }
  ],
  "negatives": [

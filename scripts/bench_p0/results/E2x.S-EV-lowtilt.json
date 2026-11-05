@@ -1,7 +1,7 @@
 {
  "exp": "E2x.S-EV-lowtilt",
  "verdict": "미완료",
- "summary_ko": "S-EV-lowtilt: 최종 조합 시간 측정 (잠정), 최악 9.1 s",
+ "summary_ko": "S-EV-lowtilt: 프레임 1개, 음성 대조 2개. 시간은 잠정, 판정은 공식 측정 뒤 (비차단)",
  "criteria": [
   {
    "name": "픽셀 V 허용치 사용률 (세기 ≥ 10 %)",
@@ -182,16 +182,6 @@
    "unit": "",
    "passed": true,
    "note": ""
-  },
-  {
-   "name": "완성 시간",
-   "case": "base",
-   "value": 9.089427900034934,
-   "limit": 60.0,
-   "op": "<=",
-   "unit": "s",
-   "passed": true,
-   "note": "5회 최대값, 잠정 단일 스레드"
   }
  ],
  "recovery": [],
@@ -366,7 +356,8 @@
      "replay": 1.007284800405614,
      "compose": 1.0998270988930017,
      "total": 2.6074613999808207
-    }
+    },
+    "not_applicable": {}
    }
   ],
   "rev": "e2-2",
@@ -863,7 +854,7 @@
   "비차단. 세 질문의 답은 E2x.answers."
  ],
  "env": {
-  "git_commit": "c4d80d6d02fbb423a62082457b72cccc16a5644f",
+  "git_commit": "5f7eaed48eeb0b761bc98e86e2e771dd85b3032f",
   "git_dirty": false,
   "python": "3.12.10",
   "numpy": "2.5.4",
@@ -878,47 +869,47 @@
   "cpu_logical": 8,
   "cpu_physical": 8,
   "ram_total_gb": 31.51043701171875,
-  "ram_available_gb": 8.241508483886719,
+  "ram_available_gb": 16.169418334960938,
   "power": {
    "source": "AC",
    "battery_percent": 77
   },
   "cpu_other": {
-   "others_pct": 66.35630700745533,
+   "others_pct": 72.17440473940592,
    "window_s": 0.5,
-   "n_processes": 950,
-   "n_denied": 13,
+   "n_processes": 788,
+   "n_denied": 0,
    "top": [
     {
-     "pid": 48628,
+     "pid": 54520,
      "name": "python.exe",
-     "pct": 8.15171659170258
+     "pct": 12.221793354889986
     },
     {
-     "pid": 46196,
+     "pid": 3248,
      "name": "python.exe",
-     "pct": 7.8570205943027
+     "pct": 12.218619457289165
     },
     {
-     "pid": 34988,
+     "pid": 28624,
      "name": "python.exe",
-     "pct": 7.7530107221163505
+     "pct": 12.135612494708907
     },
     {
-     "pid": 61388,
+     "pid": 57440,
      "name": "python.exe",
-     "pct": 7.684250765921405
+     "pct": 12.09701051905184
     },
     {
-     "pid": 40224,
+     "pid": 11340,
      "name": "python.exe",
-     "pct": 7.547122912938242
+     "pct": 11.88917112715314
     }
    ]
   },
   "quick": false,
   "official": false,
-  "time_utc": "2026-11-04T21:11:44+00:00",
+  "time_utc": "2026-11-05T00:49:35+00:00",
   "checkpoints": {}
  }
 }
