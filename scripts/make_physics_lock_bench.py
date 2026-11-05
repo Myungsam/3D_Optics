@@ -100,9 +100,18 @@ SHA256 = re.compile(r"[0-9a-f]{64}")
 STATUSES = ("proposed", "not_adopted", "plan")
 DECISION_KEYS = {"date", "who", "text", "target", "sha256"}
 # proposal key prefix (ends with ".") or exact key -> why it is not adopted; kept by hand
+_G0_AC25 = "G0 3.4: the user chose gate C; option B needs bit sharing with trace"
+_G0_AC26 = "G0 3.5: M1 measures again with a beam filling the lens, then x1.5; this value is not final"
 NOT_ADOPTED = {
-    "ac27.": "p0-v-gpu: z fails too on 45-940 and max_normal_rad isn't a bound (7 of 36 seeds over); "
-    "user decides at G0",
+    "ac25.option_b_max_dir": _G0_AC25,
+    "ac25.option_b_max_opl_mm": _G0_AC25,
+    "ac25.option_b_max_pos_mm": _G0_AC25,
+    "ac26.max_opl_rms_waves": _G0_AC26,
+    "ac26.max_opl_waves": _G0_AC26,
+    "ac26.max_pos_mm": _G0_AC26,
+    "ac27.": "G0 3.5: the rim gate narrows on an end-to-end basis, rule designed in M1. p0-v-gpu: z fails too on "
+    "45-940 and max_normal_rad isn't a bound (7 of 36 seeds over)",
+    "ac36.power_recommended": "G0 3.8: the user took a, b, c and d, not a alone",
     "ac38.t0_geometric_limit": "p0-v-preview: doesn't stand",
 }
 # constants that only the plan text states, kept by hand: key -> (source row or section, the text there that states
