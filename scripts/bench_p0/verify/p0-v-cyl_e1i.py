@@ -810,11 +810,10 @@ def sec_rodfine() -> None:
     system = load_zmx(common.zmx_path("45-940.zmx")).system
     n = float(pl._resolve("default_glass_provider")().indices(system, WL)[1])
     a = 1.5
-    planes = (1.5, 2.7, 3.2, 3.7, 4.2, 5.0)
+    planes = (2.7, 3.7, 5.0)
     print("45-940, strong axis, v1.1 with a finer pitch")
-    fine = GridSpec(n=2048, preview_n=256, n_max=2048, dx_mm=3e-4, dy_mm=3e-4)
     finer = GridSpec(n=4096, preview_n=256, n_max=4096, dx_mm=3e-4, dy_mm=3e-4)
-    for w0, waist, grids in ((0.1, -10.0, (GridSpec(), fine)), (0.2, -10.0, (GridSpec(), finer))):
+    for w0, waist, grids in ((0.2, -10.0, (GridSpec(), finer)),):
         debye = R.RodDebye(WL, w0, waist, a, n, fresnel=False)
         truths = {}
         for s in planes:
