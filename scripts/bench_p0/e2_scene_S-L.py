@@ -878,9 +878,9 @@ def notes_of(detail: dict[str, Any], checks: dict[str, Any]) -> list[str]:
         f"V {model['v_model']:.5f} (작업 {model['v_job']:.5f}). "
         "광선 V와의 차이는 두 팔의 자유 공간 곡률 차이로 설명된다. "
         "이 모델은 근축 Gaussian과 광선의 곱이라 회절과 수차의 결합은 없다.",
-        f"드라이버의 음성 대조 '{driver_thin['name']}'은 이 장면에서 잡히지 않는다(ok = {driver_thin['ok']}): "
-        f"{driver_thin['observed']}. 같은 결함을 기준점 대비 세기는 잡는다({thin['i_rel_l2']:.2e} > {i_limit:g}). "
-        "이 행이 남으면 공식 --timed의 합격 쓰기를 write_result가 거부한다: lead 결정 필요.",
+        f"드라이버의 음성 대조 '{driver_thin['name']}' (ok = {driver_thin['ok']}): {driver_thin['observed']}. "
+        f"V ±2 %는 이 결함을 못 잡고 기준점 대비 세기가 잡는다({thin['i_rel_l2']:.2e} > {i_limit:g}). "
+        "이 lane의 첫 결과에서 대조가 V만 읽어 탈락했고, lead 결정으로 드라이버가 세기도 읽는다.",
         "검출 사다리는 드라이버의 detector_row로 판정한다: 작업 없이 기준 맵에서, 표본을 3차 B-스플라인으로 "
         "기준 격자에 "
         f"복원한다. {det_text}. 대조 {det_control}. ¼ 규칙 탈락 단 {det['first_quarter_fail'] or '없음'}"

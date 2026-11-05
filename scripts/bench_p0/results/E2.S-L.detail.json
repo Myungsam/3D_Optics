@@ -384,15 +384,16 @@
       "i_rel_l2_fourier": 4.198351254520221e-05
      }
     }
-   ]
+   ],
+   "not_applicable": {}
   }
  ],
  "negatives": [
   {
-   "name": "렌즈 팔에 얇은 렌즈 모델",
-   "expected": "광선 기준 V에서 2 % 넘게 벗어남",
-   "observed": "얇은 렌즈 모델: V = 0.993",
-   "ok": false
+   "name": "렌즈 팔에 얇은 렌즈 모델, 세기와 V",
+   "expected": "세기 rel L2 > 0.005 또는 V 2 % 초과",
+   "observed": "기준점 대비 세기 rel L2 1.38e-02, V = 0.9926 (기준 0.9845, 0.82%)",
+   "ok": true
   }
  ],
  "scans": [],
