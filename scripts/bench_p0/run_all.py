@@ -39,7 +39,8 @@ class Entry:
 
 
 E2_SCENES = ("S-T", "S-S", "S-D", "S-L", "S-L-B", "S-TS")
-E2X_SCENES = ("S-EV", "S-W", "S-LI")  # results E2x.*, not in the plan's E2 row, non-gating (lane row p0-e2-extra)
+# results E2x.*, not in the plan's E2 row, non-gating (lane row p0-e2-extra); the low-tilt pair is what serves AC-34
+E2X_SCENES = ("S-EV", "S-W", "S-LI", "S-EV-lowtilt", "S-W-lowtilt")
 
 REGISTRY: tuple[Entry, ...] = (
     Entry("E1a", "e1_a_geometry.py"),
