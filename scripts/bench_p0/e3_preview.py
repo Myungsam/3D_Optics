@@ -2090,6 +2090,12 @@ def _timing_criteria(table: dict[str, Any]) -> list[common.Criterion]:
     return out
 
 
+def t0_covers(timing_criteria: Sequence[common.Criterion]) -> bool:
+    """T0 makes the limit, and so does each scene it refuses: ``T1_ONLY_CASES`` have no other preview."""
+    only_t1 = {f"T1 {label}" for label, _ in T1_ONLY_CASES}
+    return all(c.passed for c in timing_criteria if c.case.startswith("T0") or c.case in only_t1)
+
+
 def decide(accuracy_ok: bool, t1_ok: bool, t0_ok: bool, *, official: bool) -> tuple[str, list[str]]:
     """The plan row: T1 passes, else T0 with its badge is the listed recovery, else the user decides. A provisional time
     miss says nothing yet (one thread among 30 lanes is not the budget); an accuracy miss does not depend on the
@@ -2118,7 +2124,7 @@ def write_e3(
     timing_criteria = _timing_criteria(table)
     accuracy_ok = all(c.passed for c in accuracy_criteria)
     t1_ok = all(c.passed for c in timing_criteria if c.case.startswith("T1"))
-    t0_ok = all(c.passed for c in timing_criteria if c.case.startswith("T0"))
+    t0_ok = t0_covers(timing_criteria)
     verdict, recovery = decide(accuracy_ok, t1_ok, t0_ok, official=official)
 
     p95 = {

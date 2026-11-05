@@ -393,10 +393,18 @@ def test_the_scale_is_exactly_one_on_every_other_timed_case():
     assert all(value == 1.0 for rows in scales.values() for value in rows)
 
 
-def test_s_li_update_changes_s_li_only_and_says_where_the_rest_came_from(tmp_path, monkeypatch):
-    for name in ("E3.json", "E3.detail.json"):
-        shutil.copy(common.RESULTS / name, tmp_path / name)
+def _copy_stored(tmp_path, monkeypatch) -> None:
+    """The results folder a copy of E3's, as a run that is not official: only the drain may rewrite an official one."""
+    shutil.copy(common.RESULTS / "E3.detail.json", tmp_path / "E3.detail.json")
+    stored = json.loads((common.RESULTS / "E3.json").read_text(encoding="utf-8"))
+    stored["timing"]["official"] = False
+    stored["verdict"] = "미완료"  # what these numbers read when not official: S-LI is over the limit
+    (tmp_path / "E3.json").write_text(json.dumps(stored, ensure_ascii=False), encoding="utf-8")
     monkeypatch.setenv("OPTRAY_BENCH_RESULTS_DIR", str(tmp_path))
+
+
+def test_s_li_update_changes_s_li_only_and_says_where_the_rest_came_from(tmp_path, monkeypatch):
+    _copy_stored(tmp_path, monkeypatch)
     before = common.read_result("E3")
     keep = before["params"].get("full_run_commit") or before["env"]["git_commit"]
     e3.update_s_li()
@@ -420,9 +428,7 @@ def test_s_li_update_changes_s_li_only_and_says_where_the_rest_came_from(tmp_pat
 
 def _stored_full_run(tmp_path, monkeypatch, *, official):
     """``main`` over stored numbers, nothing timed: the results folder a copy, ``run_timing`` handing back the table."""
-    for name in ("E3.json", "E3.detail.json"):
-        shutil.copy(common.RESULTS / name, tmp_path / name)
-    monkeypatch.setenv("OPTRAY_BENCH_RESULTS_DIR", str(tmp_path))
+    _copy_stored(tmp_path, monkeypatch)
     e3.update_s_li()  # a drain keeps the accuracy of the E3.json it finds: that one must hold S-LI's check
     stored = common.read_result("E3")
     detail = json.loads((tmp_path / "E3.detail.json").read_text(encoding="utf-8"))
@@ -441,6 +447,7 @@ def _stored_full_run(tmp_path, monkeypatch, *, official):
 
 def test_main_writes_a_full_run(tmp_path, monkeypatch):
     stored, detail = _stored_full_run(tmp_path, monkeypatch, official=False)
+    detail["timing"]["S-LI 결상면"]["T1"]["p95_ms"] = 190.0  # T0 refuses it: over the limit, T0 is no recovery
     monkeypatch.setattr(e3, "run_accuracy", lambda: stored["params"]["accuracy"])
     monkeypatch.setattr(e3, "budget_probe", lambda cases: detail["budget_probe"])
     e3.main([])
@@ -466,6 +473,7 @@ def test_main_in_the_drain_keeps_the_accuracy_it_finds_and_times_again(tmp_path,
     e3.main([])
     result = common.read_result("E3")
     assert result["timing"]["official"] is True
+    assert result["verdict"] == "사용자 보고"  # S-LI: T0 refuses it, T1 reads 246 ms against 200
     assert result["params"]["accuracy"]["s_s"] == stored["params"]["accuracy"]["s_s"]
     assert any("S-LI 균형" in c["name"] and c["passed"] for c in result["criteria"])
     assert any(stored["env"]["git_commit"] in note for note in result["notes_ko"])
@@ -668,6 +676,17 @@ def test_timing_runs_t1_alone_on_a_scene_t0_refuses():
 
 
 # --- verdict ----------------------------------------------------------------------------------------------------------
+
+
+def test_t0_covers_only_if_the_scenes_it_refuses_make_the_limit_on_t1() -> None:
+    """S-LI has no T0: T0 refuses it, so its T1 is its only preview. The official run read 246 ms against 200."""
+
+    def rows(*cases: tuple[str, float]) -> list[common.Criterion]:
+        return [common.Criterion("미리보기 p95", value, 200.0, "<=", case=case) for case, value in cases]
+
+    assert e3.t0_covers(rows(("T1 S-L", 887.0), ("T0 S-L", 65.0), ("T1 S-LI 결상면", 190.0)))
+    assert not e3.t0_covers(rows(("T1 S-L", 887.0), ("T0 S-L", 65.0), ("T1 S-LI 결상면", 246.0)))
+    assert not e3.t0_covers(rows(("T1 S-L", 100.0), ("T0 S-L", 201.0), ("T1 S-LI 결상면", 190.0)))
 
 
 @pytest.mark.parametrize(
