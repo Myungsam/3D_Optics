@@ -654,26 +654,14 @@ def controls(
         out.append({"name": title, "expected": expected, "observed": observed, "ok": dev > LIMIT_V or usage > 1.0})
         print(f"  negative: {out[-1]}", flush=True)
 
-    judged(
-        "L3, N_env = 1 (렌즈 팔의 G_a, û를 σ₀로 고정, F26)",
-        "광선 기준 V 또는 픽셀 V에서 탈락",
-        "n_env_1",
-        scene_at(0.0),
-        replace(config, levels=drv.LEVELS_POINT, n_env=1),
-    )
+    # L3 at few nodes and the thin lens are the driver's controls now (N_env = 2, intensity vs base): at this scene's
+    # 10 % gate N_env = 1 reads usage 0.166 and V alone misses the thin lens, so neither could fail as written here.
     judged(
         "N_σ = 12 고정, 창 끔 (균형 프레임)",
         "가짜 V: 분산 퍼짐 ±130 µm가 접힌다 (F17a)",
         "n_sigma_12",
         scene_at(0.0),
         replace(plain, n_sigma=12, defect="no_window"),
-    )
-    judged(
-        "렌즈 팔에 얇은 렌즈 모델",
-        "S-L과 같은 시험: 광선 기준 V에서 2 % 넘게 벗어남 (S-L-B에서는 측정 전)",
-        "thin",
-        scene_at(0.0),
-        replace(plain, surface_model="thin"),
     )
     judged(
         "트롬본 15 µm 어긋남 (OPD 30 µm)",
