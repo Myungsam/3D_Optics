@@ -6,7 +6,7 @@ builds from the tree plus the decisions kept by hand.
 Negative controls on temp copies (never the real files), each next to the harmless change that has to keep passing:
   rows        every AC-24..63 row: a changed digit, the row removed. A moved row, CRLF endings, a BOM, an edit outside
               the locked text and a row outside AC-24..63 pass. Nothing inside a row is normalized.
-  sections    every locked section (§3.3, §6.x, the §7 scene block): a changed digit, the section removed. The scene
+  sections    every locked section (§3.3, §3.5, §6.x, the §7 scene block): a changed digit, the section removed. The scene
               block needs both of its anchors. More blank lines and a rule after a section pass.
   constants   every locked constant, changed by 1 ulp, by 1e-9 relative and by x10 (ints by 1, strings and lists too);
               a removed and an added one; a changed status. Other proposal keys, other ACs and sidecars are not
@@ -43,7 +43,7 @@ TOML = "tests/data/ac_constants.toml"
 DATA_FILES = ["tests/data/bench_v11_golden.npz", "tests/data/gpu_reference.npz"]
 ROW_IDS = [f"AC-{n}" for n in range(24, 64)]
 SECTION_IDS = [
-    *("3.3", "6.1", "6.2", "6.3", "6.4", "6.4b", "6.5", "6.6", "6.7", "6.8", "6.9", "6.10", "6.11", "6.12"),
+    *("3.3", "3.5", "6.1", "6.2", "6.3", "6.4", "6.4b", "6.5", "6.6", "6.7", "6.8", "6.9", "6.10", "6.11", "6.12"),
     "7.scenes",
 ]
 SHA = "ab" * 32  # a well-formed sha256 for the decisions whose hash does not matter

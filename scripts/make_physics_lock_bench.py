@@ -10,7 +10,8 @@ two data files, never ``.omc/``. What it holds:
 rows        for AC-24..AC-63 the plan's table row (the line that starts ``| AC-NN |``): the text, verbatim, and its
             sha256 (CRLF/CR folded to LF, nothing else normalized: a changed digit counts). The text stays in the
             lock so that it reads on its own and no tolerance is ever transcribed by hand.
-sections    the same for plan §6.1..§6.12 and §6.4b, which the rows defer to, for §3.3 (AC-36 cites it) and for
+sections    the same for plan §6.1..§6.12 and §6.4b, which the rows defer to, for §3.3 (AC-36 cites it), §3.5 (§6.8
+            does) and for
             ``7.scenes``, the scene definitions the rows name: the ``## 7.`` heading down to the AC table header
             ``| AC |`` (the build fails when either anchor is missing). A ``###`` section runs to the next heading of
             level 1-3 (so a ``##`` ends §6.12), without trailing blank lines and ``---`` rules; a code fence hides
@@ -71,6 +72,7 @@ ROW_KEYS = tuple(f"AC-{n}" for n in range(AC_FIRST, AC_LAST + 1))
 SCENES = "7.scenes"
 SECTION_KEYS = (
     "3.3",
+    "3.5",
     "6.1",
     "6.2",
     "6.3",
@@ -89,10 +91,10 @@ SECTION_KEYS = (
 KINDS = {"row": "rows", "section": "sections", "constant": "constants", "data": "data"}
 ROW = re.compile(r"\| AC-(\d\d) \|")
 HEADING = re.compile(r"#{1,3} ")
-SECTION = re.compile(r"### (3\.3|6\.\d+[a-z]?)(?:\s|$)")
+SECTION = re.compile(r"### (3\.3|3\.5|6\.\d+[a-z]?)(?:\s|$)")
 SCENES_START = re.compile(r"## 7\.(?:\s|$)")
 SCENES_END = re.compile(r"\| AC \|")
-SECTION_ID = re.compile(r"3\.3|6\.\d+[a-z]?|7\.scenes")
+SECTION_ID = re.compile(r"3\.3|3\.5|6\.\d+[a-z]?|7\.scenes")
 CONSTANT = re.compile(r"ac(\d\d)\..+")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 STATUSES = ("proposed", "not_adopted", "plan")
@@ -114,7 +116,8 @@ PLAN_CONSTANTS = {
 RECIPE = {
     "rows": "the plan line that starts '| AC-NN |' (AC-24..63), verbatim; "
     "sha256 of its UTF-8 text after folding CRLF and CR to LF",
-    "sections": "plan lines from a '### 3.3' or '### 6.x' heading to the next heading of level 1-3 (fences respected), "
+    "sections": "plan lines from a '### 3.3', '### 3.5' or '### 6.x' heading to the next heading of level 1-3 "
+    "(fences respected), "
     "for 7.scenes from the '## 7.' heading to the AC table header '| AC |'; without trailing blank lines and "
     "'---' rules, joined with LF; sha256 as for rows",
     "constants": "proposals acNN.* (NN = 24..63) of scripts/bench_p0/results/*.json without *.detail.json: value as "
@@ -174,7 +177,7 @@ def not_adopted_reason(key: str) -> str | None:
 
 
 def scan_plan(text: str) -> tuple[dict[str, str], dict[str, str]]:
-    """The AC-24..63 rows and the sections of the plan text, keyed ``AC-NN`` and ``3.3``, ``6.x``, ``7.scenes``."""
+    """The AC-24..63 rows and the plan's sections, keyed ``AC-NN`` and ``3.3``, ``3.5``, ``6.x``, ``7.scenes``."""
     rows: dict[str, str] = {}
     sections: dict[str, list[str]] = {}
     first_line: dict[str, int] = {}
