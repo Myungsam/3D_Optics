@@ -1262,7 +1262,7 @@
   "측정이 한도를 넘었다: criteria를 보라. lead의 축별 유지 결정(2026-11-05)은 이 측정을 전제로 했다."
  ],
  "env": {
-  "git_commit": "ebd1a48fb79977b09cc8907324343b7f94a2799c",
+  "git_commit": "7cbe917b371245310b7acecf1a2afab749ff708f",
   "git_dirty": false,
   "python": "3.12.10",
   "numpy": "2.5.4",
@@ -1277,50 +1277,50 @@
   "cpu_logical": 8,
   "cpu_physical": 8,
   "ram_total_gb": 31.51043701171875,
-  "ram_available_gb": 17.239795684814453,
+  "ram_available_gb": 15.999004364013672,
   "power": {
    "source": "AC",
    "battery_percent": 77
   },
   "cpu_other": {
-   "others_pct": 32.26425604425175,
+   "others_pct": 14.535971523688222,
    "window_s": 0.5,
-   "n_processes": 756,
+   "n_processes": 749,
    "n_denied": 0,
    "top": [
     {
-     "pid": 26332,
-     "name": "python.exe",
-     "pct": 12.496941066564153
-    },
-    {
-     "pid": 54868,
-     "name": "python.exe",
-     "pct": 12.107031919252197
-    },
-    {
-     "pid": 4,
-     "name": "System",
-     "pct": 2.711382342118235
+     "pid": 34184,
+     "name": "MsMpEng.exe",
+     "pct": 4.375156653635845
     },
     {
      "pid": 49992,
      "name": "Taskmgr.exe",
-     "pct": 2.0984186049703366
+     "pct": 2.071608381494259
+    },
+    {
+     "pid": 21372,
+     "name": "remoting_network.exe",
+     "pct": 1.599381743007377
     },
     {
      "pid": 34376,
      "name": "claude.exe",
-     "pct": 0.3981302123533472
+     "pct": 1.2364944671656672
+    },
+    {
+     "pid": 4,
+     "name": "System",
+     "pct": 0.9998205063932099
     }
    ]
   },
   "quick": false,
   "official": false,
-  "time_utc": "2026-11-05T02:46:46+00:00",
+  "time_utc": "2026-11-05T08:06:04+00:00",
   "checkpoints": {
    "E2.S-S.nyquist.jsonl": {
-    "entries": 28,
+    "entries": 29,
     "hits": 18,
     "puts": 0,
     "hit_commits": [
