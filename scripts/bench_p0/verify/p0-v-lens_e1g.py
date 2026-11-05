@@ -1,8 +1,8 @@
 """Verifier p0-v-lens: E1g against the ray fan and a Rayleigh-Sommerfeld wave reference (plan 196-203, 403, AC-62).
 
 Run ``uv run python scripts/bench_p0/verify/p0-v-lens_e1g.py <check>`` with <check> one of:
-planes, phase, phasefar, far, warp, fneg, range, clip, shapes, curved, skew, replay, focus, pair, mirror, bits, controls,
-all.
+planes, phase, phasefar, far, warp, fneg, range, clip, shapes, curved, skew, replay, focus, pair, mirror, bits,
+controls, all.
 
 The patch is the thing tested, installed with ``paraxial_patch.install()``. The reference never calls it: ``refs`` is
 numpy only (``p0-v-lens_refs.py``). Scenes are rebuilt here from the plan's parameters. v1.1 is used for data types,
