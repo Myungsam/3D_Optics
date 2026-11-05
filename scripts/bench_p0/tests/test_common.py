@@ -1341,6 +1341,8 @@ EXPECTED_REGISTRY = {
     "E2x.S-EV": "e2_samples.py",
     "E2x.S-W": "e2_samples.py",
     "E2x.S-LI": "e2_samples.py",
+    "E2x.S-EV-lowtilt": "e2_samples.py",
+    "E2x.S-W-lowtilt": "e2_samples.py",
     "E3": "e3_preview.py",
     "E4": "e4_view.py",
     "E5": "e5_sag.py",
