@@ -1098,7 +1098,8 @@
    "not_applicable_rows": [],
    "not_applicable": {
     "v_pixel_usage": "두 팔이 한 경로다(모든 픽셀, 발광점, 파장에서 OPD 0): 어떤 표본으로도 V = 1"
-   }
+   },
+   "final_commit": "0761b96cf851b265c24fc2db434f25ba498d2ab4"
   },
   {
    "label": "alpha_mrad=0.25",
@@ -2260,7 +2261,8 @@
     }
    ],
    "not_applicable_rows": [],
-   "not_applicable": {}
+   "not_applicable": {},
+   "final_commit": "0761b96cf851b265c24fc2db434f25ba498d2ab4"
   },
   {
    "label": "alpha_mrad=0.5",
@@ -3439,7 +3441,8 @@
     }
    ],
    "not_applicable_rows": [],
-   "not_applicable": {}
+   "not_applicable": {},
+   "final_commit": "0761b96cf851b265c24fc2db434f25ba498d2ab4"
   },
   {
    "label": "alpha_mrad=1",
@@ -4618,7 +4621,8 @@
     }
    ],
    "not_applicable_rows": [],
-   "not_applicable": {}
+   "not_applicable": {},
+   "final_commit": "0761b96cf851b265c24fc2db434f25ba498d2ab4"
   },
   {
    "label": "alpha_mrad=2",
@@ -5779,7 +5783,8 @@
     }
    ],
    "not_applicable_rows": [],
-   "not_applicable": {}
+   "not_applicable": {},
+   "final_commit": "0761b96cf851b265c24fc2db434f25ba498d2ab4"
   },
   {
    "label": "alpha_mrad=2,m1_offset_um=33",
@@ -6883,7 +6888,8 @@
    "not_applicable_rows": [],
    "not_applicable": {
     "v_pixel_usage": "결맞음 창이 밝은 픽셀을 모두 비웠다: 어떤 표본으로도 V = 0"
-   }
+   },
+   "final_commit": "0761b96cf851b265c24fc2db434f25ba498d2ab4"
   },
   {
    "label": "alpha_mrad=2,m1_offset_um=6",
@@ -8062,7 +8068,8 @@
     }
    ],
    "not_applicable_rows": [],
-   "not_applicable": {}
+   "not_applicable": {},
+   "final_commit": "0761b96cf851b265c24fc2db434f25ba498d2ab4"
   }
  ],
  "negatives": [

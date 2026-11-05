@@ -126,7 +126,8 @@
    "table": [],
    "not_applicable": {
     "v_pixel_usage": "두 팔이 한 경로다(모든 픽셀, 발광점, 파장에서 OPD 0): 어떤 표본으로도 V = 1"
-   }
+   },
+   "final_commit": "9f57cbded40b55459dcd7c7c2946414e59312290"
   }
  ],
  "negatives": [

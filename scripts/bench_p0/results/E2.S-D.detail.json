@@ -1105,7 +1105,8 @@
     }
    ],
    "not_applicable_rows": [],
-   "not_applicable": {}
+   "not_applicable": {},
+   "final_commit": "0761b96cf851b265c24fc2db434f25ba498d2ab4"
   },
   {
    "label": "L_mm=2",
@@ -2212,7 +2213,8 @@
     }
    ],
    "not_applicable_rows": [],
-   "not_applicable": {}
+   "not_applicable": {},
+   "final_commit": "0761b96cf851b265c24fc2db434f25ba498d2ab4"
   },
   {
    "label": "L_mm=5",
@@ -3319,7 +3321,8 @@
     }
    ],
    "not_applicable_rows": [],
-   "not_applicable": {}
+   "not_applicable": {},
+   "final_commit": "0761b96cf851b265c24fc2db434f25ba498d2ab4"
   },
   {
    "label": "L_mm=10",
@@ -4426,7 +4429,8 @@
     }
    ],
    "not_applicable_rows": [],
-   "not_applicable": {}
+   "not_applicable": {},
+   "final_commit": "0761b96cf851b265c24fc2db434f25ba498d2ab4"
   },
   {
    "label": "L_mm=10,alpha_mrad=2",
@@ -5614,7 +5618,8 @@
     }
    ],
    "not_applicable_rows": [],
-   "not_applicable": {}
+   "not_applicable": {},
+   "final_commit": "0761b96cf851b265c24fc2db434f25ba498d2ab4"
   },
   {
    "label": "L_mm=10,opd_offset_um=-213",
@@ -6723,7 +6728,8 @@
    "not_applicable_rows": [],
    "not_applicable": {
     "v_pixel_usage": "결맞음 창이 밝은 픽셀을 모두 비웠다: 어떤 표본으로도 V = 0"
-   }
+   },
+   "final_commit": "0761b96cf851b265c24fc2db434f25ba498d2ab4"
   }
  ],
  "negatives": [
