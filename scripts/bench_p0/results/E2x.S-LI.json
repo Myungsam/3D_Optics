@@ -1,0 +1,827 @@
+{
+ "exp": "E2x.S-LI",
+ "verdict": "미완료",
+ "summary_ko": "S-LI: 최종 조합 시간 측정 (잠정), 최악 18.9 s",
+ "criteria": [
+  {
+   "name": "최종 vs 기준점 |I| rel L2",
+   "case": "base",
+   "value": 0.001992785607547881,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "최종 vs 브루트포스 |I| rel L2",
+   "case": "base",
+   "value": 4.016985843108475e-05,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "표 격자 한 번 시간",
+   "case": "",
+   "value": 30.963020600029267,
+   "limit": 60.0,
+   "op": "<=",
+   "unit": "s",
+   "passed": true,
+   "note": "단일 스레드, 잠정"
+  },
+  {
+   "name": "규칙 vs M = 36 × 36 rel L2",
+   "case": "",
+   "value": 0.003344580590163117,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "해석식 rect ⊗ 점 상 rel L2",
+   "case": "",
+   "value": 0.003958506235193408,
+   "limit": 0.01,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "해석식 rect ⊗ 점 상 최대 오차",
+   "case": "",
+   "value": 0.006173985776343982,
+   "limit": 0.01,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "부호 시험 (점 상 위치, 초점)",
+   "case": "",
+   "value": true,
+   "limit": true,
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "접힌 경로 vs 곧은 쌍 rel L2",
+   "case": "",
+   "value": 4.016810976767539e-05,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "두 팔 전력비 − 1",
+   "case": "straight",
+   "value": 0.0,
+   "limit": 0.001,
+   "op": "abs<=",
+   "unit": "",
+   "passed": true,
+   "note": "입력 평면 [400.0, 400.0] mm, 중심 V 1.0000"
+  },
+  {
+   "name": "두 팔 전력비 − 1",
+   "case": "thin",
+   "value": -2.2096086615963628e-05,
+   "limit": 0.001,
+   "op": "abs<=",
+   "unit": "",
+   "passed": true,
+   "note": "입력 평면 [150.0, 250.0] mm, 중심 V 1.0000"
+  },
+  {
+   "name": "두 팔 전력비 − 1",
+   "case": "ray",
+   "value": -2.2082296412540003e-05,
+   "limit": 0.001,
+   "op": "abs<=",
+   "unit": "",
+   "passed": true,
+   "note": "입력 평면 [150.0, 250.0] mm, 중심 V 1.0000"
+  },
+  {
+   "name": "입력 기울기 규칙",
+   "case": "",
+   "value": 0.1764390940142831,
+   "limit": 1.5707963267948966,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": "k·α_max·dx = 0.176 rad"
+  },
+  {
+   "name": "작업 결함 수",
+   "case": "",
+   "value": 0,
+   "limit": 0,
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "완성 시간",
+   "case": "base",
+   "value": 18.92687179998029,
+   "limit": 60.0,
+   "op": "<=",
+   "unit": "s",
+   "passed": true,
+   "note": "5회 최대값, 잠정 단일 스레드"
+  }
+ ],
+ "recovery": [],
+ "proposals": {
+  "ac38.S-LI.base.field_n": 128,
+  "ac38.S-LI.base.det_n": 256,
+  "ac38.S-LI.base.n_env": 1,
+  "ac38.S-LI.base.n_sigma": 1,
+  "ac38.S-LI.base.m": [
+   18,
+   18
+  ],
+  "ac38.S-LI.base.levels": [
+   "L2",
+   "L4"
+  ]
+ },
+ "negative_controls": [
+  {
+   "name": "M = 3",
+   "expected": "M = 36 × 36 대비 세기에서 탈락",
+   "observed": "M = 36 × 36 대비 세기 rel L2 0.643, 해석식 대비 rel L2 0.583, 최대 오차 1.32",
+   "ok": true
+  },
+  {
+   "name": "빔 이동 끔",
+   "expected": "M = 36 × 36 대비 세기에서 탈락",
+   "observed": "M = 36 × 36 대비 세기 rel L2 3.49, 해석식 대비 rel L2 2.86, 최대 오차 17.3",
+   "ok": true
+  },
+  {
+   "name": "EmitterFields에 접힌 경로의 거리 (이 lane이 찾은 결함을 다시 심음)",
+   "expected": "해석식 대비에서 탈락. M = 36 대비는 둘 다 틀려서 통과",
+   "observed": "해석식 rel L2 1.41, M = 36 대비 0.00291, 경고 {'nyquist': 648}",
+   "ok": true
+  },
+  {
+   "name": "접힌 경로에서 팔의 1/r0 뺌 (이 lane이 찾은 결함을 다시 심음)",
+   "expected": "두 팔 전력비가 1에서 벗어남",
+   "observed": "전력비 2.778, V 0.882, 입력 평면 [150.0, 250.0] mm",
+   "ok": true
+  }
+ ],
+ "checked_range": {
+  "m": [
+   [
+    18,
+    18
+   ],
+   [
+    3,
+    3
+   ],
+   [
+    18,
+    18
+   ],
+   [
+    36,
+    36
+   ]
+  ],
+  "field_n": [
+   256
+  ],
+  "det_n": [
+   256
+  ],
+  "rebuild_n": [
+   128,
+   256
+  ],
+  "not_checked": "광대역 없음(단색 장면). 2축 격자는 규칙 M만, 발광면 y 범위 0.01 mm(S-EV 계열)라 y축 효과는 사실상 없음. "
+ },
+ "timing": {
+  "official": false,
+  "samples_ms": [
+   15567.788999993354,
+   18926.87179998029,
+   14316.89220003318,
+   11127.825299976394,
+   12179.52439992223
+  ],
+  "p95_ms": 18255.055239982903,
+  "max_ms": 18926.87179998029,
+  "median_ms": 14316.89220003318,
+  "gpu": false,
+  "power": {
+   "source": "AC",
+   "battery_percent": 77
+  },
+  "lock_wait_s": 0.0,
+  "cpu_other_before": null,
+  "cpu_other_after": null,
+  "per_case": [
+   {
+    "label": "base",
+    "samples_ms": [
+     15567.788999993354,
+     18926.87179998029,
+     14316.89220003318,
+     11127.825299976394,
+     12179.52439992223
+    ],
+    "max_ms": 18926.87179998029,
+    "seconds": {
+     "plan_paths": 0.06566229998134077,
+     "build": 0.05019219999667257,
+     "trace": 0.9604926009196788,
+     "nyquist": 0.08450940006878227,
+     "lut": 1.300009898841381e-06,
+     "input": 0.3861062010983005,
+     "replay": 4.268625298398547,
+     "compose": 5.3879676988581195,
+     "total": 12.178533300058916
+    },
+    "m": [
+     18,
+     18
+    ],
+    "n_sigma": 1,
+    "n_nodes": 1,
+    "n_replays": 648,
+    "workers": 1
+   }
+  ]
+ },
+ "params": {
+  "cases": [
+   {
+    "label": "base",
+    "final": {
+     "field_n": 128,
+     "det_n": 256,
+     "levels": [
+      "L2",
+      "L4"
+     ],
+     "delta_sigma_div": 1.0,
+     "n_sigma": null,
+     "n_env": null,
+     "m": null,
+     "surface_model": "straight",
+     "promote": true,
+     "order": 3,
+     "defect": null,
+     "allow_tilt_violation": false,
+     "lut_per_fwhm": 64
+    },
+    "chosen": {
+     "field_n": 128,
+     "det_n": 256
+    },
+    "n_nodes": 1,
+    "n_sigma": 1,
+    "m": [
+     18,
+     18
+    ],
+    "wall_s": 9.499609200051054,
+    "score": {},
+    "change": {
+     "i_rel_l2": 0.001992785607547881,
+     "v_usage": 3.3306690738754715e-14,
+     "v_max_err": 6.661338147750939e-16
+    },
+    "seconds": {
+     "plan_paths": 0.045255100005306304,
+     "build": 0.035353300045244396,
+     "trace": 0.6128949001431465,
+     "nyquist": 0.06761790008749813,
+     "lut": 5.100038833916187e-06,
+     "input": 0.32342850137501955,
+     "replay": 3.2978536987211555,
+     "compose": 4.380773699260317,
+     "total": 9.499609200051054
+    }
+   }
+  ],
+  "rev": "e2-2",
+  "extra": {
+   "table": {
+    "m": [
+     18,
+     18
+    ],
+    "wall_s": 30.963020600029267,
+    "vis": {
+     "v_area": 1.0,
+     "v_center": 1.0,
+     "v_weighted": 1.0
+    },
+    "score": {},
+    "power": [
+     643372.3361336321,
+     643372.3361336321
+    ],
+    "warnings": {},
+    "defects": [],
+    "field_tilt_rad": 0.1764390940142831,
+    "field_dx_mm": 0.11906409282020212,
+    "n_replays": 648,
+    "peak_rss_gb": 0.1396331787109375,
+    "seconds": {
+     "plan_paths": 0.1045594000024721,
+     "build": 0.24100319994613528,
+     "trace": 0.8023538008565083,
+     "nyquist": 0.2739169999258593,
+     "lut": 2.900022082030773e-06,
+     "input": 1.573229901958257,
+     "replay": 18.406009497120976,
+     "compose": 8.724629495642148,
+     "total": 30.963020600029267
+    }
+   },
+   "m3": {
+    "m": [
+     3,
+     3
+    ],
+    "wall_s": 1.1964091999689117,
+    "vis": {
+     "v_area": 1.0,
+     "v_center": 1.0000000000000002,
+     "v_weighted": 1.0
+    },
+    "score": {},
+    "power": [
+     643372.3215887418,
+     643372.3215887418
+    ],
+    "warnings": {},
+    "defects": [],
+    "field_tilt_rad": 0.1764390940142831,
+    "field_dx_mm": 0.11906409282020212,
+    "n_replays": 16,
+    "peak_rss_gb": 0.14119720458984375,
+    "seconds": {
+     "plan_paths": 0.11056460009422153,
+     "build": 0.16940510005224496,
+     "trace": 0.03265309997368604,
+     "nyquist": 0.2700413999846205,
+     "lut": 6.300047971308231e-06,
+     "input": 0.03993580036330968,
+     "replay": 0.34819579985924065,
+     "compose": 0.14680100011173636,
+     "total": 1.1964091999689117
+    }
+   },
+   "no_beam_shift": {
+    "m": [
+     18,
+     18
+    ],
+    "wall_s": 10.957867500022985,
+    "vis": {
+     "v_area": 1.0,
+     "v_center": 0.9999999999999998,
+     "v_weighted": 1.0
+    },
+    "score": {},
+    "power": [
+     643372.6673537634,
+     643372.6673660837
+    ],
+    "warnings": {},
+    "defects": [],
+    "field_tilt_rad": 0.1764390940142831,
+    "field_dx_mm": 0.11906409282020212,
+    "n_replays": 0,
+    "peak_rss_gb": 0.14373397827148438,
+    "seconds": {
+     "plan_paths": 0.0813398000318557,
+     "build": 0.1460024000843987,
+     "trace": 0.5227594005409628,
+     "nyquist": 0.3131117000011727,
+     "lut": 1.6998965293169022e-06,
+     "compose": 7.009216501144692,
+     "total": 10.957867500022985
+    }
+   },
+   "brute36": {
+    "m": [
+     36,
+     36
+    ],
+    "wall_s": 97.5913942999905,
+    "vis": {
+     "v_area": 1.0,
+     "v_center": 0.9999999999999999,
+     "v_weighted": 1.0
+    },
+    "score": {},
+    "power": [
+     643372.3342185346,
+     643372.3342185346
+    ],
+    "warnings": {},
+    "defects": [],
+    "field_tilt_rad": 0.1764390940142831,
+    "field_dx_mm": 0.11906409282020212,
+    "n_replays": 2592,
+    "peak_rss_gb": 0.19297409057617188,
+    "seconds": {
+     "plan_paths": 0.15191740007139742,
+     "build": 0.23845710000023246,
+     "trace": 2.4866423988714814,
+     "nyquist": 0.4071708000265062,
+     "lut": 1.300009898841381e-06,
+     "input": 5.300939601031132,
+     "replay": 59.91432400152553,
+     "compose": 26.066417301655747,
+     "total": 97.5913942999905
+    }
+   },
+   "li": {
+    "analytic_rel_l2": 0.003958506235193408,
+    "analytic_max_abs": 0.006173985776343982,
+    "w_local_um": 16.87042396774091,
+    "i_rel_l2_brute": 0.003344580590163117
+   },
+   "li_brute_analytic": {
+    "analytic_rel_l2": 0.0009448048950676292,
+    "analytic_max_abs": 0.0014577384457702403,
+    "w_local_um": 16.87042396774091
+   },
+   "li_m3": {
+    "analytic_rel_l2": 0.5829847548835847,
+    "analytic_max_abs": 1.31742049277862,
+    "w_local_um": 16.87042396774091,
+    "i_rel_l2_brute": 0.643100619488656
+   },
+   "li_no_beam_shift": {
+    "analytic_rel_l2": 2.8554727359970515,
+    "analytic_max_abs": 17.303241147649274,
+    "w_local_um": 16.87042396774091,
+    "i_rel_l2_brute": 3.4931681188960946
+   },
+   "planted_fields": {
+    "analytic_rel_l2": 1.4126311842776074,
+    "analytic_max_abs": 0.751152547331971,
+    "w_local_um": 16.87042396774091,
+    "i_rel_l2_brute": 0.002911988398757878,
+    "warnings": {
+     "nyquist": 648
+    },
+    "defects": [
+     "nyquist: 648 replay(s)"
+    ],
+    "m": [
+     18,
+     18
+    ]
+   },
+   "arm_balance": {
+    "rows": [
+     {
+      "surface_model": "straight",
+      "planted": false,
+      "power_b_over_a": 1.0,
+      "plane_r_mm": [
+       400.0,
+       400.0
+      ],
+      "v_area": 1.0,
+      "v_center": 1.0000000000000002,
+      "v_weighted": 1.0
+     },
+     {
+      "surface_model": "thin",
+      "planted": false,
+      "power_b_over_a": 0.999977903913384,
+      "plane_r_mm": [
+       150.0,
+       250.0
+      ],
+      "v_area": 0.9999974693108856,
+      "v_center": 0.999999994338619,
+      "v_weighted": 0.9999999946386858
+     },
+     {
+      "surface_model": "ray",
+      "planted": false,
+      "power_b_over_a": 0.9999779177035875,
+      "plane_r_mm": [
+       150.0,
+       250.0
+      ],
+      "v_area": 0.9999974693124453,
+      "v_center": 0.99999999434774,
+      "v_weighted": 0.9999999946379255
+     },
+     {
+      "surface_model": "thin",
+      "planted": true,
+      "power_b_over_a": 2.777716399759401,
+      "plane_r_mm": [
+       150.0,
+       250.0
+      ],
+      "v_area": 0.8823552957012382,
+      "v_center": 0.8823971218405489,
+      "v_weighted": 0.8823575239432352
+     }
+    ]
+   },
+   "li_folded": {
+    "wall_s": 62.19734780001454,
+    "m": [
+     18,
+     18
+    ],
+    "i_rel_l2_vs_straight": 4.016810976767539e-05,
+    "power_b_over_a": 0.9999777359591809
+   },
+   "sign_check": {
+    "x_e_mm": 0.04,
+    "w_local_um": 16.87042396774091,
+    "image_x_mm": -0.04000534043570842,
+    "image_w_um": 16.870364900057385,
+    "ok": true
+   },
+   "same_m": {
+    "rebuild_n": 128,
+    "rebuild_s": 90.07197549997363,
+    "rebuild_vs_replay_i": 0.00018533761727141683,
+    "rebuild_vs_replay_mutual": 0.028137105261138842
+   },
+   "rebuild": {
+    "rule_m": [
+     18,
+     18
+    ],
+    "rows": [
+     {
+      "control": null,
+      "n": 128,
+      "half_mm": 10.05,
+      "pitch_mm": 0.15703125,
+      "det_n": 256,
+      "n_emitters": 324,
+      "patch": true,
+      "freeze_opl": false,
+      "seconds": {
+       "build": 51.150314798927866,
+       "compose": 14.598691502469592,
+       "total": 65.9146096999757
+      },
+      "per_emitter_s": 0.20344015339498672,
+      "warnings": {},
+      "peak_rss_gb": 0.761260986328125,
+      "m": [
+       18,
+       18
+      ],
+      "vis": {
+       "v_area": 0.9998608068363625,
+       "v_center": 0.9999898846851619,
+       "v_weighted": 0.9999632155398896
+      },
+      "power": [
+       643390.5966382595,
+       643376.2493123318
+      ],
+      "li": {
+       "analytic_rel_l2": 0.003886470285241016,
+       "analytic_max_abs": 0.0060567574309792205,
+       "w_local_um": 16.87042396774091
+      }
+     },
+     {
+      "control": null,
+      "n": 256,
+      "half_mm": 10.05,
+      "pitch_mm": 0.078515625,
+      "det_n": 256,
+      "n_emitters": 324,
+      "patch": true,
+      "freeze_opl": false,
+      "seconds": {
+       "build": 116.78668919857591,
+       "compose": 10.693646600004286,
+       "total": 127.60554819996469
+      },
+      "per_emitter_s": 0.39384428456779225,
+      "warnings": {},
+      "peak_rss_gb": 0.761260986328125,
+      "m": [
+       18,
+       18
+      ],
+      "vis": {
+       "v_area": 0.9998608068293463,
+       "v_center": 0.9999898846572157,
+       "v_weighted": 0.9999632155492778
+      },
+      "power": [
+       643390.5980035192,
+       643376.2556255616
+      ],
+      "li": {
+       "analytic_rel_l2": 0.003886469452327434,
+       "analytic_max_abs": 0.0060567336080114,
+       "w_local_um": 16.87042396774091
+      }
+     },
+     {
+      "control": "M = 3",
+      "n": 256,
+      "half_mm": 10.05,
+      "pitch_mm": 0.078515625,
+      "det_n": 256,
+      "n_emitters": 9,
+      "patch": true,
+      "freeze_opl": false,
+      "seconds": {
+       "build": 3.303669799817726,
+       "compose": 0.31708159984555095,
+       "total": 3.707177300006151
+      },
+      "per_emitter_s": 0.4119085888895724,
+      "warnings": {},
+      "peak_rss_gb": 0.761260986328125,
+      "m": [
+       3,
+       3
+      ],
+      "vis": {
+       "v_area": 0.9999289242671778,
+       "v_center": 0.9999989913789936,
+       "v_weighted": 0.9999919221346396
+      },
+      "power": [
+       643390.6221775657,
+       643376.2528620735
+      ],
+      "li": {
+       "analytic_rel_l2": 0.5833093269574535,
+       "analytic_max_abs": 1.3182926822673844,
+       "w_local_um": 16.87042396774091
+      }
+     },
+     {
+      "control": "축 위 OPL 고정",
+      "n": 256,
+      "half_mm": 10.05,
+      "pitch_mm": 0.078515625,
+      "det_n": 256,
+      "n_emitters": 324,
+      "patch": true,
+      "freeze_opl": true,
+      "seconds": {
+       "build": 122.24009249988012,
+       "compose": 13.379851702251472,
+       "total": 135.69652480003424
+      },
+      "per_emitter_s": 0.41881643456800693,
+      "warnings": {},
+      "peak_rss_gb": 0.761260986328125,
+      "m": [
+       18,
+       18
+      ],
+      "vis": {
+       "v_area": 0.9998608068315082,
+       "v_center": 0.999989884657546,
+       "v_weighted": 0.9999632155498397
+      },
+      "power": [
+       643390.5980035192,
+       643376.2556255616
+      ],
+      "li": {
+       "analytic_rel_l2": 0.00388646945304409,
+       "analytic_max_abs": 0.006056733610218634,
+       "w_local_um": 16.87042396774091
+      }
+     },
+     {
+      "control": "v1.1 렌즈",
+      "n": 256,
+      "half_mm": 10.05,
+      "pitch_mm": 0.078515625,
+      "det_n": 256,
+      "n_emitters": 324,
+      "patch": false,
+      "freeze_opl": false,
+      "seconds": {
+       "build": 121.02553579956293,
+       "compose": 11.740838601486757,
+       "total": 132.90445219993126
+      },
+      "per_emitter_s": 0.4101989265429977,
+      "warnings": {},
+      "peak_rss_gb": 0.761260986328125,
+      "m": [
+       18,
+       18
+      ],
+      "vis": {
+       "v_area": 0.9999636493190782,
+       "v_center": 0.999999880168865,
+       "v_weighted": 0.9999962637571758
+      },
+      "power": [
+       305609.93475385115,
+       305605.3004580349
+      ],
+      "li": {
+       "analytic_rel_l2": 2.5465312154195003,
+       "analytic_max_abs": 1.1356128771998648,
+       "w_local_um": 16.87042396774091
+      }
+     }
+    ]
+   }
+  }
+ },
+ "notes_ko": [
+  "시간은 lead drain 전까지 잠정(단일 스레드).",
+  "기준점과 최종 조합은 펼친 거울 경로(accel.straight_path, 계획 표에 없는 속도 조치)를 쓴다. --brute가 surface_op.ray 대비를 닫는다.",
+  "비차단. 세 질문의 답은 E2x.answers."
+ ],
+ "env": {
+  "git_commit": "c4d80d6d02fbb423a62082457b72cccc16a5644f",
+  "git_dirty": false,
+  "python": "3.12.10",
+  "numpy": "2.5.4",
+  "scipy": "1.18.1",
+  "pygfx": "0.17.0",
+  "wgpu": "0.32.0",
+  "rendercanvas": "2.7.2",
+  "cadquery_ocp": "8.0.1.1.0",
+  "optray_file": "C:\\Users\\watqd\\AppData\\Local\\optray\\worktrees\\p0-e2-extra\\src\\optray\\__init__.py",
+  "optray_in_repo": true,
+  "cpu": "Intel(R) Core(TM) Ultra 7 258V",
+  "cpu_logical": 8,
+  "cpu_physical": 8,
+  "ram_total_gb": 31.51043701171875,
+  "ram_available_gb": 8.614372253417969,
+  "power": {
+   "source": "AC",
+   "battery_percent": 77
+  },
+  "cpu_other": {
+   "others_pct": 74.82081868977032,
+   "window_s": 0.5,
+   "n_processes": 946,
+   "n_denied": 19,
+   "top": [
+    {
+     "pid": 48628,
+     "name": "python.exe",
+     "pct": 10.158908408561306
+    },
+    {
+     "pid": 22796,
+     "name": "python.exe",
+     "pct": 8.390338144103081
+    },
+    {
+     "pid": 46196,
+     "name": "python.exe",
+     "pct": 8.249468399010178
+    },
+    {
+     "pid": 34988,
+     "name": "python.exe",
+     "pct": 8.14253295905032
+    },
+    {
+     "pid": 40140,
+     "name": "python.exe",
+     "pct": 8.074640843726264
+    }
+   ]
+  },
+  "quick": false,
+  "official": false,
+  "time_utc": "2026-11-04T21:16:15+00:00",
+  "checkpoints": {}
+ }
+}

@@ -1,0 +1,3974 @@
+{
+ "exp": "E1e",
+ "verdict": "합격",
+ "summary_ko": "S-L: V 0.9809 vs 광선 0.9845 (편차 0.36 %), 위상 RMS 0.0292 rad; S-L-AL: V 0.99999 (편차 0.001 %), 0.0054 rad. 한도 2 %, λ/31 = 0.2027 rad. 이상 렌즈도 통과하는 맹점 있음.",
+ "criteria": [
+  {
+   "name": "V 편차 (기준 R1)",
+   "case": "S-L",
+   "value": 0.003626380699216021,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": "V 0.980914, V_R1 0.984485, V_R2 0.980917"
+  },
+  {
+   "name": "위상 RMS vs 광선 OPD, piston 포함",
+   "case": "S-L",
+   "value": 0.029176668828071888,
+   "limit": 0.2026833970057931,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": "piston -0.02203 rad, 초점 통과 π 포함"
+  },
+  {
+   "name": "위상 RMS vs 광선 OPD, piston 제거",
+   "case": "S-L",
+   "value": 0.019131242618928526,
+   "limit": 0.2026833970057931,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": "신호 RMS 0.17590 rad, R2 잔차 0.00041 rad"
+  },
+  {
+   "name": "4-step V vs mutual",
+   "case": "S-L",
+   "value": 4.449371726303559e-08,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": "V 0.980914"
+  },
+  {
+   "name": "4-step 위상 vs mutual",
+   "case": "S-L",
+   "value": 0.0002373511996380415,
+   "limit": 0.2026833970057931,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "광선 kernel vs optray.trace 위치",
+   "case": "S-L",
+   "value": 1.7053590337524754e-13,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "광선 kernel vs optray.trace OPL",
+   "case": "S-L",
+   "value": 3.410605131648481e-13,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "브리지 주광선 OPL vs 광선 kernel",
+   "case": "S-L",
+   "value": 1.1368683772161603e-13,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "V_R1 vs 장면 고정값",
+   "case": "S-L",
+   "value": 1.541631271151367e-05,
+   "limit": 0.001,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "V 편차 (기준 R1)",
+   "case": "S-L-AL",
+   "value": 5.012774840223968e-06,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": "V 0.999995, V_R1 1.000000, V_R2 0.999996"
+  },
+  {
+   "name": "위상 RMS vs 광선 OPD, piston 포함",
+   "case": "S-L-AL",
+   "value": 0.005388007358773819,
+   "limit": 0.2026833970057931,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": "piston -0.00396 rad, 초점 통과 π 포함"
+  },
+  {
+   "name": "위상 RMS vs 광선 OPD, piston 제거",
+   "case": "S-L-AL",
+   "value": 0.003648365306961056,
+   "limit": 0.2026833970057931,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": "신호 RMS 0.00058 rad, R2 잔차 0.00055 rad"
+  },
+  {
+   "name": "4-step V vs mutual",
+   "case": "S-L-AL",
+   "value": 3.832722169976179e-09,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": "V 0.999995"
+  },
+  {
+   "name": "4-step 위상 vs mutual",
+   "case": "S-L-AL",
+   "value": 5.860844712292386e-05,
+   "limit": 0.2026833970057931,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "광선 kernel vs optray.trace 위치",
+   "case": "S-L-AL",
+   "value": 2.856568244237621e-13,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "광선 kernel vs optray.trace OPL",
+   "case": "S-L-AL",
+   "value": 4.547473508864641e-13,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "브리지 주광선 OPL vs 광선 kernel",
+   "case": "S-L-AL",
+   "value": 2.2737367544323206e-13,
+   "limit": 1e-09,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "V_R1 vs 장면 고정값",
+   "case": "S-L-AL",
+   "value": 2.0918776533207506e-07,
+   "limit": 0.001,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "부호: f = 100 mm 초점 위치",
+   "case": "이상 렌즈",
+   "value": 0.022383818483802997,
+   "limit": 0.3,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "초점 99.978 mm"
+  },
+  {
+   "name": "부호: 초점 앞 수렴",
+   "case": "z = 50 mm",
+   "value": true,
+   "limit": true,
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "부호: 초점 뒤 발산",
+   "case": "z = 150 mm",
+   "value": true,
+   "limit": true,
+   "op": "==",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "부호: 파동 vs 광선 (초점 앞)",
+   "case": "z = 50 mm",
+   "value": 1.8595104831233403e-05,
+   "limit": 0.2026833970057931,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "부호: 파동 vs 광선 (초점 뒤, π 포함)",
+   "case": "z = 150 mm",
+   "value": 0.004802441365119032,
+   "limit": 0.2026833970057931,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  }
+ ],
+ "recovery": [],
+ "proposals": {
+  "ac36.power_recommended": "a",
+  "ac36.power_a_gating_scene": "S-L-AL convex_facing=True, 필드 512², 검출 256², 한도 그대로",
+  "ac36.power_b_s_l_w0_mm": 1.5,
+  "ac36.power_b_s_l_radius_m_bs_mm": 12.0,
+  "ac36.power_c_s_l_phase_rms_rad": 0.05,
+  "ac36.power_c_s_l_v_rel": 0.01,
+  "ac36.power_d_s_l_phase_rms_rad_vs_r2": 0.01
+ },
+ "negative_controls": [
+  {
+   "name": "위상 부호를 뒤집은 지도 (S-L)",
+   "expected": "piston 제거 RMS > 0.2027 rad",
+   "observed": "0.3600 rad",
+   "ok": true
+  },
+  {
+   "name": "초점 통과 π를 뺀 지도 (S-L)",
+   "expected": "piston 포함 RMS만 걸림",
+   "observed": "포함 3.115 rad, 제거 0.0191 rad",
+   "ok": true
+  },
+  {
+   "name": "한 route의 전역 위상 0.3 rad (RK1, S-L)",
+   "expected": "piston 포함 RMS > 0.2027 rad",
+   "observed": "0.2786 rad",
+   "ok": true
+  },
+  {
+   "name": "수차를 3배로 심은 지도 (S-L)",
+   "expected": "RMS > 0.2027 rad, V 편차 > 0.02",
+   "observed": "0.3600 rad, 0.0706",
+   "ok": true
+  },
+  {
+   "name": "4-step 단계 순서를 바꿈 (S-L)",
+   "expected": "위상 RMS > 0.2027 rad",
+   "observed": "1.9812 rad",
+   "ok": true
+  },
+  {
+   "name": "광선 kernel 굴절률 0.003 오차 (기준 쪽 결함, S-L)",
+   "expected": "RMS > 0.2027 rad",
+   "observed": "포함 2.657 rad, 제거 0.5750 rad",
+   "ok": true
+  },
+  {
+   "name": "Fresnel 모델: 수차를 모르는 기준",
+   "expected": "RMS > 0.2027 rad",
+   "observed": "0.955 rad (신호 2.585 rad)",
+   "ok": true
+  },
+  {
+   "name": "부호 시험: 공액 파면",
+   "expected": "RMS > 0.2027 rad",
+   "observed": "1.800 rad",
+   "ok": true
+  },
+  {
+   "name": "A 팔 상 뒤집기 3종, 비대칭 빔 (S-L; 원형 빔은 이 결함을 못 본다)",
+   "expected": "셋 다 V 편차 > 0.02, 실제 파동은 그 안",
+   "observed": "V 기준 0.8798, 파동 0.8805 (편차 0.0008); 180° 0.1116, u 거울 0.0804, v 거울 0.0319",
+   "ok": true
+  },
+  {
+   "name": "A 팔 상 뒤집기 3종, 비대칭 빔 (S-L-AL; 원형 빔은 이 결함을 못 본다)",
+   "expected": "셋 다 V 편차 > 0.02, 실제 파동은 그 안",
+   "observed": "V 기준 0.8946, 파동 0.8946 (편차 0.0000); 180° 0.1178, u 거울 0.0847, v 거울 0.0331",
+   "ok": true
+  },
+  {
+   "name": "파동만 L2 0.5 mm 어긋남 (S-L)",
+   "expected": "RMS > 0.2027 rad",
+   "observed": "0.5141 rad, V 편차 0.1457",
+   "ok": true
+  },
+  {
+   "name": "파동만 M_B 기울임 (S-L)",
+   "expected": "RMS > 0.2027 rad",
+   "observed": "1.813 rad",
+   "ok": true
+  },
+  {
+   "name": "파동만 L2 0.5 mm 어긋남 (S-L-AL)",
+   "expected": "RMS > 0.2027 rad",
+   "observed": "0.7237 rad, V 편차 0.2040",
+   "ok": true
+  },
+  {
+   "name": "파동만 M_B 기울임 (S-L-AL)",
+   "expected": "RMS > 0.2027 rad",
+   "observed": "1.813 rad",
+   "ok": true
+  },
+  {
+   "name": "쌍선형 보간 (S-L)",
+   "expected": "같은 비교에서 3차보다 오차가 큼",
+   "observed": "3차 1.55e-06, 쌍선형 1.51e-03",
+   "ok": true
+  },
+  {
+   "name": "쌍선형 보간 (S-L-AL)",
+   "expected": "같은 비교에서 3차보다 오차가 큼",
+   "observed": "3차 1.34e-06, 쌍선형 1.19e-03",
+   "ok": true
+  },
+  {
+   "name": "이상 렌즈 파동 vs LA1131 기준 (S-L): 계획 한도의 맹점",
+   "expected": "계획 한도는 못 잡을 수 있음. R2 잔차가 실제 렌즈(0.00041 rad)의 10배 이상이면 추정기는 구분함",
+   "observed": "V 편차 0.0156, R1 RMS 0.1632 rad, 계획 한도 발동 False, R2 잔차 0.1809 rad",
+   "ok": true
+  }
+ ],
+ "checked_range": {
+  "gating_grid": {
+   "field_n": 512,
+   "detector_n": 256
+  },
+  "field_n": [
+   256,
+   512,
+   1024,
+   1536,
+   2048
+  ],
+  "n_max": [
+   2048,
+   4096
+  ],
+  "detector_n": [
+   128,
+   256,
+   512,
+   1024
+  ],
+  "n_rays": [
+   64,
+   128,
+   256
+  ],
+  "surface_model": [
+   "ray",
+   "hybrid",
+   "thin"
+  ],
+  "signal_rms_rad": {
+   "null": 0.0005784407505994379,
+   "mid": 0.17590209868746345,
+   "large": 0.7380929502837427
+  },
+  "w0_mm": {
+   "S-L": [
+    0.25,
+    0.5,
+    0.75,
+    1.0,
+    1.5,
+    2.0,
+    2.5
+   ],
+   "S-L-AL 볼록": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+   ],
+   "S-L-AL": [
+    2,
+    5,
+    8,
+    12
+   ]
+  },
+  "wavelength_um": [
+   0.532,
+   0.6328
+  ],
+  "decentre_mm": [
+   0.05,
+   0.25
+  ],
+  "m_b_tilt_mrad": [
+   0.25,
+   1.0
+  ],
+  "detector": [
+   "D1",
+   "D2"
+  ],
+  "routes_seen": [
+   "asm",
+   "concentric",
+   "debye",
+   "debye_caustic",
+   "fresnel",
+   "fresnel2",
+   "skip"
+  ],
+  "not_checked": [
+   "M² ≠ 1",
+   "렌즈 뒤 거울 왕복 (E1f)",
+   "광대역 (E2 S-L-B)",
+   "기울인 검출면",
+   "Fresnel 코팅 (모든 장면에서 끔)"
+  ]
+ },
+ "timing": null,
+ "params": {
+  "limit_rms_rad": 0.2026833970057931,
+  "limit_v_rel": 0.02,
+  "gating": {
+   "S-L": {
+    "v": 0.9809144677943292,
+    "v_r1": 0.9844845836872885,
+    "v_r2": 0.9809173760825124,
+    "v_dev_rel_r1": 0.003626380699216021,
+    "v_dev_rel_r2": 2.964865598346834e-06,
+    "v_pixel_dev_rel_r1": 2.3390949766382252e-05,
+    "v_pixel_dev_rel_r2": 7.632635175101635e-06,
+    "signal_rms_rad": 0.17590209868746345,
+    "r1_abs_rms_rad": 0.029176668828071888,
+    "r1_rms_rad": 0.019131242618928526,
+    "r1_flat_rms_rad": 0.037308109216667405,
+    "r2_abs_rms_rad": 0.001352181419775866,
+    "r2_rms_rad": 0.00041145953458001934,
+    "r2_piston_rad": -0.0012880587921721067,
+    "px_per_fringe_field_a_lit": 21.606753069591587,
+    "dx_field_a_mm": 0.07474639921614155,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19421,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": null,
+    "within_limits_r2": null,
+    "fringes": false,
+    "wall_s_provisional": null
+   },
+   "S-L-AL": {
+    "v": 0.999994778038443,
+    "v_r1": 0.9999997908122347,
+    "v_r2": 0.9999962538698635,
+    "v_dev_rel_r1": 5.012774840223968e-06,
+    "v_dev_rel_r2": 1.4758369490827983e-06,
+    "v_pixel_dev_rel_r1": 9.024660108112696e-08,
+    "v_pixel_dev_rel_r2": 8.953477676763954e-08,
+    "signal_rms_rad": 0.0005784407505994379,
+    "r1_abs_rms_rad": 0.005388007358773819,
+    "r1_rms_rad": 0.003648365306961056,
+    "r1_flat_rms_rad": 0.008907045784646517,
+    "r2_abs_rms_rad": 0.0008444658431981111,
+    "r2_rms_rad": 0.0005498471625653056,
+    "r2_piston_rad": -0.0006409297062091153,
+    "px_per_fringe_field_a_lit": 16834.31193797038,
+    "dx_field_a_mm": 0.34654675256784334,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "skip",
+     "skip"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19757,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": null,
+    "within_limits_r2": null,
+    "fringes": false,
+    "wall_s_provisional": null
+   }
+  },
+  "four_step": {
+   "S-L": {
+    "v_4step": 0.9809144241497982,
+    "v_mutual": 0.9809144677943292,
+    "v_dev_abs": 4.364453098926191e-08,
+    "v_dev_rel": 4.449371726303559e-08,
+    "phase_area_err_rad": 5.72331842805915e-08,
+    "phase_pixel_rms_rad": 0.0002373511996380415,
+    "phase_pixel_max_rad": 0.0007704047540043297,
+    "v_pixel_max_dev": 0.0005155170093003036,
+    "wrong_order_rms_rad": 1.981166139011576
+   },
+   "S-L-AL": {
+    "v_4step": 0.9999947742057409,
+    "v_mutual": 0.999994778038443,
+    "v_dev_abs": 3.832702155648349e-09,
+    "v_dev_rel": 3.832722169976179e-09,
+    "phase_area_err_rad": 2.6993508656727883e-08,
+    "phase_pixel_rms_rad": 5.860844712292386e-05,
+    "phase_pixel_max_rad": 0.00022193761410328267,
+    "v_pixel_max_dev": 2.9432187199973647e-05,
+    "wrong_order_rms_rad": 1.2557667891219053
+   }
+  },
+  "interp": {
+   "S-L": {
+    "px_per_fringe_lit_field_a": 21.606753069591587,
+    "v_exact": 0.9809143754939064,
+    "rms_r1_exact_rad": 0.01913134733312996,
+    "cubic": {
+     "rel_l2_a_lit": 1.5529509482803405e-06,
+     "rel_l2_b_lit": 7.364189258396436e-08,
+     "dv": 9.230042286034745e-08,
+     "drms_r1_rad": -1.0471420143487453e-07,
+     "phase_rms_vs_exact_rad": 1.0326729661664075e-06
+    },
+    "bilinear": {
+     "rel_l2_a_lit": 0.001508132554590702,
+     "rel_l2_b_lit": 7.898299969610889e-08,
+     "dv": 9.737604066961669e-05,
+     "drms_r1_rad": -0.00040439698465440793,
+     "phase_rms_vs_exact_rad": 0.0007679554739871476
+    }
+   },
+   "S-L-AL": {
+    "px_per_fringe_lit_field_a": 16834.31193797038,
+    "v_exact": 0.9999947782153156,
+    "rms_r1_exact_rad": 0.0036483617182635317,
+    "cubic": {
+     "rel_l2_a_lit": 1.336988475486578e-06,
+     "rel_l2_b_lit": 7.270893576105664e-08,
+     "dv": -1.7687251663289771e-10,
+     "drms_r1_rad": 3.588697524477963e-09,
+     "phase_rms_vs_exact_rad": 1.0227127767959373e-06
+    },
+    "bilinear": {
+     "rel_l2_a_lit": 0.0011862277751788497,
+     "rel_l2_b_lit": 8.026750464296128e-08,
+     "dv": -9.84407664161857e-07,
+     "drms_r1_rad": 6.832196829740025e-06,
+     "phase_rms_vs_exact_rad": 5.5033055253768085e-06
+    }
+   },
+   "S-L-AL 볼록 (장면 격자 512²/256²)": {
+    "px_per_fringe_lit_field_a": 12.579949916967918,
+    "v_exact": 0.8113821664941826,
+    "rms_r1_exact_rad": 0.000692399663922307,
+    "cubic": {
+     "rel_l2_a_lit": 3.6173911212245e-05,
+     "rel_l2_b_lit": 7.270893576105664e-08,
+     "dv": 5.32020101295938e-06,
+     "drms_r1_rad": -6.760643865876383e-06,
+     "phase_rms_vs_exact_rad": 1.2431752199612737e-05
+    },
+    "bilinear": {
+     "rel_l2_a_lit": 0.011863681487739086,
+     "rel_l2_b_lit": 8.026750464296128e-08,
+     "dv": 0.0010671295232892453,
+     "drms_r1_rad": 0.0009742728681318942,
+     "phase_rms_vs_exact_rad": 0.0020002447437982803
+    }
+   },
+   "S-L-AL 볼록 (해상 격자 1024²/1024²)": {
+    "px_per_fringe_lit_field_a": 24.61574821252553,
+    "v_exact": 0.811361204229899,
+    "rms_r1_exact_rad": 0.0006536186958199819,
+    "cubic": {
+     "rel_l2_a_lit": 2.3822879029467003e-06,
+     "rel_l2_b_lit": 7.265138890488743e-08,
+     "dv": 3.258505988368299e-07,
+     "drms_r1_rad": -4.3318918805583355e-07,
+     "phase_rms_vs_exact_rad": 7.68019480796858e-07
+    },
+    "bilinear": {
+     "rel_l2_a_lit": 0.003111262572929263,
+     "rel_l2_b_lit": 7.895093290244404e-08,
+     "dv": 0.00029010068248935816,
+     "drms_r1_rad": -0.00011641953143085395,
+     "phase_rms_vs_exact_rad": 0.0005067593321327198
+    }
+   },
+   "S-L w0 2": {
+    "px_per_fringe_lit_field_a": 5.9285837410082705,
+    "v_exact": 0.6730511804906938,
+    "rms_r1_exact_rad": 0.024854726359699687,
+    "cubic": {
+     "rel_l2_a_lit": 0.0008257185691036284,
+     "rel_l2_b_lit": 7.295847126442823e-08,
+     "dv": 0.0002048732087849281,
+     "drms_r1_rad": -8.506396896469995e-05,
+     "phase_rms_vs_exact_rad": 0.000259229391041052
+    },
+    "bilinear": {
+     "rel_l2_a_lit": 0.051208946853876114,
+     "rel_l2_b_lit": 7.945173052803511e-08,
+     "dv": 0.008829671584902887,
+     "drms_r1_rad": -0.0027762005304001885,
+     "phase_rms_vs_exact_rad": 0.0061964499636399046
+    },
+    "px_per_fringe_field_at_r": {
+     "r=1w": 26.949966942897895,
+     "r=1.86w": 3.1501469373059194,
+     "r=2w": 2.251438558093417,
+     "r=2.5w": "Infinity",
+     "r=3w": 0.10167664315743843
+    },
+    "wall_s_provisional": 258.0118682999164
+   },
+   "S-L w0 2.5": {
+    "px_per_fringe_lit_field_a": 3.989238736914819,
+    "v_exact": 0.5107862736899104,
+    "rms_r1_exact_rad": 0.06233523250342829,
+    "cubic": {
+     "rel_l2_a_lit": 0.005037281196564436,
+     "rel_l2_b_lit": 7.315856009881827e-08,
+     "dv": 0.0011848757203958282,
+     "drms_r1_rad": -0.00021498745178596262,
+     "phase_rms_vs_exact_rad": 0.0022656663653335724
+    },
+    "bilinear": {
+     "rel_l2_a_lit": 0.11221202462911606,
+     "rel_l2_b_lit": 7.823283709740281e-08,
+     "dv": 0.024829515160893934,
+     "drms_r1_rad": 0.0006741028412294015,
+     "phase_rms_vs_exact_rad": 0.0217551335224508
+    },
+    "px_per_fringe_field_at_r": {
+     "r=1w": 19.26798439970219,
+     "r=1.86w": "Infinity",
+     "r=2w": "Infinity",
+     "r=2.5w": 0.14814005688927098,
+     "r=3w": 0.13776676202129873
+    },
+    "wall_s_provisional": 246.22613660001662
+   },
+   "S-L-AL 볼록 w0 7": {
+    "px_per_fringe_lit_field_a": 5.953769406931609,
+    "v_exact": 0.5751541846618857,
+    "rms_r1_exact_rad": 0.04637263562568194,
+    "cubic": {
+     "rel_l2_a_lit": 0.0008094964432530105,
+     "rel_l2_b_lit": 7.284261016593518e-08,
+     "dv": 0.00016204748376802414,
+     "drms_r1_rad": -6.226623459763825e-05,
+     "phase_rms_vs_exact_rad": 0.00023511104999774133
+    },
+    "bilinear": {
+     "rel_l2_a_lit": 0.051058631390333176,
+     "rel_l2_b_lit": 7.971233628722985e-08,
+     "dv": 0.009146064852290525,
+     "drms_r1_rad": -0.0023232710179915683,
+     "phase_rms_vs_exact_rad": 0.005529510825699272
+    },
+    "px_per_fringe_field_at_r": {
+     "r=1w": 24.71786918219984,
+     "r=1.86w": 4.053819476510644,
+     "r=2w": 3.2709548349903326,
+     "r=2.5w": 1.699735836115357,
+     "r=3w": 0.9954703519975182
+    },
+    "wall_s_provisional": 11.327293599955738
+   }
+  },
+  "interp_kernel_table": [
+   {
+    "kind": "quadratic",
+    "px_per_fringe_at_w": 4.0,
+    "rel_l2_lit": 0.025320820332232766
+   },
+   {
+    "kind": "quartic",
+    "px_per_fringe_at_w": 4.0,
+    "rel_l2_lit": 0.2272677710814184
+   },
+   {
+    "kind": "quadratic",
+    "px_per_fringe_at_w": 8.0,
+    "rel_l2_lit": 0.0008091134021124967
+   },
+   {
+    "kind": "quartic",
+    "px_per_fringe_at_w": 8.0,
+    "rel_l2_lit": 0.07394917237533519
+   },
+   {
+    "kind": "quadratic",
+    "px_per_fringe_at_w": 16.0,
+    "rel_l2_lit": 4.912565792972736e-05
+   },
+   {
+    "kind": "quartic",
+    "px_per_fringe_at_w": 16.0,
+    "rel_l2_lit": 0.0047508862849598025
+   },
+   {
+    "kind": "quadratic",
+    "px_per_fringe_at_w": 32.0,
+    "rel_l2_lit": 5.62222808642512e-06
+   },
+   {
+    "kind": "quartic",
+    "px_per_fringe_at_w": 32.0,
+    "rel_l2_lit": 0.00014134367304786656
+   },
+   {
+    "kind": "quadratic",
+    "px_per_fringe_at_w": 64.0,
+    "rel_l2_lit": 1.568625911218478e-06
+   },
+   {
+    "kind": "quartic",
+    "px_per_fringe_at_w": 64.0,
+    "rel_l2_lit": 7.787512964613325e-06
+   },
+   {
+    "kind": "quadratic",
+    "px_per_fringe_at_w": 128.0,
+    "rel_l2_lit": 9.525029598152345e-07
+   },
+   {
+    "kind": "quartic",
+    "px_per_fringe_at_w": 128.0,
+    "rel_l2_lit": 9.725738741544576e-07
+   }
+  ],
+  "nyquist": {
+   "S-L": {
+    "max_slope_rad_per_mm": 4.797240968971728,
+    "px_per_fringe": 55.88265731078995,
+    "ok": true,
+    "n_needed": 256,
+    "promoted_n": null,
+    "worst_emitter": 0,
+    "worst_pair": [
+     0,
+     1
+    ],
+    "worst_xy_mm": [
+     -0.572021484375,
+     -1.692626953125
+    ],
+    "n_lit_points": 298,
+    "warnings": []
+   },
+   "S-L-AL": {
+    "max_slope_rad_per_mm": 0.006145078213083158,
+    "px_per_fringe": 8725.11508594207,
+    "ok": true,
+    "n_needed": 256,
+    "promoted_n": null,
+    "worst_emitter": 0,
+    "worst_pair": [
+     0,
+     1
+    ],
+    "worst_xy_mm": [
+     -8.463134765625,
+     -3.7939453125
+    ],
+    "n_lit_points": 302,
+    "warnings": []
+   },
+   "S-L-AL 볼록 (장면 격자 512²/256²)": {
+    "max_slope_rad_per_mm": 6.326086427653751,
+    "px_per_fringe": 8.475463500923327,
+    "ok": true,
+    "n_needed": 256,
+    "promoted_n": null,
+    "worst_emitter": 0,
+    "worst_pair": [
+     0,
+     1
+    ],
+    "worst_xy_mm": [
+     9.27978515625,
+     -0.05859375
+    ],
+    "n_lit_points": 305,
+    "warnings": []
+   },
+   "S-L-AL 볼록 (해상 격자 1024²/1024²)": {
+    "max_slope_rad_per_mm": 6.296032105277878,
+    "px_per_fringe": 34.06368565136115,
+    "ok": true,
+    "n_needed": 1024,
+    "promoted_n": null,
+    "worst_emitter": 0,
+    "worst_pair": [
+     0,
+     1
+    ],
+    "worst_xy_mm": [
+     -6.57073974609375,
+     -6.57073974609375
+    ],
+    "n_lit_points": 305,
+    "warnings": []
+   }
+  },
+  "stress": {
+   "S-L-AL 볼록 (장면 격자 512²/256²)": {
+    "v": 0.8113874866951956,
+    "v_r1": 0.8108484364687273,
+    "v_r2": 0.8100715241083816,
+    "v_dev_rel_r1": 0.0006647977627185866,
+    "v_dev_rel_r2": 0.0016245017231810805,
+    "v_pixel_dev_rel_r1": 2.730499517729013e-06,
+    "v_pixel_dev_rel_r2": 2.6521380464832096e-06,
+    "signal_rms_rad": 0.7380929502837427,
+    "r1_abs_rms_rad": 0.006872228444436842,
+    "r1_rms_rad": 0.0006856390200564306,
+    "r1_flat_rms_rad": 0.0026912699542812123,
+    "r2_abs_rms_rad": 0.005108623480079089,
+    "r2_rms_rad": 0.003707192768607809,
+    "r2_piston_rad": -0.0035149191148263047,
+    "px_per_fringe_field_a_lit": 12.579949916967918,
+    "dx_field_a_mm": 0.11206093873654861,
+    "representation_a": "sphere_exact",
+    "routes_a": [
+     "asm",
+     "asm",
+     "concentric",
+     "asm",
+     "concentric",
+     "concentric",
+     "asm",
+     "concentric",
+     "concentric"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19757,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": null,
+    "within_limits_r2": null,
+    "fringes": false,
+    "wall_s_provisional": null
+   },
+   "S-L-AL 볼록 (해상 격자 1024²/1024²)": {
+    "v": 0.8113615300804978,
+    "v_r1": 0.8108484363039863,
+    "v_r2": 0.8100715239447476,
+    "v_dev_rel_r1": 0.0006327862933920531,
+    "v_dev_rel_r2": 0.0015924595515571312,
+    "v_pixel_dev_rel_r1": 2.699525890473533e-06,
+    "v_pixel_dev_rel_r2": 2.621164417102813e-06,
+    "signal_rms_rad": 0.7381151224733011,
+    "r1_abs_rms_rad": 0.006829555913266172,
+    "r1_rms_rad": 0.0006531855066319261,
+    "r1_flat_rms_rad": 0.002679660976703606,
+    "r2_abs_rms_rad": 0.00505096167826847,
+    "r2_rms_rad": 0.0036652528802423507,
+    "r2_piston_rad": -0.003475347456833018,
+    "px_per_fringe_field_a_lit": 24.61574821252553,
+    "dx_field_a_mm": 0.05726501898511097,
+    "representation_a": "sphere_exact",
+    "routes_a": [
+     "asm",
+     "asm",
+     "concentric",
+     "asm",
+     "concentric",
+     "concentric",
+     "asm",
+     "concentric",
+     "concentric"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 316107,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": null,
+    "within_limits_r2": null,
+    "fringes": false,
+    "wall_s_provisional": null
+   }
+  },
+  "blind_spot": {
+   "S-L": {
+    "v": 0.9997972702685768,
+    "v_r1": 0.9844845836872885,
+    "v_dev_rel_r1": 0.01555401357727322,
+    "rms_r1_rad": 0.16316272909684762,
+    "rms_r2_rad": 0.18085111524342673,
+    "signal_rms_rad": 0.18052849466706006,
+    "plan_limits_fire": false,
+    "wall_s_provisional": 10.024576199939474
+   },
+   "S-L-AL": {
+    "v": 0.9999947177001687,
+    "v_r1": 0.9999997908122347,
+    "v_dev_rel_r1": 5.073113127222903e-06,
+    "rms_r1_rad": 0.003708631125292467,
+    "rms_r2_rad": 0.0005321951648091112,
+    "signal_rms_rad": 0.0005783971632290829,
+    "plan_limits_fire": false,
+    "wall_s_provisional": 6.278223200002685
+   },
+   "S-L-AL 볼록 (장면 격자 512²/256²)": {
+    "v": 0.9999947177001687,
+    "v_r1": 0.8108484364687273,
+    "v_dev_rel_r1": 0.2332695886486258,
+    "rms_r1_rad": 0.7360845706785888,
+    "rms_r2_rad": 0.7375889060448265,
+    "signal_rms_rad": 0.7375652777579894,
+    "plan_limits_fire": true,
+    "wall_s_provisional": 6.078741600038484
+   },
+   "S-L-AL 볼록 (해상 격자 1024²/1024²)": {
+    "v": 0.9999947177001687,
+    "v_r1": 0.8108484364687273,
+    "v_dev_rel_r1": 0.2332695886486258,
+    "rms_r1_rad": 0.7360845706785888,
+    "rms_r2_rad": 0.7375889060448265,
+    "signal_rms_rad": 0.7375652777579894,
+    "plan_limits_fire": true,
+    "wall_s_provisional": 6.078741600038484
+   }
+  },
+  "asymmetric_beam": {
+   "S-L": {
+    "a": 0.4,
+    "b": 0.25,
+    "v_ref": 0.8798423553976248,
+    "wave": {
+     "v": 0.8805030625493598,
+     "v_dev_rel": 0.0007509381057660722,
+     "rms_rad": 0.05135864918144462,
+     "amp_a_rel_l2_lit": 0.0017154409614029422
+    },
+    "rot180": {
+     "v": 0.9779946099596822,
+     "v_dev_rel": 0.11155663734522052,
+     "rms_rad": 0.008960132255563366,
+     "amp_a_rel_l2_lit": 0.45017570243019284
+    },
+    "mirror_u": {
+     "v": 0.9505926875007945,
+     "v_dev_rel": 0.08041250988786021,
+     "rms_rad": 0.027628052650904303,
+     "amp_a_rel_l2_lit": 0.38314425002229807
+    },
+    "mirror_v": {
+     "v": 0.9078708487654576,
+     "v_dev_rel": 0.031856267427778036,
+     "rms_rad": 0.043447463048660845,
+     "amp_a_rel_l2_lit": 0.2408153803211185
+    },
+    "wall_s_provisional": 11.24299769999925
+   },
+   "S-L-AL": {
+    "a": 0.4,
+    "b": 0.25,
+    "v_ref": 0.8946050055131396,
+    "wave": {
+     "v": 0.8946110381964911,
+     "v_dev_rel": 6.743404423576714e-06,
+     "rms_rad": 0.002748018339501037,
+     "amp_a_rel_l2_lit": 0.00046603206058320107
+    },
+    "rot180": {
+     "v": 0.9999940425129044,
+     "v_dev_rel": 0.11780510543791815,
+     "rms_rad": 0.001703264326805961,
+     "amp_a_rel_l2_lit": 0.44947186653133286
+    },
+    "mirror_u": {
+     "v": 0.970392045747205,
+     "v_dev_rel": 0.08471564519203019,
+     "rms_rad": 0.002057857254225748,
+     "amp_a_rel_l2_lit": 0.3827116760120426
+    },
+    "mirror_v": {
+     "v": 0.9242129832889809,
+     "v_dev_rel": 0.03309614588938992,
+     "rms_rad": 0.002505975662367208,
+     "amp_a_rel_l2_lit": 0.2407148786936673
+    },
+    "wall_s_provisional": 8.137951199896634
+   }
+  },
+  "sign": {
+   "z_focus_mm": 99.9776161815162,
+   "w_focus_mm": 0.020142652217838876,
+   "w_nominal_mm": 0.020142649597710276,
+   "z50": {
+    "matrix": {
+     "a": 0.5,
+     "b": 75.00000000000001,
+     "c": -0.009999999999999998,
+     "d": 0.5
+    },
+    "r1": {
+     "n": 4941,
+     "rms_abs_rad": 0.0236053755507966,
+     "rms_rad": 0.023359094087288975,
+     "piston_rad": 0.003403343911865196,
+     "max_rad": 0.07740394956953797,
+     "rms_flat_rad": 0.030126275555373817
+    },
+    "r2": {
+     "n": 4941,
+     "rms_abs_rad": 1.8595104831233403e-05,
+     "rms_rad": 1.8247714194448495e-05,
+     "piston_rad": -3.5775480872176435e-06,
+     "max_rad": 0.0002886365025870349,
+     "rms_flat_rad": 4.068589029157223e-05
+    },
+    "phase_step_outward_rad": 0.05996704136041426,
+    "converges": true,
+    "conjugate_rms_rad": 1.7995917758167117
+   },
+   "z150": {
+    "matrix": {
+     "a": -0.5000000000000001,
+     "b": 125.00000000000001,
+     "c": -0.009999999999999998,
+     "d": 0.5
+    },
+    "r1": {
+     "n": 4949,
+     "rms_abs_rad": 0.036076382069186314,
+     "rms_rad": 0.035124430347625524,
+     "piston_rad": -0.008240037901370453,
+     "max_rad": 0.10928619528826079,
+     "rms_flat_rad": 0.04377817465877944
+    },
+    "r2": {
+     "n": 4949,
+     "rms_abs_rad": 0.004802441365119032,
+     "rms_rad": 0.004043678439498063,
+     "piston_rad": -0.0025907475255176567,
+     "max_rad": 0.01966787386302939,
+     "rms_flat_rad": 0.006651743895107694
+    },
+    "phase_step_outward_rad": -0.05992269084657189,
+    "converges": false,
+    "conjugate_rms_rad": 1.8000062765565095
+   },
+   "wall_s_provisional": 0.8301600000122562
+  },
+  "range": [
+   {
+    "case": "S-L 필드 256²",
+    "v": 0.9809159464125823,
+    "v_r1": 0.9844845836872885,
+    "v_r2": 0.9809173760825124,
+    "v_dev_rel_r1": 0.0036248787780304996,
+    "v_dev_rel_r2": 1.4574825209216838e-06,
+    "v_pixel_dev_rel_r1": 2.293783513356942e-05,
+    "v_pixel_dev_rel_r2": 8.085763865483585e-06,
+    "signal_rms_rad": 0.17591618275705848,
+    "r1_abs_rms_rad": 0.029125742703009976,
+    "r1_rms_rad": 0.019112684807084668,
+    "r1_flat_rms_rad": 0.0371892728920069,
+    "r2_abs_rms_rad": 0.0013133121256683063,
+    "r2_rms_rad": 0.0004388094534749223,
+    "r2_piston_rad": -0.001237834713321477,
+    "px_per_fringe_field_a_lit": 21.59634835135224,
+    "dx_field_a_mm": 0.07476029287496046,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19421,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 7.166214000084437
+   },
+   {
+    "case": "S-L 필드 1024²",
+    "v": 0.9809143035081577,
+    "v_r1": 0.9844845836872885,
+    "v_r2": 0.9809173760825124,
+    "v_dev_rel_r1": 0.0036265475745275062,
+    "v_dev_rel_r2": 3.13234776918137e-06,
+    "v_pixel_dev_rel_r1": 2.353606960958734e-05,
+    "v_pixel_dev_rel_r2": 7.487510829653452e-06,
+    "signal_rms_rad": 0.17589848093106067,
+    "r1_abs_rms_rad": 0.029774080506155157,
+    "r1_rms_rad": 0.01913718204758771,
+    "r1_flat_rms_rad": 0.03734266172828454,
+    "r2_abs_rms_rad": 0.00213003538487697,
+    "r2_rms_rad": 0.0005097482070247853,
+    "r2_piston_rad": -0.002068141003771273,
+    "px_per_fringe_field_a_lit": 21.659432511101674,
+    "dx_field_a_mm": 0.07472293661595981,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19421,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 15.193910000030883
+   },
+   {
+    "case": "S-L 필드 2048²",
+    "v": 0.9808548208832055,
+    "v_r1": 0.9844845836872885,
+    "v_r2": 0.9809173760825124,
+    "v_dev_rel_r1": 0.0036869676419798163,
+    "v_dev_rel_r2": 6.37721390528273e-05,
+    "v_pixel_dev_rel_r1": 2.3527171396224948e-05,
+    "v_pixel_dev_rel_r2": 7.496409319076781e-06,
+    "signal_rms_rad": 0.17583766041225063,
+    "r1_abs_rms_rad": 0.04028959609111995,
+    "r1_rms_rad": 0.02104410728744125,
+    "r1_flat_rms_rad": 0.03772500300645756,
+    "r2_abs_rms_rad": 0.014700884398611364,
+    "r2_rms_rad": 0.005547459275087944,
+    "r2_piston_rad": -0.013614029009279036,
+    "px_per_fringe_field_a_lit": 21.620187113555286,
+    "dx_field_a_mm": 0.07469977347633186,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19409,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 40.61781389999669
+   },
+   {
+    "case": "S-L 검출 128²",
+    "v": 0.9809144084118753,
+    "v_r1": 0.9844845837855818,
+    "v_r2": 0.9809173762028595,
+    "v_dev_rel_r1": 0.003626441117014072,
+    "v_dev_rel_r2": 3.025525957829161e-06,
+    "v_pixel_dev_rel_r1": 2.3387581019213178e-05,
+    "v_pixel_dev_rel_r2": 7.635998725021523e-06,
+    "signal_rms_rad": 0.17593221315067428,
+    "r1_abs_rms_rad": 0.029177102308227433,
+    "r1_rms_rad": 0.01913256416782418,
+    "r1_flat_rms_rad": 0.03732108151455804,
+    "r2_abs_rms_rad": 0.0013518844757648824,
+    "r2_rms_rad": 0.0004113585550040105,
+    "r2_piston_rad": -0.0012877793225576288,
+    "px_per_fringe_field_a_lit": 21.606753069591587,
+    "dx_field_a_mm": 0.07474639921614155,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 4857,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 4.225334099959582
+   },
+   {
+    "case": "S-L 검출 512²",
+    "v": 0.9809144674092732,
+    "v_r1": 0.9844845836625125,
+    "v_r2": 0.9809173760522399,
+    "v_dev_rel_r1": 0.0036263810652651905,
+    "v_dev_rel_r2": 2.9652272838815165e-06,
+    "v_pixel_dev_rel_r1": 2.3390963451560094e-05,
+    "v_pixel_dev_rel_r2": 7.632622821407555e-06,
+    "signal_rms_rad": 0.1759071139586093,
+    "r1_abs_rms_rad": 0.029176720640865395,
+    "r1_rms_rad": 0.01913137418044638,
+    "r1_flat_rms_rad": 0.03731091730504459,
+    "r2_abs_rms_rad": 0.0013521840155761966,
+    "r2_rms_rad": 0.00041146634880235444,
+    "r2_piston_rad": -0.0012880593404340915,
+    "px_per_fringe_field_a_lit": 21.606753069591587,
+    "dx_field_a_mm": 0.07474639921614155,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 77689,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 29.92280399997253
+   },
+   {
+    "case": "S-L 검출 1024²",
+    "v": 0.980914467351899,
+    "v_r1": 0.984484583656583,
+    "v_r2": 0.980917376044955,
+    "v_dev_rel_r1": 0.0036263811175425353,
+    "v_dev_rel_r2": 2.965278347598903e-06,
+    "v_pixel_dev_rel_r1": 2.339097587964791e-05,
+    "v_pixel_dev_rel_r2": 7.632610723829402e-06,
+    "signal_rms_rad": 0.17589332268842,
+    "r1_abs_rms_rad": 0.02917657905684701,
+    "r1_rms_rad": 0.019131004509002975,
+    "r1_flat_rms_rad": 0.03730515911283886,
+    "r2_abs_rms_rad": 0.0013521617934648053,
+    "r2_rms_rad": 0.0004114148780048294,
+    "r2_piston_rad": -0.0012880524533830252,
+    "px_per_fringe_field_a_lit": 21.606753069591587,
+    "dx_field_a_mm": 0.07474639921614155,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 310705,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 144.94156419998035
+   },
+   {
+    "case": "S-L n_rays 64",
+    "v": 0.9809146379862919,
+    "v_r1": 0.9844845836872885,
+    "v_r2": 0.9809173760825124,
+    "v_dev_rel_r1": 0.0036262078250385537,
+    "v_dev_rel_r2": 2.791362746033513e-06,
+    "v_pixel_dev_rel_r1": 2.3417377123245382e-05,
+    "v_pixel_dev_rel_r2": 7.606206998347977e-06,
+    "signal_rms_rad": 0.17590196590300036,
+    "r1_abs_rms_rad": 0.029795473810089415,
+    "r1_rms_rad": 0.019133001226089626,
+    "r1_flat_rms_rad": 0.037318626757452365,
+    "r2_abs_rms_rad": 0.0021641763357647214,
+    "r2_rms_rad": 0.0005237187020311844,
+    "r2_piston_rad": -0.002099851808901436,
+    "px_per_fringe_field_a_lit": 21.625181220406645,
+    "dx_field_a_mm": 0.07474639921614155,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19421,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 8.170486700022593
+   },
+   {
+    "case": "S-L n_rays 256",
+    "v": 0.9809144537145357,
+    "v_r1": 0.9844845836872885,
+    "v_r2": 0.9809173760825124,
+    "v_dev_rel_r1": 0.0036263950009062518,
+    "v_dev_rel_r2": 2.9792192981553837e-06,
+    "v_pixel_dev_rel_r1": 2.339087055578468e-05,
+    "v_pixel_dev_rel_r2": 7.63271438815666e-06,
+    "signal_rms_rad": 0.17590211548461762,
+    "r1_abs_rms_rad": 0.029139638578586848,
+    "r1_rms_rad": 0.01913131823213332,
+    "r1_flat_rms_rad": 0.03730810222878317,
+    "r2_abs_rms_rad": 0.0013053055900324087,
+    "r2_rms_rad": 0.0004109617257445109,
+    "r2_piston_rad": -0.0012389241136427428,
+    "px_per_fringe_field_a_lit": 21.610600106865295,
+    "dx_field_a_mm": 0.07474639921614155,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19421,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 14.003526500076987
+   },
+   {
+    "case": "S-L thin",
+    "v": 0.9925527429381116,
+    "v_r1": 0.9844845836872885,
+    "v_r2": 0.9809173760825124,
+    "v_dev_rel_r1": 0.008195312942945805,
+    "v_dev_rel_r2": 0.011861719589541091,
+    "v_pixel_dev_rel_r1": 1.577187306185907e-06,
+    "v_pixel_dev_rel_r2": 3.2601546866910177e-05,
+    "signal_rms_rad": 0.17777390616793456,
+    "r1_abs_rms_rad": 0.08794765124503272,
+    "r1_rms_rad": 0.06429765359790819,
+    "r1_flat_rms_rad": 0.2524940881930544,
+    "r2_abs_rms_rad": 0.09053372176576971,
+    "r2_rms_rad": 0.08155538802328477,
+    "r2_piston_rad": -0.038902450970993534,
+    "px_per_fringe_field_a_lit": 42.70839570242634,
+    "dx_field_a_mm": 0.07445916532590799,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "asm",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19585,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 8.229771400103346
+   },
+   {
+    "case": "S-L hybrid",
+    "v": 0.9809144678228526,
+    "v_r1": 0.9844845836872885,
+    "v_r2": 0.9809173760825124,
+    "v_dev_rel_r1": 0.003626380670243088,
+    "v_dev_rel_r2": 2.9648365200507867e-06,
+    "v_pixel_dev_rel_r1": 2.3391061246056028e-05,
+    "v_pixel_dev_rel_r2": 7.63252369196928e-06,
+    "signal_rms_rad": 0.17590209024312425,
+    "r1_abs_rms_rad": 0.029176671393898145,
+    "r1_rms_rad": 0.01913124433339864,
+    "r1_flat_rms_rad": 0.037308169102538015,
+    "r2_abs_rms_rad": 0.0013521809968535812,
+    "r2_rms_rad": 0.00041145296219372495,
+    "r2_piston_rad": -0.0012880604476758605,
+    "px_per_fringe_field_a_lit": 21.606675567085844,
+    "dx_field_a_mm": 0.07474639921613312,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19421,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 9.337339799967594
+   },
+   {
+    "case": "S-L D2",
+    "v": 0.9809144633814111,
+    "v_r1": 0.9844845836790906,
+    "v_r2": 0.9809173760778088,
+    "v_dev_rel_r1": 0.0036263851733845925,
+    "v_dev_rel_r2": 2.969359569697124e-06,
+    "v_pixel_dev_rel_r1": 2.339076241920404e-05,
+    "v_pixel_dev_rel_r2": 7.632822455823241e-06,
+    "signal_rms_rad": 0.17590211614234846,
+    "r1_abs_rms_rad": 0.02917663461495576,
+    "r1_rms_rad": 0.019131262234878325,
+    "r1_flat_rms_rad": 0.03730824868438143,
+    "r2_abs_rms_rad": 0.0013521205187610086,
+    "r2_rms_rad": 0.0004114511146572859,
+    "r2_piston_rad": -0.0012879975490058314,
+    "px_per_fringe_field_a_lit": 21.606715425447927,
+    "dx_field_a_mm": 0.07474639921614155,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19421,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 8.075204900000244
+   },
+   {
+    "case": "S-L 0.532 µm",
+    "v": 0.9754550227897897,
+    "v_r1": 0.9787714130404257,
+    "v_r2": 0.9754665062330704,
+    "v_dev_rel_r1": 0.003388319485480354,
+    "v_dev_rel_r2": 1.1772257896449491e-05,
+    "v_pixel_dev_rel_r1": 1.2316359456281674e-05,
+    "v_pixel_dev_rel_r2": 8.14830248574949e-06,
+    "signal_rms_rad": 0.21119722284782677,
+    "r1_abs_rms_rad": 0.02437277776154429,
+    "r1_rms_rad": 0.015916244459026344,
+    "r1_flat_rms_rad": 0.030849241994227967,
+    "r2_abs_rms_rad": 0.0012521082114536368,
+    "r2_rms_rad": 0.0004680710570371619,
+    "r2_piston_rad": -0.0011613286404890532,
+    "px_per_fringe_field_a_lit": 17.591337474062488,
+    "dx_field_a_mm": 0.07466634453156329,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19381,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 8.545136400032789
+   },
+   {
+    "case": "S-L-AL 필드 256²",
+    "v": 0.9999947468410365,
+    "v_r1": 0.9999997908122347,
+    "v_r2": 0.9999962538698635,
+    "v_dev_rel_r1": 5.043972253297086e-06,
+    "v_dev_rel_r2": 1.507034472499782e-06,
+    "v_pixel_dev_rel_r1": 1.214506905046345e-07,
+    "v_pixel_dev_rel_r2": 1.2073886621335891e-07,
+    "signal_rms_rad": 0.0005785104478812258,
+    "r1_abs_rms_rad": 0.005387747592118816,
+    "r1_rms_rad": 0.0036481853013113122,
+    "r1_flat_rms_rad": 0.008899074532079321,
+    "r2_abs_rms_rad": 0.0008441966417327034,
+    "r2_rms_rad": 0.0005493679438355719,
+    "r2_piston_rad": -0.0006409860069936796,
+    "px_per_fringe_field_a_lit": 15009.010628202474,
+    "dx_field_a_mm": 0.34656400689492756,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "skip",
+     "skip"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19757,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 3.941296400036663
+   },
+   {
+    "case": "S-L-AL 필드 1024²",
+    "v": 0.9999947837685406,
+    "v_r1": 0.9999997908122347,
+    "v_r2": 0.9999962538698635,
+    "v_dev_rel_r1": 5.007044741517707e-06,
+    "v_dev_rel_r2": 1.4701068301094323e-06,
+    "v_pixel_dev_rel_r1": 8.427593789503742e-08,
+    "v_pixel_dev_rel_r2": 8.356411357729993e-08,
+    "signal_rms_rad": 0.0005784230469574867,
+    "r1_abs_rms_rad": 0.005386558902732401,
+    "r1_rms_rad": 0.0036483692851286245,
+    "r1_flat_rms_rad": 0.008910035588998937,
+    "r2_abs_rms_rad": 0.0008429735162579011,
+    "r2_rms_rad": 0.0005499236363420151,
+    "r2_piston_rad": -0.000638896371210158,
+    "px_per_fringe_field_a_lit": 17371.836575444202,
+    "dx_field_a_mm": 0.34654675256784334,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "skip",
+     "skip"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19757,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 13.289649199927226
+   },
+   {
+    "case": "S-L-AL 필드 2048²",
+    "v": 0.9999947954304818,
+    "v_r1": 0.9999997908122347,
+    "v_r2": 0.9999962538698635,
+    "v_dev_rel_r1": 4.995382797887661e-06,
+    "v_dev_rel_r2": 1.4584448452316087e-06,
+    "v_pixel_dev_rel_r1": 8.309243770829513e-08,
+    "v_pixel_dev_rel_r2": 8.23806133897152e-08,
+    "signal_rms_rad": 0.0005784186702743466,
+    "r1_abs_rms_rad": 0.005362580618705412,
+    "r1_rms_rad": 0.0036453355984183908,
+    "r1_flat_rms_rad": 0.00890787170867929,
+    "r2_abs_rms_rad": 0.0008214224033259055,
+    "r2_rms_rad": 0.000551185209970445,
+    "r2_piston_rad": -0.0006090401031854805,
+    "px_per_fringe_field_a_lit": 17217.65293156202,
+    "dx_field_a_mm": 0.34634205575210775,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "skip",
+     "skip"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19757,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 38.79059460002463
+   },
+   {
+    "case": "S-L-AL 검출 128²",
+    "v": 0.9999947780729717,
+    "v_r1": 0.9999997908122602,
+    "v_r2": 0.9999962538700814,
+    "v_dev_rel_r1": 5.0127403371495525e-06,
+    "v_dev_rel_r2": 1.4758026382885242e-06,
+    "v_pixel_dev_rel_r1": 9.017229141159806e-08,
+    "v_pixel_dev_rel_r2": 8.946046765316922e-08,
+    "signal_rms_rad": 0.000578538799806117,
+    "r1_abs_rms_rad": 0.005388073715608408,
+    "r1_rms_rad": 0.003648620107972791,
+    "r1_flat_rms_rad": 0.008910406073418805,
+    "r2_abs_rms_rad": 0.0008444833408446267,
+    "r2_rms_rad": 0.0005499776690238995,
+    "r2_piston_rad": -0.0006408407812281821,
+    "px_per_fringe_field_a_lit": 16834.31193797038,
+    "dx_field_a_mm": 0.34654675256784334,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "skip",
+     "skip"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 4941,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 4.104550699936226
+   },
+   {
+    "case": "S-L-AL 검출 512²",
+    "v": 0.9999947780788777,
+    "v_r1": 0.9999997908122394,
+    "v_r2": 0.9999962538697532,
+    "v_dev_rel_r1": 5.012734410333822e-06,
+    "v_dev_rel_r2": 1.4757964040303039e-06,
+    "v_pixel_dev_rel_r1": 9.026007408162001e-08,
+    "v_pixel_dev_rel_r2": 8.954825032325364e-08,
+    "signal_rms_rad": 0.0005783804707554463,
+    "r1_abs_rms_rad": 0.005387915517521597,
+    "r1_rms_rad": 0.003648189231010901,
+    "r1_flat_rms_rad": 0.008903617474515763,
+    "r2_abs_rms_rad": 0.0008443931685807974,
+    "r2_rms_rad": 0.0005497279391402278,
+    "r2_piston_rad": -0.0006409362261585032,
+    "px_per_fringe_field_a_lit": 16834.31193797038,
+    "dx_field_a_mm": 0.34654675256784334,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "skip",
+     "skip"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 79009,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 14.99983759992756
+   },
+   {
+    "case": "S-L-AL 검출 1024²",
+    "v": 0.9999947780888301,
+    "v_r1": 0.9999997908122237,
+    "v_r2": 0.9999962538698509,
+    "v_dev_rel_r1": 5.01272444219439e-06,
+    "v_dev_rel_r2": 1.475786549320609e-06,
+    "v_pixel_dev_rel_r1": 9.025399150273498e-08,
+    "v_pixel_dev_rel_r2": 8.954216718925283e-08,
+    "signal_rms_rad": 0.0005783353728094022,
+    "r1_abs_rms_rad": 0.005387856755838717,
+    "r1_rms_rad": 0.0036480659529184124,
+    "r1_flat_rms_rad": 0.008901542211561985,
+    "r2_abs_rms_rad": 0.0008443558134626434,
+    "r2_rms_rad": 0.0005496592462539582,
+    "r2_piston_rad": -0.0006409459279388542,
+    "px_per_fringe_field_a_lit": 16834.31193797038,
+    "dx_field_a_mm": 0.34654675256784334,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "skip",
+     "skip"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 315981,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 52.87409449997358
+   },
+   {
+    "case": "S-L-AL n_rays 64",
+    "v": 0.9999947782133352,
+    "v_r1": 0.9999997908122347,
+    "v_r2": 0.9999962538698635,
+    "v_dev_rel_r1": 5.0125999480865815e-06,
+    "v_dev_rel_r2": 1.4756620563268257e-06,
+    "v_pixel_dev_rel_r1": 9.024877201122931e-08,
+    "v_pixel_dev_rel_r2": 8.953694769774344e-08,
+    "signal_rms_rad": 0.0005784407576734834,
+    "r1_abs_rms_rad": 0.005386472454538175,
+    "r1_rms_rad": 0.0036483118797391877,
+    "r1_flat_rms_rad": 0.008906957503468725,
+    "r2_abs_rms_rad": 0.0008428943655380638,
+    "r2_rms_rad": 0.0005498064360911411,
+    "r2_piston_rad": -0.0006388928107839729,
+    "px_per_fringe_field_a_lit": 16802.209826889368,
+    "dx_field_a_mm": 0.34654675256784334,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "skip",
+     "skip"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19757,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 6.266924199997447
+   },
+   {
+    "case": "S-L-AL n_rays 256",
+    "v": 0.9999947780461592,
+    "v_r1": 0.9999997908122347,
+    "v_r2": 0.9999962538698635,
+    "v_dev_rel_r1": 5.01276712406131e-06,
+    "v_dev_rel_r2": 1.475829232892849e-06,
+    "v_pixel_dev_rel_r1": 9.024970226710164e-08,
+    "v_pixel_dev_rel_r2": 8.953787795361643e-08,
+    "signal_rms_rad": 0.0005784407562328451,
+    "r1_abs_rms_rad": 0.005388095781573681,
+    "r1_rms_rad": 0.0036483623794913923,
+    "r1_flat_rms_rad": 0.008907032821824746,
+    "r2_abs_rms_rad": 0.0008445575835570102,
+    "r2_rms_rad": 0.000549844838289065,
+    "r2_piston_rad": -0.0006410525687846458,
+    "px_per_fringe_field_a_lit": 16829.527243239678,
+    "dx_field_a_mm": 0.34654675256784334,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "skip",
+     "skip"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19757,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 14.631101400009356
+   },
+   {
+    "case": "S-L-AL thin",
+    "v": 0.9271073541461065,
+    "v_r1": 0.9999997908122347,
+    "v_r2": 0.9999962538698635,
+    "v_dev_rel_r1": 0.07289245191433734,
+    "v_dev_rel_r2": 0.07288917277608377,
+    "v_pixel_dev_rel_r1": 1.1054994490400616e-05,
+    "v_pixel_dev_rel_r2": 1.1054282673892104e-05,
+    "signal_rms_rad": 0.0005822848940853444,
+    "r1_abs_rms_rad": 0.48278571910977114,
+    "r1_rms_rad": 0.4393845953780518,
+    "r1_flat_rms_rad": 1.519280577619974,
+    "r2_abs_rms_rad": 0.4822550203416456,
+    "r2_rms_rad": 0.43708027444137987,
+    "r2_piston_rad": 0.18189609493667314,
+    "px_per_fringe_field_a_lit": 7.300234009649558,
+    "dx_field_a_mm": 0.37096802159359493,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "concentric",
+     "debye",
+     "asm",
+     "concentric",
+     "concentric",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19757,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": false,
+    "within_limits_r2": false,
+    "fringes": false,
+    "wall_s_provisional": 6.396149899926968
+   },
+   {
+    "case": "S-L-AL hybrid",
+    "v": 0.9999947780140415,
+    "v_r1": 0.9999997908122347,
+    "v_r2": 0.9999962538698635,
+    "v_dev_rel_r1": 5.0127992418209306e-06,
+    "v_dev_rel_r2": 1.4758613507660684e-06,
+    "v_pixel_dev_rel_r1": 9.024988556492301e-08,
+    "v_pixel_dev_rel_r2": 8.953806125143793e-08,
+    "signal_rms_rad": 0.0005784407707491614,
+    "r1_abs_rms_rad": 0.005388018822994247,
+    "r1_rms_rad": 0.0036483677944413274,
+    "r1_flat_rms_rad": 0.008907036285809786,
+    "r2_abs_rms_rad": 0.0008444752501899853,
+    "r2_rms_rad": 0.0005498460851468588,
+    "r2_piston_rad": -0.0006409430247607924,
+    "px_per_fringe_field_a_lit": 16838.457109729618,
+    "dx_field_a_mm": 0.3465467525778194,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "skip",
+     "skip"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19757,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 6.04124219994992
+   },
+   {
+    "case": "S-L-AL D2",
+    "v": 0.9999947781582635,
+    "v_r1": 0.999999790812217,
+    "v_r2": 0.9999962538700478,
+    "v_dev_rel_r1": 5.012655002059576e-06,
+    "v_dev_rel_r2": 1.4757173124445083e-06,
+    "v_pixel_dev_rel_r1": 9.025931402293735e-08,
+    "v_pixel_dev_rel_r2": 8.954748304812142e-08,
+    "signal_rms_rad": 0.0005784407890838032,
+    "r1_abs_rms_rad": 0.0053879415857500754,
+    "r1_rms_rad": 0.0036483282887899123,
+    "r1_flat_rms_rad": 0.008907074423125048,
+    "r2_abs_rms_rad": 0.00084442229071931,
+    "r2_rms_rad": 0.0005498448412119047,
+    "r2_piston_rad": -0.0006408743135690821,
+    "px_per_fringe_field_a_lit": 16834.307999911754,
+    "dx_field_a_mm": 0.34654675256784334,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "skip"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19757,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 5.108564900001511
+   },
+   {
+    "case": "S-L-AL 0.532 µm",
+    "v": 0.9999957275779545,
+    "v_r1": 0.9999999488456107,
+    "v_r2": 0.9999969527808908,
+    "v_dev_rel_r1": 4.221267872137835e-06,
+    "v_dev_rel_r2": 1.2252066698011728e-06,
+    "v_pixel_dev_rel_r1": 9.680180423911531e-08,
+    "v_pixel_dev_rel_r2": 9.645650959068501e-08,
+    "signal_rms_rad": 0.00028775182665025236,
+    "r1_abs_rms_rad": 0.00452437766206465,
+    "r1_rms_rad": 0.0030473147732784267,
+    "r1_flat_rms_rad": 0.007703358061374121,
+    "r2_abs_rms_rad": 0.0007636183653803144,
+    "r2_rms_rad": 0.0005050370354360908,
+    "r2_piston_rad": -0.0005727571641948044,
+    "px_per_fringe_field_a_lit": 16653.337374804283,
+    "dx_field_a_mm": 0.34664282442111516,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "skip",
+     "skip"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19757,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 6.630886300001293
+   },
+   {
+    "case": "S-L 평면 마주봄",
+    "v": 0.997686986322114,
+    "v_r1": 0.9988486741218556,
+    "v_r2": 0.9977247880460016,
+    "v_dev_rel_r1": 0.001163026822619542,
+    "v_dev_rel_r2": 3.788792695198938e-05,
+    "v_pixel_dev_rel_r1": 1.2464815955393846e-05,
+    "v_pixel_dev_rel_r2": 1.2363004273305905e-06,
+    "signal_rms_rad": 0.043889055731964596,
+    "r1_abs_rms_rad": 0.029504159810401845,
+    "r1_rms_rad": 0.020062744268836273,
+    "r1_flat_rms_rad": 0.04121359932429508,
+    "r2_abs_rms_rad": 0.0011023170704874577,
+    "r2_rms_rad": 0.0005252252041555768,
+    "r2_piston_rad": -0.0009691447570832516,
+    "px_per_fringe_field_a_lit": 121.47800045701113,
+    "dx_field_a_mm": 0.06911345441214692,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19757,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 9.333844299893826
+   },
+   {
+    "case": "S-L 필드 1536²",
+    "v": 0.9809172659609842,
+    "v_r1": 0.9844845836872885,
+    "v_r2": 0.9809173760825124,
+    "v_dev_rel_r1": 0.003623538433627201,
+    "v_dev_rel_r2": 1.1226381641777655e-07,
+    "v_pixel_dev_rel_r1": 2.3624237232984477e-05,
+    "v_pixel_dev_rel_r2": 7.399340470916581e-06,
+    "signal_rms_rad": 0.17589575230301951,
+    "r1_abs_rms_rad": 0.032510476649917026,
+    "r1_rms_rad": 0.019294617458247478,
+    "r1_flat_rms_rad": 0.03742238030498889,
+    "r2_abs_rms_rad": 0.0057555887694662215,
+    "r2_rms_rad": 0.0019239211554271276,
+    "r2_piston_rad": -0.00542451191370995,
+    "px_per_fringe_field_a_lit": 21.68721828155871,
+    "dx_field_a_mm": 0.07469977347633186,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19421,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 47.15703609993216
+   },
+   {
+    "case": "S-L 필드 2048², n_max 4096",
+    "v": 0.9808298691026257,
+    "v_r1": 0.9844845836872885,
+    "v_r2": 0.9809173760825124,
+    "v_dev_rel_r1": 0.003712312661082466,
+    "v_dev_rel_r2": 8.920932794173063e-05,
+    "v_pixel_dev_rel_r1": 2.352019781799107e-05,
+    "v_pixel_dev_rel_r2": 7.5033831136611135e-06,
+    "signal_rms_rad": 0.17585139607547803,
+    "r1_abs_rms_rad": 0.04157254608905208,
+    "r1_rms_rad": 0.0214342250769829,
+    "r1_flat_rms_rad": 0.03756151062617561,
+    "r2_abs_rms_rad": 0.016071840821885754,
+    "r2_rms_rad": 0.006078792266718846,
+    "r2_piston_rad": -0.014877919539587305,
+    "px_per_fringe_field_a_lit": 21.574440730471295,
+    "dx_field_a_mm": 0.07469977347633186,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19411,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 64.88189369998872
+   },
+   {
+    "case": "S-L 필드 2048², n_rays 256",
+    "v": 0.980914242140353,
+    "v_r1": 0.9844845836872885,
+    "v_r2": 0.9809173760825124,
+    "v_dev_rel_r1": 0.0036266099094849373,
+    "v_dev_rel_r2": 3.1949094141395073e-06,
+    "v_pixel_dev_rel_r1": 2.356294767133773e-05,
+    "v_pixel_dev_rel_r2": 7.460631934029725e-06,
+    "signal_rms_rad": 0.1758978276765189,
+    "r1_abs_rms_rad": 0.029705072405759904,
+    "r1_rms_rad": 0.019137408860928695,
+    "r1_flat_rms_rad": 0.03733894376329439,
+    "r2_abs_rms_rad": 0.002036288805964302,
+    "r2_rms_rad": 0.00048482863028129165,
+    "r2_piston_rad": -0.001977729258494347,
+    "px_per_fringe_field_a_lit": 21.674407166256408,
+    "dx_field_a_mm": 0.07469977347633186,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19421,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 62.57790159992874
+   },
+   {
+    "case": "S-L 필드 2048², n_rays 512",
+    "v": 0.9809140930558214,
+    "v_r1": 0.9844845836872885,
+    "v_r2": 0.9809173760825124,
+    "v_dev_rel_r1": 0.0036267613435795685,
+    "v_dev_rel_r2": 3.3468942145354155e-06,
+    "v_pixel_dev_rel_r1": 2.354082619294821e-05,
+    "v_pixel_dev_rel_r2": 7.482754098722864e-06,
+    "signal_rms_rad": 0.17589745202425913,
+    "r1_abs_rms_rad": 0.02917575770180444,
+    "r1_rms_rad": 0.019136564837140158,
+    "r1_flat_rms_rad": 0.03734245325049829,
+    "r2_abs_rms_rad": 0.0013437719796011906,
+    "r2_rms_rad": 0.0004031621090213746,
+    "r2_piston_rad": -0.0012818671023696689,
+    "px_per_fringe_field_a_lit": 21.677623013848194,
+    "dx_field_a_mm": 0.07469977347633186,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19421,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 73.5619365000166
+   },
+   {
+    "case": "S-L 평면 마주봄 필드 2048²",
+    "v": 0.9976842437843063,
+    "v_r1": 0.9988486741218556,
+    "v_r2": 0.9977247880460016,
+    "v_dev_rel_r1": 0.0011657725216214884,
+    "v_dev_rel_r2": 4.063671884379245e-05,
+    "v_pixel_dev_rel_r1": 1.260401269316911e-05,
+    "v_pixel_dev_rel_r2": 1.09710178238085e-06,
+    "signal_rms_rad": 0.04388643765542725,
+    "r1_abs_rms_rad": 0.03127069276906476,
+    "r1_rms_rad": 0.020219409918289893,
+    "r1_flat_rms_rad": 0.04133597065741239,
+    "r2_abs_rms_rad": 0.003392599564175387,
+    "r2_rms_rad": 0.0011546919232704573,
+    "r2_piston_rad": -0.003190049977526789,
+    "px_per_fringe_field_a_lit": 122.50436707847574,
+    "dx_field_a_mm": 0.0690834306932231,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19757,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 58.995062900008634
+   },
+   {
+    "case": "S-L-AL 볼록 w0 3 필드 2048²",
+    "v": 0.9852450929273244,
+    "v_r1": 0.9866103184296154,
+    "v_r2": 0.9853414662706178,
+    "v_dev_rel_r1": 0.0013837535213132954,
+    "v_dev_rel_r2": 9.780705125314225e-05,
+    "v_pixel_dev_rel_r1": 1.4796815489924755e-07,
+    "v_pixel_dev_rel_r2": 3.2844505329094545e-07,
+    "signal_rms_rad": 0.1588203738287083,
+    "r1_abs_rms_rad": 0.02363556296689094,
+    "r1_rms_rad": 0.01131950734961271,
+    "r1_flat_rms_rad": 0.01978585452090286,
+    "r2_abs_rms_rad": 0.012563465135933023,
+    "r2_rms_rad": 0.005010425064172718,
+    "r2_piston_rad": -0.011521126893976137,
+    "px_per_fringe_field_a_lit": 22.137125448237423,
+    "dx_field_a_mm": 0.2226687761619412,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19789,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 46.592505900072865
+   },
+   {
+    "case": "S-L w0 0.25",
+    "v": 0.9559421347068877,
+    "v_r1": 0.9999996170588448,
+    "v_r2": 0.9542703901602115,
+    "v_dev_rel_r1": 0.044057499223386705,
+    "v_dev_rel_r2": 0.0017518562494593505,
+    "v_pixel_dev_rel_r1": 0.037451759990142025,
+    "v_pixel_dev_rel_r2": 0.0016597405234505514,
+    "signal_rms_rad": 0.006649967180751898,
+    "r1_abs_rms_rad": 0.3442260664071318,
+    "r1_rms_rad": 0.12012090424614831,
+    "r1_flat_rms_rad": 0.20309499306306025,
+    "r2_abs_rms_rad": 0.008073052384384887,
+    "r2_rms_rad": 0.0022321895901242254,
+    "r2_piston_rad": -0.007758318806360695,
+    "px_per_fringe_field_a_lit": 227.89637195195186,
+    "dx_field_a_mm": 0.003691564265993701,
+    "representation_a": "sphere_exact",
+    "routes_a": [
+     "asm",
+     "asm",
+     "fresnel",
+     "fresnel2",
+     "asm",
+     "fresnel",
+     "concentric"
+    ],
+    "warnings_a": [
+     "grid_promoted"
+    ],
+    "n_lit": 52123,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": false,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 9.095127500011586
+   },
+   {
+    "case": "S-L w0 0.5",
+    "v": 0.9955592357928136,
+    "v_r1": 0.9999259528798441,
+    "v_r2": 0.9955855671164742,
+    "v_dev_rel_r1": 0.004367040453799722,
+    "v_dev_rel_r2": 2.6448076921055207e-05,
+    "v_pixel_dev_rel_r1": 0.0017197732364251123,
+    "v_pixel_dev_rel_r2": 2.774169440376447e-05,
+    "signal_rms_rad": 0.014128065564881448,
+    "r1_abs_rms_rad": 0.10376648183201848,
+    "r1_rms_rad": 0.05759899976007346,
+    "r1_flat_rms_rad": 0.10800056160215035,
+    "r2_abs_rms_rad": 0.003994268727329971,
+    "r2_rms_rad": 0.0011242393040963702,
+    "r2_piston_rad": -0.0038327881365747382,
+    "px_per_fringe_field_a_lit": 646.1773686801065,
+    "dx_field_a_mm": 0.005745546250248023,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "fresnel2",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [],
+    "n_lit": 21593,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 7.28309249994345
+   },
+   {
+    "case": "S-L w0 0.75",
+    "v": 0.9959616960887334,
+    "v_r1": 0.9981710918551756,
+    "v_r2": 0.9953457389134835,
+    "v_dev_rel_r1": 0.0022134439521143247,
+    "v_dev_rel_r2": 0.0006188374061079997,
+    "v_pixel_dev_rel_r1": 0.00011275697137290825,
+    "v_pixel_dev_rel_r2": 6.6600505149703955e-06,
+    "signal_rms_rad": 0.05776743543997523,
+    "r1_abs_rms_rad": 0.04999614587912183,
+    "r1_rms_rad": 0.027691011564237585,
+    "r1_flat_rms_rad": 0.043667744426965666,
+    "r2_abs_rms_rad": 0.008077953631794787,
+    "r2_rms_rad": 0.006461005621083353,
+    "r2_piston_rad": -0.004848349715780759,
+    "px_per_fringe_field_a_lit": 719.5050378288072,
+    "dx_field_a_mm": 0.00875320928316257,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "fresnel2",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [],
+    "n_lit": 19885,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 9.881304800044745
+   },
+   {
+    "case": "S-L w0 1.5",
+    "v": 0.859562088777389,
+    "v_r1": 0.8604338913533846,
+    "v_r2": 0.8577273070352297,
+    "v_dev_rel_r1": 0.0010132127345939845,
+    "v_dev_rel_r2": 0.0021391201225729206,
+    "v_pixel_dev_rel_r1": 4.453306139091323e-05,
+    "v_pixel_dev_rel_r2": 3.318579935926706e-05,
+    "signal_rms_rad": 0.6260374007259595,
+    "r1_abs_rms_rad": 0.014783674297275071,
+    "r1_rms_rad": 0.003706326063559998,
+    "r1_flat_rms_rad": 0.00842195102131162,
+    "r2_abs_rms_rad": 0.007050090786664347,
+    "r2_rms_rad": 0.004968435830161064,
+    "r2_piston_rad": -0.005001803515916377,
+    "px_per_fringe_field_a_lit": 16.732889152021286,
+    "dx_field_a_mm": 0.03207746969162322,
+    "representation_a": "sphere_exact",
+    "routes_a": [
+     "asm",
+     "asm",
+     "concentric",
+     "asm",
+     "concentric",
+     "concentric",
+     "asm",
+     "concentric",
+     "concentric"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 18505,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 209.25067789992318
+   },
+   {
+    "case": "S-L w0 2",
+    "v": 0.6732560536994787,
+    "v_r1": 0.6678438622219408,
+    "v_r2": 0.6667210927317496,
+    "v_dev_rel_r1": 0.00810397726727824,
+    "v_dev_rel_r2": 0.009801641254446394,
+    "v_pixel_dev_rel_r1": 0.00012618598263240195,
+    "v_pixel_dev_rel_r2": 0.00011895599775665453,
+    "signal_rms_rad": 1.000595873749855,
+    "r1_abs_rms_rad": 0.041105455858299035,
+    "r1_rms_rad": 0.024769662390734987,
+    "r1_flat_rms_rad": 0.03687485166930812,
+    "r2_abs_rms_rad": 0.0402987564210278,
+    "r2_rms_rad": 0.029458399449719612,
+    "r2_piston_rad": -0.027492007232747653,
+    "px_per_fringe_field_a_lit": 5.9285837410082705,
+    "dx_field_a_mm": 0.03473062551995416,
+    "representation_a": "sphere_exact",
+    "routes_a": [
+     "asm",
+     "asm",
+     "concentric",
+     "asm",
+     "concentric",
+     "concentric",
+     "asm",
+     "concentric",
+     "concentric"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 17437,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 308.4605703999987
+   },
+   {
+    "case": "S-L w0 2.5",
+    "v": 0.5119711494103062,
+    "v_r1": 0.5030540051921676,
+    "v_r2": 0.5026202565524451,
+    "v_dev_rel_r1": 0.017726017735873588,
+    "v_dev_rel_r2": 0.018604289691785143,
+    "v_pixel_dev_rel_r1": 0.00013803809208057843,
+    "v_pixel_dev_rel_r2": 0.0001321400705445642,
+    "signal_rms_rad": 1.2421150154026503,
+    "r1_abs_rms_rad": 0.09433541560330047,
+    "r1_rms_rad": 0.06212024505164233,
+    "r1_flat_rms_rad": 0.09965694093196557,
+    "r2_abs_rms_rad": 0.09376529471733928,
+    "r2_rms_rad": 0.0650383671792113,
+    "r2_piston_rad": -0.06746942450255465,
+    "px_per_fringe_field_a_lit": 3.989238736914819,
+    "dx_field_a_mm": 0.023364212638548487,
+    "representation_a": "sphere_exact",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye_caustic",
+     "asm",
+     "concentric",
+     "debye_caustic",
+     "asm",
+     "concentric",
+     "concentric"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 16005,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 300.5740801000502
+   },
+   {
+    "case": "S-L-AL 볼록 w0 1",
+    "v": 0.9962588446619243,
+    "v_r1": 0.9999975911421136,
+    "v_r2": 0.9964465950976604,
+    "v_dev_rel_r1": 0.0037387554863199863,
+    "v_dev_rel_r2": 0.00018841996817476678,
+    "v_pixel_dev_rel_r1": 0.00025234075613044687,
+    "v_pixel_dev_rel_r2": 4.144067628441224e-06,
+    "signal_rms_rad": 0.002035154091605993,
+    "r1_abs_rms_rad": 0.11675345327511595,
+    "r1_rms_rad": 0.07954056202275177,
+    "r1_flat_rms_rad": 0.15915801784148195,
+    "r2_abs_rms_rad": 0.0034505668847222533,
+    "r2_rms_rad": 0.0022272010543713185,
+    "r2_piston_rad": -0.0026355268775160295,
+    "px_per_fringe_field_a_lit": 3657.123525627986,
+    "dx_field_a_mm": 0.011644735569198983,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "fresnel2",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [],
+    "n_lit": 19845,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 6.796796999988146
+   },
+   {
+    "case": "S-L-AL 볼록 w0 2",
+    "v": 0.9987741584666097,
+    "v_r1": 0.9993891367134646,
+    "v_r2": 0.9985332152907596,
+    "v_dev_rel_r1": 0.0006153541441098233,
+    "v_dev_rel_r2": 0.00024129710675668036,
+    "v_pixel_dev_rel_r1": 5.69526568883912e-07,
+    "v_pixel_dev_rel_r2": 4.114730605044245e-08,
+    "signal_rms_rad": 0.03138729937071253,
+    "r1_abs_rms_rad": 0.028871780758266755,
+    "r1_rms_rad": 0.016413102657490502,
+    "r1_flat_rms_rad": 0.025996395850347704,
+    "r2_abs_rms_rad": 0.005215133774047615,
+    "r2_rms_rad": 0.004278190859101454,
+    "r2_piston_rad": -0.002982334435484513,
+    "px_per_fringe_field_a_lit": 859.4696631893489,
+    "dx_field_a_mm": 0.02342815278487816,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "fresnel2",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [],
+    "n_lit": 19797,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 6.600713099935092
+   },
+   {
+    "case": "S-L-AL 볼록 w0 3",
+    "v": 0.9852880703713354,
+    "v_r1": 0.9866103184296154,
+    "v_r2": 0.9853414662706178,
+    "v_dev_rel_r1": 0.0013401928132929842,
+    "v_dev_rel_r2": 5.419024887335157e-05,
+    "v_pixel_dev_rel_r1": 1.501843342659014e-07,
+    "v_pixel_dev_rel_r2": 3.3066123225763004e-07,
+    "signal_rms_rad": 0.15882496735791254,
+    "r1_abs_rms_rad": 0.01327732330127427,
+    "r1_rms_rad": 0.00913318520974956,
+    "r1_flat_rms_rad": 0.019057694793092477,
+    "r2_abs_rms_rad": 0.00045473877937722475,
+    "r2_rms_rad": 0.00019741624700595354,
+    "r2_piston_rad": -0.0004096513011235085,
+    "px_per_fringe_field_a_lit": 22.090044921464926,
+    "dx_field_a_mm": 0.22282382081853852,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19789,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 7.166964999982156
+   },
+   {
+    "case": "S-L-AL 볼록 w0 4",
+    "v": 0.9236720067304164,
+    "v_r1": 0.9245434321163559,
+    "v_r2": 0.9233287528250471,
+    "v_dev_rel_r1": 0.0009425467270312818,
+    "v_dev_rel_r2": 0.0003717569763954999,
+    "v_pixel_dev_rel_r1": 1.0463209037312943e-06,
+    "v_pixel_dev_rel_r2": 9.265150382468356e-07,
+    "signal_rms_rad": 0.4470486771524053,
+    "r1_abs_rms_rad": 0.007516564537984192,
+    "r1_rms_rad": 0.004340505102135771,
+    "r1_flat_rms_rad": 0.009465595658656754,
+    "r2_abs_rms_rad": 0.001184041753987221,
+    "r2_rms_rad": 0.0007146856512317,
+    "r2_piston_rad": -0.000944022827163351,
+    "px_per_fringe_field_a_lit": 25.39749271661126,
+    "dx_field_a_mm": 0.1091230501531248,
+    "representation_a": "sphere_exact",
+    "routes_a": [
+     "asm",
+     "asm",
+     "concentric",
+     "asm",
+     "concentric",
+     "concentric",
+     "asm",
+     "concentric",
+     "concentric"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19757,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 10.337476200074889
+   },
+   {
+    "case": "S-L-AL 볼록 w0 6",
+    "v": 0.686144578358171,
+    "v_r1": 0.6837200129251544,
+    "v_r2": 0.6832923620283694,
+    "v_dev_rel_r1": 0.0035461378739575157,
+    "v_dev_rel_r2": 0.004174225395019377,
+    "v_pixel_dev_rel_r1": 5.756891923821336e-06,
+    "v_pixel_dev_rel_r2": 5.702341753044511e-06,
+    "signal_rms_rad": 0.9760032060115205,
+    "r1_abs_rms_rad": 0.01628260016622691,
+    "r1_rms_rad": 0.00970712300203168,
+    "r1_flat_rms_rad": 0.014232966727537164,
+    "r2_abs_rms_rad": 0.016064509214645598,
+    "r2_rms_rad": 0.01192426384225581,
+    "r2_piston_rad": -0.010764301914952343,
+    "px_per_fringe_field_a_lit": 6.466825047533173,
+    "dx_field_a_mm": 0.12553022852104206,
+    "representation_a": "sphere_exact",
+    "routes_a": [
+     "asm",
+     "asm",
+     "concentric",
+     "asm",
+     "concentric",
+     "concentric",
+     "asm",
+     "concentric",
+     "concentric"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19757,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 8.801851200056262
+   },
+   {
+    "case": "S-L-AL 볼록 w0 7",
+    "v": 0.5753162321456537,
+    "v_r1": 0.5686164297759553,
+    "v_r2": 0.5683876387575528,
+    "v_dev_rel_r1": 0.011782639436462131,
+    "v_dev_rel_r2": 0.012189908639192507,
+    "v_pixel_dev_rel_r1": 1.2668981523632713e-05,
+    "v_pixel_dev_rel_r2": 1.262898926476203e-05,
+    "signal_rms_rad": 1.1530698430275264,
+    "r1_abs_rms_rad": 0.06301319352604243,
+    "r1_rms_rad": 0.0463103693910843,
+    "r1_flat_rms_rad": 0.0673573665183249,
+    "r2_abs_rms_rad": 0.06309746860616756,
+    "r2_rms_rad": 0.04793283643689266,
+    "r2_piston_rad": -0.041003333522104425,
+    "px_per_fringe_field_a_lit": 5.953769406931609,
+    "dx_field_a_mm": 0.0855218333677513,
+    "representation_a": "sphere_exact",
+    "routes_a": [
+     "asm",
+     "asm",
+     "concentric",
+     "asm",
+     "concentric",
+     "concentric",
+     "asm",
+     "concentric",
+     "concentric"
+    ],
+    "warnings_a": [
+     "fresnel_invalid",
+     "grid_promoted"
+    ],
+    "n_lit": 19757,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 10.267244899994694
+   },
+   {
+    "case": "S-L-AL w0 2",
+    "v": 0.9998569979074332,
+    "v_r1": 0.9999999998590572,
+    "v_r2": 0.9997873868592095,
+    "v_dev_rel_r1": 0.00014300195164413288,
+    "v_dev_rel_r2": 6.962585159466001e-05,
+    "v_pixel_dev_rel_r1": 1.1233992468495966e-06,
+    "v_pixel_dev_rel_r2": 9.754106414685354e-08,
+    "signal_rms_rad": 1.5013766995535076e-05,
+    "r1_abs_rms_rad": 0.028956373560257345,
+    "r1_rms_rad": 0.016691087805194453,
+    "r1_flat_rms_rad": 0.026986624018110535,
+    "r2_abs_rms_rad": 0.004889070081755671,
+    "r2_rms_rad": 0.003948199788620838,
+    "r2_piston_rad": -0.002883475184537956,
+    "px_per_fringe_field_a_lit": 3303.139958205229,
+    "dx_field_a_mm": 0.023427533378028716,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "fresnel2",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [],
+    "n_lit": 19757,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 6.045897600008175
+   },
+   {
+    "case": "S-L-AL w0 8",
+    "v": 0.9999966441659803,
+    "v_r1": 0.9999914403364981,
+    "v_r2": 0.999995412382592,
+    "v_dev_rel_r1": 5.203874025624883e-06,
+    "v_dev_rel_r2": 1.2317890392659488e-06,
+    "v_pixel_dev_rel_r1": 6.314585834260922e-07,
+    "v_pixel_dev_rel_r2": 6.314286186366003e-07,
+    "signal_rms_rad": 0.00371316087427313,
+    "r1_abs_rms_rad": 0.00247822565209113,
+    "r1_rms_rad": 0.001599665142199068,
+    "r1_flat_rms_rad": 0.006661889991242754,
+    "r2_abs_rms_rad": 0.0011132492442178362,
+    "r2_rms_rad": 0.0009408845352037925,
+    "r2_piston_rad": -0.0005950301835017933,
+    "px_per_fringe_field_a_lit": 1959.505700641433,
+    "dx_field_a_mm": 0.5535604401070262,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "skip",
+     "skip"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19757,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 6.743963000015356
+   },
+   {
+    "case": "S-L-AL w0 12",
+    "v": 0.9998268334158428,
+    "v_r1": 0.9997994388121098,
+    "v_r2": 0.9998096542144689,
+    "v_dev_rel_r1": 2.740009912945165e-05,
+    "v_dev_rel_r2": 1.718247198502319e-05,
+    "v_pixel_dev_rel_r1": 3.2926685554550987e-06,
+    "v_pixel_dev_rel_r2": 3.2926619273344437e-06,
+    "signal_rms_rad": 0.01805502761221579,
+    "r1_abs_rms_rad": 0.0025970026680075275,
+    "r1_rms_rad": 0.0020808866915851885,
+    "r1_flat_rms_rad": 0.00960538669772727,
+    "r2_abs_rms_rad": 0.0022848846012279095,
+    "r2_rms_rad": 0.0020652323369177846,
+    "r2_piston_rad": -0.0009775081838865997,
+    "px_per_fringe_field_a_lit": 292.05587943275253,
+    "dx_field_a_mm": 0.8280447938859792,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "skip",
+     "skip"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19697,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": false,
+    "wall_s_provisional": 8.95657989999745
+   },
+   {
+    "case": "S-L L1 +x 0.05",
+    "v": 2.1183885195167583e-05,
+    "v_r1": 2.423674001975045e-05,
+    "v_r2": 2.230804961169047e-05,
+    "v_dev_rel_r1": 0.12595979583455139,
+    "v_dev_rel_r2": 0.050392770147586995,
+    "v_pixel_dev_rel_r1": 1.961313887304378e-05,
+    "v_pixel_dev_rel_r2": 9.145799678493376e-06,
+    "signal_rms_rad": 1.8148769961085705,
+    "r1_abs_rms_rad": 0.029262204967100018,
+    "r1_rms_rad": 0.019259970789762666,
+    "r1_flat_rms_rad": 0.037840116555001344,
+    "r2_abs_rms_rad": 0.001356228473091074,
+    "r2_rms_rad": 0.00041794893081749195,
+    "r2_piston_rad": -0.001290222514700387,
+    "px_per_fringe_field_a_lit": 48.092471447137946,
+    "dx_field_a_mm": 0.02773514334181394,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "concentric",
+     "asm",
+     "concentric",
+     "fresnel",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19423,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": true,
+    "wall_s_provisional": 9.181698800064623
+   },
+   {
+    "case": "S-L L2 +z 0.05",
+    "v": 2.2643249746227384e-05,
+    "v_r1": 2.406916031459614e-05,
+    "v_r2": 2.331395062169881e-05,
+    "v_dev_rel_r1": 0.05924222323219349,
+    "v_dev_rel_r2": 0.02876822063984251,
+    "v_pixel_dev_rel_r1": 5.929692285849708e-05,
+    "v_pixel_dev_rel_r2": 1.2479750770106401e-05,
+    "signal_rms_rad": 1.8143189698468731,
+    "r1_abs_rms_rad": 0.03153908684029221,
+    "r1_rms_rad": 0.022700462204857177,
+    "r1_flat_rms_rad": 0.043299064056193555,
+    "r2_abs_rms_rad": 0.001358921181983381,
+    "r2_rms_rad": 0.0004202609297009891,
+    "r2_piston_rad": -0.0012923031105127043,
+    "px_per_fringe_field_a_lit": 20.942997322796163,
+    "dx_field_a_mm": 0.07474647184550937,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 18857,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": true,
+    "wall_s_provisional": 8.875177799956873
+   },
+   {
+    "case": "S-L-AL L2 +z 0.25",
+    "v": 7.067176177328602e-08,
+    "v_r1": 2.5178889531318155e-10,
+    "v_r2": 2.533306765207838e-10,
+    "v_dev_rel_r1": 279.67862836199606,
+    "v_dev_rel_r2": 277.97040636327336,
+    "v_pixel_dev_rel_r1": 6.148533996492583e-08,
+    "v_pixel_dev_rel_r2": 5.1549224860366264e-08,
+    "signal_rms_rad": 1.8140551784457128,
+    "r1_abs_rms_rad": 0.0053859816613668786,
+    "r1_rms_rad": 0.003644695390887815,
+    "r1_flat_rms_rad": 0.00881244245214987,
+    "r2_abs_rms_rad": 0.0008429354828957016,
+    "r2_rms_rad": 0.0005470879379515743,
+    "r2_piston_rad": -0.0006412762599792265,
+    "px_per_fringe_field_a_lit": 1472.6062716636136,
+    "dx_field_a_mm": 0.34654675256784334,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "skip",
+     "skip",
+     "skip"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19598,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": true,
+    "wall_s_provisional": 6.010627100011334
+   },
+   {
+    "case": "S-L M_B 1 mrad",
+    "v": 1.151880023206368e-05,
+    "v_r1": 2.2234587738252332e-09,
+    "v_r2": 2.2575157923693616e-09,
+    "v_dev_rel_r1": 5179.577381359208,
+    "v_dev_rel_r2": 5101.422880494757,
+    "v_pixel_dev_rel_r1": 0.0019500064715944016,
+    "v_pixel_dev_rel_r2": 0.0001207751008251164,
+    "signal_rms_rad": 1.8131067238403054,
+    "r1_abs_rms_rad": 0.06455375863353591,
+    "r1_rms_rad": 0.061848728285040275,
+    "r1_flat_rms_rad": 0.09892849278621861,
+    "r2_abs_rms_rad": 0.0014316201642040579,
+    "r2_rms_rad": 0.0005209530846839862,
+    "r2_piston_rad": -0.0013334706007274608,
+    "px_per_fringe_field_a_lit": 21.606753069591587,
+    "dx_field_a_mm": 0.07474639921614155,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "asm",
+     "asm"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 15685,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": true,
+    "wall_s_provisional": 8.808658099966124
+   },
+   {
+    "case": "S-L-AL M_B 0.25 mrad",
+    "v": 3.0344318326613397e-07,
+    "v_r1": 9.051035743055621e-10,
+    "v_r2": 9.032960034437419e-10,
+    "v_dev_rel_r1": 334.25796591727067,
+    "v_dev_rel_r2": 334.92884515073877,
+    "v_pixel_dev_rel_r1": 4.759774429931881e-07,
+    "v_pixel_dev_rel_r2": 4.13342672563757e-07,
+    "signal_rms_rad": 1.8134398569403658,
+    "r1_abs_rms_rad": 0.00538542361994361,
+    "r1_rms_rad": 0.003646532165716784,
+    "r1_flat_rms_rad": 0.008690806463264972,
+    "r2_abs_rms_rad": 0.0008414102327033633,
+    "r2_rms_rad": 0.0005446847041331384,
+    "r2_piston_rad": -0.000641318932351434,
+    "px_per_fringe_field_a_lit": 16834.31193797038,
+    "dx_field_a_mm": 0.34654675256784334,
+    "representation_a": "plane",
+    "routes_a": [
+     "asm",
+     "asm",
+     "debye",
+     "asm",
+     "concentric",
+     "skip",
+     "skip"
+    ],
+    "warnings_a": [
+     "fresnel_invalid"
+    ],
+    "n_lit": 19378,
+    "n_lit_without_ray": 0,
+    "within_limits_r1": true,
+    "within_limits_r2": true,
+    "fringes": true,
+    "wall_s_provisional": 5.6952005999628454
+   }
+  ],
+  "route_summary": {
+   "debye": {
+    "cases": 36,
+    "worst_case": "S-L 필드 2048², n_max 4096",
+    "r2_rms_rad": 0.006078792266718846,
+    "r2_abs_rms_rad": 0.016071840821885754
+   },
+   "fresnel": {
+    "cases": 1,
+    "worst_case": "S-L w0 0.25",
+    "r2_rms_rad": 0.0022321895901242254,
+    "r2_abs_rms_rad": 0.008073052384384887
+   },
+   "fresnel2": {
+    "cases": 5,
+    "worst_case": "S-L w0 0.75",
+    "r2_rms_rad": 0.006461005621083353,
+    "r2_abs_rms_rad": 0.008077953631794787
+   },
+   "concentric": {
+    "cases": 6,
+    "worst_case": "S-L-AL 볼록 w0 7",
+    "r2_rms_rad": 0.04793283643689266,
+    "r2_abs_rms_rad": 0.06309746860616756
+   },
+   "debye_caustic": {
+    "cases": 1,
+    "worst_case": "S-L w0 2.5",
+    "r2_rms_rad": 0.0650383671792113,
+    "r2_abs_rms_rad": 0.09376529471733928
+   }
+  },
+  "plane_walk": {
+   "S-L": [
+    {
+     "plane": "L1 뒤 5 mm",
+     "s_mm": 330.0086585330639,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      -45.023974607637,
+      -45.023974607637
+     ],
+     "dx_mm": 0.010547436635566645,
+     "routes": [
+      "asm",
+      "asm",
+      "concentric"
+     ],
+     "r1_rms_rad": 0.058444638601284654,
+     "r2_rms_rad": 0.0003647336590059821,
+     "r2_piston_rad": -0.000207072483192253
+    },
+    {
+     "plane": "초점 앞 (간격 25 %)",
+     "s_mm": 350.00432926653195,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      -25.028303874168955,
+      -25.028303874168955
+     ],
+     "dx_mm": 0.005863197363382641,
+     "routes": [
+      "asm",
+      "asm",
+      "concentric"
+     ],
+     "r1_rms_rad": 0.06543198105257723,
+     "r2_rms_rad": 0.0004016091607657297,
+     "r2_piston_rad": -0.000586588404948083
+    },
+    {
+     "plane": "초점 뒤 (간격 75 %)",
+     "s_mm": 399.99567073346816,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      24.963037593004287,
+      24.963037592530213
+     ],
+     "dx_mm": 0.037348787350163296,
+     "routes": [
+      "asm",
+      "asm",
+      "debye",
+      "asm",
+      "concentric"
+     ],
+     "r1_rms_rad": 0.034427033949198174,
+     "r2_rms_rad": 0.0012521276819338805,
+     "r2_piston_rad": 0.00031034150778419984
+    },
+    {
+     "plane": "L2 앞 1 mm",
+     "s_mm": 423.9913414669362,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      48.95870832647233,
+      48.95870832599826
+     ],
+     "dx_mm": 0.07325023564986827,
+     "routes": [
+      "asm",
+      "asm",
+      "debye",
+      "asm",
+      "concentric"
+     ],
+     "r1_rms_rad": 0.0420010888989923,
+     "r2_rms_rad": 0.001228504189050195,
+     "r2_piston_rad": 0.00017236460824267163
+    },
+    {
+     "plane": "L2 뒤 1 mm",
+     "s_mm": 431.3313414669362,
+     "representation": "plane",
+     "ref_R_mm": null,
+     "dx_mm": 0.07474639921614155,
+     "routes": [
+      "asm",
+      "asm",
+      "debye",
+      "asm",
+      "concentric",
+      "asm"
+     ],
+     "r1_rms_rad": 0.042469923659459834,
+     "r2_rms_rad": 0.0016494040055294206,
+     "r2_piston_rad": -4.105561743174547e-06
+    },
+    {
+     "plane": "L2 뒤 30 mm",
+     "s_mm": 460.3313414669362,
+     "representation": "plane",
+     "ref_R_mm": null,
+     "dx_mm": 0.07474639921614155,
+     "routes": [
+      "asm",
+      "asm",
+      "debye",
+      "asm",
+      "concentric",
+      "asm"
+     ],
+     "r1_rms_rad": 0.046947497039180816,
+     "r2_rms_rad": 0.0012443968812038463,
+     "r2_piston_rad": -0.0003066137887105548
+    }
+   ],
+   "S-L w0 2": [
+    {
+     "plane": "L1 뒤 5 mm",
+     "s_mm": 330.0086585330639,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      -43.16749682155909,
+      -43.167496821558316
+     ],
+     "dx_mm": 0.021004583453928864,
+     "routes": [
+      "asm",
+      "asm",
+      "concentric"
+     ],
+     "r1_rms_rad": 0.0147007532856793,
+     "r2_rms_rad": 0.00014704697398250558,
+     "r2_piston_rad": -0.00023416013629490602
+    },
+    {
+     "plane": "초점 앞 (간격 25 %)",
+     "s_mm": 350.00432926653195,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      -23.171826088091045,
+      -23.17182608809027
+     ],
+     "dx_mm": 0.011275023818479906,
+     "routes": [
+      "asm",
+      "asm",
+      "concentric"
+     ],
+     "r1_rms_rad": 0.017200943743915172,
+     "r2_rms_rad": 0.0014993275439461437,
+     "r2_piston_rad": -0.0013602837721703367
+    },
+    {
+     "plane": "초점 뒤 (간격 75 %)",
+     "s_mm": 399.99567073346816,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      26.86340130153144,
+      26.863401301532235
+     ],
+     "dx_mm": 0.02170648828162674,
+     "routes": [
+      "asm",
+      "asm",
+      "concentric",
+      "asm",
+      "concentric",
+      "concentric",
+      "asm"
+     ],
+     "r1_rms_rad": 0.040667964073388324,
+     "r2_rms_rad": 0.03132454732304393,
+     "r2_piston_rad": -0.029661955814468795
+    },
+    {
+     "plane": "L2 앞 1 mm",
+     "s_mm": 423.9913414669362,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      50.859072034999485,
+      50.85907203500028
+     ],
+     "dx_mm": 0.04109575845405663,
+     "routes": [
+      "asm",
+      "asm",
+      "concentric",
+      "asm",
+      "concentric",
+      "concentric",
+      "asm"
+     ],
+     "r1_rms_rad": 0.0429960672550441,
+     "r2_rms_rad": 0.03197705706234269,
+     "r2_piston_rad": -0.030156817008616214
+    },
+    {
+     "plane": "L2 뒤 1 mm",
+     "s_mm": 431.3313414669362,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      -698.0736207103289,
+      -698.073620710137
+     ],
+     "dx_mm": 0.04184384858414709,
+     "routes": [
+      "asm",
+      "asm",
+      "concentric",
+      "asm",
+      "concentric",
+      "concentric",
+      "asm",
+      "concentric"
+     ],
+     "r1_rms_rad": 0.05068239949792005,
+     "r2_rms_rad": 0.03956943221671075,
+     "r2_piston_rad": -0.04746108727086962
+    },
+    {
+     "plane": "L2 뒤 30 mm",
+     "s_mm": 460.3313414669362,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      -669.0736207103289,
+      -669.073620710137
+     ],
+     "dx_mm": 0.04010553392371701,
+     "routes": [
+      "asm",
+      "asm",
+      "concentric",
+      "asm",
+      "concentric",
+      "concentric",
+      "asm",
+      "concentric"
+     ],
+     "r1_rms_rad": 0.051674279819027315,
+     "r2_rms_rad": 0.03986427982448368,
+     "r2_piston_rad": -0.047427997307446214
+    }
+   ],
+   "S-L-AL": [
+    {
+     "plane": "L1 뒤 5 mm",
+     "s_mm": 565.838518005656,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      -184.1625123497194,
+      -184.1625123497194
+     ],
+     "dx_mm": 0.05704498250711343,
+     "routes": [
+      "asm",
+      "asm",
+      "concentric"
+     ],
+     "r1_rms_rad": 0.0037257221361564575,
+     "r2_rms_rad": 9.164117552678924e-05,
+     "r2_piston_rad": -6.566410621559905e-06
+    },
+    {
+     "plane": "초점 앞 (간격 25 %)",
+     "s_mm": 655.4192590028281,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      -94.58177135254738,
+      -94.58177135254738
+     ],
+     "dx_mm": 0.029297034578091144,
+     "routes": [
+      "asm",
+      "asm",
+      "concentric"
+     ],
+     "r1_rms_rad": 0.005037226571430726,
+     "r2_rms_rad": 9.693057974916425e-05,
+     "r2_piston_rad": -4.715325880148286e-06
+    },
+    {
+     "plane": "초점 뒤 (간격 75 %)",
+     "s_mm": 844.5807409971719,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      94.57971064140418,
+      94.57971064218873
+     ],
+     "dx_mm": 0.17327243246495147,
+     "routes": [
+      "asm",
+      "asm",
+      "debye",
+      "asm",
+      "concentric"
+     ],
+     "r1_rms_rad": 0.0010185930666899116,
+     "r2_rms_rad": 0.0008401208090044245,
+     "r2_piston_rad": -6.392369734155599e-05
+    },
+    {
+     "plane": "L2 앞 1 mm",
+     "s_mm": 938.161481994344,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      188.1604516385762,
+      188.16045163936076
+     ],
+     "dx_mm": 0.34471472716525037,
+     "routes": [
+      "asm",
+      "asm",
+      "debye",
+      "asm",
+      "concentric"
+     ],
+     "r1_rms_rad": 0.0008433302615618516,
+     "r2_rms_rad": 0.0008407178814633411,
+     "r2_piston_rad": -6.280729638561085e-05
+    },
+    {
+     "plane": "L2 뒤 1 mm",
+     "s_mm": 959.161481994344,
+     "representation": "plane",
+     "ref_R_mm": null,
+     "dx_mm": 0.34654675256784334,
+     "routes": [
+      "asm",
+      "asm",
+      "debye",
+      "asm",
+      "concentric",
+      "skip"
+     ],
+     "r1_rms_rad": 0.0008481402216244282,
+     "r2_rms_rad": 0.0009007008556374189,
+     "r2_piston_rad": -7.676885251877996e-05
+    },
+    {
+     "plane": "L2 뒤 30 mm",
+     "s_mm": 988.161481994344,
+     "representation": "plane",
+     "ref_R_mm": null,
+     "dx_mm": 0.34654675256784334,
+     "routes": [
+      "asm",
+      "asm",
+      "debye",
+      "asm",
+      "concentric",
+      "skip"
+     ],
+     "r1_rms_rad": 0.0008481405893148401,
+     "r2_rms_rad": 0.0010349446907623992,
+     "r2_piston_rad": -0.0001030738340455424
+    }
+   ],
+   "S-L-AL 볼록": [
+    {
+     "plane": "L1 뒤 5 mm",
+     "s_mm": 553.2980022255596,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      -194.62057831973263,
+      -194.62057831964162
+     ],
+     "dx_mm": 0.057126122000592285,
+     "routes": [
+      "asm",
+      "asm",
+      "concentric"
+     ],
+     "r1_rms_rad": 0.003644346621396497,
+     "r2_rms_rad": 6.474798327837357e-05,
+     "r2_piston_rad": -2.1139572704353256e-05
+    },
+    {
+     "plane": "초점 앞 (간격 25 %)",
+     "s_mm": 649.1490011127798,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      -98.76957943251236,
+      -98.76957943242135
+     ],
+     "dx_mm": 0.028991400052975874,
+     "routes": [
+      "asm",
+      "asm",
+      "concentric"
+     ],
+     "r1_rms_rad": 0.004908279315571524,
+     "r2_rms_rad": 4.286795545567564e-05,
+     "r2_piston_rad": -9.138675807727982e-05
+    },
+    {
+     "plane": "초점 뒤 (간격 75 %)",
+     "s_mm": 850.8509988872203,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      102.94722618714547,
+      102.94722618723779
+     ],
+     "dx_mm": 0.057065797484693266,
+     "routes": [
+      "asm",
+      "asm",
+      "concentric",
+      "asm",
+      "concentric",
+      "concentric",
+      "asm"
+     ],
+     "r1_rms_rad": 0.004566419119300657,
+     "r2_rms_rad": 0.004649197462413584,
+     "r2_piston_rad": -0.0044370666345714994
+    },
+    {
+     "plane": "L2 앞 1 mm",
+     "s_mm": 950.7019977744404,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      202.79822507436563,
+      202.79822507445795
+     ],
+     "dx_mm": 0.11241529151364389,
+     "routes": [
+      "asm",
+      "asm",
+      "concentric",
+      "asm",
+      "concentric",
+      "concentric",
+      "asm"
+     ],
+     "r1_rms_rad": 0.005809099190400673,
+     "r2_rms_rad": 0.00464547128039234,
+     "r2_piston_rad": -0.004447070680941576
+    },
+    {
+     "plane": "L2 뒤 1 mm",
+     "s_mm": 971.7019977744404,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      -9857.615863146226,
+      -9857.615742277096
+     ],
+     "dx_mm": 0.11295815342528014,
+     "routes": [
+      "asm",
+      "asm",
+      "concentric",
+      "asm",
+      "concentric",
+      "concentric",
+      "asm",
+      "concentric"
+     ],
+     "r1_rms_rad": 0.006609438923976436,
+     "r2_rms_rad": 0.00536527957550691,
+     "r2_piston_rad": -0.006321210654243452
+    },
+    {
+     "plane": "L2 뒤 30 mm",
+     "s_mm": 1000.7019977744404,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      -9828.615863146226,
+      -9828.615742277096
+     ],
+     "dx_mm": 0.11262584321003022,
+     "routes": [
+      "asm",
+      "asm",
+      "concentric",
+      "asm",
+      "concentric",
+      "concentric",
+      "asm",
+      "concentric"
+     ],
+     "r1_rms_rad": 0.006784463178414557,
+     "r2_rms_rad": 0.0053642028009827855,
+     "r2_piston_rad": -0.006319868041684869
+    }
+   ],
+   "S-L 필드 2048²": [
+    {
+     "plane": "L1 뒤 5 mm",
+     "s_mm": 330.0086585330639,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      -45.023974607637,
+      -45.023974607637
+     ],
+     "dx_mm": 0.002636859158891661,
+     "routes": [
+      "asm",
+      "asm",
+      "concentric"
+     ],
+     "r1_rms_rad": 0.05844384433294734,
+     "r2_rms_rad": 0.00036556819819869474,
+     "r2_piston_rad": -0.00020587341237632525
+    },
+    {
+     "plane": "초점 앞 (간격 25 %)",
+     "s_mm": 350.00432926653195,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      -25.028303874168955,
+      -25.028303874168955
+     ],
+     "dx_mm": 0.0014657993408456603,
+     "routes": [
+      "asm",
+      "asm",
+      "concentric"
+     ],
+     "r1_rms_rad": 0.06543210792793823,
+     "r2_rms_rad": 0.00040092098222567143,
+     "r2_piston_rad": -0.000586229752372151
+    },
+    {
+     "plane": "초점 뒤 (간격 75 %)",
+     "s_mm": 399.99567073346816,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      24.963037593004287,
+      24.963037592530213
+     ],
+     "dx_mm": 0.037325489708277426,
+     "routes": [
+      "asm",
+      "asm",
+      "debye",
+      "asm",
+      "concentric"
+     ],
+     "r1_rms_rad": 0.03440795886494847,
+     "r2_rms_rad": 0.0012726823703692336,
+     "r2_piston_rad": 0.0003179574495206209
+    },
+    {
+     "plane": "L2 앞 1 mm",
+     "s_mm": 423.9913414669362,
+     "representation": "sphere_exact",
+     "ref_R_mm": [
+      48.95870832647233,
+      48.95870832599826
+     ],
+     "dx_mm": 0.0732045431955932,
+     "routes": [
+      "asm",
+      "asm",
+      "debye",
+      "asm",
+      "concentric"
+     ],
+     "r1_rms_rad": 0.04198194850815569,
+     "r2_rms_rad": 0.0012495745257082738,
+     "r2_piston_rad": 0.00017984416023539626
+    },
+    {
+     "plane": "L2 뒤 1 mm",
+     "s_mm": 431.3313414669362,
+     "representation": "plane",
+     "ref_R_mm": null,
+     "dx_mm": 0.07469977347633186,
+     "routes": [
+      "asm",
+      "asm",
+      "debye",
+      "asm",
+      "concentric",
+      "asm"
+     ],
+     "r1_rms_rad": 0.042895248783200016,
+     "r2_rms_rad": 0.005734303052458021,
+     "r2_piston_rad": -0.01204311499209932
+    },
+    {
+     "plane": "L2 뒤 30 mm",
+     "s_mm": 460.3313414669362,
+     "representation": "plane",
+     "ref_R_mm": null,
+     "dx_mm": 0.07469977347633186,
+     "routes": [
+      "asm",
+      "asm",
+      "debye",
+      "asm",
+      "concentric",
+      "asm"
+     ],
+     "r1_rms_rad": 0.047319794383486075,
+     "r2_rms_rad": 0.005648139053888562,
+     "r2_piston_rad": -0.012344720005703582
+    }
+   ]
+  },
+  "fresnel_model": [
+   {
+    "scene": "S-L",
+    "w_mm": 1.0,
+    "f_mm": 49.99134146693615,
+    "a_rad_per_mm4": -0.16613662790275846,
+    "n_quadrature": 14050,
+    "signal_rms_rad": 0.16585967653805442,
+    "rms_rad": 0.00035177774091272923,
+    "piston_rad": -6.22001024774493e-05,
+    "max_rad": 0.005199020894322378,
+    "amp_rel_l2": 7.627315333560711e-06
+   },
+   {
+    "scene": "S-L",
+    "w_mm": 1.5,
+    "f_mm": 49.99134146693615,
+    "a_rad_per_mm4": -0.15778708407403597,
+    "n_quadrature": 32339,
+    "signal_rms_rad": 0.797085204937382,
+    "rms_rad": 0.00033635989091111094,
+    "piston_rad": -6.141183500299082e-05,
+    "max_rad": 0.0048911711463991,
+    "amp_rel_l2": 3.1062156122124823e-06
+   },
+   {
+    "scene": "S-L",
+    "w_mm": 2.0,
+    "f_mm": 49.99134146693615,
+    "a_rad_per_mm4": -0.14365096710459405,
+    "n_quadrature": 58994,
+    "signal_rms_rad": 2.2933168082193762,
+    "rms_rad": 0.00030834655658695814,
+    "piston_rad": -5.828639958674907e-05,
+    "max_rad": 0.004421046813372284,
+    "amp_rel_l2": 1.5263680958601343e-06
+   },
+   {
+    "scene": "S-L",
+    "w_mm": 2.5,
+    "f_mm": 49.99134146693615,
+    "a_rad_per_mm4": -0.12043914762757708,
+    "n_quadrature": 94082,
+    "signal_rms_rad": 4.694128445974583,
+    "rms_rad": 0.00025982258763725574,
+    "piston_rad": -5.039809197898159e-05,
+    "max_rad": 0.003687540438435071,
+    "amp_rel_l2": 8.006336534389911e-07
+   },
+   {
+    "scene": "S-L-AL",
+    "w_mm": 5.0,
+    "f_mm": 201.7019977744404,
+    "a_rad_per_mm4": -0.002035314172482838,
+    "n_quadrature": 87469,
+    "signal_rms_rad": 1.2692295823217419,
+    "rms_rad": 7.028727360507862e-05,
+    "piston_rad": -1.2508045904255902e-05,
+    "max_rad": 0.0010363162599921554,
+    "amp_rel_l2": 2.5731195770952855e-07
+   },
+   {
+    "scene": "S-L-AL",
+    "w_mm": 7.0,
+    "f_mm": 201.7019977744404,
+    "a_rad_per_mm4": -0.002111252054068332,
+    "n_quadrature": 175845,
+    "signal_rms_rad": 5.05773413199617,
+    "rms_rad": 7.343592395767367e-05,
+    "piston_rad": -1.3544792055483532e-05,
+    "max_rad": 0.001064418398966872,
+    "amp_rel_l2": 1.3143617987269924e-07
+   }
+  ],
+  "power": {
+   "S-L": {
+    "signal_rms_rad": 0.17590209868746345,
+    "smallest_error_caught": 1.1522511585601585,
+    "real": {
+     "v_dev_rel": 0.003626380699216021,
+     "rms_abs_rad": 0.029176668828071888,
+     "rms_rad": 0.019131242618928526,
+     "r2_rms_rad": 0.00041145953458001934,
+     "fires": false
+    },
+    "half_missing": {
+     "v_dev_rel": 0.009404640807636968,
+     "rms_rad": 0.07105991074616498,
+     "fires": false
+    },
+    "ideal": {
+     "v_dev_rel": 0.01555401357727322,
+     "rms_rad": 0.16316272909684762,
+     "r2_rms_rad": 0.18085111524342673,
+     "fires": false
+    },
+    "thin": {
+     "v_dev_rel": 0.008195312942945805,
+     "rms_rad": 0.06429765359790819,
+     "r2_rms_rad": 0.08155538802328477,
+     "fires": false
+    },
+    "wall_s_provisional": 24.06241290003527
+   },
+   "S-L-AL": {
+    "signal_rms_rad": 0.0005784407505994379,
+    "smallest_error_caught": 350.396124055493,
+    "real": {
+     "v_dev_rel": 5.012774840223968e-06,
+     "rms_abs_rad": 0.005388007358773819,
+     "rms_rad": 0.003648365306961056,
+     "r2_rms_rad": 0.0005498471625653056,
+     "fires": false
+    },
+    "half_missing": {
+     "v_dev_rel": 6.017422871984858e-06,
+     "rms_rad": 0.003924756786163911,
+     "fires": false
+    },
+    "ideal": {
+     "v_dev_rel": 5.073113127222903e-06,
+     "rms_rad": 0.003708631125292467,
+     "r2_rms_rad": 0.0005321951648091112,
+     "fires": false
+    },
+    "thin": {
+     "v_dev_rel": 0.07289245191433734,
+     "rms_rad": 0.4393845953780518,
+     "r2_rms_rad": 0.43708027444137987,
+     "fires": true
+    },
+    "wall_s_provisional": 16.065401400090195
+   },
+   "S-L-AL 볼록": {
+    "signal_rms_rad": 0.7380929502837427,
+    "smallest_error_caught": 0.27460416323970605,
+    "real": {
+     "v_dev_rel": 0.0006647977627185866,
+     "rms_abs_rad": 0.006872228444436842,
+     "rms_rad": 0.0006856390200564306,
+     "r2_rms_rad": 0.003707192768607809,
+     "fires": false
+    },
+    "half_missing": {
+     "v_dev_rel": 0.15684566134766154,
+     "rms_rad": 0.36833076160742967,
+     "fires": true
+    },
+    "ideal": {
+     "v_dev_rel": 0.2332695886486258,
+     "rms_rad": 0.7360845706785888,
+     "r2_rms_rad": 0.7375889060448265,
+     "fires": true
+    },
+    "thin": {
+     "v_dev_rel": 0.14185082391415962,
+     "rms_rad": 0.5645849937045068,
+     "r2_rms_rad": 0.5665566179312276,
+     "fires": true
+    },
+    "wall_s_provisional": 21.406992300064303
+   },
+   "S-L w0 1.5": {
+    "signal_rms_rad": 0.6260374007259595,
+    "smallest_error_caught": 0.3237560515885462,
+    "real": {
+     "v_dev_rel": 0.0010132127345939845,
+     "rms_abs_rad": 0.014783674297275071,
+     "rms_rad": 0.003706326063559998,
+     "r2_rms_rad": 0.004968435830161064,
+     "fires": false
+    },
+    "half_missing": {
+     "v_dev_rel": 0.1090697267576321,
+     "rms_rad": 0.3103083546539774,
+     "fires": true
+    },
+    "ideal": {
+     "v_dev_rel": 0.16215778310978884,
+     "rms_rad": 0.6338129940912277,
+     "r2_rms_rad": 0.638583897519787,
+     "fires": true
+    },
+    "thin": {
+     "v_dev_rel": 0.07590824153084268,
+     "rms_rad": 0.3896981638267346,
+     "r2_rms_rad": 0.39608712157991266,
+     "fires": true
+    },
+    "wall_s_provisional": 508.6026634000009
+   },
+   "S-L-AL 볼록 w0 4": {
+    "signal_rms_rad": 0.4470486771524053,
+    "smallest_error_caught": 0.453381046325511,
+    "real": {
+     "v_dev_rel": 0.0009425467270312818,
+     "rms_abs_rad": 0.007516564537984192,
+     "rms_rad": 0.004340505102135771,
+     "r2_rms_rad": 0.0007146856512317,
+     "fires": false
+    },
+    "half_missing": {
+     "v_dev_rel": 0.055736185003958334,
+     "rms_rad": 0.22022117207323746,
+     "fires": true
+    },
+    "ideal": {
+     "v_dev_rel": 0.08160100391716678,
+     "rms_rad": 0.4427763794994957,
+     "r2_rms_rad": 0.446328415931886,
+     "fires": true
+    },
+    "thin": {
+     "v_dev_rel": 0.05911017221793287,
+     "rms_rad": 0.295161826819105,
+     "r2_rms_rad": 0.2995897414086059,
+     "fires": true
+    },
+    "wall_s_provisional": 20.290261100046337
+   }
+  }
+ },
+ "notes_ko": [
+  "S-L의 V 0.98091가 V_R1 0.98448보다 낮은 것은 오차가 아니라 회절이다. A 팔 유효 거리 396.4 mm와 B 팔 600.0 mm의 곡률 차가 수차와 같은 부호로 더해진다. 광선에 Gaussian 회절을 얹은 R2는 V 0.98092, 위상 잔차 0.00041 rad이다.",
+  "계획 한도의 맹점: S-L의 신호(광선 위상 자체)가 0.176 rad이고 V_R1이 1에서 0.0155 떨어져 있어, 수차가 전혀 없는 이상 렌즈 파동도 V 편차 0.0156, RMS 0.1632 rad로 한도 2 %, λ/31을 통과한다. S-L-AL은 신호가 0.00058 rad라 더 그렇다 (null 시험). 렌즈 수차 전달을 실제로 시험하는 것은 비게이트인 볼록면 마주봄과 R2 잔차다.",
+  "AC-36 행의 힘 (G0 보고용 제안, 한도는 바꾸지 않음). 지금 행으로는 렌즈의 수차를 시험하지 못한다. S-L: 실제 파동 V 편차 0.0036, RMS 0.0191 rad, piston 포함 0.0292 rad, 신호 0.176 rad, 한도가 보는 수차 오차 115 %. 수차 절반 누락 V 편차 0.009, RMS 0.071 rad (통과); 이상 렌즈 V 편차 0.016, RMS 0.163 rad (통과); thin V 편차 0.008, RMS 0.064 rad (통과). S-L-AL: 신호 0.00058 rad라 누락할 수차가 없어 어떤 한도로도 누락은 못 본다. 더해진 오차만 본다: 수차 절반 누락 V 편차 0.000, RMS 0.004 rad (통과); 이상 렌즈 V 편차 0.000, RMS 0.004 rad (통과); thin V 편차 0.073, RMS 0.439 rad (걸림).",
+  "방안 a (추천): 볼록면 마주봄을 게이트 장면으로 더한다. 장면도 한도도 그대로 쓴다. 실제 파동 V 편차 0.0007, RMS 0.0007 rad, piston 포함 0.0069 rad, 신호 0.738 rad, 한도가 보는 수차 오차 27 %. 수차 절반 누락 V 편차 0.157, RMS 0.368 rad (걸림); 이상 렌즈 V 편차 0.233, RMS 0.736 rad (걸림); thin V 편차 0.142, RMS 0.565 rad (걸림). 계획이 뺀 이유인 3 w의 2.0 px/무늬는 세기 1.5e-08인 테두리 값이다. 양쪽 팔이 켜진 곳에서는 검출면 8.8 px/무늬이고, 512²/256²와 1024²/1024²의 V 차는 2.6e-05이다.",
+  "방안 b: 더 센 수차. S-L을 w0 1.5 mm로 (M, BS 반경 12 mm), 한도 그대로. 실제 파동 V 편차 0.0010, RMS 0.0037 rad, piston 포함 0.0148 rad, 신호 0.626 rad, 한도가 보는 수차 오차 32 %. 수차 절반 누락 V 편차 0.109, RMS 0.310 rad (걸림); 이상 렌즈 V 편차 0.162, RMS 0.634 rad (걸림); thin V 편차 0.076, RMS 0.390 rad (걸림). 계획의 장면을 바꾸고 route가 바뀌어 R2 잔차가 0.00497 rad로 커진다 (S-L 0.00041 rad).",
+  "방안 c: S-L의 한도를 조인다. R1 기준 RMS 0.05 rad, V 1 %로: S-L 격자 범위 실제 최악 0.0214 rad, 0.0037; thin 0.0643 rad; 이상 렌즈 0.1632 rad, 0.0156. 방안 d: R2 기준 RMS 0.01 rad로: 실제 최악 0.00608, thin 0.0816, 이상 렌즈 0.1809 rad. 둘 다 물리 허용치를 조이는 것이고 S-L-AL의 누락은 여전히 못 본다. d는 기준도 바꾼다.",
+  "스트레스 (S-L-AL 볼록 (장면 격자 512²/256²)): 신호 0.738 rad > λ/31이라 힘이 있는 시험이다. V 0.81139 vs V_R1 0.81085, R1 RMS 0.00069 rad, R2 RMS 0.00371 rad. 이상 렌즈는 여기서 걸린다: V 편차 0.233, RMS 0.736 rad.",
+  "p0-compose 메모 (곡률 잔차 보간 2.3 %, 4 px/무늬): S-L A 팔은 lit 경계에서 21.6 px/무늬, r = w에서 108 px/무늬라 게이트 장면에는 영향이 없다. 스펙트럼 ×4 대비 rel L2 1.6e-06, ΔV +9.2e-08, 위상 RMS 변화 -1.0e-07 rad. 표: params.interp, params.interp_kernel_table.",
+  "보간이 가장 성긴 범위 사례 (S-L w0 2): lit 경계 5.9 px/무늬에서 rel L2 8.3e-04, ΔV +2.0e-04, 위상 RMS 변화 -8.5e-05 rad.",
+  "보간이 가장 성긴 범위 사례 (S-L w0 2.5): lit 경계 4.0 px/무늬에서 rel L2 5.0e-03, ΔV +1.2e-03, 위상 RMS 변화 -2.1e-04 rad.",
+  "보간이 가장 성긴 범위 사례 (S-L-AL 볼록 w0 7): lit 경계 6.0 px/무늬에서 rel L2 8.1e-04, ΔV +1.6e-04, 위상 RMS 변화 -6.2e-05 rad.",
+  "R2 잔차가 생기는 곳 (S-L, 단일 팔, rad): L1 뒤 5 mm 0.00036, 초점 앞 (간격 25 %) 0.00040, 초점 뒤 (간격 75 %) 0.00125, L2 앞 1 mm 0.00123, L2 뒤 1 mm 0.00165, L2 뒤 30 mm 0.00124.",
+  "R2 잔차가 생기는 곳 (S-L w0 2, 단일 팔, rad): L1 뒤 5 mm 0.00015, 초점 앞 (간격 25 %) 0.00150, 초점 뒤 (간격 75 %) 0.03132, L2 앞 1 mm 0.03198, L2 뒤 1 mm 0.03957, L2 뒤 30 mm 0.03986.",
+  "R2 잔차가 생기는 곳 (S-L-AL, 단일 팔, rad): L1 뒤 5 mm 0.00009, 초점 앞 (간격 25 %) 0.00010, 초점 뒤 (간격 75 %) 0.00084, L2 앞 1 mm 0.00084, L2 뒤 1 mm 0.00090, L2 뒤 30 mm 0.00103.",
+  "R2 잔차가 생기는 곳 (S-L-AL 볼록, 단일 팔, rad): L1 뒤 5 mm 0.00006, 초점 앞 (간격 25 %) 0.00004, 초점 뒤 (간격 75 %) 0.00465, L2 앞 1 mm 0.00465, L2 뒤 1 mm 0.00537, L2 뒤 30 mm 0.00536.",
+  "R2 잔차가 생기는 곳 (S-L 필드 2048², 단일 팔, rad): L1 뒤 5 mm 0.00037, 초점 앞 (간격 25 %) 0.00040, 초점 뒤 (간격 75 %) 0.00127, L2 앞 1 mm 0.00125, L2 뒤 1 mm 0.00573, L2 뒤 30 mm 0.00565.",
+  "RK1, 초점을 지나는 방식별 파동의 R2 잔차 최대 (rad): fresnel 1건, RMS 0.00223, piston 포함 0.00807 (S-L w0 0.25); debye 36건, RMS 0.00608, piston 포함 0.01607 (S-L 필드 2048², n_max 4096); fresnel2 5건, RMS 0.00646, piston 포함 0.00808 (S-L w0 0.75); concentric 6건, RMS 0.04793, piston 포함 0.06310 (S-L-AL 볼록 w0 7); debye_caustic 1건, RMS 0.06504, piston 포함 0.09377 (S-L w0 2.5).",
+  "광선·파이프라인 없이 얇은 렌즈와 Fresnel 적분만으로 계산한 파동은 초점 뒤에서 R2와 rad 단위로 w 1 mm: 3.5e-04 (신호 0.17); w 1.5 mm: 3.4e-04 (신호 0.80); w 2 mm: 3.1e-04 (신호 2.29); w 2.5 mm: 2.6e-04 (신호 4.69); w 5 mm: 7.0e-05 (신호 1.27); w 7 mm: 7.3e-05 (신호 5.06) 차이다. S-L의 R2 잔차 0.00041 rad는 이 바닥(0.00035 rad)과 같은 크기다. 수차가 커지면 파동의 R2 잔차만 늘어나므로 (위 표) 그 증가는 회절이 아니라 초점 영역을 지나는 route의 수치 오차로 본다 (L2 앞에서 이미 대부분 생김, 원인 후보: pop4._caustic_coupling이 설명하는 동심 구간의 기울기 이동, 미검증).",
+  "필드 격자를 키우면 S-L의 R2 잔차가 줄지 않고 오히려 커진다 (장면 격자 512²는 0.00041 rad): S-L 필드 256² 0.00044; S-L 필드 1024² 0.00051; S-L 필드 1536² 0.00192; S-L 필드 2048² 0.00555; S-L 필드 2048², n_max 4096 0.00608. n_max를 올려도 줄지 않으니 캡 때문은 아니다. 2048²의 plane walk에서 L2 앞 0.00125, L2 뒤 0.00573 rad로 L2의 a2 연산자에서 생기고, 2048²에서 n_rays를 늘리면 256에서 0.00048, 512에서 0.00040 rad다: a2 광선 격자가 원인이다: n_rays는 128로 고정인데 창은 N에 비례해 넓어져 노드 간격이 빔에 비해 성겨진다. 같은 격자의 다른 사례: S-L 평면 마주봄 필드 2048² 0.00115; S-L-AL 필드 2048² 0.00055; S-L-AL 볼록 w0 3 필드 2048² 0.00501. λ/31에 비하면 작지만 2048²를 기준 삼는 비교에서는 이 값을 알아야 한다.",
+  "a1 오라클 thin (주 경로 아님, 게이트 아님)은 S-L-AL에서 V 편차 0.073, RMS 0.439 rad로 한도 밖이고, S-L에서는 V 편차 0.0082, RMS 0.064 rad로 한도 안이다.",
+  "범위 표의 route: ['asm', 'concentric', 'debye', 'debye_caustic', 'fresnel', 'fresnel2', 'skip']. 비게이트 사례 중 한도 밖: R1 기준 ['S-L-AL thin', 'S-L w0 0.25'] (R1은 zR ≫ 경로 가정), R2 기준 ['S-L-AL thin']. 실패한 사례: 없음."
+ ],
+ "env": {
+  "git_commit": "65aa70ecb0b57a9f129ab056c03a7d423dd848fc",
+  "git_dirty": false,
+  "python": "3.12.10",
+  "numpy": "2.5.4",
+  "scipy": "1.18.1",
+  "pygfx": "0.17.0",
+  "wgpu": "0.32.0",
+  "rendercanvas": "2.7.2",
+  "cadquery_ocp": "8.0.1.1.0",
+  "optray_file": "C:\\Users\\watqd\\AppData\\Local\\optray\\worktrees\\p0-e1e\\src\\optray\\__init__.py",
+  "optray_in_repo": true,
+  "cpu": "Intel(R) Core(TM) Ultra 7 258V",
+  "cpu_logical": 8,
+  "cpu_physical": 8,
+  "ram_total_gb": 31.51043701171875,
+  "ram_available_gb": 13.32149887084961,
+  "power": {
+   "source": "AC",
+   "battery_percent": 77
+  },
+  "cpu_other": {
+   "others_pct": 78.27077555601637,
+   "window_s": 0.5,
+   "n_processes": 834,
+   "n_denied": 0,
+   "top": [
+    {
+     "pid": 60856,
+     "name": "python.exe",
+     "pct": 12.417657878928093
+    },
+    {
+     "pid": 54520,
+     "name": "python.exe",
+     "pct": 12.259101344877784
+    },
+    {
+     "pid": 46612,
+     "name": "python.exe",
+     "pct": 12.168278517408728
+    },
+    {
+     "pid": 61388,
+     "name": "python.exe",
+     "pct": 12.067454388975
+    },
+    {
+     "pid": 46256,
+     "name": "python.exe",
+     "pct": 12.027886113636335
+    }
+   ]
+  },
+  "quick": false,
+  "official": false,
+  "time_utc": "2026-11-04T21:50:49+00:00",
+  "checkpoints": {
+   "E1e.jsonl": {
+    "entries": 78,
+    "hits": 74,
+    "puts": 5,
+    "hit_commits": [
+     "5861ff4828071b296e0a67e9dfac0ac12ee7c990",
+     "89d911107571c191ba94e331bb054d66fecca36e",
+     "c6d638d7adca13de039f8349f0b8eb8f3331d1f5"
+    ]
+   }
+  }
+ }
+}

@@ -7,8 +7,10 @@ planted defect that a comparison catches. Nothing here asserts on wall-clock spe
 
 from __future__ import annotations
 
+import contextlib
 import math
 from dataclasses import replace
+from types import SimpleNamespace
 
 import common
 import e2_samples as e2
@@ -243,6 +245,272 @@ def test_demodulated_v_gates_the_job_and_not_the_estimators_bias() -> None:
     assert planted["v_demod_usage"] > 1.0
 
 
+def test_the_wide_demodulated_gate_holds_the_job_to_the_exact_map_and_can_fail() -> None:
+    """At 0.4f with the background removed the estimator alone stays inside the limit, so the job answers to the exact
+    map and not only to itself through the same filter. N = 14's alias fails it, as the control of that name reads."""
+    scene = bs.s_t(2.0, 6.0)
+    reference = rf.UnfoldedScene(scene).pixel_maps(64)
+    grid = {"field_n": 128, "det_n": 512, "levels": BRUTE, **FAST}
+    good = e2.score(run_scene(scene, JobConfig(**grid)), scene, reference)
+    assert good["v_demod_wide_usage"] < 1.0
+    assert good["v_demod_wide_bias_usage"] < 1.0
+    assert good["v_demod_wide_bias_usage"] < good["v_demod_bias_usage"]
+    planted = e2.score(run_scene(scene, JobConfig(n_sigma=14, **grid)), scene, reference)
+    assert planted["v_demod_wide_usage"] > 1.0
+    control = {title: run for title, _, run in e2.negative_controls("S-T")}["고정 N = 14, 복조 V 폭 0.4f"]
+    assert control()[0]
+
+
+def _scored(**values: float) -> dict:
+    """A case entry holding only what ``frame_not_applicable`` and ``criteria_of`` read."""
+    score = {"i_rel_l2_ref": 1e-3, "v_pixel_usage": 1e-3, "v_pixel_lit_max": 0.5, **values}
+    return {"label": "frame", "final_row": {"score": score}}
+
+
+def _criteria(*entries: dict) -> dict:
+    detail = {"cases": list(entries), "brute": [], "scans": [], "l5": {}}
+    return {c.name: c.value for c in e2.criteria_of(detail)}
+
+
+def test_identical_arms_pin_v_whatever_the_samples() -> None:
+    """Balanced frames, by geometry: no OPD or shear at any pixel or emitter, and no glass between the arms."""
+    for scene in (bs.s_t(0.0), bs.s_s(0.0), bs.s_ts(0.0), bs.s_w(), bs.s_w_lowtilt()):
+        assert e2.arms_identical(scene), scene.name
+    for scene in (bs.s_t(0.25), bs.s_t(2.0, 33.0), bs.s_s(132.5), bs.s_ts(133.0), bs.s_d(1.0), bs.s_ev_lowtilt()):
+        assert not e2.arms_identical(scene), scene.name
+    assert not e2.arms_identical(bs.s_li())  # no unfolded model: nothing to say
+
+
+def test_v_rows_that_cannot_fail_leave_the_criteria_and_the_frames_intensity_stays() -> None:
+    balanced = e2.frame_not_applicable(_scored(v_area_usage=1e-13), bs.s_s(0.0))
+    assert set(balanced) == {"v_pixel_usage", "v_area_usage"}
+    assert "V = 1" in balanced["v_pixel_usage"]
+    windowed = e2.frame_not_applicable(_scored(v_pixel_lit_max=0.0), bs.s_t(2.0, 33.0))
+    assert set(windowed) == {"v_pixel_usage"}
+    assert "창" in windowed["v_pixel_usage"]
+    assert e2.frame_not_applicable(_scored(), bs.s_t(2.0)) == {}
+    # A job that lost the fringes the reference has is the row failing, not a row that cannot fail.
+    assert e2.frame_not_applicable(_scored(v_pixel_lit_max=0.0, v_pixel_usage=25.0), bs.s_t(2.0)) == {}
+    # Past the emitter cap the job drops the term by rule: its own statement, not the window's.
+    capped = _scored(v_pixel_lit_max=0.0)
+    capped["final_row"]["zero_mutual"] = True
+    assert e2.frame_not_applicable(capped, bs.s_s(132.5)) == {}
+
+    kept = _scored(v_pixel_usage=0.5, i_rel_l2_ref=2e-3)
+    marked = {**_scored(v_pixel_usage=0.9, i_rel_l2_ref=3e-3), "not_applicable": windowed}
+    values = _criteria(kept, marked)
+    assert values["픽셀 V 허용치 사용률 (세기 ≥ 10 %)"] == 0.5
+    assert values["세기 rel L2 (조밀 기준)"] == 3e-3
+    assert "픽셀 V 허용치 사용률 (세기 ≥ 10 %)" not in _criteria(marked)
+
+
+def test_a_final_that_differs_from_the_base_only_in_the_detector_is_not_a_row() -> None:
+    """Far S-S: the rule's M is past 31, so the base is the final on a finer detector and ``change`` reads 0 exactly."""
+    key = JobConfig(field_n=512, det_n=1024, m=(43, 15), surface_model="straight").key()
+    entry = {
+        "label": "far",
+        "base": key,
+        "base_row": {"m": [43, 15]},
+        "final": {**key, "det_n": 256, "m": None},
+        "final_row": {"m": [43, 15], "score": {}, "change": {"i_rel_l2": 0.0, "v_usage": 0.0}},
+    }
+    scene = bs.s_s(132.5, far=True)
+    only_detector = e2.frame_not_applicable(entry, scene)
+    assert "final_vs_base" in only_detector
+    assert "최종 vs 기준점 |I| rel L2" not in _criteria({**entry, "not_applicable": only_detector})
+    fewer = {**entry, "final_row": {**entry["final_row"], "m": [31, 15]}}
+    coarser = {**entry, "final": {**entry["final"], "field_n": 256}}
+    ruled = {**entry, "final": {**entry["final"], "l3_rule": True}}
+    for other in (fewer, coarser, ruled):
+        assert "final_vs_base" not in e2.frame_not_applicable(other, scene)
+    assert _criteria({**fewer, "not_applicable": {}})["최종 vs 기준점 |I| rel L2"] == 0.0
+
+
+def test_a_rung_equal_to_the_base_is_not_run_and_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``m_scale = 1.0`` where the rule's M is past the base's floor: the base against itself, so no job. The rungs
+    under it run as before, and the final combination does not move."""
+    ran: list[str] = []
+    passing = {"i_rel_l2": 1e-5, "v_usage": 1e-3, "v_max_err": 1e-5, "area_usage": 1e-3}
+
+    def rung(ckpt, case, config, reference, base, tag: str = "") -> dict:
+        ran.append(tag)
+        return {"change": passing}
+
+    monkeypatch.setattr(e2, "reference_maps", lambda scene: None)
+    monkeypatch.setattr(e2, "rule_of", lambda scene: ((43, 15), {"m": [43, 15], "nyquist_px_per_fringe": None}))
+    monkeypatch.setattr(e2, "_base_run", lambda *a: ({"m": [43, 15]}, e2.Maps(*[np.zeros((8, 8))] * 3, 1024)))
+    monkeypatch.setattr(e2, "detector_row", lambda maps, n: {"det_n": n, "no_job": True, "change": passing})
+    monkeypatch.setattr(e2, "det_controls", lambda maps, rule: [])
+    monkeypatch.setattr(e2, "_run_ckpt", rung)
+    case = e2.Case(0, "far", bs.s_s(bs.d_for_u_um(41.5, 1.0), far=True))
+    entry = e2.protocol_case("S-S", case, None)
+    assert "m_scale=1.0" not in ran
+    assert {"m_scale=0.75", "m_scale=0.5"} <= set(ran)
+    assert [row["row"] for row in entry["not_applicable_rows"]] == ["m_scale = 1"]
+    assert all(row.get("value") != 1.0 for row in entry["table"] if row["factor"] == "m_scale")
+    assert entry["chosen"]["m_scale"] == 0.5
+
+
+class _FakeRecord:
+    """``timed_section``'s record with every sample this long."""
+
+    def __init__(self, ms: float) -> None:
+        self.ms = ms
+        self.samples_ms: list[float] = []
+
+    @contextlib.contextmanager
+    def sample(self):
+        yield
+        self.samples_ms.append(self.ms)
+
+    def timing(self, **extra) -> dict:
+        return {"official": True, **extra}
+
+
+def _run_timed(monkeypatch: pytest.MonkeyPatch, ms: float, *, official: bool = True) -> dict:
+    """``run_timed`` of one case with the clock, the job and the files replaced: what it would have written."""
+    entry = {
+        "label": e2.scene_cases("S-L")[0].label,
+        "final": JobConfig(field_n=128, det_n=128, surface_model="straight").key(),
+        "final_row": {},
+        "final_commit": "abc",
+    }
+    prior = {
+        "criteria": [common.Criterion("세기 rel L2 (조밀 기준)", 1e-3, 5e-3, "<=").to_dict()],
+        "negative_controls": [{"name": "control", "expected": "", "observed": "", "ok": True}],
+        "notes_ko": ["kept"],
+    }
+    written: dict = {}
+    stub = SimpleNamespace(seconds={"total": 1.0}, m=(1, 1), n_sigma=1, n_nodes=1, n_replays=0)
+
+    def write(exp, verdict, summary, criteria, **rest) -> None:
+        written.update(verdict=verdict, summary=summary, criteria=criteria, **rest)
+
+    monkeypatch.setattr(common, "official", lambda: official)
+    monkeypatch.setattr(common, "timed_section", lambda: contextlib.nullcontext(_FakeRecord(ms)))
+    monkeypatch.setattr(common, "cpu_slots", lambda n: contextlib.nullcontext())
+    monkeypatch.setattr(common, "read_result", lambda exp: prior)
+    monkeypatch.setattr(common, "write_result", write)
+    monkeypatch.setattr(e2, "load_detail", lambda name: {"cases": [entry], "l5": {}})
+    monkeypatch.setattr(e2, "job_changes_since", lambda commit: [])
+    monkeypatch.setattr(e2, "run_scene", lambda scene, config: stub)
+    e2.run_timed("S-L", None)
+    return written
+
+
+def test_an_official_run_past_60_s_goes_to_the_user_with_the_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Plan row E2 and RK2. 미완료 would say that the measurement has yet to happen."""
+    written = _run_timed(monkeypatch, 61e3)
+    assert written["verdict"] == "사용자 보고"
+    assert "60 s 불가" in written["summary"]
+    assert written["timing"]["per_case"][0]["max_ms"] == 61e3
+    assert written["timing"]["per_case"][0]["final_commit"] == "abc"
+    assert "kept" in written["notes_ko"]
+    assert any("61.0 s" in note for note in written["notes_ko"])
+
+
+def test_an_official_run_inside_60_s_passes_and_an_unofficial_one_stays_open(monkeypatch: pytest.MonkeyPatch) -> None:
+    good = _run_timed(monkeypatch, 59e3)
+    assert good["verdict"] == "합격"
+    assert "60 s 불가" not in good["summary"]
+    assert good["notes_ko"] == ["kept"]
+    assert _run_timed(monkeypatch, 61e3, official=False)["verdict"] == "미완료"
+
+
+def _timed_entries(name: str) -> list[dict]:
+    return [{"label": c.label, "final": {"field_n": 128}, "final_commit": "abc"} for c in e2.scene_cases(name)]
+
+
+def test_an_official_run_refuses_a_missing_case_before_any_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A case missing from ``detail`` would go untimed and the scene could still pass."""
+    monkeypatch.setattr(e2, "job_changes_since", lambda commit: [])
+    entries = _timed_entries("S-T")
+    assert e2.timed_refusals("S-T", {"cases": entries}) == []
+    gone = entries[0]["label"]
+    assert gone in " ".join(e2.timed_refusals("S-T", {"cases": entries[1:]}))
+    no_final = [{k: v for k, v in entries[0].items() if k != "final"}, *entries[1:]]
+    assert gone in " ".join(e2.timed_refusals("S-T", {"cases": no_final}))
+    unknown = {**entries[0], "label": "old frame"}
+    assert "old frame" in " ".join(e2.timed_refusals("S-T", {"cases": [*entries, unknown]}))
+
+    def no_job(scene, config):
+        raise AssertionError("an official run started on a refused result")
+
+    monkeypatch.setattr(e2, "run_scene", no_job)
+    monkeypatch.setattr(e2, "load_detail", lambda name: {"cases": entries[1:], "l5": {}})
+    monkeypatch.setattr(common, "official", lambda: True)
+    with pytest.raises(SystemExit, match="official"):
+        e2.run_timed("S-T", None)
+
+
+def test_an_official_run_refuses_a_final_older_than_the_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    entries = _timed_entries("S-T")
+    monkeypatch.setattr(e2, "job_changes_since", lambda commit: ["f00d"])
+    refusals = e2.timed_refusals("S-T", {"cases": entries})
+    assert len(refusals) == len(entries)
+    assert "f00d" in refusals[0]
+    monkeypatch.setattr(e2, "job_changes_since", lambda commit: [])
+    unstamped = [{k: v for k, v in entries[0].items() if k != "final_commit"}, *entries[1:]]
+    assert "--stamp" in " ".join(e2.timed_refusals("S-T", {"cases": unstamped}))
+
+
+def test_job_changes_read_the_three_job_files_and_not_the_listed_commits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A change only to the driver's scoring does not count: the log is limited to these paths."""
+    listed = next(iter(e2.NO_NUMBER_CHANGE))
+    calls: list[tuple[str, ...]] = []
+    answers = {"log": "new1\n" + listed, "status": ""}
+
+    def git(*args: str) -> str | None:
+        calls.append(args)
+        return answers[args[0]]
+
+    monkeypatch.setattr(common, "_git", git)
+    assert e2.job_changes_since("abc") == ["new1"]
+    log = next(c for c in calls if c[0] == "log")
+    assert "abc..HEAD" in log
+    assert log[-3:] == e2.JOB_SOURCES
+    assert all(name.rsplit("/", 1)[1] in ("fringe_job.py", "accel.py", "references.py") for name in e2.JOB_SOURCES)
+    answers.update(log="", status=" M scripts/bench_p0/proto/accel.py")
+    assert e2.job_changes_since("abc") == ["uncommitted edit"]
+    answers.update(log=None, status="")
+    assert e2.job_changes_since("gone") == ["git cannot compare gone"]
+
+
+def test_final_commit_is_the_row_s_and_not_head(tmp_path) -> None:
+    """``env`` stamps HEAD over rows older than that, so the commit comes from the checkpoint entry. An adopted L5's
+    final row is its measurement's ``l5_row`` with ``change`` added."""
+    ckpt = common.Checkpoint("E2.x", tmp_path / "x.jsonl")
+    row = ckpt.put({"a": 1}, {"seconds": {"total": 1.5}})
+    measured = ckpt.put({"a": 2}, {"l5_row": {"seconds": {"total": 2.5}}, "i_rel_l2": 1e-5})
+    ckpt._entries[common.param_hash({"a": 1})]["commit"] = "older"
+    ckpt._entries[common.param_hash({"a": 2})]["commit"] = "measured"
+    assert e2._commit_of_row(ckpt, row) == "older"
+    assert e2._commit_of_row(ckpt, {**measured["l5_row"], "change": {}}) == "measured"
+    assert e2._commit_of_row(ckpt, {"seconds": {"total": 9.0}}) is None
+    assert e2._commit_of_row(ckpt, None) is None
+
+
+def test_stamping_runs_no_job_and_writes_only_the_detail(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    ckpt = common.Checkpoint("E2.x", tmp_path / "x.jsonl")
+    row = ckpt.put({"a": 1}, {"seconds": {"total": 1.5}})
+    ckpt._entries[common.param_hash({"a": 1})]["commit"] = "older"
+    detail = {
+        "cases": [
+            {"label": "found", "final_row": row},
+            {"label": "kept", "final_row": {"seconds": {"total": 9.0}}, "final_commit": "stored"},
+            {"label": "none", "final_row": {"seconds": {"total": 8.0}}},
+        ]
+    }
+    details: list[dict] = []
+    monkeypatch.setattr(e2, "load_detail", lambda name: detail)
+    monkeypatch.setattr(common, "checkpoint", lambda exp: ckpt)
+    monkeypatch.setattr(common, "write_detail", lambda exp, d: details.append(d))
+    monkeypatch.setattr(common, "write_result", lambda *a, **k: pytest.fail("the result must not be rewritten"))
+    e2.stamp_final("S-L")
+    commits = {c["label"]: c.get("final_commit") for c in details[0]["cases"]}
+    assert commits == {"found": "older", "kept": "stored", "none": None}
+
+
 def test_d_max_from_the_frame_centre_is_caught_by_the_pixels() -> None:
     """F33: the centre pixel alone gives too few σ. The alias keeps 3Δ_FWHM from the centre, so the pixels at 10 % of
     the peak (±8.6 µm) do not see it; the pixels at 1e-3 of the peak (±14.9 µm) do. The threshold matters here."""
@@ -385,6 +653,22 @@ def test_detector_controls_include_the_fringes_nyquist() -> None:
     only = e2.det_controls(smooth, {"nyquist_px_per_fringe": 1e9, "det_n": 256})
     assert [r["det_n"] for r in only] == [16]
     assert only[0]["failed"]
+
+
+def test_a_windowed_frame_records_the_nyquist_control_as_not_applicable() -> None:
+    """S-T's 66 ± 24: a carrier in the geometry, no fringe on the detector, so a sub-Nyquist grid has nothing to lose
+    and that control could not fail. It says so, with the reason; the 16² control still runs and fails."""
+    scene = bs.s_t(2.0, 33.0)
+    maps = e2.Maps.of(run_scene(scene, JobConfig(field_n=128, det_n=1024, levels=BRUTE, n_env=None, **FAST)))
+    assert not e2.fringes_survive(maps)[0]
+    rows = e2.det_controls(maps, {"nyquist_px_per_fringe": 5.09, "det_n": 512})
+    assert [("not_applicable" in r) for r in rows] == [True, False]
+    assert "V 최대" in rows[0]["not_applicable"]
+    assert rows[1]["det_n"] == 16
+    assert rows[1]["failed"]
+    detail = {"cases": [{"label": "66±24", "det_controls": rows}]}
+    assert [n["ok"] for n in e2._det_negatives(detail)] == [True]
+    assert "해당 없음" in e2._det_not_applicable(detail)[0]
 
 
 def test_half_integer_u_against_the_sinc() -> None:
@@ -777,6 +1061,84 @@ def test_l5_with_a_wrong_j_is_caught() -> None:
     assert mt.rel_l2(good.intensity, brute.intensity) < 1e-3
     assert mt.rel_l2(run_scene(scene, JobConfig(l5_j_scale=0.5, **grid)).intensity, brute.intensity) > 5e-3
     assert mt.rel_l2(run_scene(scene, JobConfig(l5_j_scale=0.0, **grid)).intensity, brute.intensity) > 5e-3
+
+
+def test_the_sign_of_j_shows_a_quarter_wave_off_an_integer_frame() -> None:
+    """On the symmetric emitter grid at a whole number of wavelengths the mutual term is stationary, and J × −1 reads
+    under the limit. A quarter wave off, it does not (p0-v-space R6)."""
+    near = bs.s_s(bs.d_for_u_um(1.5, 0.2))
+    grid = {"field_n": 128, "det_n": 128, **FAST}
+    brute = run_scene(near, JobConfig(**grid))
+    wrong = run_scene(near, JobConfig(levels=L5_MONO, l5_j_scale=-1.0, **grid))
+    assert mt.rel_l2(wrong.intensity, brute.intensity) < 5e-3
+    control = {title: run for title, _, run in e2.negative_controls("S-S")}["L5 J×−1, d + λ/4"]
+    caught, observed = control()
+    assert caught, observed
+
+
+def test_l5_refuses_a_j_the_beam_rays_contradict(monkeypatch: pytest.MonkeyPatch) -> None:
+    """J from the centroids against J from the rays, at run time: a beam clipped on one side moves its centroid and
+    every emitter's shift with it. Before this only a unit test read ``j_rays``."""
+    scene = bs.s_ts(133.0)
+    grid = JobConfig(field_n=128, det_n=128, levels=L5_MONO, surface_model="straight")
+    real = accel.centroid
+
+    def stretched(field) -> tuple[float, float] | None:
+        found = real(field)
+        return None if found is None else (1.01 * found[0], found[1])
+
+    monkeypatch.setattr(accel, "centroid", stretched)
+    with pytest.raises(accel.LevelNotAvailable, match="rays"):
+        plan_job(scene, grid)
+    monkeypatch.setattr(accel, "centroid", real)
+    plan = plan_job(scene, replace(grid, l5_j_scale=-1.0))  # a planted scale is the control's, not a disagreement
+    assert plan.arms[0].l5.shift_mm is not None
+
+
+def test_a_recomputed_case_keeps_its_adopted_l5(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """``--accuracy`` rebuilds an entry from the checkpoints; a final that took L5 must not fall back to L0 unnoticed,
+    and one whose grid moved under the measurement must say so."""
+    case = e2.scene_cases("S-S")[1]
+    measured = {
+        "label": case.label,
+        "passed": True,
+        "config": {"field_n": 512, "levels": ["L2", "L4", "L5"]},
+        "l5_row": {"m": [15, 3], "score": {}, "wall_s": 1.0},
+        "i_rel_l2": 1e-5,
+        "v_usage": 1e-3,
+        "v_max_err": 1e-5,
+    }
+    prior = {"label": case.label, "chosen": {"l5": True}, "final": measured["config"], "final_row": {}}
+    written: list[dict] = []
+    rebuilt = {"label": case.label, "chosen": {}, "final": {"field_n": 512, "levels": ["L2", "L4"]}, "final_row": {}}
+    monkeypatch.setattr(e2, "load_detail", lambda name: {"cases": [prior], "l5": {case.label: measured}})
+    monkeypatch.setattr(e2, "protocol_case", lambda name, c, ckpt: dict(rebuilt))
+    monkeypatch.setattr(e2, "write_scene_result", lambda name, detail: written.append(detail))
+    monkeypatch.setattr(common, "checkpoint", lambda exp: None)
+    monkeypatch.setattr(common, "cpu_slots", lambda n: contextlib.nullcontext())
+    e2.run_accuracy("S-S", case.index)
+    entry = written[0]["cases"][0]
+    assert entry["chosen"]["l5"] is True
+    assert entry["final"] == measured["config"]
+    assert entry["final_row"]["change"]["i_rel_l2"] == 1e-5
+    rebuilt["final"] = {"field_n": 256, "levels": ["L2", "L4"]}
+    with pytest.raises(SystemExit, match="another grid"):
+        e2.run_accuracy("S-S", case.index)
+
+
+def test_thin_lens_control_reads_the_intensity_against_the_base(monkeypatch: pytest.MonkeyPatch) -> None:
+    """S-L: V moves 0.82 %, inside its ±2 %, and the intensity 1.4e-2, past its limit: V alone cannot catch this defect.
+    On a small base grid, so that the test runs the control itself and its reading of both."""
+    case = e2.scene_cases("S-L")[0]
+    small = JobConfig(field_n=256, det_n=256, surface_model="straight")
+    monkeypatch.setattr(e2, "base_config", lambda scene, rule_m: small)
+    monkeypatch.setattr(e2, "_base_run", lambda *a: ({}, e2.Maps.of(run_scene(case.scene, small))))
+    monkeypatch.setattr(e2, "load_detail", lambda name: {"cases": []})
+    monkeypatch.setattr(common, "checkpoint", lambda exp: None)
+    control = {title: run for title, _, run in e2.negative_controls("S-L")}["렌즈 팔에 얇은 렌즈 모델, 세기와 V"]
+    caught, observed = control()
+    assert caught, observed
+    assert "세기" in observed
 
 
 def test_l5_refuses_a_path_it_does_not_model() -> None:

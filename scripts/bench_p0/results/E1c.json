@@ -1,0 +1,1668 @@
+{
+ "exp": "E1c",
+ "verdict": "사용자 보고",
+ "summary_ko": "가우시안은 모든 route에서 절대 위상이 한도 안, a2는 좁은 빔(w0 0.1 mm)에서 유리 안 Gouy로 초과, 평면파 원판은 초점 앞뒤 평면과 Fresnel/Debye 경계에서 초과(세기도 틀림, v1.1 결함 가능성): 사용자 결정 필요",
+ "criteria": [
+  {
+   "name": "계획 ASM: 분할 폐합 piston",
+   "case": "asm_w1_L10 N128 k5 [skip|skip|skip|skip|skip]",
+   "value": 0.0010079824144113535,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "계획 ASM: 분할 폐합 RMS",
+   "case": "asm_w1_L10 N128 k5 [skip|skip|skip|skip|skip]",
+   "value": 0.0010016217772398498,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "계획 ASM: 절대 piston vs ABCD Gouy (겹침)",
+   "case": "asm_w1_L10 N128 k5 [skip|skip|skip|skip|skip]",
+   "value": 0.0010079759208611798,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "계획 ASM: 절대 arg û vs ABCD Gouy",
+   "case": "asm_w1_L10 N128 k5 [skip|skip|skip|skip|skip]",
+   "value": 0.0020142622356432082,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "계획 Fresnel: 분할 폐합 piston",
+   "case": "fresnel_w0.2_L100_forced N128 k5 [Fresnel1|Fresnel1|Fresnel1|Fresnel1|Fresnel1]",
+   "value": 0.002750439650624789,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "계획 Fresnel: 분할 폐합 RMS",
+   "case": "fresnel_w0.2_L100_forced N128 k5 [Fresnel1|Fresnel1|Fresnel1|Fresnel1|Fresnel1]",
+   "value": 0.02005762527720645,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "계획 Fresnel: 절대 piston vs ABCD Gouy (겹침)",
+   "case": "fresnel_w0.2_L100_forced N128 k5 [Fresnel1|Fresnel1|Fresnel1|Fresnel1|Fresnel1]",
+   "value": 0.0027501834908772566,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "계획 Fresnel: 절대 arg û vs ABCD Gouy",
+   "case": "fresnel_w0.2_L100_forced N128 k5 [Fresnel1|Fresnel1|Fresnel1|Fresnel1|Fresnel1]",
+   "value": 0.020839298045077892,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "계획 concentric: 분할 폐합 piston",
+   "case": "concentric_f50_w1_d30 N512 k5 [concentric|concentric|concentric|concentric|concentric]",
+   "value": 3.2936834306289347e-09,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "계획 concentric: 분할 폐합 RMS",
+   "case": "concentric_f50_w1_d30 N512 k5 [concentric|concentric|concentric|concentric|concentric]",
+   "value": 1.7089045096812907e-07,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "계획 concentric: 절대 piston vs ABCD Gouy (겹침)",
+   "case": "concentric_f50_w1_d30 N256 k5 [concentric|concentric|concentric|concentric|concentric]",
+   "value": 0.002964969072995693,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "계획 concentric: 절대 arg û vs ABCD Gouy",
+   "case": "concentric_f50_w1_d30 N256 k5 [concentric|concentric|concentric|concentric|concentric]",
+   "value": 4.507365267934771e-06,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "가우시안 전 route: 분할 폐합 piston",
+   "case": "fresnel_w0.2_L100_forced N128 k5 [Fresnel1|Fresnel1|Fresnel1|Fresnel1|Fresnel1]",
+   "value": 0.002750439650624789,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "가우시안 전 route: 분할 폐합 RMS",
+   "case": "fresnel_w0.2_L100_forced N128 k5 [Fresnel1|Fresnel1|Fresnel1|Fresnel1|Fresnel1]",
+   "value": 0.02005762527720645,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "가우시안 전 route: 절대 piston vs ABCD Gouy (겹침), Debye·a2 포함",
+   "case": "concentric_f50_w2_d30 N128 k5 [concentric|concentric|concentric|concentric|concentric]",
+   "value": 0.04646301205154321,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": "비근축 사례는 닫힌 해가 진리가 아니므로 Rayleigh-Sommerfeld 줄에서 본다"
+  },
+  {
+   "name": "가우시안 전 route: 절대 arg û vs ABCD Gouy, Debye·a2 포함",
+   "case": "fresnel_w0.2_L100_forced N128 k5 [Fresnel1|Fresnel1|Fresnel1|Fresnel1|Fresnel1]",
+   "value": 0.020839298045077892,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "가우시안: piston vs Rayleigh-Sommerfeld",
+   "case": "nonparaxial_w13.7um N512 k1 [fresnel]",
+   "value": 0.0028940669505810425,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "가우시안: RMS vs Rayleigh-Sommerfeld",
+   "case": "nonparaxial_w13.7um N128 k1 [fresnel]",
+   "value": 0.006310047195228574,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "가우시안: 파장 연속성 arg û 점프",
+   "case": "sphere_gauss_w1.48_R100_focus x*=0.63895 debye -> fresnel+asm",
+   "value": 0.011744178047447207,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "가우시안: 파장 연속성 겹침 piston",
+   "case": "sphere_gauss_w1.48_R100_+1mm x*=0.63895 debye+asm+concentric -> fresnel2",
+   "value": 0.0031139423430684753,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "가우시안: 파장 연속성 RMS",
+   "case": "sphere_gauss_w1.48_R100_focus x*=0.63895 debye -> fresnel+asm",
+   "value": 0.006568743370597624,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "가우시안: 평면 연속성 arg û 점프 (계획 밖 추가)",
+   "case": "plane_free_w0.01 x*=30.45 fresnel -> asm+concentric",
+   "value": 0.0005261904823485875,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "이상 렌즈 틈을 나눈 hop: 폐합 piston",
+   "case": "stress_past_focus_f50_w2 N128 k5 [concentric|concentric|concentric|fresnel2|concentric]",
+   "value": 0.08281190824844072,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": false,
+   "note": "포물면 위상의 정확한 전파와 Fresnel 정의의 차이(w⁴/f³에 비례). 1구간과 at(s)는 위 행"
+  },
+  {
+   "name": "이상 렌즈 틈을 나눈 hop: 폐합 RMS",
+   "case": "stress_past_focus_f50_w2 N512 k5 [concentric|concentric|concentric|fresnel2|concentric]",
+   "value": 0.19021663333185904,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": false,
+   "note": "포물면 위상의 정확한 전파와 Fresnel 정의의 차이(w⁴/f³에 비례). 1구간과 at(s)는 위 행"
+  },
+  {
+   "name": "이상 렌즈 틈을 나눈 hop: 폐합 arg û",
+   "case": "stress_focus_f50_w2_AC8 N512 k5 [concentric|concentric|concentric|concentric|fresnel+asm]",
+   "value": 0.18779776360198075,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": false,
+   "note": "포물면 위상의 정확한 전파와 Fresnel 정의의 차이(w⁴/f³에 비례). 1구간과 at(s)는 위 행"
+  },
+  {
+   "name": "계획 Debye(원판): 분할 폐합 piston",
+   "case": "debye_disc_0.6328um_dz+1fd N512 k2 [concentric|debye+asm+concentric]",
+   "value": 0.019699867300492033,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": "초점 심도 ±2배(AC-9의 정의), 평면파 ENPD 85"
+  },
+  {
+   "name": "계획 Debye(원판): 분할 폐합 RMS",
+   "case": "debye_disc_0.6328um_dz+1fd N512 k2 [concentric|debye+asm+concentric]",
+   "value": 0.503212364568894,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": false,
+   "note": "초점 심도 ±2배(AC-9의 정의), 평면파 ENPD 85"
+  },
+  {
+   "name": "계획 Debye(원판): piston vs Rayleigh-Sommerfeld",
+   "case": "debye_disc_0.532um_dz+1fd N512 k1 [debye+asm+concentric]",
+   "value": 0.047087293674294206,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": "초점 심도 ±2배(AC-9의 정의), 평면파 ENPD 85"
+  },
+  {
+   "name": "계획 Debye(원판): RMS vs Rayleigh-Sommerfeld",
+   "case": "debye_disc_0.6328um_dz+1fd N512 k2 [concentric|debye+asm+concentric]",
+   "value": 0.3659316171676413,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": false,
+   "note": "초점 심도 ±2배(AC-9의 정의), 평면파 ENPD 85"
+  },
+  {
+   "name": "계획 Debye(원판): arg û vs Rayleigh-Sommerfeld",
+   "case": "debye_disc_0.6328um_dz+1fd N512 k1 [debye+asm+concentric]",
+   "value": 0.10847797163191641,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": false,
+   "note": "초점 심도 ±2배(AC-9의 정의), 평면파 ENPD 85"
+  },
+  {
+   "name": "a2가 유리 안 Gouy를 버림: LA1131 w0 = 1 mm, 렌즈 뒤 면의 arg û vs ABCD",
+   "case": "B = 3.525 mm",
+   "value": 0.0007637991351274699,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": "a2는 유리를 광선으로 옮겨 그 구간의 회절이 없다. 오차 ≈ B/zR"
+  },
+  {
+   "name": "a2가 유리 안 Gouy를 버림: LA1131 w0 = 0.5 mm, 렌즈 뒤 면의 arg û vs ABCD",
+   "case": "B = 3.525 mm",
+   "value": 0.0030548340777198577,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": "a2는 유리를 광선으로 옮겨 그 구간의 회절이 없다. 오차 ≈ B/zR"
+  },
+  {
+   "name": "a2가 유리 안 Gouy를 버림: LA1131 w0 = 0.2 mm, 렌즈 뒤 면의 arg û vs ABCD",
+   "case": "B = 3.525 mm",
+   "value": 0.019027786140953705,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": "a2는 유리를 광선으로 옮겨 그 구간의 회절이 없다. 오차 ≈ B/zR"
+  },
+  {
+   "name": "a2가 유리 안 Gouy를 버림: LA1131 w0 = 0.1 mm, 렌즈 뒤 면의 arg û vs ABCD",
+   "case": "B = 3.525 mm",
+   "value": 0.07218483071184298,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": false,
+   "note": "a2는 유리를 광선으로 옮겨 그 구간의 회절이 없다. 오차 ≈ B/zR"
+  },
+  {
+   "name": "계획 Debye(원판): 초점의 arg û vs ABCD Gouy, 계획 문구 그대로",
+   "case": "debye_disc_0.6328um_dz+0fd k1 [û − ABCD]",
+   "value": 0.4207844306902282,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": false,
+   "note": "렌즈 자체의 수차 piston이라 route 오차가 아니다: 광선 OPD 합산 행과 비교"
+  },
+  {
+   "name": "계획 Debye(원판): 초점의 arg û vs ABCD Gouy + 광선 OPD piston",
+   "case": "debye_disc_0.6328um_dz+0fd k1 [debye]",
+   "value": 0.001266218267309771,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": "광선만으로 계산한 축 위 값(FFT, 파동 코드 없음). 기준 변경이므로 보고"
+  },
+  {
+   "name": "원판: 파장 연속성 arg û 점프",
+   "case": "sphere_disc_a4.48_R100_focus x*=0.63898 debye -> fresnel+skip",
+   "value": 0.16508873355673215,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": false,
+   "note": ""
+  },
+  {
+   "name": "원판: 파장 연속성 겹침 piston",
+   "case": "sphere_disc_a4.48_R100_focus x*=0.63898 debye -> fresnel+skip",
+   "value": 0.14134747891383562,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": false,
+   "note": ""
+  },
+  {
+   "name": "원판: 파장 연속성 RMS",
+   "case": "al100200g_disc_enpd14.4 x*=0.49535 debye+asm+concentric -> debye+asm",
+   "value": 0.47634051647147735,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": false,
+   "note": ""
+  }
+ ],
+ "recovery": [],
+ "proposals": {},
+ "negative_controls": [
+  {
+   "name": "분석 구간(input_field 없음)의 Gouy 누락: w0 0.2 mm: 한도가 본다",
+   "expected": "arg û 오차 = −atan(z/zR) = -0.46650 rad",
+   "observed": "-0.46650 rad",
+   "ok": true
+  },
+  {
+   "name": "분석 구간(input_field 없음)의 Gouy 누락: 계획의 ASM(w0 1 mm, 10 mm): 한도가 못 본다",
+   "expected": "arg û 오차 = −atan(z/zR) = -0.00201 rad",
+   "observed": "-0.00201 rad",
+   "ok": true
+  },
+  {
+   "name": "분석 구간(input_field 없음)의 Gouy 누락: F5의 w0 2 mm",
+   "expected": "arg û 오차 = −atan(z/zR) = -0.00504 rad",
+   "observed": "-0.00504 rad",
+   "ok": true
+  },
+  {
+   "name": "Fresnel 앞 계수 i 제거(−π/2 심음), 1구간 절대 piston",
+   "expected": "−π/2 = −1.5708 rad",
+   "observed": "-1.5708 rad",
+   "ok": true
+  },
+  {
+   "name": "동심 구간마다 +0.02 rad 심음: 5등분 폐합만 한도를 넘는다",
+   "expected": "2등분 +0.02, 5등분 +0.08 rad (1구간 대비)",
+   "observed": "2등분 +0.0200, 5등분 +0.0800 rad",
+   "ok": true
+  },
+  {
+   "name": "심은 piston 0.04와 2차 위상: compare가 값을 읽는다",
+   "expected": "piston 0.0775, RMS 0.0374 rad (5 % 안)",
+   "observed": "piston 0.0775, RMS 0.0373 rad",
+   "ok": true
+  },
+  {
+   "name": "ref_Q 2 % 틀림: sphere_quad 읽기가 RMS로 드러난다",
+   "expected": "RMS > 0.05 rad, 옳은 ref_Q는 ≤ 1e-4",
+   "observed": "틀림 0.236, 옳음 6.2e-08 rad",
+   "ok": true
+  },
+  {
+   "name": "Rayleigh-Sommerfeld: 닫힌 해와 일치, 핵 부호를 뒤집으면 어긋남",
+   "expected": "옳음 piston, RMS ≤ 1e-3; 뒤집음 |piston| > 0.05 rad",
+   "observed": "옳음 -2.5e-07, 1.9e-05; 뒤집음 -0.466, 0.499 rad",
+   "ok": true
+  },
+  {
+   "name": "Fresnel에 +0.1 rad 심음: route가 바뀌는 λ에서 점프로 읽힌다",
+   "expected": "심기 전 ≤ 1e-3, 심은 뒤 +0.1 rad",
+   "observed": "심기 전 -8.3e-07, 심은 뒤 +0.1000 rad",
+   "ok": true
+  },
+  {
+   "name": "부호 시험: f = 100 mm 수렴 렌즈가 +100 mm에 초점, Gouy는 증가, f = −100은 초점이 앞",
+   "expected": "|û|는 100에서 최대, arg û는 60 < 100 < 140, 닫힌 해의 waist +100, −100",
+   "observed": "|û| 9.84/49.6/9.77, arg 0.032/1.571/3.073, waist 99.96, -99.96",
+   "ok": true
+  }
+ ],
+ "checked_range": {
+  "lambda_um": [
+   0.4,
+   1.7
+  ],
+  "field_grid": [
+   128,
+   256,
+   512
+  ],
+  "gouy_rad": [
+   0.002,
+   3.11
+  ],
+  "beam_na_1_over_e2": [
+   0.0002,
+   0.075
+  ],
+  "hard_disc_na": [
+   0.0125,
+   0.214
+  ],
+  "clip_r_over_w": [
+   1.0,
+   3.0
+  ],
+  "dz_um_real_lens": [
+   -1000.0,
+   1000.0
+  ],
+  "paraxial_f_mm": [
+   50.0,
+   200.0
+  ],
+  "paraxial_w_mm": [
+   0.2,
+   4.0
+  ],
+  "not_checked": [
+   "회전된 비점수차 pilot(주축이 격자축이 아닌 경우)",
+   "거울·꺾임이 낀 구간(브리지 없이 합성 계만 사용, E1a·E1f가 본다)",
+   "유리 내부 평면의 hop",
+   "GSM(M² > 1)과 LED 전체 합",
+   "N > 2048"
+  ]
+ },
+ "timing": null,
+ "params": {
+  "limit_rad": 0.05,
+  "splits": [
+   1,
+   2,
+   5
+  ],
+  "gaussian_cases": 109,
+  "seconds": 5.4857711000368,
+  "end_plane_check": [
+   {
+    "dz_over_focal_depth": 1.0,
+    "legs": "debye+asm+concentric",
+    "same_grid": true,
+    "end_vs_one_hop": {
+     "piston": -4.06629772790153e-18,
+     "rms": 1.8484892808905383e-17,
+     "rel_l2": 3.2673409559093724e-19
+    },
+    "end_vs_rs": {
+     "piston": -0.047087293674293915,
+     "rms": 0.2818328118266111,
+     "rel_l2": 0.2773191012765601
+    },
+    "warnings": [
+     "fresnel_invalid",
+     "grid_promoted",
+     "nyquist"
+    ]
+   },
+   {
+    "dz_over_focal_depth": 2.0,
+    "legs": "debye+asm+concentric",
+    "same_grid": true,
+    "end_vs_one_hop": {
+     "piston": 5.234386428077747e-18,
+     "rms": 1.6947635320305055e-17,
+     "rel_l2": 1.0631339974057135e-18
+    },
+    "end_vs_rs": {
+     "piston": -0.0317594142948695,
+     "rms": 0.20519699477064762,
+     "rel_l2": 0.2461737160481049
+    },
+    "warnings": [
+     "fresnel_invalid",
+     "grid_promoted"
+    ]
+   }
+  ],
+  "pipeline_checks": {
+   "global_phase": [
+    {
+     "name": "paraxial_f50_w0.2_d30",
+     "same_grid": true,
+     "axis_error_rad": -5.796289337389737e-08,
+     "rel_l2": 6.606996138704298e-08,
+     "intensity_rel_l2": 6.475665152891697e-08
+    },
+    {
+     "name": "paraxial_f50_w1_focus",
+     "same_grid": true,
+     "axis_error_rad": -6.25590987901603e-08,
+     "rel_l2": 2.230473917072748e-07,
+     "intensity_rel_l2": 2.1331345599204854e-07
+    },
+    {
+     "name": "al100200g_gauss_focus",
+     "same_grid": true,
+     "axis_error_rad": -8.780933069552077e-08,
+     "rel_l2": 1.5605060897822025e-07,
+     "intensity_rel_l2": 1.3237130895150792e-07
+    }
+   ],
+   "replay_equals_at_bits": true
+  },
+  "session_path": [
+   {
+    "beam": "disc",
+    "path": "interior",
+    "dz_um": 0.0,
+    "s_mm": 206.49566829863574,
+    "s_ref_mm": 206.49566829863574,
+    "section_intensity_rel_l2": 3.156802455080519e-06,
+    "section_axis_over_truth": 0.9999980108305171,
+    "section_pixels": 26,
+    "section_dx_mm": 0.0001783241112863183,
+    "section_radius_wave_mm": 0.0017534710982289759,
+    "at_intensity_rel_l2": 3.1116381173419807e-06,
+    "at_axis_over_truth": 0.9999979087323514,
+    "at_rep": "plane",
+    "at_n": 2048,
+    "warnings": [
+     "fresnel_invalid",
+     "grid_promoted"
+    ],
+    "rs_step_rad_per_px": 0.13024347951184229,
+    "geometric_radius_mm": 0.0
+   },
+   {
+    "beam": "disc",
+    "path": "interior",
+    "dz_um": 6.0,
+    "s_mm": 206.50166829863574,
+    "s_ref_mm": 206.49566829863574,
+    "section_intensity_rel_l2": 5.687832400811787e-06,
+    "section_axis_over_truth": 0.9999935786429908,
+    "section_pixels": 9,
+    "section_dx_mm": 0.0005349723338589549,
+    "section_radius_wave_mm": 0.0022282359205256443,
+    "at_intensity_rel_l2": 5.694768579956396e-06,
+    "at_axis_over_truth": 0.9999934993556341,
+    "at_rep": "plane",
+    "at_n": 1296,
+    "warnings": [
+     "fresnel_invalid",
+     "grid_promoted"
+    ],
+    "rs_step_rad_per_px": 0.1268324121167787,
+    "geometric_radius_mm": 0.0012834000000000487
+   },
+   {
+    "beam": "disc",
+    "path": "interior",
+    "dz_um": 15.0,
+    "s_mm": 206.51066829863572,
+    "s_ref_mm": 206.49566829863574,
+    "section_intensity_rel_l2": 1.0676910442562589e-05,
+    "section_axis_over_truth": 1.0000053213060993,
+    "section_pixels": 6,
+    "section_dx_mm": 0.0008916205564315914,
+    "section_radius_wave_mm": 0.0039594031568362525,
+    "at_intensity_rel_l2": 1.0743677499040778e-05,
+    "at_axis_over_truth": 1.0000054913779803,
+    "at_rep": "plane",
+    "at_n": 1694,
+    "warnings": [
+     "fresnel_invalid",
+     "grid_promoted"
+    ],
+    "rs_step_rad_per_px": 0.12171619226617245,
+    "geometric_radius_mm": 0.003208499999997082
+   },
+   {
+    "beam": "disc",
+    "path": "interior",
+    "dz_um": 30.0,
+    "s_mm": 206.52566829863574,
+    "s_ref_mm": 206.49566829863574,
+    "section_intensity_rel_l2": 8.689028824456e-05,
+    "section_axis_over_truth": 0.9998788492247733,
+    "section_pixels": 8,
+    "section_dx_mm": 0.0010699446677179098,
+    "section_radius_wave_mm": 0.007083734226323993,
+    "at_intensity_rel_l2": 8.69262863613617e-05,
+    "at_axis_over_truth": 0.9998787902857685,
+    "at_rep": "plane",
+    "at_n": 2048,
+    "warnings": [
+     "fresnel_invalid",
+     "grid_promoted"
+    ],
+    "rs_step_rad_per_px": 0.11319017557732496,
+    "geometric_radius_mm": 0.006417000000000244
+   },
+   {
+    "beam": "disc",
+    "path": "interior",
+    "dz_um": 50.0,
+    "s_mm": 206.54566829863575,
+    "s_ref_mm": 206.49566829863574,
+    "section_intensity_rel_l2": 0.3212016431358927,
+    "section_axis_over_truth": 1.5896401791432717,
+    "section_pixels": 2,
+    "section_dx_mm": 0.007132756619651551,
+    "section_radius_wave_mm": 0.012277685935933834,
+    "at_intensity_rel_l2": 0.32120175759107306,
+    "at_axis_over_truth": 1.5896403527915062,
+    "at_rep": "sphere_exact",
+    "at_n": 968,
+    "warnings": [
+     "fresnel_invalid",
+     "grid_promoted"
+    ],
+    "rs_step_rad_per_px": 0.10182412927431485,
+    "geometric_radius_mm": 0.010695000000002432
+   },
+   {
+    "beam": "disc",
+    "path": "interior",
+    "dz_um": 100.0,
+    "s_mm": 206.59566829863573,
+    "s_ref_mm": 206.49566829863574,
+    "section_intensity_rel_l2": 0.5033282400285822,
+    "section_axis_over_truth": 0.3955862208110041,
+    "section_pixels": 2,
+    "section_dx_mm": 0.014265513239299048,
+    "section_radius_wave_mm": 0.024253488215844148,
+    "at_intensity_rel_l2": 0.5033282031315345,
+    "at_axis_over_truth": 0.39558627301167776,
+    "at_rep": "sphere_exact",
+    "at_n": 968,
+    "warnings": [
+     "fresnel_invalid",
+     "grid_promoted"
+    ],
+    "rs_step_rad_per_px": 0.0991137070492872,
+    "geometric_radius_mm": 0.021389999999998785
+   },
+   {
+    "beam": "disc",
+    "path": "interior",
+    "dz_um": 300.0,
+    "s_mm": 206.79566829863575,
+    "s_ref_mm": 206.49566829863574,
+    "section_intensity_rel_l2": 0.5505509785774677,
+    "section_axis_over_truth": 114.35493404693901,
+    "section_pixels": 2,
+    "section_dx_mm": 0.0427965397179012,
+    "section_radius_wave_mm": 0.07224807396414828,
+    "at_intensity_rel_l2": 0.5505509958182101,
+    "at_axis_over_truth": 114.3549398891483,
+    "at_rep": "sphere_exact",
+    "at_n": 968,
+    "warnings": [
+     "fresnel_invalid",
+     "grid_promoted"
+    ],
+    "rs_step_rad_per_px": 0.23032025671630504,
+    "geometric_radius_mm": 0.06417000000000243
+   },
+   {
+    "beam": "disc",
+    "path": "interior",
+    "dz_um": 1000.0,
+    "s_mm": 207.49566829863574,
+    "s_ref_mm": 206.49566829863574,
+    "section_intensity_rel_l2": 0.16874873930277276,
+    "section_axis_over_truth": 0.7360808019940117,
+    "section_pixels": 2,
+    "section_dx_mm": 0.1426551323929986,
+    "section_radius_wave_mm": 0.24028947623780353,
+    "at_intensity_rel_l2": 0.16874871879091768,
+    "at_axis_over_truth": 0.7360808306841533,
+    "at_rep": "sphere_exact",
+    "at_n": 968,
+    "warnings": [
+     "fresnel_invalid",
+     "grid_promoted"
+    ],
+    "rs_step_rad_per_px": 0.6907003142586571,
+    "geometric_radius_mm": 0.2139
+   },
+   {
+    "beam": "disc",
+    "path": "interior",
+    "dz_um": -6.0,
+    "s_mm": 206.48966829863573,
+    "s_ref_mm": 206.49566829863574,
+    "section_intensity_rel_l2": 3.6289138015721382e-06,
+    "section_axis_over_truth": 0.9999993894951575,
+    "section_pixels": 9,
+    "section_dx_mm": 0.0005349723338589549,
+    "section_radius_wave_mm": 0.002433550238098272,
+    "at_intensity_rel_l2": 3.645793637424654e-06,
+    "at_axis_over_truth": 0.9999994083342806,
+    "at_rep": "plane",
+    "at_n": 1296,
+    "warnings": [
+     "fresnel_invalid",
+     "grid_promoted"
+    ],
+    "rs_step_rad_per_px": 0.13365475023354148,
+    "geometric_radius_mm": 0.0012834000000000487
+   },
+   {
+    "beam": "disc",
+    "path": "interior",
+    "dz_um": -15.0,
+    "s_mm": 206.48066829863575,
+    "s_ref_mm": 206.49566829863574,
+    "section_intensity_rel_l2": 1.3613915929212007e-05,
+    "section_axis_over_truth": 0.9999806255530796,
+    "section_pixels": 6,
+    "section_dx_mm": 0.0008916205564315914,
+    "section_radius_wave_mm": 0.0042004817750932785,
+    "at_intensity_rel_l2": 1.3612305148243546e-05,
+    "at_axis_over_truth": 0.9999806256215936,
+    "at_rep": "plane",
+    "at_n": 1694,
+    "warnings": [
+     "fresnel_invalid",
+     "grid_promoted"
+    ],
+    "rs_step_rad_per_px": 0.13877203759082096,
+    "geometric_radius_mm": 0.003208499999997082
+   },
+   {
+    "beam": "disc",
+    "path": "interior",
+    "dz_um": -30.0,
+    "s_mm": 206.46566829863573,
+    "s_ref_mm": 206.49566829863574,
+    "section_intensity_rel_l2": 5.720844048051283e-05,
+    "section_axis_over_truth": 1.000016328215567,
+    "section_pixels": 8,
+    "section_dx_mm": 0.0010699446677179098,
+    "section_radius_wave_mm": 0.007338178514143896,
+    "at_intensity_rel_l2": 5.722580698500815e-05,
+    "at_axis_over_truth": 1.000016268810261,
+    "at_rep": "plane",
+    "at_n": 2048,
+    "warnings": [
+     "fresnel_invalid",
+     "grid_promoted"
+    ],
+    "rs_step_rad_per_px": 0.14730186679414678,
+    "geometric_radius_mm": 0.006417000000000244
+   },
+   {
+    "beam": "disc",
+    "path": "interior",
+    "dz_um": -50.0,
+    "s_mm": 206.44566829863572,
+    "s_ref_mm": 206.49566829863574,
+    "section_intensity_rel_l2": 0.25551614917333043,
+    "section_axis_over_truth": 0.7604789040036514,
+    "section_pixels": 2,
+    "section_dx_mm": 0.007132756619647497,
+    "section_radius_wave_mm": 0.012642946536491333,
+    "at_intensity_rel_l2": 0.2555161923319612,
+    "at_axis_over_truth": 0.7604788737880867,
+    "at_rep": "sphere_exact",
+    "at_n": 968,
+    "warnings": [
+     "fresnel_invalid",
+     "grid_promoted"
+    ],
+    "rs_step_rad_per_px": 0.15867695017120767,
+    "geometric_radius_mm": 0.010695000000002432
+   },
+   {
+    "beam": "disc",
+    "path": "interior",
+    "dz_um": -100.0,
+    "s_mm": 206.39566829863574,
+    "s_ref_mm": 206.49566829863574,
+    "section_intensity_rel_l2": 0.6243040032603208,
+    "section_axis_over_truth": 0.2826136382203635,
+    "section_pixels": 2,
+    "section_dx_mm": 0.014265513239299048,
+    "section_radius_wave_mm": 0.02482917020136779,
+    "at_intensity_rel_l2": 0.6243040203641044,
+    "at_axis_over_truth": 0.2826136222080228,
+    "at_rep": "sphere_exact",
+    "at_n": 968,
+    "warnings": [
+     "fresnel_invalid",
+     "grid_promoted"
+    ],
+    "rs_step_rad_per_px": 0.1918052073917387,
+    "geometric_radius_mm": 0.021389999999998785
+   },
+   {
+    "beam": "disc",
+    "path": "interior",
+    "dz_um": -300.0,
+    "s_mm": 206.19566829863572,
+    "s_ref_mm": 206.49566829863574,
+    "section_intensity_rel_l2": 0.38454769152013196,
+    "section_axis_over_truth": 3.7341938599847473,
+    "section_pixels": 2,
+    "section_dx_mm": 0.04279653971790526,
+    "section_radius_wave_mm": 0.07364880221229209,
+    "at_intensity_rel_l2": 0.38454760917754494,
+    "at_axis_over_truth": 3.7341936249604797,
+    "at_rep": "sphere_exact",
+    "at_n": 968,
+    "warnings": [
+     "fresnel_invalid",
+     "grid_promoted"
+    ],
+    "rs_step_rad_per_px": 0.3253354493237603,
+    "geometric_radius_mm": 0.06417000000000243
+   },
+   {
+    "beam": "disc",
+    "path": "interior",
+    "dz_um": -1000.0,
+    "s_mm": 205.49566829863574,
+    "s_ref_mm": 206.49566829863574,
+    "section_intensity_rel_l2": 0.10135815280080476,
+    "section_axis_over_truth": 0.6139648294263222,
+    "section_pixels": 928,
+    "section_dx_mm": 0.00027669910074865176,
+    "section_radius_wave_mm": 0.21605870835063357,
+    "at_intensity_rel_l2": 0.10135815273524491,
+    "at_axis_over_truth": 0.6139647867675246,
+    "at_rep": "sphere_exact",
+    "at_n": 2048,
+    "warnings": [
+     "fresnel_invalid",
+     "grid_promoted"
+    ],
+    "rs_step_rad_per_px": 0.7947907931404224,
+    "geometric_radius_mm": 0.2139
+   },
+   {
+    "beam": "disc",
+    "path": "end",
+    "dz_um": 6.0,
+    "s_mm": 206.50166829863574,
+    "s_ref_mm": 206.49566829863574,
+    "section_intensity_rel_l2": 0.07423904958998834,
+    "section_axis_over_truth": 1.051507106811408,
+    "section_pixels": 6,
+    "section_dx_mm": 0.000855930794358024,
+    "section_radius_wave_mm": 0.002351970842655272,
+    "at_intensity_rel_l2": 0.07423903448007975,
+    "at_axis_over_truth": 1.051507096040118,
+    "at_rep": "sphere_exact",
+    "at_n": 968,
+    "warnings": [
+     "fresnel_invalid",
+     "grid_promoted"
+    ],
+    "rs_step_rad_per_px": 0.1268324121167787,
+    "geometric_radius_mm": 0.0012834000000000487
+   },
+   {
+    "beam": "disc",
+    "path": "end",
+    "dz_um": 15.0,
+    "s_mm": 206.51066829863572,
+    "s_ref_mm": 206.49566829863574,
+    "section_intensity_rel_l2": 0.42350088087324606,
+    "section_axis_over_truth": 0.5527057043574256,
+    "section_pixels": 3,
+    "section_dx_mm": 0.0021398269858930326,
+    "section_radius_wave_mm": 0.004370281783612572,
+    "at_intensity_rel_l2": 0.4235008983799025,
+    "at_axis_over_truth": 0.5527056852941715,
+    "at_rep": "sphere_exact",
+    "at_n": 968,
+    "warnings": [
+     "fresnel_invalid",
+     "grid_promoted"
+    ],
+    "rs_step_rad_per_px": 0.12171619226617245,
+    "geometric_radius_mm": 0.003208499999997082
+   },
+   {
+    "beam": "disc",
+    "path": "end",
+    "dz_um": 50.0,
+    "s_mm": 206.54566829863575,
+    "s_ref_mm": 206.49566829863574,
+    "section_intensity_rel_l2": 0.3212016431358927,
+    "section_axis_over_truth": 1.5896401791432717,
+    "section_pixels": 2,
+    "section_dx_mm": 0.007132756619651551,
+    "section_radius_wave_mm": 0.012277685935933834,
+    "at_intensity_rel_l2": 0.32120175759107306,
+    "at_axis_over_truth": 1.5896403527915062,
+    "at_rep": "sphere_exact",
+    "at_n": 968,
+    "warnings": [
+     "fresnel_invalid",
+     "grid_promoted"
+    ],
+    "rs_step_rad_per_px": 0.10182412927431485,
+    "geometric_radius_mm": 0.010695000000002432
+   },
+   {
+    "beam": "disc",
+    "path": "end",
+    "dz_um": 300.0,
+    "s_mm": 206.79566829863575,
+    "s_ref_mm": 206.49566829863574,
+    "section_intensity_rel_l2": 0.5505509785774677,
+    "section_axis_over_truth": 114.35493404693901,
+    "section_pixels": 2,
+    "section_dx_mm": 0.0427965397179012,
+    "section_radius_wave_mm": 0.07224807396414828,
+    "at_intensity_rel_l2": 0.5505509958182101,
+    "at_axis_over_truth": 114.3549398891483,
+    "at_rep": "sphere_exact",
+    "at_n": 968,
+    "warnings": [
+     "fresnel_invalid",
+     "grid_promoted"
+    ],
+    "rs_step_rad_per_px": 0.23032025671630504,
+    "geometric_radius_mm": 0.06417000000000243
+   },
+   {
+    "beam": "gauss_control",
+    "path": "interior",
+    "dz_um": 0.0,
+    "s_mm": 206.4956629435704,
+    "s_ref_mm": 206.4956629435704,
+    "section_intensity_rel_l2": 3.401621337173973e-05,
+    "section_axis_over_truth": 1.0000003270818594,
+    "section_pixels": 24,
+    "section_dx_mm": 0.00017864149934562496,
+    "section_radius_wave_mm": 0.002389104137384119,
+    "at_intensity_rel_l2": 3.397002566551664e-05,
+    "at_axis_over_truth": 1.0000003842053986,
+    "at_rep": "plane",
+    "at_n": 512,
+    "warnings": [
+     "fresnel_invalid"
+    ],
+    "rs_step_rad_per_px": 0.001143712613499558,
+    "geometric_radius_mm": 0.0
+   },
+   {
+    "beam": "gauss_control",
+    "path": "interior",
+    "dz_um": 6.0,
+    "s_mm": 206.5016629435704,
+    "s_ref_mm": 206.4956629435704,
+    "section_intensity_rel_l2": 3.446881896739825e-05,
+    "section_axis_over_truth": 0.9999957173708454,
+    "section_pixels": 24,
+    "section_dx_mm": 0.00017864149934562496,
+    "section_radius_wave_mm": 0.002421218840475796,
+    "at_intensity_rel_l2": 3.4449964750161765e-05,
+    "at_axis_over_truth": 0.9999957658534672,
+    "at_rep": "plane",
+    "at_n": 512,
+    "warnings": [
+     "fresnel_invalid"
+    ],
+    "rs_step_rad_per_px": 0.008135580619266043,
+    "geometric_radius_mm": 0.001373600000000052
+   },
+   {
+    "beam": "gauss_control",
+    "path": "interior",
+    "dz_um": 15.0,
+    "s_mm": 206.5106629435704,
+    "s_ref_mm": 206.4956629435704,
+    "section_intensity_rel_l2": 3.757015381527082e-05,
+    "section_axis_over_truth": 0.9999807877646112,
+    "section_pixels": 24,
+    "section_dx_mm": 0.00017864149934562496,
+    "section_radius_wave_mm": 0.0026030492747609745,
+    "at_intensity_rel_l2": 3.755880191642536e-05,
+    "at_axis_over_truth": 0.9999807776015662,
+    "at_rep": "plane",
+    "at_n": 512,
+    "warnings": [
+     "fresnel_invalid"
+    ],
+    "rs_step_rad_per_px": 0.022016975640864973,
+    "geometric_radius_mm": 0.0034339999999968766
+   },
+   {
+    "beam": "gauss_control",
+    "path": "interior",
+    "dz_um": 30.0,
+    "s_mm": 206.5256629435704,
+    "s_ref_mm": 206.4956629435704,
+    "section_intensity_rel_l2": 4.806205201960389e-05,
+    "section_axis_over_truth": 0.9999547103544068,
+    "section_pixels": 47,
+    "section_dx_mm": 0.00017864149934562496,
+    "section_radius_wave_mm": 0.003180677604340735,
+    "at_intensity_rel_l2": 4.8074754180266294e-05,
+    "at_axis_over_truth": 0.9999547349763666,
+    "at_rep": "plane",
+    "at_n": 512,
+    "warnings": [
+     "fresnel_invalid"
+    ],
+    "rs_step_rad_per_px": 0.04515528836045118,
+    "geometric_radius_mm": 0.00686800000000026
+   },
+   {
+    "beam": "gauss_control",
+    "path": "interior",
+    "dz_um": 50.0,
+    "s_mm": 206.54566294357042,
+    "s_ref_mm": 206.4956629435704,
+    "section_intensity_rel_l2": 0.0017890661484427743,
+    "section_axis_over_truth": 1.0020992511568898,
+    "section_pixels": 95,
+    "section_dx_mm": 0.0001454116909853516,
+    "section_radius_wave_mm": 0.004247784387265097,
+    "at_intensity_rel_l2": 0.0017890642856733924,
+    "at_axis_over_truth": 1.002099094145312,
+    "at_rep": "sphere_quad",
+    "at_n": 512,
+    "warnings": [
+     "fresnel_invalid"
+    ],
+    "rs_step_rad_per_px": 0.07600143376102479,
+    "geometric_radius_mm": 0.01144666666666927
+   },
+   {
+    "beam": "gauss_control",
+    "path": "interior",
+    "dz_um": 100.0,
+    "s_mm": 206.5956629435704,
+    "s_ref_mm": 206.4956629435704,
+    "section_intensity_rel_l2": 0.001625989116546608,
+    "section_axis_over_truth": 1.0007555118060198,
+    "section_pixels": 95,
+    "section_dx_mm": 0.00029082338197062056,
+    "section_radius_wave_mm": 0.007450193211249834,
+    "at_intensity_rel_l2": 0.001625993377361647,
+    "at_axis_over_truth": 1.0007555013437437,
+    "at_rep": "sphere_quad",
+    "at_n": 512,
+    "warnings": [
+     "fresnel_invalid"
+    ],
+    "rs_step_rad_per_px": 0.1530890053653769,
+    "geometric_radius_mm": 0.02289333333333203
+   },
+   {
+    "beam": "gauss_control",
+    "path": "interior",
+    "dz_um": 300.0,
+    "s_mm": 206.79566294357042,
+    "s_ref_mm": 206.4956629435704,
+    "section_intensity_rel_l2": 0.004537089645938579,
+    "section_axis_over_truth": 0.9936115944794107,
+    "section_pixels": 52,
+    "section_dx_mm": 0.0015878782120421191,
+    "section_radius_wave_mm": 0.02147132595705403,
+    "at_intensity_rel_l2": 0.004537121860516304,
+    "at_axis_over_truth": 0.993611614986959,
+    "at_rep": "sphere_exact",
+    "at_n": 512,
+    "warnings": [
+     "fresnel_invalid"
+    ],
+    "rs_step_rad_per_px": 0.461042809561963,
+    "geometric_radius_mm": 0.0686800000000026
+   },
+   {
+    "beam": "gauss_control",
+    "path": "interior",
+    "dz_um": 1000.0,
+    "s_mm": 207.4956629435704,
+    "s_ref_mm": 206.4956629435704,
+    "section_intensity_rel_l2": 0.006018973888553779,
+    "section_axis_over_truth": 0.9909347144688513,
+    "section_pixels": 52,
+    "section_dx_mm": 0.00529292737347353,
+    "section_radius_wave_mm": 0.07124330367061683,
+    "at_intensity_rel_l2": 0.0060189729548288185,
+    "at_axis_over_truth": 0.9909347885281697,
+    "at_rep": "sphere_exact",
+    "at_n": 512,
+    "warnings": [
+     "fresnel_invalid"
+    ],
+    "rs_step_rad_per_px": 1.5339094790578152,
+    "geometric_radius_mm": 0.22893333333333332
+   },
+   {
+    "beam": "gauss_control",
+    "path": "interior",
+    "dz_um": -6.0,
+    "s_mm": 206.4896629435704,
+    "s_ref_mm": 206.4956629435704,
+    "section_intensity_rel_l2": 3.501051406676774e-05,
+    "section_axis_over_truth": 0.9999973679994236,
+    "section_pixels": 24,
+    "section_dx_mm": 0.00017864149934562496,
+    "section_radius_wave_mm": 0.0024324847979872504,
+    "at_intensity_rel_l2": 3.502282980460141e-05,
+    "at_axis_over_truth": 0.9999973883225447,
+    "at_rep": "plane",
+    "at_n": 512,
+    "warnings": [
+     "fresnel_invalid"
+    ],
+    "rs_step_rad_per_px": 0.01038380560204418,
+    "geometric_radius_mm": 0.001373600000000052
+   },
+   {
+    "beam": "gauss_control",
+    "path": "interior",
+    "dz_um": -15.0,
+    "s_mm": 206.48066294357042,
+    "s_ref_mm": 206.4956629435704,
+    "section_intensity_rel_l2": 3.737851284225843e-05,
+    "section_axis_over_truth": 0.9999839146185349,
+    "section_pixels": 24,
+    "section_dx_mm": 0.00017864149934562496,
+    "section_radius_wave_mm": 0.002629175938592756,
+    "at_intensity_rel_l2": 3.735043840180721e-05,
+    "at_axis_over_truth": 0.9999838557814379,
+    "at_rep": "plane",
+    "at_n": 512,
+    "warnings": [
+     "fresnel_invalid"
+    ],
+    "rs_step_rad_per_px": 0.024271793943638077,
+    "geometric_radius_mm": 0.0034339999999968766
+   },
+   {
+    "beam": "gauss_control",
+    "path": "interior",
+    "dz_um": -30.0,
+    "s_mm": 206.4656629435704,
+    "s_ref_mm": 206.4956629435704,
+    "section_intensity_rel_l2": 4.760533666167388e-05,
+    "section_axis_over_truth": 0.9999567068843277,
+    "section_pixels": 47,
+    "section_dx_mm": 0.00017864149934562496,
+    "section_radius_wave_mm": 0.0032233688251927374,
+    "at_intensity_rel_l2": 4.760240697707665e-05,
+    "at_axis_over_truth": 0.9999567768758962,
+    "at_rep": "plane",
+    "at_n": 512,
+    "warnings": [
+     "fresnel_invalid"
+    ],
+    "rs_step_rad_per_px": 0.04742130311570979,
+    "geometric_radius_mm": 0.00686800000000026
+   },
+   {
+    "beam": "gauss_control",
+    "path": "interior",
+    "dz_um": -50.0,
+    "s_mm": 206.4456629435704,
+    "s_ref_mm": 206.4956629435704,
+    "section_intensity_rel_l2": 0.0020345561817294564,
+    "section_axis_over_truth": 0.9969650303363563,
+    "section_pixels": 256,
+    "section_dx_mm": 4.427185738581921e-05,
+    "section_radius_wave_mm": 0.004304736612509118,
+    "at_intensity_rel_l2": 0.0020345566149851156,
+    "at_axis_over_truth": 0.9969650206714823,
+    "at_rep": "sphere_exact",
+    "at_n": 512,
+    "warnings": [
+     "fresnel_invalid"
+    ],
+    "rs_step_rad_per_px": 0.07829288152789847,
+    "geometric_radius_mm": 0.01144666666666927
+   },
+   {
+    "beam": "gauss_control",
+    "path": "interior",
+    "dz_um": -100.0,
+    "s_mm": 206.39566294357041,
+    "s_ref_mm": 206.4956629435704,
+    "section_intensity_rel_l2": 0.0010687145285482886,
+    "section_axis_over_truth": 0.9983333485176966,
+    "section_pixels": 256,
+    "section_dx_mm": 8.854371477161324e-05,
+    "section_radius_wave_mm": 0.007525613083215763,
+    "at_intensity_rel_l2": 0.001068719511562303,
+    "at_axis_over_truth": 0.9983334774305548,
+    "at_rep": "sphere_exact",
+    "at_n": 512,
+    "warnings": [
+     "fresnel_invalid"
+    ],
+    "rs_step_rad_per_px": 0.1554996703889748,
+    "geometric_radius_mm": 0.02289333333333203
+   },
+   {
+    "beam": "gauss_control",
+    "path": "interior",
+    "dz_um": -300.0,
+    "s_mm": 206.1956629435704,
+    "s_ref_mm": 206.4956629435704,
+    "section_intensity_rel_l2": 0.000162177030539092,
+    "section_axis_over_truth": 1.0001529011311252,
+    "section_pixels": 256,
+    "section_dx_mm": 0.0002656311443148649,
+    "section_radius_wave_mm": 0.021484152414821506,
+    "at_intensity_rel_l2": 0.00016218658733683594,
+    "at_axis_over_truth": 1.0001530971230548,
+    "at_rep": "sphere_exact",
+    "at_n": 512,
+    "warnings": [
+     "fresnel_invalid"
+    ],
+    "rs_step_rad_per_px": 0.46472512811307115,
+    "geometric_radius_mm": 0.0686800000000026
+   },
+   {
+    "beam": "gauss_control",
+    "path": "interior",
+    "dz_um": -1000.0,
+    "s_mm": 205.4956629435704,
+    "s_ref_mm": 206.4956629435704,
+    "section_intensity_rel_l2": 2.2487791993903507e-05,
+    "section_axis_over_truth": 1.0000543577837098,
+    "section_pixels": 256,
+    "section_dx_mm": 0.0008854371477161828,
+    "section_radius_wave_mm": 0.07113780911012065,
+    "at_intensity_rel_l2": 2.2488264405228742e-05,
+    "at_axis_over_truth": 1.0000543199659273,
+    "at_rep": "sphere_exact",
+    "at_n": 512,
+    "warnings": [
+     "fresnel_invalid"
+    ],
+    "rs_step_rad_per_px": 1.5520572226451015,
+    "geometric_radius_mm": 0.22893333333333332
+   },
+   {
+    "beam": "gauss_control",
+    "path": "end",
+    "dz_um": 6.0,
+    "s_mm": 206.5016629435704,
+    "s_ref_mm": 206.4956629435704,
+    "section_intensity_rel_l2": 3.446881896739825e-05,
+    "section_axis_over_truth": 0.9999957173708454,
+    "section_pixels": 24,
+    "section_dx_mm": 0.00017864149934562496,
+    "section_radius_wave_mm": 0.002421218840475796,
+    "at_intensity_rel_l2": 3.4449964750161765e-05,
+    "at_axis_over_truth": 0.9999957658534672,
+    "at_rep": "plane",
+    "at_n": 512,
+    "warnings": [
+     "fresnel_invalid"
+    ],
+    "rs_step_rad_per_px": 0.008135580619266043,
+    "geometric_radius_mm": 0.001373600000000052
+   },
+   {
+    "beam": "gauss_control",
+    "path": "end",
+    "dz_um": 15.0,
+    "s_mm": 206.5106629435704,
+    "s_ref_mm": 206.4956629435704,
+    "section_intensity_rel_l2": 3.757015381527082e-05,
+    "section_axis_over_truth": 0.9999807877646112,
+    "section_pixels": 24,
+    "section_dx_mm": 0.00017864149934562496,
+    "section_radius_wave_mm": 0.0026030492747609745,
+    "at_intensity_rel_l2": 3.755880191642536e-05,
+    "at_axis_over_truth": 0.9999807776015662,
+    "at_rep": "plane",
+    "at_n": 512,
+    "warnings": [
+     "fresnel_invalid"
+    ],
+    "rs_step_rad_per_px": 0.022016975640864973,
+    "geometric_radius_mm": 0.0034339999999968766
+   },
+   {
+    "beam": "gauss_control",
+    "path": "end",
+    "dz_um": 50.0,
+    "s_mm": 206.54566294357042,
+    "s_ref_mm": 206.4956629435704,
+    "section_intensity_rel_l2": 0.0011058095065610883,
+    "section_axis_over_truth": 1.0014618391181387,
+    "section_pixels": 52,
+    "section_dx_mm": 0.00026464636867373667,
+    "section_radius_wave_mm": 0.004259003052847714,
+    "at_intensity_rel_l2": 0.0011058259519654194,
+    "at_axis_over_truth": 1.0014618841933838,
+    "at_rep": "sphere_exact",
+    "at_n": 512,
+    "warnings": [
+     "fresnel_invalid"
+    ],
+    "rs_step_rad_per_px": 0.07600143376102479,
+    "geometric_radius_mm": 0.01144666666666927
+   },
+   {
+    "beam": "gauss_control",
+    "path": "end",
+    "dz_um": 300.0,
+    "s_mm": 206.79566294357042,
+    "s_ref_mm": 206.4956629435704,
+    "section_intensity_rel_l2": 0.004537089645938579,
+    "section_axis_over_truth": 0.9936115944794107,
+    "section_pixels": 52,
+    "section_dx_mm": 0.0015878782120421191,
+    "section_radius_wave_mm": 0.02147132595705403,
+    "at_intensity_rel_l2": 0.004537121860516304,
+    "at_axis_over_truth": 0.993611614986959,
+    "at_rep": "sphere_exact",
+    "at_n": 512,
+    "warnings": [
+     "fresnel_invalid"
+    ],
+    "rs_step_rad_per_px": 0.461042809561963,
+    "geometric_radius_mm": 0.0686800000000026
+   }
+  ],
+  "route_option": [
+   {
+    "dz_um": 6.0,
+    "as_built": {
+     "piston": 0.006644723742589108,
+     "rms": 0.13829983021782505,
+     "rel_l2": 0.18222087950697674,
+     "points_kept": 33,
+     "legs": "debye+asm+concentric",
+     "n": 1452,
+     "dx_mm": 0.0003027841843817819,
+     "px_across_beam": 8.678443582451624,
+     "provisional_s": 2.1958660000236705,
+     "warnings": [
+      "energy_loss",
+      "fresnel_invalid",
+      "grid_promoted"
+     ]
+    },
+    "debye_then_asm": {
+     "piston": -8.295980463876926e-06,
+     "rms": 0.00026130494530374003,
+     "rel_l2": 0.0004006016072979512,
+     "points_kept": 33,
+     "legs": "debye+asm",
+     "n": 2048,
+     "dx_mm": 0.0001782178954052788,
+     "px_across_beam": 14.744285111438321,
+     "provisional_s": 1.3071386999217793,
+     "warnings": [
+      "fresnel_invalid",
+      "grid_promoted"
+     ]
+    }
+   },
+   {
+    "dz_um": 15.0,
+    "as_built": {
+     "piston": 0.008804396172433596,
+     "rms": 0.20651620629038356,
+     "rel_l2": 0.250755897307771,
+     "points_kept": 33,
+     "legs": "debye+asm+concentric",
+     "n": 1452,
+     "dx_mm": 0.0007569554256535679,
+     "px_across_beam": 8.67850131184121,
+     "provisional_s": 1.0535655000712723,
+     "warnings": [
+      "energy_loss",
+      "fresnel_invalid",
+      "grid_promoted"
+     ]
+    },
+    "debye_then_asm": {
+     "piston": 0.0001498050230591519,
+     "rms": 0.00028433259368834977,
+     "rel_l2": 0.0003913339730791479,
+     "points_kept": 33,
+     "legs": "debye+asm",
+     "n": 1500,
+     "dx_mm": 0.0005346536862158364,
+     "px_across_beam": 12.286904259531934,
+     "provisional_s": 1.9382532000308856,
+     "warnings": [
+      "fresnel_invalid",
+      "grid_promoted"
+     ]
+    }
+   },
+   {
+    "dz_um": 50.0,
+    "as_built": {
+     "piston": -0.013605755299961627,
+     "rms": 0.21526764149946803,
+     "rel_l2": 0.27074311656994615,
+     "points_kept": 33,
+     "legs": "debye+asm+concentric",
+     "n": 1452,
+     "dx_mm": 0.0025231769194922755,
+     "px_across_beam": 8.678528252472153,
+     "provisional_s": 1.4868610999546945,
+     "warnings": [
+      "energy_loss",
+      "fresnel_invalid",
+      "grid_promoted"
+     ]
+    },
+    "debye_then_asm": {
+     "piston": -1.976454527617595e-05,
+     "rms": 0.001081623551781184,
+     "rel_l2": 0.0015645088731963647,
+     "points_kept": 33,
+     "legs": "debye+asm",
+     "n": 2048,
+     "dx_mm": 0.000891089477026394,
+     "px_across_beam": 24.57380851906387,
+     "provisional_s": 5.24093199998606,
+     "warnings": [
+      "fresnel_invalid",
+      "grid_promoted"
+     ]
+    }
+   },
+   {
+    "dz_um": 300.0,
+    "as_built": {
+     "piston": -0.030169682721464045,
+     "rms": 0.23688025272624688,
+     "rel_l2": 0.3471069121614935,
+     "points_kept": 33,
+     "legs": "debye+asm+concentric",
+     "n": 1452,
+     "dx_mm": 0.015139044732616886,
+     "px_across_beam": 8.678537874171765,
+     "provisional_s": 1.8542347000911832,
+     "warnings": [
+      "energy_loss",
+      "fresnel_invalid",
+      "grid_promoted"
+     ]
+    },
+    "debye_then_asm": {
+     "piston": -0.00019706223518587435,
+     "rms": 0.01614052737213596,
+     "rel_l2": 0.02584289827499425,
+     "points_kept": 33,
+     "legs": "debye+asm",
+     "n": 2048,
+     "dx_mm": 0.000891089477026394,
+     "px_across_beam": 147.44285111438322,
+     "provisional_s": 7.449179499992169,
+     "warnings": [
+      "fresnel_invalid",
+      "grid_promoted"
+     ]
+    }
+   },
+   {
+    "dz_um": 1000.0,
+    "as_built": {
+     "piston": -0.04361273300884634,
+     "rms": 0.19921156718732222,
+     "rel_l2": 0.35879706586620985,
+     "points_kept": 33,
+     "legs": "debye+asm+concentric",
+     "n": 1452,
+     "dx_mm": 0.05046347460936522,
+     "px_across_beam": 8.678539221211512,
+     "provisional_s": 1.152812600019388,
+     "warnings": [
+      "energy_loss",
+      "fresnel_invalid",
+      "grid_promoted"
+     ]
+    },
+    "debye_then_asm": {
+     "piston": -0.001494901849442667,
+     "rms": 0.025038941536817128,
+     "rel_l2": 0.035703067190582645,
+     "points_kept": 33,
+     "legs": "debye+asm",
+     "n": 2048,
+     "dx_mm": 0.000891089477026394,
+     "px_across_beam": 491.47617038127737,
+     "provisional_s": 4.23680999991484,
+     "warnings": [
+      "fresnel_invalid",
+      "grid_promoted"
+     ]
+    }
+   }
+  ]
+ },
+ "notes_ko": [
+  "계획의 Fresnel(w0 0.2 mm, 100 mm)은 0.6328 µm에서 Fresnel route가 아니다: zR = 198.6 mm라 pop4가 ASM으로 보낸다(k = 1 다리 asm). 같은 수치를 Fresnel1에 직접 넣은 사례와, 실제로 Fresnel로 가는 사례(1.3 µm, L = 1000 mm 등)를 함께 돌렸다.",
+  "계획의 ASM(w0 1 mm, 10 mm)의 Gouy는 2.0 mrad, 동심(f = 50, w0 1 mm, 30 mm)은 15 mrad라 0.05 rad 한도로는 Gouy를 통째로 버려도 통과한다(음성 대조에 수치). 그래서 plan+ 묶음을 판정에 넣었다.",
+  "v1.1 결함 가능성(사용자 확인 필요). AL100200G에 평면파 ENPD 85를 넣으면 v1.1 사용자 경로의 세기가 틀린다 (Session.section_at과 cache.at, 두 값은 같다). 기준은 같은 시작 필드의 Rayleigh-Sommerfeld 직접 적분이고, 값은 x축 화소의 rel L2다. 범위 안 평면: -1000 µm 0.10, -300 µm 0.38, -100 µm 0.62, -50 µm 0.26, -30 µm 0.00, -15 µm 0.00, -6 µm 0.00, +0 µm 0.00, +6 µm 0.00, +15 µm 0.00, +30 µm 0.00, +50 µm 0.32, +100 µm 0.50, +300 µm 0.55, +1000 µm 0.17. 범위 끝을 그 평면에 둔 경우: +6 µm 0.07, +15 µm 0.42, +50 µm 0.32, +300 µm 0.55. 그 평면들의 ISO 반경/기하 반경: -1000 µm 1.01, -300 µm 1.15, -100 µm 1.16, -50 µm 1.18, +50 µm 1.15, +100 µm 1.13, +300 µm 1.13, +1000 µm 1.12. 경고는 fresnel_invalid, grid_promoted뿐이라 사용자는 알 수 없다. 같은 원뿔의 가우시안 대조군은 최대 0.006. 판독 화소가 최소 2개까지 줄어드니 값은 크기로만 본다. AC-9의 원판 시험은 초점과 초점 심도 ±1배의 범위 안 평면만 읽는다(그 평면들은 여기서도 맞다).",
+  "원인 실험 1(표본). 같은 평면, 같은 구간, 입력만 m배 촘촘하게 한 RMS: NA0.214 +15 µm: 0.207 → 0.207 → 0.207 (×3); NA0.214 +300 µm: 0.237 → 0.237 → 0.237 (×3); NA0.05 +1000 µm: 0.106 → 0.132 → 0.136 (×4); NA0.05 +10000 µm: 0.226 → 0.235 → 0.235 (×4). 빔을 가로지르는 화소를 늘려도 좋아지지 않으므로 표본 문제가 아니다. 처음의 가설(빔 지름에 화소 약 9개)은 이 실험으로 틀렸다.",
+  "원인 실험 2(어떤 빛). 시작 평면에서 기준구에 대해 sinθ > 0.3인 빛을 창으로 지우고, 같은 필드의 직접 적분과 비교한 RMS: NA0.214 +15 µm: 0.206 → 0.028; NA0.214 +300 µm: 0.256 → 0.017; NA0.05 +1000 µm: 0.106 → 0.040; NA0.05 +10000 µm: 0.203 → 0.016. 기준구에 비스듬한 빛이 잘못 옮겨진다. pop4._caustic_coupling이 들어오는 구간에 대해 적어 둔 J = 1/γ³와 같은 항으로 보이며, 나가는 구간에는 이 관문이 없다.",
+  "원인 실험 3(기준구). 같은 평면, 같은 필드, 기준구 반경만 ×1, 3, 10, 30, 100: NA0.214 +15 µm: 0.207 → 0.156 → 0.017 → 0.004 → 0.001; NA0.214 +300 µm: 0.237 → 0.196 → 0.117 → 0.112 → 0.111; NA0.05 +1000 µm: 0.106 → 0.052 → 0.011 → 0.005 → 0.004; NA0.05 +10000 µm: 0.226 → 0.118 → 0.083 → 0.035 → 0.032. 기준구를 넓히면 줄지만 NA0.214 +300 µm는 ×100에서도 한도 밖이다. 잔차 기울기가 NA만큼 남아 축척 프레임의 4차 항이 맞지 않기 때문으로 본다(이 부분은 추론).",
+  "원인 실험 4(파일럿). pop4 그대로, 원판의 파일럿 w만 a의 1, 0.5, 1/3.03, 0.2배로 좁혀 전달 시작점을 밀어낸 RMS: NA0.214 +15 µm: 0.207 → 0.005 → 0.000 → 0.000; NA0.214 +300 µm: 0.237 → 0.166 → 0.113 → 0.056; NA0.05 +1000 µm: 0.106 → 0.031 → 0.004 → 0.004; NA0.05 +10000 µm: 0.226 → 0.116 → 0.067 → 0.033. 파일럿만 고쳐서는 NA0.214 +300 µm가 한도 안에 들지 않는다.",
+  "E1i(F38)와의 관계: 기전이 둘이다. E1i의 전달은 잔차를 표본화하면 맞아지지만 여기는 표본을 늘려도 좋아지지 않는다. 또 여기는 a2가 없는 합성 구면에서도 재현되고 다리가 _split_at_region의 debye+asm+concentric이라 _out_reference와 단측 규칙을 지나지 않는다. 공통점은 전제 하나: 동심 구간이 빔보다 훨씬 좁은 기준구에서 시작한다는 것.",
+  "경계: 조리개로 자른 가우시안의 평면 ±30 zR 전체 최악 RMS. NA0.214: r/w 1: 0.123 (잘린 전력 13.5%, sinθ>0.3 빛 7.7%), r/w 1.25: 0.077 (잘린 전력 4.4%, sinθ>0.3 빛 4.6%), r/w 1.5: 0.040 (잘린 전력 1.1%, sinθ>0.3 빛 2.4%), r/w 2: 0.010 (잘린 전력 0.0%, sinθ>0.3 빛 0.1%), r/w 2.5: 0.006 (잘린 전력 0.0%, sinθ>0.3 빛 0.0%), r/w 3: 0.004 (잘린 전력 0.0%, sinθ>0.3 빛 0.0%); NA0.05: r/w 1: 0.041 (잘린 전력 13.5%, sinθ>0.3 빛 0.9%), r/w 1.25: 0.085 (잘린 전력 4.4%, sinθ>0.3 빛 0.3%), r/w 1.5: 0.020 (잘린 전력 1.1%, sinθ>0.3 빛 0.1%), r/w 2: 0.004 (잘린 전력 0.0%, sinθ>0.3 빛 0.0%). 측정한 두 원뿔에서 r/w ≥ 1.5이면 한도 안이다. 규칙 6은 r/w < 5인 면에 구경을 넣으므로 이런 빔이 실제로 생긴다. 규칙 9의 경로 밖 클리핑 기준 1 %는 r/w ≈ 1.52에 해당한다. route 제한이 필요하면 이 표가 근거다.",
+  "부드러운 가장자리(LED 원뿔의 raised cosine 20 %)도 원판 파일럿을 쓰면 최악 RMS 0.203. 파일럿 w만 1/3.03배로 좁히면 0.055로 여전히 한도 밖이다. 게이트 장면의 LED는 가우시안 방출이라 해당 없지만 Lambertian LED에는 해당될 수 있다.",
+  "이상 렌즈 + 조리개(f/40, 파이프라인 경로)의 최악 RMS 0.060. 한도 초과 평면: -10000 µm 0.06.",
+  "route 제한의 값과 비용(plan 336, 사용자 판단용): 초점 뒤에 동심 구간 없이 ASM만 쓰면 +1000 µm까지 RMS 0.025, N = 2048, 임시 시간 최대 ×4.0. 공식 시간이 아니다.",
+  "원판의 Fresnel↔Debye 경계에서 arg û 점프 0.165, RMS 0.476 rad. 균일 원판에서는 Fresnel이 자기 유효 한계에서 k·a⁴/(8R³)/3 ≈ 0.167 rad 틀리는 것이 그대로 점프가 된다. 가우시안은 같은 경계에서 빛이 안쪽에 모여 있어 한도 안이다.",
+  "계획 문구 그대로의 '절대 arg û vs ABCD Gouy'는 ENPD 85 초점에서 최대 0.421 rad로 한도를 넘지만 렌즈 자체의 수차 piston이다: 광선만으로 계산한 축 위 값과는 1.3e-03 rad 차이다. 기준을 바꾼 것이므로 보고한다. 수차가 있는 렌즈의 기준은 ABCD Gouy + 광선 OPD piston이어야 한다.",
+  "a2 piston(RK1): a2는 유리를 광선으로 옮겨 유리 안 회절이 없으므로 그 구간의 Gouy를 버린다. LA1131 뒤 면의 arg û 오차: w0 1 mm 7.6e-04 (B/zR 7.1e-04), w0 0.5 mm 3.1e-03 (B/zR 2.8e-03), w0 0.2 mm 1.9e-02 (B/zR 1.8e-02), w0 0.1 mm 7.2e-02 (B/zR 7.1e-02) rad. 한도 0.05 rad는 w0 ≈ 0.12 mm이고, 게이트 장면(S-L, S-ML의 w0 1 mm)에서는 약 65배 아래다. 좁은 빔을 두꺼운 렌즈에 넣는 장면만 해당한다.",
+  "구간 끝 평면 확인: 범위 끝을 초점 뒤 평면에 둔 파이프라인의 at(s_end)는 렌즈 출구에서 한 번에 간 hop과 같은 필드다(같은 격자, RMS 차 1e-9 미만). 그 필드의 직접 적분 대비 RMS는 최대 0.282 rad. 브리지의 검출면이 이 경로를 탄다.",
+  "실제 렌즈(AL100200G, ENPD 85)의 위상 RMS, 직접 적분 대비. 렌즈 출구에서 한 번에: -1000 µm 0.43, -300 µm 0.00, -100 µm 0.00, -50 µm 0.00, -30 µm 0.00, -15 µm 0.00, +15 µm 0.25, +30 µm 0.28, +50 µm 0.32, +100 µm 0.39, +300 µm 0.28, +1000 µm 0.27. 범위 안 at(s): -1000 µm 0.34, -300 µm 0.30, -100 µm 0.37, -50 µm 0.34, -30 µm 0.00, -15 µm 0.00, +15 µm 0.00, +30 µm 0.00, +50 µm 0.32, +100 µm 0.39, +300 µm 0.28, +1000 µm 0.27.",
+  "렌즈와 a2 없이 참 원판의 정확한 적분과 대조해도 같다(최악 RMS): NA0.214: 초점 뒤 0.237, 앞 0.056; NA0.05: 초점 뒤 0.226, 앞 0.009; NA0.0125: 초점 뒤 0.043, 앞 0.001. 2차원 직접 적분은 이 정확해와 RMS 3.4e-03 안에서 맞아 기준으로 쓸 수 있다.",
+  "이상 렌즈 틈을 hop으로 나누면 포물면 위상의 정확한 전파와 Fresnel 정의가 섞여 w⁴/f³에 비례해 벌어진다(k = 2, 5 최악): focus_f100_w1_seed N512: piston 0.000, RMS 0.001, arg û 0.002; past_focus_f100_w1 N512: piston 0.001, RMS 0.001, arg û 0.000; focus_f100_w2_E1g N512: piston 0.008, RMS 0.018, arg û 0.031; focus_f200_w4_SLI N512: piston 0.016, RMS 0.035, arg û 0.061; focus_f50_w1 N512: piston 0.004, RMS 0.009, arg û 0.016; past_focus_f50_w1 N512: piston 0.006, RMS 0.012, arg û 0.000; stress_focus_f50_w1.5 N512: piston 0.020, RMS 0.044, arg û 0.076; stress_focus_f50_w2_AC8 N512: piston 0.061, RMS 0.116, arg û 0.188; stress_past_focus_f50_w2 N512: piston 0.083, RMS 0.190, arg û 0.001; stress_focus_f100_w3 N512: piston 0.039, RMS 0.081, arg û 0.135. 1구간과 at(s)는 ABCD와 맞으므로 수렴 빔 안에 면이 끼어 틈이 나뉠 때만 생길 수 있다(거울로는 시험하지 않았다).",
+  "광선 기준의 범위: 0.6328 µm, ENPD 85에서 h > 42.492 mm의 광선(면적 0.04%)이 면 [2]의 구경에 막힌다. 이 구경 반경은 설계 파장 0.532 µm의 주변 광선 높이와 같다. 파동 a2도 같은 구경으로 자르므로 광선 기준에서도 뺐다. 그 파장에서 원판의 가장자리는 광원이 아니라 이 구경이다.",
+  "전역 위상 복구는 해당 없음: 원판의 실패는 piston을 빼도 RMS가 남고 세기도 틀린다.",
+  "사용자 결정 필요: (1) v1.1에서 평면파·하드 에지 빔의 초점 앞뒤 평면이 틀리는 것을 결함으로 인정할지, M1에서 route 제한으로 고칠지. (2) 그 전까지 간섭 판정 범위를 가우시안과 r/w 경계 안으로 제한할지. (3) E1c 계획 문구의 ABCD Gouy 기준을 위와 같이 바꿀지."
+ ],
+ "env": {
+  "git_commit": "460347afbf04e788bd05666bc89464a66873c742",
+  "git_dirty": false,
+  "python": "3.12.10",
+  "numpy": "2.5.4",
+  "scipy": "1.18.1",
+  "pygfx": "0.17.0",
+  "wgpu": "0.32.0",
+  "rendercanvas": "2.7.2",
+  "cadquery_ocp": "8.0.1.1.0",
+  "optray_file": "C:\\Users\\watqd\\AppData\\Local\\optray\\worktrees\\p0-e1c\\src\\optray\\__init__.py",
+  "optray_in_repo": true,
+  "cpu": "Intel(R) Core(TM) Ultra 7 258V",
+  "cpu_logical": 8,
+  "cpu_physical": 8,
+  "ram_total_gb": 31.51043701171875,
+  "ram_available_gb": 15.633087158203125,
+  "power": {
+   "source": "AC",
+   "battery_percent": 77
+  },
+  "cpu_other": {
+   "others_pct": 83.10884182975866,
+   "window_s": 0.5,
+   "n_processes": 785,
+   "n_denied": 0,
+   "top": [
+    {
+     "pid": 16188,
+     "name": "python.exe",
+     "pct": 12.129567359821204
+    },
+    {
+     "pid": 26332,
+     "name": "python.exe",
+     "pct": 12.048036514389988
+    },
+    {
+     "pid": 54520,
+     "name": "python.exe",
+     "pct": 11.995935356028191
+    },
+    {
+     "pid": 11340,
+     "name": "python.exe",
+     "pct": 11.976185743684287
+    },
+    {
+     "pid": 54868,
+     "name": "python.exe",
+     "pct": 11.724623385007368
+    }
+   ]
+  },
+  "quick": false,
+  "official": false,
+  "time_utc": "2026-11-05T01:24:21+00:00",
+  "checkpoints": {
+   "E1c.jsonl": {
+    "entries": 351,
+    "hits": 351,
+    "puts": 0,
+    "hit_commits": [
+     "21152ad49ec8e975978182344664611d9e446b28"
+    ]
+   }
+  }
+ }
+}

@@ -437,6 +437,8 @@ def write_result(
     notes_ko = _strings(notes_ko, "notes_ko")
 
     env = env_info()
+    if official():
+        env["measured_from"] = _measured_from(path)
     env["checkpoints"] = {
         ckpt.path.name: {
             "entries": len(ckpt),
@@ -463,6 +465,18 @@ def write_result(
             "env": _plain(env, strict=True, where="env"),
         },
     )
+
+
+def _measured_from(path: Path) -> dict[str, Any] | None:
+    """Where the numbers an official run inherits were measured (plan 416): the result it replaces, or what that one
+    inherited. ``env`` itself names only the drain's commit, which never ran those numbers."""
+    try:
+        previous = json.loads(path.read_text(encoding="utf-8")).get("env") or {}
+    except (OSError, ValueError):
+        return None
+    if previous.get("measured_from"):
+        return previous["measured_from"]
+    return {key: previous.get(key) for key in ("git_commit", "git_dirty", "official", "time_utc")}
 
 
 def write_detail(exp: str, detail: Any) -> Path:
