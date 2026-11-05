@@ -1,7 +1,7 @@
 {
  "exp": "E2.S-TS",
- "verdict": "미완료",
- "summary_ko": "S-TS: 프레임 5개, 음성 대조 1개. 시간은 잠정, 판정은 공식 측정 뒤",
+ "verdict": "복구",
+ "summary_ko": "S-TS: 최종 조합 시간 측정 (공식), 최악 3.3 s",
  "criteria": [
   {
    "name": "픽셀 V 허용치 사용률 (세기 ≥ 10 %)",
@@ -222,6 +222,16 @@
    "unit": "",
    "passed": true,
    "note": ""
+  },
+  {
+   "name": "완성 시간",
+   "case": "d_um=1391,delta_t_mm=0.6955",
+   "value": 3.2702938999282196,
+   "limit": 60.0,
+   "op": "<=",
+   "unit": "s",
+   "passed": true,
+   "note": "5회 최대값"
   }
  ],
  "recovery": [
@@ -447,9 +457,266 @@
   }
  },
  "timing": {
-  "official": false,
-  "samples_ms": [],
-  "note": "단일 스레드"
+  "official": true,
+  "samples_ms": [
+   593.1645999662578,
+   551.1682000942528,
+   546.1419000057504,
+   542.567600030452,
+   546.5836999937892,
+   1161.3360000774264,
+   1115.5039999866858,
+   1103.5513000097126,
+   1145.005000056699,
+   1102.1479000337422,
+   2750.939399935305,
+   2793.498099897988,
+   2735.899900086224,
+   3070.6727999495342,
+   3270.2938999282196,
+   1949.7572999680415,
+   2202.1516000386328,
+   1897.2236999543384,
+   1813.1402999861166,
+   2027.8834999771789,
+   2100.518900086172,
+   1996.6014999663457,
+   1982.5020999414846,
+   2001.668299897574,
+   1946.5745999477804
+  ],
+  "p95_ms": 3015.237859939224,
+  "max_ms": 3270.2938999282196,
+  "median_ms": 1946.5745999477804,
+  "gpu": false,
+  "power": {
+   "source": "AC",
+   "battery_percent": 77
+  },
+  "lock_wait_s": 0.01600000006146729,
+  "cpu_other_before": {
+   "others_pct": 27.708113105396748,
+   "window_s": 0.5,
+   "n_processes": 750,
+   "n_denied": 0,
+   "top": [
+    {
+     "pid": 41688,
+     "name": "python.exe",
+     "pct": 8.606460821892135
+    },
+    {
+     "pid": 34184,
+     "name": "MsMpEng.exe",
+     "pct": 6.278357927500735
+    },
+    {
+     "pid": 22964,
+     "name": "SearchIndexer.exe",
+     "pct": 4.475080004939186
+    },
+    {
+     "pid": 49992,
+     "name": "Taskmgr.exe",
+     "pct": 2.2078103782448446
+    },
+    {
+     "pid": 4,
+     "name": "System",
+     "pct": 1.468440180215064
+    }
+   ]
+  },
+  "cpu_other_after": {
+   "others_pct": 39.88694859169387,
+   "window_s": 0.5,
+   "n_processes": 751,
+   "n_denied": 0,
+   "top": [
+    {
+     "pid": 34516,
+     "name": "OneDrive.exe",
+     "pct": 11.9188944593237
+    },
+    {
+     "pid": 34184,
+     "name": "MsMpEng.exe",
+     "pct": 10.329803612874029
+    },
+    {
+     "pid": 41688,
+     "name": "python.exe",
+     "pct": 6.052764804191234
+    },
+    {
+     "pid": 22964,
+     "name": "SearchIndexer.exe",
+     "pct": 4.262255159493319
+    },
+    {
+     "pid": 49992,
+     "name": "Taskmgr.exe",
+     "pct": 1.9846519907411695
+    }
+   ]
+  },
+  "per_case": [
+   {
+    "label": "d_um=0",
+    "samples_ms": [
+     593.1645999662578,
+     551.1682000942528,
+     546.1419000057504,
+     542.567600030452,
+     546.5836999937892
+    ],
+    "max_ms": 593.1645999662578,
+    "seconds": {
+     "plan_paths": 0.06241569994017482,
+     "build": 0.02774879999924451,
+     "trace": 0.14378030016086996,
+     "nyquist": 0.02611080009955913,
+     "lut": 0.2682196997338906,
+     "input": 0.07692150003276765,
+     "replay": 0.3256675995653495,
+     "compose": 0.4005907998653129,
+     "total": 0.5456742999376729
+    },
+    "m": [
+     5,
+     5
+    ],
+    "n_sigma": 12,
+    "n_nodes": 1,
+    "n_replays": 48,
+    "workers": 4,
+    "final_commit": "df23607a26ba7e6a52d6ee3a8d6dc50f4a893243"
+   },
+   {
+    "label": "d_um=133,delta_t_mm=0.0645",
+    "samples_ms": [
+     1161.3360000774264,
+     1115.5039999866858,
+     1103.5513000097126,
+     1145.005000056699,
+     1102.1479000337422
+    ],
+    "max_ms": 1161.3360000774264,
+    "seconds": {
+     "plan_paths": 0.059516699984669685,
+     "build": 0.02952380001079291,
+     "trace": 0.2388604001607746,
+     "nyquist": 0.024794099968858063,
+     "lut": 0.7948156005004421,
+     "input": 0.22514459921512753,
+     "replay": 0.9634547001915053,
+     "compose": 1.1678574004909024,
+     "total": 1.1012860999908298
+    },
+    "m": [
+     15,
+     5
+    ],
+    "n_sigma": 13,
+    "n_nodes": 1,
+    "n_replays": 148,
+    "workers": 4,
+    "final_commit": "df23607a26ba7e6a52d6ee3a8d6dc50f4a893243"
+   },
+   {
+    "label": "d_um=1391,delta_t_mm=0.6955",
+    "samples_ms": [
+     2750.939399935305,
+     2793.498099897988,
+     2735.899900086224,
+     3070.6727999495342,
+     3270.2938999282196
+    ],
+    "max_ms": 3270.2938999282196,
+    "seconds": {
+     "plan_paths": 0.06583820004016161,
+     "build": 0.03625480004120618,
+     "trace": 0.6130154993152246,
+     "nyquist": 0.027150899986736476,
+     "lut": 2.6983026991365477,
+     "input": 0.8518157009966671,
+     "replay": 3.5340932986000553,
+     "compose": 4.034004502464086,
+     "total": 3.269564399961382
+    },
+    "m": [
+     44,
+     5
+    ],
+    "n_sigma": 12,
+    "n_nodes": 1,
+    "n_replays": 440,
+    "workers": 4,
+    "final_commit": "df23607a26ba7e6a52d6ee3a8d6dc50f4a893243"
+   },
+   {
+    "label": "d_um=400,opd_um=4",
+    "samples_ms": [
+     1949.7572999680415,
+     2202.1516000386328,
+     1897.2236999543384,
+     1813.1402999861166,
+     2027.8834999771789
+    ],
+    "max_ms": 2202.1516000386328,
+    "seconds": {
+     "plan_paths": 0.08042640006169677,
+     "build": 0.02832529996521771,
+     "trace": 0.41248210018966347,
+     "nyquist": 0.026624799938872457,
+     "lut": 1.542885700124316,
+     "input": 0.4138200997840613,
+     "replay": 2.098278700024821,
+     "compose": 2.445941001176834,
+     "total": 2.027215600013733
+    },
+    "m": [
+     24,
+     5
+    ],
+    "n_sigma": 13,
+    "n_nodes": 1,
+    "n_replays": 240,
+    "workers": 4,
+    "final_commit": "df23607a26ba7e6a52d6ee3a8d6dc50f4a893243"
+   },
+   {
+    "label": "d_um=663,opd_um=2",
+    "samples_ms": [
+     2100.518900086172,
+     1996.6014999663457,
+     1982.5020999414846,
+     2001.668299897574,
+     1946.5745999477804
+    ],
+    "max_ms": 2100.518900086172,
+    "seconds": {
+     "plan_paths": 0.05903330002911389,
+     "build": 0.027174600050784647,
+     "trace": 0.3600125992670655,
+     "nyquist": 0.027903900016099215,
+     "lut": 1.6265400991542265,
+     "input": 0.5079379996750504,
+     "replay": 1.9775160985300317,
+     "compose": 2.152884099050425,
+     "total": 1.945824799942784
+    },
+    "m": [
+     30,
+     5
+    ],
+    "n_sigma": 13,
+    "n_nodes": 1,
+    "n_replays": 300,
+    "workers": 4,
+    "final_commit": "df23607a26ba7e6a52d6ee3a8d6dc50f4a893243"
+   }
+  ]
  },
  "params": {
   "cases": [
@@ -826,7 +1093,7 @@
   "S-TS 추가: L1 그대로(τ 없음), d_um=663,opd_um=2, N_env 1: 면적 V 0.1093 (기준 0.1069, 사용률 0.60), 픽셀 V 사용률 1.68, 세기 rel L2 6.21e-04, L1′ 필요"
  ],
  "env": {
-  "git_commit": "b149b9140b9065b5a5c649ca061487c336c064ad",
+  "git_commit": "a8acd4d6dc94adc9c767c5053394a2778886c886",
   "git_dirty": false,
   "python": "3.12.10",
   "numpy": "2.5.4",
@@ -835,68 +1102,59 @@
   "wgpu": "0.32.0",
   "rendercanvas": "2.7.2",
   "cadquery_ocp": "8.0.1.1.0",
-  "optray_file": "C:\\Users\\watqd\\AppData\\Local\\optray\\worktrees\\p0-e2-sts\\src\\optray\\__init__.py",
+  "optray_file": "C:\\Users\\watqd\\AppData\\Local\\optray\\worktrees\\int-bench\\src\\optray\\__init__.py",
   "optray_in_repo": true,
   "cpu": "Intel(R) Core(TM) Ultra 7 258V",
   "cpu_logical": 8,
   "cpu_physical": 8,
   "ram_total_gb": 31.51043701171875,
-  "ram_available_gb": 15.799720764160156,
+  "ram_available_gb": 14.434471130371094,
   "power": {
    "source": "AC",
    "battery_percent": 77
   },
   "cpu_other": {
-   "others_pct": 47.26247552198626,
+   "others_pct": 38.7669380356985,
    "window_s": 0.5,
-   "n_processes": 760,
-   "n_denied": 1,
+   "n_processes": 751,
+   "n_denied": 0,
    "top": [
     {
-     "pid": 6996,
+     "pid": 34516,
+     "name": "OneDrive.exe",
+     "pct": 11.532062607576329
+    },
+    {
+     "pid": 34184,
+     "name": "MsMpEng.exe",
+     "pct": 8.947288132997535
+    },
+    {
+     "pid": 41688,
      "name": "python.exe",
-     "pct": 12.357957567971438
+     "pct": 6.166271108809826
     },
     {
-     "pid": 52984,
-     "name": "python.exe",
-     "pct": 12.290486157375653
-    },
-    {
-     "pid": 45564,
-     "name": "OneDrive.Sync.Service.exe",
-     "pct": 7.058294246489925
-    },
-    {
-     "pid": 4,
-     "name": "System",
-     "pct": 4.052776674879924
+     "pid": 22964,
+     "name": "SearchIndexer.exe",
+     "pct": 4.57170173659271
     },
     {
      "pid": 49992,
      "name": "Taskmgr.exe",
-     "pct": 2.0918506986041154
+     "pct": 1.8902092844021434
     }
    ]
   },
   "quick": false,
-  "official": false,
-  "time_utc": "2026-11-05T04:14:05+00:00",
-  "checkpoints": {
-   "E2.S-TS.extra.jsonl": {
-    "entries": 81,
-    "hits": 81,
-    "puts": 0,
-    "hit_commits": [
-     "df23607a26ba7e6a52d6ee3a8d6dc50f4a893243"
-    ]
-   },
-   "E2.S-TS.jsonl": {
-    "entries": 98,
-    "hits": 0,
-    "puts": 0,
-    "hit_commits": []
-   }
-  }
+  "official": true,
+  "time_utc": "2026-11-05T07:48:06+00:00",
+  "measured_from": {
+   "git_commit": "b149b9140b9065b5a5c649ca061487c336c064ad",
+   "git_dirty": false,
+   "official": false,
+   "time_utc": "2026-11-05T04:14:05+00:00"
+  },
+  "checkpoints": {}
  }
 }

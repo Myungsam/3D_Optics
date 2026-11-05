@@ -1,7 +1,7 @@
 {
  "exp": "E2.S-L-B",
- "verdict": "미완료",
- "summary_ko": "S-L-B: 프레임 1개, 음성 대조 3개. 시간은 잠정, 판정은 공식 측정 뒤",
+ "verdict": "사용자 보고",
+ "summary_ko": "S-L-B: 최종 조합 시간 측정 (공식), 최악 70.6 s. 60 s 불가, 기준 미달: 완성 시간. 표는 timing.per_case와 notes_ko",
  "criteria": [
   {
    "name": "최종 vs 기준점 |I| rel L2",
@@ -152,6 +152,16 @@
    "unit": "rad",
    "passed": true,
    "note": ""
+  },
+  {
+   "name": "완성 시간",
+   "case": "base",
+   "value": 70.6123091999907,
+   "limit": 60.0,
+   "op": "<=",
+   "unit": "s",
+   "passed": false,
+   "note": "5회 최대값"
   }
  ],
  "recovery": [],
@@ -303,11 +313,120 @@
   "not_checked": "M_B 기움, 렌즈 쌍 위치와 평면 마주봄 변형, 다른 렌즈와 유리, 530/30 nm 밖, w ≠ 1 mm, 면 발광"
  },
  "timing": {
-  "official": false,
+  "official": true,
   "samples_ms": [
-   36109.37620000914
+   70612.3091999907,
+   54103.834399953485,
+   53669.69510004856,
+   58336.220799945295,
+   56553.51520003751
   ],
-  "note": "단일 스레드"
+  "p95_ms": 68157.09151998162,
+  "max_ms": 70612.3091999907,
+  "median_ms": 56553.51520003751,
+  "gpu": false,
+  "power": {
+   "source": "AC",
+   "battery_percent": 77
+  },
+  "lock_wait_s": 0.0,
+  "cpu_other_before": {
+   "others_pct": 60.283495924702635,
+   "window_s": 0.5,
+   "n_processes": 777,
+   "n_denied": 3,
+   "top": [
+    {
+     "pid": 34516,
+     "name": "OneDrive.exe",
+     "pct": 11.346601788850492
+    },
+    {
+     "pid": 34184,
+     "name": "MsMpEng.exe",
+     "pct": 9.899045518269203
+    },
+    {
+     "pid": 16020,
+     "name": "python.exe",
+     "pct": 9.767449834800367
+    },
+    {
+     "pid": 4,
+     "name": "System",
+     "pct": 7.768630089047745
+    },
+    {
+     "pid": 22964,
+     "name": "SearchIndexer.exe",
+     "pct": 6.025954224188419
+    }
+   ]
+  },
+  "cpu_other_after": {
+   "others_pct": 33.26328369289553,
+   "window_s": 0.5,
+   "n_processes": 749,
+   "n_denied": 0,
+   "top": [
+    {
+     "pid": 34184,
+     "name": "MsMpEng.exe",
+     "pct": 8.296254416534437
+    },
+    {
+     "pid": 41688,
+     "name": "python.exe",
+     "pct": 7.694286415109175
+    },
+    {
+     "pid": 22964,
+     "name": "SearchIndexer.exe",
+     "pct": 4.971439732134513
+    },
+    {
+     "pid": 45564,
+     "name": "OneDrive.Sync.Service.exe",
+     "pct": 4.294518096965409
+    },
+    {
+     "pid": 49992,
+     "name": "Taskmgr.exe",
+     "pct": 2.7736602106514305
+    }
+   ]
+  },
+  "per_case": [
+   {
+    "label": "base",
+    "samples_ms": [
+     70612.3091999907,
+     54103.834399953485,
+     53669.69510004856,
+     58336.220799945295,
+     56553.51520003751
+    ],
+    "max_ms": 70612.3091999907,
+    "seconds": {
+     "plan_paths": 0.07372940005734563,
+     "build": 219.21297300048172,
+     "trace": 0.11864290002267808,
+     "nyquist": 0.0006055999547243118,
+     "lut": 1.100008375942707e-06,
+     "compose": 3.766721300315112,
+     "total": 56.54568189999554
+    },
+    "m": [
+     1,
+     1
+    ],
+    "n_sigma": 56,
+    "n_nodes": 56,
+    "n_replays": 0,
+    "workers": 4,
+    "final_commit": "a8f734b4d4a8439bb7dc97301519ddacae8700d2"
+   }
+  ]
  },
  "params": {
   "cases": [
@@ -374,10 +493,11 @@
   "검출 격자 행은 기준 맵에서 잡 없이 판정한다(391fc95): 512²: dI 3.3e-08, V 사용률 5.8e-06, 면적 V 8.5e-10, 256²: dI 7.1e-08, V 사용률 7.4e-06, 면적 V 1.0e-08. 사다리가 256²에서 끝나므로 그 아래 여유는 재지 않았다. Nyquist 46.1 px/무늬(하한 4).",
   "L3 규칙(계획 284, 4215b1f): 최종 조합은 L0라 L3가 처음부터 없고 규칙도 걸리지 않는다. 같은 격자에서 L1 + L3, N_env = 1로 규칙을 켜면 8.19 rad(한도 0.05)으로 결정은 direct이고, L3는 꺼져 모든 σ를 빌드한다(노드 56, 빌드 114, 최종은 노드 56, 빌드 114). 최종과 비교하면 값이 비트까지 같아 바뀐 것이 없다.",
   "--scans의 '규칙' 행은 '브루트포스'와 값이 같다. 계획 284의 L3 규칙이 이 장면에서 L3를 끄고 모든 σ를 빌드하므로 둘은 같은 계산이고, 그 FWHM 편차 0은 시험이 아니다. 최종 조합의 편차는 이 파일의 '최종 vs 브루트포스'가 잰다.",
-  "--direct의 225×3×2, 45×21×2는 점 광원에서 발광점이 1개라 실제로는 1×3×2, 1×21×2이고 replay는 최대 0회다. 표본 수 시험이 아니라 노드당 빌드 시간 측정이다."
+  "--direct의 225×3×2, 45×21×2는 점 광원에서 발광점이 1개라 실제로는 1×3×2, 1×21×2이고 replay는 최대 0회다. 표본 수 시험이 아니라 노드당 빌드 시간 측정이다.",
+  "공식 측정, 프레임별 5회 최대: base 70.6 s"
  ],
  "env": {
-  "git_commit": "f2aecf0d4cca6221fde503552154c682a793a6f3",
+  "git_commit": "a8acd4d6dc94adc9c767c5053394a2778886c886",
   "git_dirty": false,
   "python": "3.12.10",
   "numpy": "2.5.4",
@@ -386,53 +506,59 @@
   "wgpu": "0.32.0",
   "rendercanvas": "2.7.2",
   "cadquery_ocp": "8.0.1.1.0",
-  "optray_file": "C:\\Users\\watqd\\AppData\\Local\\optray\\worktrees\\p0-e2-slb\\src\\optray\\__init__.py",
+  "optray_file": "C:\\Users\\watqd\\AppData\\Local\\optray\\worktrees\\int-bench\\src\\optray\\__init__.py",
   "optray_in_repo": true,
   "cpu": "Intel(R) Core(TM) Ultra 7 258V",
   "cpu_logical": 8,
   "cpu_physical": 8,
   "ram_total_gb": 31.51043701171875,
-  "ram_available_gb": 16.722972869873047,
+  "ram_available_gb": 14.053314208984375,
   "power": {
    "source": "AC",
    "battery_percent": 77
   },
   "cpu_other": {
-   "others_pct": 67.65818943625086,
+   "others_pct": 24.61141755239171,
    "window_s": 0.5,
-   "n_processes": 774,
+   "n_processes": 749,
    "n_denied": 0,
    "top": [
     {
-     "pid": 28624,
+     "pid": 41688,
      "name": "python.exe",
-     "pct": 11.239397777164942
-    },
-    {
-     "pid": 16188,
-     "name": "python.exe",
-     "pct": 11.22567692350123
-    },
-    {
-     "pid": 11340,
-     "name": "python.exe",
-     "pct": 11.220271204477417
-    },
-    {
-     "pid": 54520,
-     "name": "python.exe",
-     "pct": 10.969446502415222
+     "pct": 8.666950906029157
     },
     {
      "pid": 34184,
      "name": "MsMpEng.exe",
-     "pct": 4.342842717249639
+     "pct": 5.890190545903604
+    },
+    {
+     "pid": 22964,
+     "name": "SearchIndexer.exe",
+     "pct": 2.2431795139888884
+    },
+    {
+     "pid": 49992,
+     "name": "Taskmgr.exe",
+     "pct": 1.8143619901185029
+    },
+    {
+     "pid": 34376,
+     "name": "claude.exe",
+     "pct": 0.8690550761906813
     }
    ]
   },
   "quick": false,
-  "official": false,
-  "time_utc": "2026-11-05T01:04:06+00:00",
+  "official": true,
+  "time_utc": "2026-11-05T07:47:10+00:00",
+  "measured_from": {
+   "git_commit": "f2aecf0d4cca6221fde503552154c682a793a6f3",
+   "git_dirty": false,
+   "official": false,
+   "time_utc": "2026-11-05T01:04:06+00:00"
+  },
   "checkpoints": {}
  }
 }

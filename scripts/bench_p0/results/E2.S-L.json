@@ -1,7 +1,7 @@
 {
  "exp": "E2.S-L",
- "verdict": "미완료",
- "summary_ko": "S-L: 최소 필드 128², 검출 256², N_σ = 1, M = 1 × 1, V 편차 0.36%, 잠정 0.4 s. L3 안 씀(레이저). 세기는 자기 일치와 교차 확인뿐",
+ "verdict": "합격",
+ "summary_ko": "S-L: 최종 조합 시간 측정 (공식), 최악 0.6 s",
  "criteria": [
   {
    "name": "mutual V 편차 (광선 기준)",
@@ -72,6 +72,16 @@
    "unit": "",
    "passed": true,
    "note": "계획에 없는 교차 확인: §6 기준의 한도를 렌즈 팔의 독립 모델에 적용"
+  },
+  {
+   "name": "완성 시간",
+   "case": "base",
+   "value": 0.6164990999968722,
+   "limit": 60.0,
+   "op": "<=",
+   "unit": "s",
+   "passed": true,
+   "note": "5회 최대값"
   }
  ],
  "recovery": [],
@@ -189,44 +199,108 @@
   "not_checked": "M² ≠ 1, 렌즈 편심(E1e 범위), D2, Fresnel. 위상 지도는 E1e 소관."
  },
  "timing": {
-  "official": false,
+  "official": true,
   "samples_ms": [
-   591.3333999924362,
-   532.6349000679329,
-   516.6125000687316,
-   555.6291999528185,
-   525.8167999563739
+   549.0860000718385,
+   552.1748999599367,
+   616.4990999968722,
+   606.778199900873,
+   531.1958000529557
   ],
-  "p95_ms": 584.1925599845126,
-  "max_ms": 591.3333999924362,
-  "median_ms": 532.6349000679329,
+  "p95_ms": 614.5549199776724,
+  "max_ms": 616.4990999968722,
+  "median_ms": 552.1748999599367,
   "gpu": false,
   "power": {
    "source": "AC",
    "battery_percent": 77
   },
   "lock_wait_s": 0.0,
-  "cpu_other_before": null,
-  "cpu_other_after": null,
+  "cpu_other_before": {
+   "others_pct": 66.68386594156182,
+   "window_s": 0.5,
+   "n_processes": 773,
+   "n_denied": 7,
+   "top": [
+    {
+     "pid": 34516,
+     "name": "OneDrive.exe",
+     "pct": 10.25178991578531
+    },
+    {
+     "pid": 41688,
+     "name": "python.exe",
+     "pct": 8.901480678048362
+    },
+    {
+     "pid": 46852,
+     "name": "chrome.exe",
+     "pct": 6.036901450705693
+    },
+    {
+     "pid": 26340,
+     "name": "chrome.exe",
+     "pct": 5.207065680393173
+    },
+    {
+     "pid": 18980,
+     "name": "svchost.exe",
+     "pct": 4.584225936497279
+    }
+   ]
+  },
+  "cpu_other_after": {
+   "others_pct": 44.79693734173067,
+   "window_s": 0.5,
+   "n_processes": 781,
+   "n_denied": 0,
+   "top": [
+    {
+     "pid": 41688,
+     "name": "python.exe",
+     "pct": 11.870759709365974
+    },
+    {
+     "pid": 34516,
+     "name": "OneDrive.exe",
+     "pct": 11.305298360890434
+    },
+    {
+     "pid": 4,
+     "name": "System",
+     "pct": 4.0622343207386935
+    },
+    {
+     "pid": 45564,
+     "name": "OneDrive.Sync.Service.exe",
+     "pct": 3.9429243112900756
+    },
+    {
+     "pid": 26340,
+     "name": "chrome.exe",
+     "pct": 2.1846128071578375
+    }
+   ]
+  },
   "per_case": [
    {
     "label": "base",
     "samples_ms": [
-     591.3333999924362,
-     532.6349000679329,
-     516.6125000687316,
-     555.6291999528185,
-     525.8167999563739
+     549.0860000718385,
+     552.1748999599367,
+     616.4990999968722,
+     606.778199900873,
+     531.1958000529557
     ],
-    "max_ms": 591.3333999924362,
+    "max_ms": 616.4990999968722,
     "seconds": {
-     "plan_paths": 0.03132810001261532,
-     "build": 0.4354070998961106,
-     "trace": 1.500011421740055e-06,
-     "nyquist": 0.0014533000066876411,
-     "lut": 2.500019036233425e-06,
-     "compose": 0.018859599833376706,
-     "total": 0.524890000000596
+     "plan_paths": 0.039057199959643185,
+     "build": 0.4382246999302879,
+     "trace": 1.600012183189392e-06,
+     "nyquist": 0.0013073000591248274,
+     "lut": 2.700020559132099e-06,
+     "compose": 0.015923300059512258,
+     "total": 0.5297586999367923
     },
     "m": [
      1,
@@ -235,7 +309,8 @@
     "n_sigma": 1,
     "n_nodes": 1,
     "n_replays": 0,
-    "workers": 1
+    "workers": 4,
+    "final_commit": "a8f734b4d4a8439bb7dc97301519ddacae8700d2"
    }
   ]
  },
@@ -1228,7 +1303,7 @@
   "평면 마주봄(설계 방향, 게이트 아님): 최종 필드 128², 검출 256², V 0.99769, 광선 기준 0.9988 (편차 0.11%), 기준점 대비 |I| 4.82e-04."
  ],
  "env": {
-  "git_commit": "4779a47fd33f3ea2dcc99d338c5100e029b0a1c8",
+  "git_commit": "a8acd4d6dc94adc9c767c5053394a2778886c886",
   "git_dirty": false,
   "python": "3.12.10",
   "numpy": "2.5.4",
@@ -1237,68 +1312,59 @@
   "wgpu": "0.32.0",
   "rendercanvas": "2.7.2",
   "cadquery_ocp": "8.0.1.1.0",
-  "optray_file": "C:\\Users\\watqd\\AppData\\Local\\optray\\worktrees\\p0-e2-sl\\src\\optray\\__init__.py",
+  "optray_file": "C:\\Users\\watqd\\AppData\\Local\\optray\\worktrees\\int-bench\\src\\optray\\__init__.py",
   "optray_in_repo": true,
   "cpu": "Intel(R) Core(TM) Ultra 7 258V",
   "cpu_logical": 8,
   "cpu_physical": 8,
   "ram_total_gb": 31.51043701171875,
-  "ram_available_gb": 15.090618133544922,
+  "ram_available_gb": 13.169841766357422,
   "power": {
    "source": "AC",
    "battery_percent": 77
   },
   "cpu_other": {
-   "others_pct": 70.77058800440794,
+   "others_pct": 50.11966862540318,
    "window_s": 0.5,
-   "n_processes": 786,
-   "n_denied": 0,
+   "n_processes": 778,
+   "n_denied": 8,
    "top": [
     {
-     "pid": 54520,
+     "pid": 16020,
      "name": "python.exe",
-     "pct": 12.330017376506847
+     "pct": 11.93368866531825
     },
     {
-     "pid": 57440,
-     "name": "python.exe",
-     "pct": 12.233360500131552
+     "pid": 34516,
+     "name": "OneDrive.exe",
+     "pct": 11.67726483089441
     },
     {
-     "pid": 11340,
+     "pid": 41688,
      "name": "python.exe",
-     "pct": 12.118337991063646
+     "pct": 7.969193786938954
     },
     {
-     "pid": 28624,
-     "name": "python.exe",
-     "pct": 12.116761055251839
+     "pid": 34184,
+     "name": "MsMpEng.exe",
+     "pct": 3.4689667137451545
     },
     {
-     "pid": 3248,
-     "name": "python.exe",
-     "pct": 11.888756354583007
+     "pid": 49992,
+     "name": "Taskmgr.exe",
+     "pct": 1.9996538729953175
     }
    ]
   },
   "quick": false,
-  "official": false,
-  "time_utc": "2026-11-05T00:48:53+00:00",
-  "checkpoints": {
-   "E2.S-L.checks.jsonl": {
-    "entries": 67,
-    "hits": 67,
-    "puts": 0,
-    "hit_commits": [
-     "d947a6bc82ade3123dbf205dfc65746a0fbf09d5"
-    ]
-   },
-   "E2.S-L.jsonl": {
-    "entries": 21,
-    "hits": 0,
-    "puts": 0,
-    "hit_commits": []
-   }
-  }
+  "official": true,
+  "time_utc": "2026-11-05T07:41:59+00:00",
+  "measured_from": {
+   "git_commit": "4779a47fd33f3ea2dcc99d338c5100e029b0a1c8",
+   "git_dirty": false,
+   "official": false,
+   "time_utc": "2026-11-05T00:48:53+00:00"
+  },
+  "checkpoints": {}
  }
 }

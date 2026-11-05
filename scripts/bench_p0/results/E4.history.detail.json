@@ -116,6 +116,19 @@
    "vsync_fps": 59.97268903723604,
    "vsync_missed": 0,
    "other_cpu_pct": 34.15873752251852
+  },
+  {
+   "time_utc": "2026-11-05T07:21:48+00:00",
+   "git_commit": "a8acd4d6dc94adc9c767c5053394a2778886c886",
+   "git_dirty": false,
+   "official": true,
+   "verdict": "합격",
+   "interval_p95_ms": 15.664494986413043,
+   "gpu_p95_ms": 13.016661098255417,
+   "fence_p95_ms": 16.68330000829883,
+   "vsync_fps": 60.016334645116316,
+   "vsync_missed": 0,
+   "other_cpu_pct": 13.464516783764802
   }
  ]
 }
