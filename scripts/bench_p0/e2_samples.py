@@ -1659,14 +1659,14 @@ def run_timed(name: str, workers: int | None) -> None:
     summary = (
         f"{name}: 최종 조합 시간 측정 ({'공식' if common.official() else '잠정'}), 최악 {worst['max_ms'] / 1e3:.1f} s"
     )
-    notes = prior.get("notes_ko", [])
+    notes = [n for n in prior.get("notes_ko", []) if not n.startswith(TIMED_TABLE)]  # an earlier pass's table
     if forced and forced[1] not in notes:
         notes = [*notes, forced[1]]
     if verdict == "사용자 보고":
         missed = "60 s 불가, " if worst["max_ms"] / 1e3 > LIMIT_S else ""
         summary += f". {missed}기준 미달: {', '.join(failed)}. 표는 timing.per_case와 notes_ko"
         table = "; ".join(f"{c['label']} {c['max_ms'] / 1e3:.1f} s" for c in per_case)
-        notes = [*(n for n in notes if not n.startswith(TIMED_TABLE)), f"{TIMED_TABLE} {table}"]
+        notes = [*notes, f"{TIMED_TABLE} {table}"]
     common.write_result(
         exp,
         verdict,

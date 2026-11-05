@@ -380,7 +380,7 @@ def _run_timed(
     prior = {
         "criteria": [common.Criterion("세기 rel L2 (조밀 기준)", 1e-3, 5e-3, "<=").to_dict()],
         "negative_controls": [{"name": "control", "expected": "", "observed": "", "ok": True}],
-        "notes_ko": ["kept"],
+        "notes_ko": ["kept", f"{e2.TIMED_TABLE} an earlier pass 99.0 s"],
     }
     written: dict = {}
     stub = SimpleNamespace(seconds={"total": 1.0}, m=(1, 1), n_sigma=1, n_nodes=1, n_replays=0)
@@ -423,6 +423,7 @@ def test_an_official_run_past_60_s_goes_to_the_user_with_the_table(monkeypatch: 
     assert written["timing"]["per_case"][0]["final_commit"] == "abc"
     assert "kept" in written["notes_ko"]
     assert any("61.0 s" in note for note in written["notes_ko"])
+    assert not any("99.0 s" in note for note in written["notes_ko"])
 
 
 def test_an_official_run_inside_60_s_passes_and_an_unofficial_one_stays_open(monkeypatch: pytest.MonkeyPatch) -> None:
