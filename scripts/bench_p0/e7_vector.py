@@ -20,7 +20,7 @@ Grids
 
 The clock (``run_timing``)
     ``timed_section``, cold, round robin with the order turned each round, one warm-up apart. Gated on
-    ``GATED_CASES``, small to large per scene: **scalar** (``fringe_job.run_scene``), **one** propagation + Jones at
+    ``clock_table``, small to large per scene: **scalar** (``fringe_job.run_scene``), **one** propagation + Jones at
     the output, **two** replays (y with an emission half angle 0.75 θ, so x and y differ, plan line 298). Limits:
     ×1.2, ×2.2 on the larger of median/median and max/max, each vector route ≤ 60 s (worst sample; the row's last
     column: over it the user decides). Official: 5 rounds, 2 once the scalar alone is past 60 s, where more rounds
@@ -134,7 +134,7 @@ EXTRA_CASE = {"S-S": 3, "S-TS": 1}
 V_CASES = {"S-S": (0, 1, 2, 3, 4, 6), "S-TS": (0, 1, 3)}
 BIT_CASES = {"S-S": (2, 5), "S-TS": (1,)}
 ROUNDS_OFFICIAL = 5
-ROUNDS_PROVISIONAL = {"S-S": {5: 2, 8: 1}}  # far cases: minutes per job; the drain repeats them
+ROUNDS_PROVISIONAL = {"S-S": {5: 2, 6: 1, 7: 1, 8: 1}}  # far cases: minutes per job; the drain repeats them
 ROUNDS_DEFAULT = 3
 ROUNDS_OVER_LIMIT = 2
 ROUNDS_EXTRA = 2
@@ -931,9 +931,20 @@ def clock_case(
     return out
 
 
+def clock_table() -> dict[str, tuple[int, ...]]:
+    """``GATED_CASES`` and each scene's slowest E2 final: L5 on one frame moves which job is the largest."""
+    table = dict(GATED_CASES)
+    for name, indices in GATED_CASES.items():
+        rows = (common.read_result(exp_name(name)) or {}).get("params", {}).get("cases", [])
+        if rows:
+            slowest = max(range(len(rows)), key=lambda i: rows[i]["wall_s"])
+            table[name] = tuple(sorted({*indices, slowest}))
+    return table
+
+
 def run_timing(ckpt: common.Checkpoint) -> tuple[dict[str, Any], common.TimedRecord]:
     """Module docstring. The smallest gated case warms the process up first: imports happen once per session."""
-    chosen = _chosen(GATED_CASES)
+    chosen = _chosen(clock_table())
     cases, extras = [], []
     with common.timed_section() as rec, common.cpu_slots(1):
         load_before = None if rec.official else common.other_cpu()
