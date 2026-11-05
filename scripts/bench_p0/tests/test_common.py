@@ -1341,6 +1341,8 @@ EXPECTED_REGISTRY = {
     "E2x.S-EV": "e2_samples.py",
     "E2x.S-W": "e2_samples.py",
     "E2x.S-LI": "e2_samples.py",
+    "E2x.S-EV-lowtilt": "e2_samples.py",
+    "E2x.S-W-lowtilt": "e2_samples.py",
     "E3": "e3_preview.py",
     "E4": "e4_view.py",
     "E5": "e5_sag.py",
@@ -1402,7 +1404,7 @@ def test_registry_is_exactly_the_sheet():
         (["E1a,E3"], ["E1a", "E3"]),
         (["E2.S-L"], ["E2.S-L"]),
         (["E2"], ["E2.S-T", "E2.S-S", "E2.S-D", "E2.S-L", "E2.S-L-B", "E2.S-TS"]),
-        (["E2x"], ["E2x.S-EV", "E2x.S-W", "E2x.S-LI"]),
+        (["E2x"], ["E2x.S-EV", "E2x.S-W", "E2x.S-LI", "E2x.S-EV-lowtilt", "E2x.S-W-lowtilt"]),
     ],
 )
 def test_only_selects_in_registry_order(only, expected):

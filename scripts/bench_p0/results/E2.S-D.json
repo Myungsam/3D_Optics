@@ -1,0 +1,1335 @@
+{
+ "exp": "E2.S-D",
+ "verdict": "미완료",
+ "summary_ko": "S-D: 프레임 6개, 음성 대조 2개. 시간은 잠정, 판정은 공식 측정 뒤",
+ "criteria": [
+  {
+   "name": "픽셀 V 허용치 사용률 (세기 ≥ 10 %)",
+   "case": "L_mm=10,alpha_mrad=2",
+   "value": 0.024110516867352463,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "세기 rel L2 (조밀 기준)",
+   "case": "L_mm=10,alpha_mrad=2",
+   "value": 0.0017023289310474751,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "무늬 간격 편차",
+   "case": "L_mm=10,alpha_mrad=2",
+   "value": 0.0001548821822248729,
+   "limit": 0.01,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "복조 V 사용률 (작업 vs 기준, 같은 추정기)",
+   "case": "L_mm=10,alpha_mrad=2",
+   "value": 0.03361070392296956,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "복조 V 사용률 (폭 0.4f, 배경 제거, 조밀 기준 절대값)",
+   "case": "L_mm=10,alpha_mrad=2",
+   "value": 0.030039631150017673,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "최종 vs 기준점 |I| rel L2",
+   "case": "L_mm=10,alpha_mrad=2",
+   "value": 1.809149530247543e-05,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "최종 vs 브루트포스 |I| rel L2",
+   "case": "L_mm=10,alpha_mrad=2",
+   "value": 1.7687768077107404e-05,
+   "limit": 0.005,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "봉우리 절대 오차",
+   "case": "L=1",
+   "value": 0.0002565059808148362,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "µm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "포락선 폭 편차",
+   "case": "L=1",
+   "value": 0.0012241847732226208,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "V_peak 편차",
+   "case": "L=1",
+   "value": 0.0005586154413159558,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "봉우리 절대 오차",
+   "case": "L=2",
+   "value": 0.004092753217491918,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "µm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "포락선 폭 편차",
+   "case": "L=2",
+   "value": 0.0008764519282469462,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "V_peak 편차",
+   "case": "L=2",
+   "value": 1.7305198185476576e-05,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "봉우리 절대 오차",
+   "case": "L=5",
+   "value": 0.021762807409231755,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "µm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "포락선 폭 편차",
+   "case": "L=5",
+   "value": 0.0014559025204066729,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "V_peak 편차",
+   "case": "L=5",
+   "value": 0.0009458307235353347,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "봉우리 절대 오차",
+   "case": "L=10",
+   "value": 0.015354018744801579,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "µm",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "포락선 폭 편차",
+   "case": "L=10",
+   "value": 0.0020658841247547305,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "V_peak 편차",
+   "case": "L=10",
+   "value": 0.0017113115443067111,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "S-D: 유리 창 걸침, 밝은 픽셀 V",
+   "case": "L=10,x=-150.2,alpha=2",
+   "value": 1.0863517229281761e-05,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "S-D: 유리 창 걸침, 픽셀 V 사용률",
+   "case": "L=10,x=-150.2,alpha=2",
+   "value": 0.002715866640769143,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "S-D: 무늬 프레임, 픽셀 V 사용률",
+   "case": "L=10,x=0,alpha=2",
+   "value": 0.024110516867352463,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "S-D: 무늬 프레임 간격 편차",
+   "case": "L=2,x=0,alpha=2",
+   "value": 0.000823814510002712,
+   "limit": 0.01,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "S-D: 무늬 프레임 복조 V",
+   "case": "L=5,x=0,alpha=2",
+   "value": 0.03858047230830695,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "S-D: L3 규칙, 노드 1개 (계획 284)",
+   "case": "L=1",
+   "value": 0.0,
+   "limit": 0.05,
+   "op": "<=",
+   "unit": "rad",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "S-D: 넓은 스캔 V 사용률",
+   "case": "L=1",
+   "value": 0.007750419266795705,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "S-D: 봉우리 밖 V",
+   "case": "L=1",
+   "value": 1.475509967420688e-05,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "S-D: 스캔 최대의 위치",
+   "case": "L=1",
+   "value": 0.13260769541693662,
+   "limit": 2.4052505037326455,
+   "op": "<=",
+   "unit": "µm",
+   "passed": true,
+   "note": "한계는 스캔 간격"
+  },
+  {
+   "name": "S-D: 넓은 스캔 V 사용률",
+   "case": "L=2",
+   "value": 0.007389242478511235,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "S-D: 봉우리 밖 V",
+   "case": "L=2",
+   "value": 1.6027837214875258e-05,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "S-D: 스캔 최대의 위치",
+   "case": "L=2",
+   "value": 0.04258379358157072,
+   "limit": 3.1993449030476313,
+   "op": "<=",
+   "unit": "µm",
+   "passed": true,
+   "note": "한계는 스캔 간격"
+  },
+  {
+   "name": "S-D: 넓은 스캔 V 사용률",
+   "case": "L=5",
+   "value": 0.013597641083898382,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "S-D: 봉우리 밖 V",
+   "case": "L=5",
+   "value": 1.9333740026228e-05,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "S-D: 스캔 최대의 위치",
+   "case": "L=5",
+   "value": 0.48926748175608736,
+   "limit": 6.428082683446746,
+   "op": "<=",
+   "unit": "µm",
+   "passed": true,
+   "note": "한계는 스캔 간격"
+  },
+  {
+   "name": "S-D: 넓은 스캔 V 사용률",
+   "case": "L=10",
+   "value": 0.008476085146791618,
+   "limit": 1.0,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "S-D: 봉우리 밖 V",
+   "case": "L=10",
+   "value": 1.2234035270070654e-05,
+   "limit": 0.02,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": ""
+  },
+  {
+   "name": "S-D: 스캔 최대의 위치",
+   "case": "L=10",
+   "value": 1.2305314526838629,
+   "limit": 12.34708370984822,
+   "op": "<=",
+   "unit": "µm",
+   "passed": true,
+   "note": "한계는 스캔 간격"
+  }
+ ],
+ "recovery": [],
+ "proposals": {
+  "ac38.S-D.L_mm=1.field_n": 128,
+  "ac38.S-D.L_mm=1.det_n": 256,
+  "ac38.S-D.L_mm=1.n_env": 1,
+  "ac38.S-D.L_mm=1.n_sigma": 16,
+  "ac38.S-D.L_mm=1.m": [
+   1,
+   1
+  ],
+  "ac38.S-D.L_mm=1.levels": [
+   "L1",
+   "L2",
+   "L3",
+   "L4"
+  ],
+  "ac38.S-D.L_mm=2.field_n": 128,
+  "ac38.S-D.L_mm=2.det_n": 256,
+  "ac38.S-D.L_mm=2.n_env": 1,
+  "ac38.S-D.L_mm=2.n_sigma": 20,
+  "ac38.S-D.L_mm=2.m": [
+   1,
+   1
+  ],
+  "ac38.S-D.L_mm=2.levels": [
+   "L1",
+   "L2",
+   "L3",
+   "L4"
+  ],
+  "ac38.S-D.L_mm=5.field_n": 128,
+  "ac38.S-D.L_mm=5.det_n": 256,
+  "ac38.S-D.L_mm=5.n_env": 1,
+  "ac38.S-D.L_mm=5.n_sigma": 32,
+  "ac38.S-D.L_mm=5.m": [
+   1,
+   1
+  ],
+  "ac38.S-D.L_mm=5.levels": [
+   "L1",
+   "L2",
+   "L3",
+   "L4"
+  ],
+  "ac38.S-D.L_mm=10.field_n": 128,
+  "ac38.S-D.L_mm=10.det_n": 256,
+  "ac38.S-D.L_mm=10.n_env": 1,
+  "ac38.S-D.L_mm=10.n_sigma": 53,
+  "ac38.S-D.L_mm=10.m": [
+   1,
+   1
+  ],
+  "ac38.S-D.L_mm=10.levels": [
+   "L1",
+   "L2",
+   "L3",
+   "L4"
+  ],
+  "ac38.S-D.L_mm=10,alpha_mrad=2.field_n": 128,
+  "ac38.S-D.L_mm=10,alpha_mrad=2.det_n": 512,
+  "ac38.S-D.L_mm=10,alpha_mrad=2.n_env": 1,
+  "ac38.S-D.L_mm=10,alpha_mrad=2.n_sigma": 63,
+  "ac38.S-D.L_mm=10,alpha_mrad=2.m": [
+   1,
+   1
+  ],
+  "ac38.S-D.L_mm=10,alpha_mrad=2.levels": [
+   "L1",
+   "L2",
+   "L3",
+   "L4"
+  ],
+  "ac38.S-D.L_mm=10,opd_offset_um=-213.field_n": 128,
+  "ac38.S-D.L_mm=10,opd_offset_um=-213.det_n": 256,
+  "ac38.S-D.L_mm=10,opd_offset_um=-213.n_env": 1,
+  "ac38.S-D.L_mm=10,opd_offset_um=-213.n_sigma": 114,
+  "ac38.S-D.L_mm=10,opd_offset_um=-213.m": [
+   1,
+   1
+  ],
+  "ac38.S-D.L_mm=10,opd_offset_um=-213.levels": [
+   "L1",
+   "L2",
+   "L3",
+   "L4"
+  ]
+ },
+ "negative_controls": [
+  {
+   "name": "D_max 상한 spread + 6Δ, −145 µm",
+   "expected": "창 안에서 픽셀 V가 잡는다 (F17, F32)",
+   "observed": "규칙 N = 112: V 1.09e-05, 사용률 0.00; 상한 N = 73: V 1.39e-01, 사용률 34.82",
+   "ok": true
+  },
+  {
+   "name": "D_max 상한 spread + 6Δ, −213 µm, 창 끔",
+   "expected": "plan 698의 프레임, 픽셀 V가 잡는다",
+   "observed": "규칙 N = 114: V 8.65e-03, 사용률 2.16; 상한 N = 73: V 7.99e-02, 사용률 19.97",
+   "ok": true
+  },
+  {
+   "name": "검출면 16², L_mm=1",
+   "expected": "기준 맵에서 ¼ 규칙 초과",
+   "observed": "dI 3.83e-03, V 사용률 0.00, 면적 V 0.00",
+   "ok": true
+  },
+  {
+   "name": "검출면 16², L_mm=2",
+   "expected": "기준 맵에서 ¼ 규칙 초과",
+   "observed": "dI 3.83e-03, V 사용률 0.00, 면적 V 0.00",
+   "ok": true
+  },
+  {
+   "name": "검출면 16², L_mm=5",
+   "expected": "기준 맵에서 ¼ 규칙 초과",
+   "observed": "dI 3.83e-03, V 사용률 0.00, 면적 V 0.00",
+   "ok": true
+  },
+  {
+   "name": "검출면 16², L_mm=10",
+   "expected": "기준 맵에서 ¼ 규칙 초과",
+   "observed": "dI 3.83e-03, V 사용률 0.00, 면적 V 0.00",
+   "ok": true
+  },
+  {
+   "name": "검출면 16², L_mm=10,alpha_mrad=2",
+   "expected": "기준 맵에서 ¼ 규칙 초과",
+   "observed": "dI 3.73e-01, V 사용률 0.01, 면적 V 2.12",
+   "ok": true
+  },
+  {
+   "name": "검출면 128², 무늬당 1.27 px, L_mm=10,alpha_mrad=2",
+   "expected": "기준 맵에서 ¼ 규칙 초과",
+   "observed": "dI 3.69e-01, V 사용률 0.00, 면적 V 0.00",
+   "ok": true
+  },
+  {
+   "name": "검출면 16², L_mm=10,opd_offset_um=-213",
+   "expected": "기준 맵에서 ¼ 규칙 초과",
+   "observed": "dI 3.83e-03, V 사용률 0.00, 면적 V 0.00",
+   "ok": true
+  },
+  {
+   "name": "S-D: 복조 V, L = 10, α = 2 mrad, N = 14 고정",
+   "expected": "작업 vs 기준 사용률 > 1",
+   "observed": "N = 14: 37.8; 규칙 N = 63: 0.034, 추정기 자체 편향 0.21",
+   "ok": true
+  },
+  {
+   "name": "S-D: D_max 상한 spread + 6Δ, L = 1, 창 가장자리",
+   "expected": "안 보인다 (계획 698: L = 1, 2로는 안 보임)",
+   "observed": "밝은 픽셀 V 최대 0.0000, N = 36 (규칙 대신), 사용률 0.00",
+   "ok": true
+  },
+  {
+   "name": "S-D: D_max 상한 spread + 6Δ, L = 2, 창 가장자리",
+   "expected": "안 보인다 (계획 698: L = 1, 2로는 안 보임)",
+   "observed": "밝은 픽셀 V 최대 0.0000, N = 40 (규칙 대신), 사용률 0.01",
+   "ok": true
+  },
+  {
+   "name": "S-D: D_max 상한 spread + 6Δ, L = 5, 창 가장자리",
+   "expected": "잡힌다 (F32)",
+   "observed": "밝은 픽셀 V 최대 0.0492, N = 52 (규칙 대신), 사용률 12.30",
+   "ok": true
+  },
+  {
+   "name": "S-D: D_max 상한 spread + 6Δ, L = 10, 창 가장자리",
+   "expected": "잡힌다 (F32)",
+   "observed": "밝은 픽셀 V 최대 0.1855, N = 73 (규칙 대신), 사용률 46.39",
+   "ok": true
+  },
+  {
+   "name": "S-D: L = 10, -145 µm, 창 켬, 상한의 N_σ",
+   "expected": "V > 0.02: 창 안이라 alias가 그대로 보인다",
+   "observed": "N = 73: V = 0.1393; 규칙 N = 112: V = 1.09e-05",
+   "ok": true
+  },
+  {
+   "name": "S-D: L = 10, -240 µm, 창 끔",
+   "expected": "규칙의 N_σ에서도 V > 0.02: 창이 하는 일 (계획 244, F32)",
+   "observed": "N = 114: V = 0.0973",
+   "ok": true
+  },
+  {
+   "name": "S-D: L = 10, −213 µm, 창 켬: 상한 결함은 여기서 안 보인다",
+   "expected": "|−213| > 창 150.2 µm: 표본과 무관하게 V = 0",
+   "observed": "규칙 V 0.00e+00, 상한 결함 V 0.00e+00",
+   "ok": true
+  },
+  {
+   "name": "S-D: L = 10, −213 µm, 창 끔, 상한의 N_σ",
+   "expected": "V > 0.02: alias가 군지연 퍼짐 안에 떨어진다",
+   "observed": "N = 73: V = 0.0799; 규칙 N = 114: V = 0.0086; 참값 4.3e-11",
+   "ok": true
+  },
+  {
+   "name": "S-D: L = 1, 봉우리 프레임의 N = 16 고정",
+   "expected": "alias 36.7 µm에 가짜 봉우리 (F15, F17). 창 59.6 µm",
+   "observed": "x = 36.9 µm: V = 0.927, 참 V_peak 0.927; 다른 쪽 0.927",
+   "ok": true
+  },
+  {
+   "name": "S-D: L = 2, 봉우리 프레임의 N = 20 고정",
+   "expected": "alias 46.5 µm에 가짜 봉우리 (F15, F17). 창 69.7 µm",
+   "observed": "x = 46.6 µm: V = 0.804, 참 V_peak 0.804; 다른 쪽 0.804",
+   "ok": true
+  },
+  {
+   "name": "S-D: L = 5, 봉우리 프레임의 N = 32 고정",
+   "expected": "alias 75.9 µm에 가짜 봉우리 (F15, F17). 창 99.9 µm",
+   "observed": "x = -76.4 µm: V = 0.567, 참 V_peak 0.567; 다른 쪽 0.567",
+   "ok": true
+  },
+  {
+   "name": "S-D: L = 10, 봉우리 프레임의 N = 53 고정",
+   "expected": "alias 127.3 µm에 가짜 봉우리 (F15, F17). 창 150.2 µm",
+   "observed": "x = 126.1 µm: V = 0.409, 참 V_peak 0.409; 다른 쪽 0.409",
+   "ok": true
+  },
+  {
+   "name": "S-D: 판 +1.5 %, L = 2: (n_g − 1)L이 1.5 % 틀림",
+   "expected": "±2 %는 통과, 봉우리 ≤ 1 µm에서 탈락 (계획 698)",
+   "observed": "봉우리 16.47 µm (1.50 %), 폭 편차 1.34 %, V_peak 편차 0.44 %",
+   "ok": true
+  },
+  {
+   "name": "S-D: 판 유리 F_SILICA, L = 10",
+   "expected": "W, V_peak ±2 %에서 탈락",
+   "observed": "폭 40.67 µm vs 49.39, V_peak 0.451 vs 0.409",
+   "ok": true
+  },
+  {
+   "name": "S-D: L3 규칙, 렌즈 팔 S-L-B",
+   "expected": "노드 1개에서 0.05 rad를 넘는다 (F26)",
+   "observed": "노드 1개 8.185 rad, 규칙의 답 direct, N_env 33",
+   "ok": true
+  }
+ ],
+ "checked_range": {
+  "cases": [
+   "L_mm=1",
+   "L_mm=2",
+   "L_mm=5",
+   "L_mm=10",
+   "L_mm=10,alpha_mrad=2",
+   "L_mm=10,opd_offset_um=-213"
+  ],
+  "l5_cases": [],
+  "extra": {
+   "L_mm": [
+    1.0,
+    2.0,
+    5.0,
+    10.0
+   ],
+   "window_frames": "x = ±창, ±(창 + 16.4) µm, α = 2 mrad",
+   "wide_scan": "α = 0, |x| ≤ 창 + 40 µm, 간격 W/4",
+   "not_checked": "L > 10 mm, N-BK7 말고 다른 판 유리의 기준(F_SILICA는 음성 대조만), 비수직 입사"
+  }
+ },
+ "timing": {
+  "official": false,
+  "samples_ms": [
+   1927.4746000301093,
+   1926.413799985312,
+   2148.6708999145776,
+   2110.38520000875,
+   2030.8380000060424,
+   1638.46259994898,
+   1761.290300055407,
+   1657.9808000242338,
+   1977.070799912326,
+   2035.4877000208944,
+   2158.6236000293866,
+   2188.675899989903,
+   1907.1555000264198,
+   2017.7448000758886,
+   2028.8291999604553,
+   2572.479199967347,
+   2460.4581999592483,
+   2328.819000045769,
+   2067.7678000647575,
+   2023.3099999604747,
+   3395.788599969819,
+   3654.8640999244526,
+   3926.6535999486223,
+   3498.9388999529183,
+   3024.0380000323057,
+   2140.565099893138,
+   1632.4063999345526,
+   1977.8165000025183,
+   2347.92520001065,
+   2286.69209999498
+  ],
+  "p95_ms": 3584.6977599372617,
+  "max_ms": 3926.6535999486223,
+  "median_ms": 2089.0765000367537,
+  "gpu": false,
+  "power": {
+   "source": "AC",
+   "battery_percent": 77
+  },
+  "lock_wait_s": 0.0,
+  "cpu_other_before": null,
+  "cpu_other_after": null,
+  "per_case": [
+   {
+    "label": "L_mm=1",
+    "samples_ms": [
+     1927.4746000301093,
+     1926.413799985312,
+     2148.6708999145776,
+     2110.38520000875,
+     2030.8380000060424
+    ],
+    "max_ms": 2148.6708999145776,
+    "seconds": {
+     "plan_paths": 0.13948859996162355,
+     "build": 0.5455846999539062,
+     "trace": 0.2588689000112936,
+     "nyquist": 0.00159580004401505,
+     "lut_rule": 0.991076499922201,
+     "lut": 0.008358999970369041,
+     "compose": 0.00626109994482249,
+     "total": 2.0297202999936417
+    },
+    "m": [
+     1,
+     1
+    ],
+    "n_sigma": 16,
+    "n_nodes": 1,
+    "n_replays": 0,
+    "workers": 1
+   },
+   {
+    "label": "L_mm=2",
+    "samples_ms": [
+     1638.46259994898,
+     1761.290300055407,
+     1657.9808000242338,
+     1977.070799912326,
+     2035.4877000208944
+    ],
+    "max_ms": 2035.4877000208944,
+    "seconds": {
+     "plan_paths": 0.13354599999729544,
+     "build": 0.48488120012916625,
+     "trace": 0.22522959997877479,
+     "nyquist": 0.0018818998942151666,
+     "lut_rule": 1.093743900069967,
+     "lut": 0.010643100016750395,
+     "compose": 0.019195199944078922,
+     "total": 2.0341539999935776
+    },
+    "m": [
+     1,
+     1
+    ],
+    "n_sigma": 20,
+    "n_nodes": 1,
+    "n_replays": 0,
+    "workers": 1
+   },
+   {
+    "label": "L_mm=5",
+    "samples_ms": [
+     2158.6236000293866,
+     2188.675899989903,
+     1907.1555000264198,
+     2017.7448000758886,
+     2028.8291999604553
+    ],
+    "max_ms": 2188.675899989903,
+    "seconds": {
+     "plan_paths": 0.14851299999281764,
+     "build": 0.45545020001009107,
+     "trace": 0.1337805000366643,
+     "nyquist": 0.0006886000046506524,
+     "lut_rule": 1.166741200024262,
+     "lut": 0.033486099913716316,
+     "compose": 0.0074194001499563456,
+     "total": 2.025517400004901
+    },
+    "m": [
+     1,
+     1
+    ],
+    "n_sigma": 32,
+    "n_nodes": 1,
+    "n_replays": 0,
+    "workers": 1
+   },
+   {
+    "label": "L_mm=10",
+    "samples_ms": [
+     2572.479199967347,
+     2460.4581999592483,
+     2328.819000045769,
+     2067.7678000647575,
+     2023.3099999604747
+    ],
+    "max_ms": 2572.479199967347,
+    "seconds": {
+     "plan_paths": 0.13289399992208928,
+     "build": 0.4562475000275299,
+     "trace": 0.23717830004170537,
+     "nyquist": 0.0013201000401750207,
+     "lut_rule": 1.0751963999355212,
+     "lut": 0.05465199996251613,
+     "compose": 0.004554299986921251,
+     "total": 2.02122709993273
+    },
+    "m": [
+     1,
+     1
+    ],
+    "n_sigma": 53,
+    "n_nodes": 1,
+    "n_replays": 0,
+    "workers": 1
+   },
+   {
+    "label": "L_mm=10,alpha_mrad=2",
+    "samples_ms": [
+     3395.788599969819,
+     3654.8640999244526,
+     3926.6535999486223,
+     3498.9388999529183,
+     3024.0380000323057
+    ],
+    "max_ms": 3926.6535999486223,
+    "seconds": {
+     "plan_paths": 0.07023690000642091,
+     "build": 0.5094633999979123,
+     "trace": 0.15663179999683052,
+     "nyquist": 0.0013294999953359365,
+     "lut_rule": 1.719431099947542,
+     "lut": 0.11898779985494912,
+     "compose": 0.05428169993683696,
+     "total": 3.019221599912271
+    },
+    "m": [
+     1,
+     1
+    ],
+    "n_sigma": 63,
+    "n_nodes": 1,
+    "n_replays": 0,
+    "workers": 1
+   },
+   {
+    "label": "L_mm=10,opd_offset_um=-213",
+    "samples_ms": [
+     2140.565099893138,
+     1632.4063999345526,
+     1977.8165000025183,
+     2347.92520001065,
+     2286.69209999498
+    ],
+    "max_ms": 2347.92520001065,
+    "seconds": {
+     "plan_paths": 0.12282599997706711,
+     "build": 0.5898364000022411,
+     "trace": 0.23556830000597984,
+     "nyquist": 0.0015307000139728189,
+     "lut_rule": 1.2319621000206098,
+     "lut": 0.04023719998076558,
+     "compose": 0.006843500072136521,
+     "total": 2.284745499957353
+    },
+    "m": [
+     1,
+     1
+    ],
+    "n_sigma": 114,
+    "n_nodes": 1,
+    "n_replays": 0,
+    "workers": 1
+   }
+  ]
+ },
+ "params": {
+  "cases": [
+   {
+    "label": "L_mm=1",
+    "final": {
+     "l3_rule": true,
+     "field_n": 128,
+     "det_n": 256,
+     "levels": [
+      "L1",
+      "L2",
+      "L3",
+      "L4"
+     ],
+     "delta_sigma_div": 1.0,
+     "n_sigma": null,
+     "n_env": 1,
+     "m": null,
+     "surface_model": "straight",
+     "promote": true,
+     "order": 3,
+     "defect": null,
+     "allow_tilt_violation": false,
+     "lut_per_fwhm": 64
+    },
+    "chosen": {
+     "field_n": 128,
+     "det_n": 256,
+     "n_env": 1,
+     "delta_sigma_div": 0.5
+    },
+    "n_nodes": 1,
+    "n_sigma": 16,
+    "m": [
+     1,
+     1
+    ],
+    "wall_s": 1.4401260999729857,
+    "score": {
+     "i_rel_l2_ref": 0.0002338172675523764,
+     "v_pixel_usage": 0.004872705111709361,
+     "v_pixel_max_err": 9.027338171574417e-05,
+     "v_pixel_n": 421,
+     "v_pixel_usage_dim": 0.004872705114364345,
+     "v_pixel_lit_max": 0.9264071717593001,
+     "v_pixel_lit_max_ref": 0.926316898377883
+    },
+    "change": {
+     "i_rel_l2": 1.805035441387218e-06,
+     "v_usage": 9.732257881918631e-05,
+     "v_max_err": 1.8032102097054192e-06
+    },
+    "seconds": {
+     "plan_paths": 0.09365309996064752,
+     "build": 0.36308810010086745,
+     "trace": 0.1392370000248775,
+     "nyquist": 0.0009386000456288457,
+     "lut_rule": 0.777733700000681,
+     "lut": 0.008300399989821017,
+     "compose": 0.004163500037975609,
+     "total": 1.4401260999729857
+    },
+    "not_applicable": {}
+   },
+   {
+    "label": "L_mm=2",
+    "final": {
+     "l3_rule": true,
+     "field_n": 128,
+     "det_n": 256,
+     "levels": [
+      "L1",
+      "L2",
+      "L3",
+      "L4"
+     ],
+     "delta_sigma_div": 1.0,
+     "n_sigma": null,
+     "n_env": 1,
+     "m": null,
+     "surface_model": "straight",
+     "promote": true,
+     "order": 3,
+     "defect": null,
+     "allow_tilt_violation": false,
+     "lut_per_fwhm": 64
+    },
+    "chosen": {
+     "field_n": 128,
+     "det_n": 256,
+     "n_env": 1,
+     "delta_sigma_div": 0.5
+    },
+    "n_nodes": 1,
+    "n_sigma": 20,
+    "m": [
+     1,
+     1
+    ],
+    "wall_s": 1.3820130999665707,
+    "score": {
+     "i_rel_l2_ref": 0.0002334225830011559,
+     "v_pixel_usage": 0.0031396573835262634,
+     "v_pixel_max_err": 5.0457888347010815e-05,
+     "v_pixel_n": 421,
+     "v_pixel_usage_dim": 0.0031396573860824417,
+     "v_pixel_lit_max": 0.8036076965183154,
+     "v_pixel_lit_max_ref": 0.8035572386302485
+    },
+    "change": {
+     "i_rel_l2": 2.544696401005717e-06,
+     "v_usage": 0.00016119966950805853,
+     "v_max_err": 2.5908342546898666e-06
+    },
+    "seconds": {
+     "plan_paths": 0.11372260004281998,
+     "build": 0.3337939000921324,
+     "trace": 0.09224169992376119,
+     "nyquist": 0.001350299920886755,
+     "lut_rule": 0.7710320999613032,
+     "lut": 0.008425899897702038,
+     "compose": 0.012466599931940436,
+     "total": 1.3820130999665707
+    },
+    "not_applicable": {}
+   },
+   {
+    "label": "L_mm=5",
+    "final": {
+     "l3_rule": true,
+     "field_n": 128,
+     "det_n": 256,
+     "levels": [
+      "L1",
+      "L2",
+      "L3",
+      "L4"
+     ],
+     "delta_sigma_div": 1.0,
+     "n_sigma": null,
+     "n_env": 1,
+     "m": null,
+     "surface_model": "straight",
+     "promote": true,
+     "order": 3,
+     "defect": null,
+     "allow_tilt_violation": false,
+     "lut_per_fwhm": 64
+    },
+    "chosen": {
+     "field_n": 128,
+     "det_n": 256,
+     "n_env": 1,
+     "delta_sigma_div": 0.75
+    },
+    "n_nodes": 1,
+    "n_sigma": 32,
+    "m": [
+     1,
+     1
+    ],
+    "wall_s": 1.4906373999547213,
+    "score": {
+     "i_rel_l2_ref": 0.00023245140434329152,
+     "v_pixel_usage": 0.0014536778525545864,
+     "v_pixel_max_err": 1.6466339150866816e-05,
+     "v_pixel_n": 421,
+     "v_pixel_usage_dim": 0.0014536778525545864,
+     "v_pixel_lit_max": 0.5663846999175344,
+     "v_pixel_lit_max_ref": 0.5663682335794445
+    },
+    "change": {
+     "i_rel_l2": 9.471243927623853e-07,
+     "v_usage": 0.00016516282891807679,
+     "v_max_err": 1.8709201660138675e-06
+    },
+    "seconds": {
+     "plan_paths": 0.05572929990012199,
+     "build": 0.33891990000847727,
+     "trace": 0.15449049999006093,
+     "nyquist": 0.0020256999414414167,
+     "lut_rule": 0.8567720999708399,
+     "lut": 0.010817900067195296,
+     "compose": 0.007833300158381462,
+     "total": 1.4906373999547213
+    },
+    "not_applicable": {}
+   },
+   {
+    "label": "L_mm=10",
+    "final": {
+     "l3_rule": true,
+     "field_n": 128,
+     "det_n": 256,
+     "levels": [
+      "L1",
+      "L2",
+      "L3",
+      "L4"
+     ],
+     "delta_sigma_div": 1.0,
+     "n_sigma": null,
+     "n_env": 1,
+     "m": null,
+     "surface_model": "straight",
+     "promote": true,
+     "order": 3,
+     "defect": null,
+     "allow_tilt_violation": false,
+     "lut_per_fwhm": 64
+    },
+    "chosen": {
+     "field_n": 128,
+     "det_n": 256,
+     "n_env": 1,
+     "delta_sigma_div": 0.75
+    },
+    "n_nodes": 1,
+    "n_sigma": 53,
+    "m": [
+     1,
+     1
+    ],
+    "wall_s": 1.6009602999547496,
+    "score": {
+     "i_rel_l2_ref": 0.00023183549381140394,
+     "v_pixel_usage": 0.001182010534333356,
+     "v_pixel_max_err": 9.653578809443175e-06,
+     "v_pixel_n": 421,
+     "v_pixel_usage_dim": 0.001182010534333356,
+     "v_pixel_lit_max": 0.408363831864052,
+     "v_pixel_lit_max_ref": 0.4083541782881878
+    },
+    "change": {
+     "i_rel_l2": 4.023042556881214e-06,
+     "v_usage": 8.831619685192847e-05,
+     "v_max_err": 7.213040852938057e-07
+    },
+    "seconds": {
+     "plan_paths": 0.1030017000157386,
+     "build": 0.4502032999880612,
+     "trace": 0.14535939996130764,
+     "nyquist": 0.000813000020571053,
+     "lut_rule": 0.8355643000686541,
+     "lut": 0.012564299977384508,
+     "compose": 0.0076634997967630625,
+     "total": 1.6009602999547496
+    },
+    "not_applicable": {}
+   },
+   {
+    "label": "L_mm=10,alpha_mrad=2",
+    "final": {
+     "l3_rule": true,
+     "field_n": 128,
+     "det_n": 512,
+     "levels": [
+      "L1",
+      "L2",
+      "L3",
+      "L4"
+     ],
+     "delta_sigma_div": 1.0,
+     "n_sigma": null,
+     "n_env": 1,
+     "m": null,
+     "surface_model": "straight",
+     "promote": true,
+     "order": 3,
+     "defect": null,
+     "allow_tilt_violation": false,
+     "lut_per_fwhm": 64
+    },
+    "chosen": {
+     "field_n": 128,
+     "det_n": 512,
+     "n_env": 1,
+     "delta_sigma_div": 0.75
+    },
+    "n_nodes": 1,
+    "n_sigma": 63,
+    "m": [
+     1,
+     1
+    ],
+    "wall_s": 2.0176449000136927,
+    "score": {
+     "i_rel_l2_ref": 0.0017023289310474751,
+     "v_pixel_usage": 0.024110516867352463,
+     "v_pixel_max_err": 0.00014557731684949893,
+     "v_pixel_n": 364,
+     "v_pixel_usage_dim": 0.27242917763779795,
+     "v_pixel_lit_max": 0.4085318909453258,
+     "v_pixel_lit_max_ref": 0.40852582048392244,
+     "fringe_period_um": 132.52061023620064,
+     "fringe_method": "fft_peak",
+     "fringe_period_ref_um": 132.50008833337458,
+     "fringe_period_dev": 0.0001548821822248729,
+     "v_demod_usage": 0.03361070392296956,
+     "v_demod_abs_usage": 0.18178117364609642,
+     "v_demod_bias_usage": 0.21298637491367,
+     "v_demod_wide_usage": 0.030039631150017673,
+     "v_demod_wide_bias_usage": 0.05404264758852469
+    },
+    "change": {
+     "i_rel_l2": 1.809149530247543e-05,
+     "v_usage": 0.003044267889465358,
+     "v_max_err": 1.8383326887139173e-05
+    },
+    "seconds": {
+     "plan_paths": 0.08800290001090616,
+     "build": 0.37680820003151894,
+     "trace": 0.1307327999966219,
+     "nyquist": 0.001422800007276237,
+     "lut_rule": 1.1221759000327438,
+     "lut": 0.03912050009239465,
+     "compose": 0.03876790008507669,
+     "total": 2.0176449000136927
+    },
+    "not_applicable": {}
+   },
+   {
+    "label": "L_mm=10,opd_offset_um=-213",
+    "final": {
+     "l3_rule": true,
+     "field_n": 128,
+     "det_n": 256,
+     "levels": [
+      "L1",
+      "L2",
+      "L3",
+      "L4"
+     ],
+     "delta_sigma_div": 1.0,
+     "n_sigma": null,
+     "n_env": 1,
+     "m": null,
+     "surface_model": "straight",
+     "promote": true,
+     "order": 3,
+     "defect": null,
+     "allow_tilt_violation": false,
+     "lut_per_fwhm": 64
+    },
+    "chosen": {
+     "field_n": 128,
+     "det_n": 256,
+     "n_env": 1,
+     "delta_sigma_div": 0.5
+    },
+    "n_nodes": 1,
+    "n_sigma": 114,
+    "m": [
+     1,
+     1
+    ],
+    "wall_s": 1.4899791999487206,
+    "score": {
+     "i_rel_l2_ref": 0.000231978005142829,
+     "v_pixel_usage": 1.0536865164702083e-08,
+     "v_pixel_max_err": 4.2147460658808334e-11,
+     "v_pixel_n": 421,
+     "v_pixel_usage_dim": 1.0536865164702083e-08,
+     "v_pixel_lit_max": 0.0,
+     "v_pixel_lit_max_ref": 4.2147460658808334e-11
+    },
+    "change": {
+     "i_rel_l2": 6.040970143123073e-07,
+     "v_usage": 0.0,
+     "v_max_err": 0.0
+    },
+    "seconds": {
+     "plan_paths": 0.09823909995611757,
+     "build": 0.31478169991169125,
+     "trace": 0.11623570008669049,
+     "nyquist": 0.0016679000109434128,
+     "lut_rule": 0.8805535000283271,
+     "lut": 0.01582660002168268,
+     "compose": 0.004791500046849251,
+     "total": 1.4899791999487206
+    },
+    "not_applicable": {
+     "v_pixel_usage": "결맞음 창이 밝은 픽셀을 모두 비웠다: 어떤 표본으로도 V = 0"
+    }
+   }
+  ],
+  "rev": "e2-2"
+ },
+ "notes_ko": [
+  "시간은 lead drain 전까지 잠정(단일 스레드).",
+  "기준점과 최종 조합은 펼친 거울 경로(accel.straight_path, 계획 표에 없는 속도 조치)를 쓴다. --brute가 surface_op.ray 대비를 닫는다.",
+  "픽셀 V, L_mm=10,opd_offset_um=-213: 해당 없음. 결맞음 창이 밝은 픽셀을 모두 비웠다: 어떤 표본으로도 V = 0",
+  "복조 V, 폭 0.2f: 추정기 자체의 편향이 사용률 최대 0.21 (L_mm=10,alpha_mrad=2). 판정이 아니다. 판정은 같은 추정기 비교와 폭 0.4f 절대값이다.",
+  "S-D 프레임 L_mm=1: 필드 128, 검출 256, N_env 1, N_σ 16, L3 규칙 ok (0.0e+00 rad). 조밀 기준 대비 V 사용률 0.0049, 세기 rel L2 2.34e-04; 잠정 1.44 s. 검출 행 512²: |I| 5.8e-08, V 0.000, 면적 0.000; 256²: |I| 7.9e-08, V 0.000, 면적 0.000. 탈락한 사다리: 없음 (바닥까지 통과)",
+  "S-D 프레임 L_mm=2: 필드 128, 검출 256, N_env 1, N_σ 20, L3 규칙 ok (0.0e+00 rad). 조밀 기준 대비 V 사용률 0.0031, 세기 rel L2 2.33e-04; 잠정 1.38 s. 검출 행 512²: |I| 5.8e-08, V 0.000, 면적 0.000; 256²: |I| 7.9e-08, V 0.000, 면적 0.000. 탈락한 사다리: 없음 (바닥까지 통과)",
+  "S-D 프레임 L_mm=5: 필드 128, 검출 256, N_env 1, N_σ 32, L3 규칙 ok (0.0e+00 rad). 조밀 기준 대비 V 사용률 0.0015, 세기 rel L2 2.32e-04; 잠정 1.49 s. 검출 행 512²: |I| 5.6e-08, V 0.000, 면적 0.000; 256²: |I| 7.9e-08, V 0.000, 면적 0.000. 탈락한 사다리: delta_sigma_div = 0.5: |I| 1.5e-03, V 사용률 0.26",
+  "S-D 프레임 L_mm=10: 필드 128, 검출 256, N_env 1, N_σ 53, L3 규칙 ok (0.0e+00 rad). 조밀 기준 대비 V 사용률 0.0012, 세기 rel L2 2.32e-04; 잠정 1.60 s. 검출 행 512²: |I| 5.5e-08, V 0.000, 면적 0.000; 256²: |I| 7.8e-08, V 0.000, 면적 0.000. 탈락한 사다리: delta_sigma_div = 0.5: |I| 7.9e-03, V 사용률 0.17",
+  "S-D 프레임 L_mm=10,alpha_mrad=2: 필드 128, 검출 512, N_env 1, N_σ 63, L3 규칙 ok (0.0e+00 rad). 조밀 기준 대비 V 사용률 0.0241, 세기 rel L2 1.70e-03; 잠정 2.02 s. 검출 행 512²: |I| 1.0e-03, V 0.000, 면적 0.000; 256²: |I| 3.3e-02, V 0.000, 면적 0.000. 탈락한 사다리: det_n = 256: |I| 3.3e-02, V 사용률 0.00; delta_sigma_div = 0.5: |I| 1.6e-03, V 사용률 0.56",
+  "S-D 프레임 L_mm=10,opd_offset_um=-213: 필드 128, 검출 256, N_env 1, N_σ 114, L3 규칙 ok (0.0e+00 rad). 조밀 기준 대비 V 사용률 0.0000, 세기 rel L2 2.32e-04; 잠정 1.49 s. 검출 행 512²: |I| 5.3e-08, V 0.000, 면적 0.000; 256²: |I| 7.3e-08, V 0.000, 면적 0.000. 탈락한 사다리: 없음 (바닥까지 통과)",
+  "S-D 프레임 --direct: S-D는 점 발광이라 225×3×2, 45×21×2가 실제로는 1×3×2, 1×21×2다 (replay 0회). 발광점 합의 직접 측정은 S-TS lane의 몫이다.",
+  "S-D 프레임 계획 698, 779의 −213 µm: 창 150.17 µm 밖이라 창을 켜면 어떤 표본에서도 V = 0 (규칙 N = 114, 상한 N = 73 모두). 표본을 시험하는 프레임이 아니다. 창을 끄면 규칙 V 0.0086, 상한의 N V 0.0799, 참값 4.3e-11. 창을 켜고 상한이 보이는 프레임은 -145 µm: 규칙 V 1.1e-05, 상한 V 0.139. 창을 끈 규칙의 픽셀 허용치 사용률 2.16가 1을 넘는 뜻: 규칙의 N_σ는 D_max 상한 2·spread + 6Δ로 창 안만 보장하고(F32), 그 밖은 창이 0으로 둔다는 전제다. 작업에는 창이 항상 있어 결함은 아니고, 창이 없으면 안 된다는 증거다. -240 µm에서 창을 끄면 V 0.097.",
+  "계획 §6.5 표 vs 조밀 FT, L = 1: Δ_peak 549.3 − 549.393 = -0.093 µm, W/W₀ 1.162 vs 1.164, V_peak 0.928 vs 0.9269, 군지연 전체 폭 18.0 vs 18.7 µm",
+  "계획 §6.5 표 vs 조밀 FT, L = 2: Δ_peak 1098.5 − 1098.563 = -0.063 µm, W/W₀ 1.549 vs 1.549, V_peak 0.803 vs 0.8036, 군지연 전체 폭 36.5 vs 37.5 µm",
+  "계획 §6.5 표 vs 조밀 FT, L = 5: Δ_peak 2746.3 − 2745.811 = +0.489 µm, W/W₀ 3.123 vs 3.111, V_peak 0.566 vs 0.5669, 군지연 전체 폭 91.0 vs 93.6 µm",
+  "계획 §6.5 표 vs 조밀 FT, L = 10: Δ_peak 5492.6 − 5491.369 = +1.231 µm, W/W₀ 6.0 vs 5.976, V_peak 0.408 vs 0.4091, 군지연 전체 폭 182.4 vs 187.3 µm"
+ ],
+ "env": {
+  "git_commit": "0761b96cf851b265c24fc2db434f25ba498d2ab4",
+  "git_dirty": false,
+  "python": "3.12.10",
+  "numpy": "2.5.4",
+  "scipy": "1.18.1",
+  "pygfx": "0.17.0",
+  "wgpu": "0.32.0",
+  "rendercanvas": "2.7.2",
+  "cadquery_ocp": "8.0.1.1.0",
+  "optray_file": "C:\\Users\\watqd\\AppData\\Local\\optray\\worktrees\\p0-e2-sd\\src\\optray\\__init__.py",
+  "optray_in_repo": true,
+  "cpu": "Intel(R) Core(TM) Ultra 7 258V",
+  "cpu_logical": 8,
+  "cpu_physical": 8,
+  "ram_total_gb": 31.51043701171875,
+  "ram_available_gb": 14.862770080566406,
+  "power": {
+   "source": "AC",
+   "battery_percent": 77
+  },
+  "cpu_other": {
+   "others_pct": 83.15289858547393,
+   "window_s": 0.5,
+   "n_processes": 829,
+   "n_denied": 1,
+   "top": [
+    {
+     "pid": 54520,
+     "name": "python.exe",
+     "pct": 12.181179065784042
+    },
+    {
+     "pid": 28624,
+     "name": "python.exe",
+     "pct": 12.068690487430473
+    },
+    {
+     "pid": 3248,
+     "name": "python.exe",
+     "pct": 12.026431179418903
+    },
+    {
+     "pid": 51364,
+     "name": "python.exe",
+     "pct": 11.891578289511042
+    },
+    {
+     "pid": 28200,
+     "name": "python.exe",
+     "pct": 11.84968411737139
+    }
+   ]
+  },
+  "quick": false,
+  "official": false,
+  "time_utc": "2026-11-05T00:32:11+00:00",
+  "checkpoints": {
+   "E2.S-D.extra.jsonl": {
+    "entries": 338,
+    "hits": 297,
+    "puts": 0,
+    "hit_commits": [
+     "d491e4c181d05fdef97ab97b1a075d45ff0b29d7",
+     "e606dd81ec5017a1b5ebdbb23f1eadb999a65d1f"
+    ]
+   }
+  }
+ }
+}
