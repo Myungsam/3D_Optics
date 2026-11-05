@@ -21,11 +21,15 @@ Also measured: F35 and F36 again (rule 6), the ``[ac50].max_rel_l2_bridge`` cand
 analysis segment, plan line 310), the negative controls, and every arm of every scene of ``tests/data/bench_scenes.py``
 against that scene test's own ray kernel, with one scan point per scene run through ``run_arm``. A failure of a
 recomposed placement or a scene is a note, not this row's verdict.
+
+AC-50b compares the two routes on one grid pitch (``ac50_case``). ``--ac50-only`` reruns that section alone and rewrites
+it into the existing ``results/E1a.json``; the rest keeps the numbers of ``params.gating_from_commit``.
 """
 
 from __future__ import annotations
 
 import math
+import sys
 import time
 from dataclasses import replace
 from typing import Any
@@ -66,6 +70,7 @@ from optray.geometry.frames import decenter_transform, surface_frames
 from optray.gui.adapters.side_view_real import build_side_view
 from optray.sources.gsm_pipeline import _gauss_mode
 from optray.trace.tracer import trace
+from optray.wave.pilot import is_in
 from optray.zmx.load import load_zmx
 from tests.data.bench_scenes import all_cases
 from tests.unit.infra.test_bench_scenes import chief_leaf
@@ -90,6 +95,7 @@ POSES = {
 }
 GRIDS = {"256": GridSpec(n=256, preview_n=256, n_max=512), "512": GridSpec()}
 OFF = BenchOptions(extent_apertures=False)
+RULE7_DECISION = "계획 문구와 다르며 lead가 받아들였다(G0 보고에 포함)."
 ENTRY = Decenter(0.3, -0.2, 1.0, -0.5, 17.0, 0)
 AC50_LA1131 = (
     (1.0, -10.0),
@@ -487,8 +493,78 @@ def intensity_rel_l2_any_grid(a: Field, b: Field) -> float:
     return float(np.linalg.norm(ia - ib) / np.linalg.norm(ia))
 
 
+def one_pitch(original: LensSystem, source: LaserSource, grid: GridSpec, cache: pl.PipelineCache) -> GridSpec:
+    """``grid`` with the pitch both routes share: the analysis route's own on the first operator's input, or the source
+    plane's if that is coarser, so the window holds both."""
+    plane = pl.WavePipeline(original, default_glass(), source, grid).input_plane()
+    pitch = max(plane.dx_mm, cache._pieces[0].end[0].dx)
+    return replace(grid, dx_mm=pitch, dy_mm=pitch)
+
+
+def one_pitch_row(
+    original: LensSystem, source: LaserSource, grid: GridSpec, path: PathSystem, ba: pl._Build, ca: pl.PipelineCache
+) -> dict[str, Any]:
+    """The two routes of AC-50b on one pitch (p0-v-bridge R1). On their default pitches they sample a hard clip
+    differently, which is discontinuous in w0 and waist. ``dx_mm`` holds only while B's first gap keeps its pitch, an
+    ASM leg with the first operator inside the source's Rayleigh range: a Fresnel leg past it sets its own
+    (``b_first_op_pitch_rel``)."""
+    same = one_pitch(original, source, grid, ca)
+    ba1, ca1, _ = build(pl.WavePipeline(original, default_glass(), source, same))
+    _, cb1, _ = build(bridge_pipeline(path, same, True))
+    first_s = float(ba.labels[ba.ops[0].first if ba.ops else ba.last])
+    values, against_v11, analysis_moved, other = [], [], [0.0], 0
+    for s in (float(s) for s in (*planes_of(ba1), *ca1.waist_s_mm)):
+        v11, a, b = ca.at(s), ca1.at(s), cb1.at(s)
+        other += not same_grid(a, b)
+        values.append((intensity_rel_l2_any_grid(a, b), s))
+        against_v11.append(intensity_rel_l2_any_grid(v11, b))
+        if s >= first_s:
+            analysis_moved.append(intensity_rel_l2_any_grid(v11, a))
+    value, at = max(values, key=lambda x: x[0])
+    return {
+        "pitch_mm": same.dx_mm,
+        "first_op_s": first_s,
+        "first_op_inside_rayleigh": bool(is_in(cb1._pieces[0].start[1], first_s)),
+        "b_first_op_pitch_rel": abs(cb1._pieces[0].end[0].dx / same.dx_mm - 1.0),
+        "one_pitch_i_rel_l2": value,
+        "one_pitch_at_s": at,
+        "one_pitch_other_grid_planes": other,
+        "one_pitch_vs_v11": max(against_v11),
+        "analysis_moved_from_first_op": max(analysis_moved),
+    }
+
+
+def ac50_planted() -> tuple[float, float]:
+    """Planted on B, on one pitch: (amplitude × (1 + 1e-3) at LA1131's end plane, 45-089's apertures 0.1 % wider)."""
+    grid = GRIDS["256"]
+
+    def routes(name: str, w0: float, waist: float) -> tuple[PathSystem, GridSpec, pl._Build, pl.PipelineCache]:
+        original, source = load(name), laser(w0, waist)
+        path = build_path_system([whole_file(original)], BenchSource(source, waist_frame(np.eye(4), waist)), OFF)
+        _, ca, _ = build(pl.WavePipeline(original, default_glass(), source, grid))
+        same = one_pitch(original, source, grid, ca)
+        ba1, ca1, _ = build(pl.WavePipeline(original, default_glass(), source, same))
+        return path, same, ba1, ca1
+
+    path, same, _, ca1 = routes("LA1131", 1.0, -100.0)
+    _, cb1, _ = build(bridge_pipeline(path, same, True))
+    end = ca1.s_range()[1]
+    b = cb1.at(end)
+    amplitude = intensity_rel_l2_any_grid(ca1.at(end), replace(b, u=b.u * (1.0 + 1e-3)))
+
+    path, same, ba1, ca1 = routes("45-089", 1.0, WAIST_S)
+    wider = tuple(
+        replace(s, apertures=tuple(replace(ap, a=ap.a * 1.001, b=ap.b * 1.001) for ap in s.apertures))
+        for s in path.system.surfaces
+    )
+    _, cb1, _ = build(bridge_pipeline(replace(path, system=replace(path.system, surfaces=wider)), same, True))
+    aperture = max(intensity_rel_l2_any_grid(ca1.at(float(s)), cb1.at(float(s))) for s in planes_of(ba1))
+    return amplitude, aperture
+
+
 def ac50_case(name: str, w0: float, waist: float, grid_name: str) -> dict[str, Any]:
-    """State B (bridge, ``input_field``, Gouy) against state A (the file, analysis segment), at the same s."""
+    """State B (bridge, ``input_field``, Gouy) against state A (the file, analysis segment), at the same s. AC-50b is
+    the ``one_pitch_*`` fields; ``worst_i_rel_l2`` and its neighbours are the same comparison on the default pitches."""
     original, grid = load(name), GRIDS[grid_name]
     source = laser(w0, waist)
     pose = np.eye(4)
@@ -502,6 +578,7 @@ def ac50_case(name: str, w0: float, waist: float, grid_name: str) -> dict[str, A
     )
     ba, ca, _ = build(pl.WavePipeline(original, default_glass(), source, grid))
     _, cb, _ = build(bridge_pipeline(path, grid, True))
+    out.update(one_pitch_row(original, source, grid, path, ba, ca))
     planes = planes_of(ba)
     values = []
     other_grid = 0
@@ -624,6 +701,178 @@ def scenes_against_kernel() -> dict[str, Any]:
         "rejected": rejected,
         "runs": len(runs),
     }
+
+
+def ac50_range_cases() -> list[dict[str, Any]]:
+    """Past the table: the verifier's refuting cases and matrix (``verify/p0-v-bridge_ac50.py``). Not gating."""
+    cases = [("45-089", w, WAIST_S, "256") for w in (1.1, 0.2, 0.5, 0.6, 0.8, 0.9, 0.95, 1.05, 1.2, 1.5, 2.0)]
+    cases += [("45-089", 1.0, sw, "256") for sw in (-10.0, -30.0, -50.0, -100.0, -200.0, -500.0, -1000.0)]
+    cases += [("45-089", 1.0, -200.0, "512"), ("45-089", 1.1, WAIST_S, "512"), ("45-089", 0.5, -500.0, "256")]
+    cases += [("45-089", 0.2, -500.0, "256"), ("LA1131", 0.3, -1000.0, "256"), ("LA1131", 0.5, -500.0, "256")]
+    cases += [("LA1131", 3.0, WAIST_S, "256"), ("22-155", 1.0, WAIST_S, "256"), ("22-155", 2.0, -100.0, "256")]
+    cases += [("landscape", 1.0, WAIST_S, "256"), ("landscape", 2.5, WAIST_S, "256"), ("45-940", 1.0, WAIST_S, "256")]
+    cases += [("AL75150G", 5.0, WAIST_S, "256"), ("AL100200G", 20.0, WAIST_S, "256")]
+    cases += [("MPD124-M01", 5.0, WAIST_S, "256"), ("PS810-A", 3.0, WAIST_S, "256")]
+    if common.quick():
+        cases = [cases[0], ("LA1131", 0.3, -1000.0, "256")]
+    return [{"file": n, "w0": w, "waist": sw, "grid": g} for n, w, sw, g in cases]
+
+
+def ac50_section(cached) -> dict[str, Any]:
+    """Everything the result says about AC-50b: rows, proposals, notes, controls and the checked range."""
+
+    def run(group: str, cases: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        rows = []
+        for c in cases:
+            rows.append(cached(group, c, lambda c=c: ac50_case(c["file"], c["w0"], c["waist"], c["grid"])))
+            print(group, *c.values(), rows[-1].get("one_pitch_i_rel_l2", rows[-1].get("rejected")), flush=True)
+        return rows
+
+    def tag(r: dict[str, Any], key: str = "one_pitch_i_rel_l2") -> str:
+        return f"{r['file']} w0 {r['w0']:g}, waist {r['waist']:g}, n {r['grid']}: {r[key]:.2e}"
+
+    rows, range_rows = run("ac50", ac50_cases()), run("ac50_range", ac50_range_cases())
+    review = cached("ac50_review", {}, lambda: {"rows": ac50_review_formula()})["rows"]
+    planted = cached("ac50_planted", {}, lambda: dict(zip(("amplitude", "aperture"), ac50_planted(), strict=True)))
+    table = [r for r in rows if r["first_op_inside_rayleigh"] and not r["one_pitch_other_grid_planes"]]
+    off_pitch = [tag(r) for r in rows if r not in table]
+    measured_range = [r for r in range_rows if "one_pitch_i_rel_l2" in r]
+    rejected = [f"{r['file']} ({r['rejected']})" for r in range_rows if "rejected" in r]
+    measured = max(r["one_pitch_i_rel_l2"] for r in table)
+    proposed = round_up(1.5 * measured)
+    default_table = max(rows, key=lambda r: r["worst_i_rel_l2"])
+    default_all = max((*rows, *measured_range), key=lambda r: r["worst_i_rel_l2"])
+    inside = [r for r in measured_range if r["first_op_inside_rayleigh"]]
+    outside = [r for r in measured_range if not r["first_op_inside_rayleigh"]]
+    over = [r for r in inside if r["one_pitch_i_rel_l2"] > proposed]
+    refuted = next(
+        r for r in measured_range if (r["file"], r["w0"], r["waist"], r["grid"]) == ("45-089", 1.1, WAIST_S, "256")
+    )
+    review_100 = [r for r in review if r["waist"] == -100.0]
+    controls = [
+        {
+            "name": "AC-50 추정기: 세기에 격자 간격 비의 −2승을 곱함 (리뷰 스크립트의 인자, LA1131 w0 1, waist −100)",
+            "expected": "간격 차 2.03e-4의 두 배만큼 값이 커짐",
+            "observed": ", ".join(
+                f"s={r['s']:.2f}: {r['with_ratio_factor']:.3e} (없으면 {r['without_factor']:.3e})" for r in review_100
+            ),
+            "ok": all(r["with_ratio_factor"] > 3.0 * r["without_factor"] for r in review_100),
+        },
+        {
+            "name": "AC-50 한 간격 추정기: B의 진폭을 1e-3 키움 (LA1131 w0 1, waist −100, 끝면)",
+            "expected": "2.0e-3 ± 5 %",
+            "observed": f"{planted['amplitude']:.3e}",
+            "ok": abs(planted["amplitude"] - 2e-3) <= 1e-4,
+        },
+        {
+            "name": "AC-50 한 간격 상수: B의 구경을 0.1 % 넓힘 (45-089 w0 1, waist −20)",
+            "expected": f"제안 상수 {proposed:.2e}를 넘음",
+            "observed": f"{planted['aperture']:.3e}",
+            "ok": planted["aperture"] > proposed,
+        },
+        {
+            "name": "AC-50 원인: 같은 경우를 기본 간격과 한 간격에서 비교 (45-089 w0 1.1, waist −20)",
+            "expected": "기본 간격 값이 한 간격 값의 10배 이상",
+            "observed": f"기본 {refuted['worst_i_rel_l2']:.3e}, 한 간격 {refuted['one_pitch_i_rel_l2']:.3e}",
+            "ok": refuted["worst_i_rel_l2"] >= 10.0 * refuted["one_pitch_i_rel_l2"],
+        },
+    ]
+    notes = [
+        "계획 310의 AC-50b 수치 4.06e-4(LA1131 w0 1, waist −100)는 재현되지만 리뷰 스크립트의 ratio**-2 인자 때문이다"
+        f"(params.ac50_review). 그 인자 없이는 {max(r['without_factor'] for r in review):.2e}이고, "
+        "|u|²는 이미 밀도라 인자가 필요 없다(전력 차 ≤ 3e-7). 계획 수치를 측정값으로 고쳐야 한다.",
+        "AC-50b는 두 경로를 한 격자 간격(GridSpec dx_mm, params.ac50의 pitch_mm: A의 첫 연산자 입력 간격, "
+        "광원면 간격이 더 거칠면 그것)에 두고 잰다. p0-v-bridge R1이 이전 제안 5.8e-4(기본 간격 3.85e-4 × 1.5)를 "
+        f"반박했다. 표 {len(table)}행의 최악은 {tag(max(table, key=lambda r: r['one_pitch_i_rel_l2']))}, "
+        f"제안 {proposed:.2e}(측정 × 1.5). 상수는 표의 경우(proposals.ac50.max_rel_l2_bridge_table: 파일, w0, "
+        "waist, n)와 렌즈가 광원 zR 안인 조건에 묶인다. "
+        "한 간격은 v1.1을 바꾸지 않는다: 표에서 상태 A는 첫 연산자부터 기본 격자의 v1.1과 최대 "
+        f"{max(r['analysis_moved_from_first_op'] for r in table):.1e} 다르고, 상태 B와 기본 격자 v1.1의 차이는 최대 "
+        f"{max(r['one_pitch_vs_v11'] for r in table):.2e}이다."
+        + (f" 한 간격이 되지 않아 표에서 뺀 행: {'; '.join(off_pitch)}." if off_pitch else ""),
+        "AC-50b 기본 간격(두 경로가 각자 간격) 값은 기록으로만 남긴다(worst_i_rel_l2): "
+        f"표 최악 {tag(default_table, 'worst_i_rel_l2')}, 범위까지 최악 {tag(default_all, 'worst_i_rel_l2')}. "
+        "값이 w0와 waist에 불연속이어서 상한이 되지 못한다"
+        f"(예: 45-089 waist −20, n 256에서 w0 1.1은 {refuted['worst_i_rel_l2']:.2e}). "
+        "hard clip의 경계를 격자마다 다르게 표본화해서 생기는 차이로, 물리가 아니다. "
+        "M2 참고: 단일 부품 벤치가 기본 간격으로 돌면 v1.1과 이만큼 다를 수 있고, "
+        "v1.1 격자에 맞추려면 GridSpec(dx_mm)을 넘겨야 한다.",
+        f"AC-50b 표 밖 범위 {len(measured_range)}경우(params.ac50_range, 판정 밖). 렌즈가 zR 안인 {len(inside)}경우 중 "
+        f"{len(over)}경우가 상수를 넘는다{': ' + '; '.join(tag(r) for r in over) if over else ''}. "
+        f"렌즈가 zR 밖인 {len(outside)}경우는 한 간격이 되지 않아 상수의 범위 밖이다"
+        f"{': ' + '; '.join(tag(r) for r in outside) if outside else ''}. "
+        "B의 첫 구간에 Fresnel 구간이 생겨 그 출력 간격을 dx_mm이 정하지 못하기 때문이다(b_first_op_pitch_rel). "
+        "검증자가 원인 미추적으로 남긴 LA1131 w0 0.3, waist −1000이 이 경우다."
+        + (f" 브리지가 거부한 경우: {', '.join(rejected)}." if rejected else ""),
+        "AC-50b 후보는 extent_apertures=False 기준이다. "
+        "이 파일들과 빔 크기에서 규칙 6이 넣은 구경은 params.ac50의 rule6_added 열에 있다.",
+        "AC-50b 기본 간격 값과 한 간격이 되지 않는 범위 행의 값은 3차 스플라인 보간을 거친다"
+        "(other_grid_planes, one_pitch_other_grid_planes). 보간만의 오차는 각 행의 interpolation_floor에 있다. "
+        "표의 한 간격 값은 보간이 없다.",
+        "params.ac50의 edge_over_peak가 큰 행은 필드가 창을 채운 저표본 평면이다"
+        "(LA1131 w0 5, 상한 512², nyquist 경고). "
+        "상태 A와 B가 같은 v1.1 경로를 지나므로 이 비교는 유효하지만 그 평면의 세기 자체는 수렴값이 아니다.",
+    ]
+    return {
+        "params": {"ac50": rows, "ac50_range": range_rows, "ac50_review": review},
+        "proposals": {
+            "ac50.max_rel_l2_bridge": proposed,
+            "ac50.max_rel_l2_bridge_measured": measured,
+            "ac50.max_rel_l2_bridge_scope": "두 경로 한 격자 간격(GridSpec dx_mm), 렌즈가 광원 zR 안, 표의 경우만",
+            "ac50.max_rel_l2_bridge_table": [[r["file"], r["w0"], r["waist"], int(r["grid"])] for r in table],
+        },
+        "notes": notes,
+        "controls": controls,
+        "checked": {
+            "w0_mm": sorted({r["w0"] for r in (*rows, *range_rows)}),
+            "waist_mm": sorted({r["waist"] for r in (*rows, *range_rows)}),
+            "n": [256, 512],
+            "files": sorted({r["file"] for r in (*rows, *range_rows)}),
+            "not_checked": "n > 512, 632.8 nm 밖의 파장, LED, 규칙 6의 구경이 있는 상태 B",
+        },
+        "summary": f"AC-50b 한 간격 측정 {measured:.2e}, 제안 {proposed:.2e}",
+        "log": f"ac50 one pitch {measured} proposal {proposed}, default pitch worst {default_all['worst_i_rel_l2']}",
+    }
+
+
+def ac50_only(cached, rev: str) -> None:
+    """Rerun the AC-50 section and rewrite it into the existing result; the rest keeps its commit's numbers."""
+    previous = common.read_result("E1a")
+    if previous is None:
+        raise SystemExit("--ac50-only needs an existing result: run the whole script first")
+    with common.cpu_slots(1):
+        section = ac50_section(cached)
+    gating = previous["params"].get("gating_from_commit") or previous["env"]["git_commit"]
+    kept = [
+        n.replace("계획 문구와 다르므로 lead 확인 필요.", RULE7_DECISION)
+        for n in previous["notes_ko"]
+        if not any(mark in n for mark in ("AC-50b", "params.ac50", "격자가 다른 평면"))
+    ]
+    fields = ("name", "value", "limit", "op", "case", "unit", "note")
+    common.write_result(
+        "E1a",
+        previous["verdict"],
+        previous["summary_ko"].split(", AC-50b")[0] + ", " + section["summary"],
+        [common.Criterion(**{f: c[f] for f in fields}) for c in previous["criteria"]],
+        recovery=previous["recovery"],
+        proposals=section["proposals"],
+        negative_controls=[c for c in previous["negative_controls"] if not c["name"].startswith("AC-50")]
+        + section["controls"],
+        checked_range={
+            **{k: v for k, v in previous["checked_range"].items() if k != "ac50_waist_mm"},
+            "ac50": section["checked"],
+        },
+        timing=previous["timing"],
+        params={**previous["params"], **section["params"], "gating_from_commit": gating},
+        notes_ko=[
+            *kept,
+            f"AC-50b 절만 {rev[:7]}에서 다시 쟀다. 나머지 수치는 {gating[:7]}의 측정값이다.",
+            *section["notes"],
+        ],
+    )
+    for c in section["controls"]:
+        print("ok  " if c["ok"] else "FAIL", c["name"], "|", c["observed"])
+    print(section["log"])
 
 
 # ---- the three bridge findings of E1h, measured again -------------------------------------------------------------
@@ -965,6 +1214,10 @@ def main() -> None:
         value = ckpt.get(key)
         return ckpt.put(key, fn()) if value is None else value
 
+    if "--ac50-only" in sys.argv:
+        ac50_only(cached, rev)
+        return
+
     with common.cpu_slots(1):
         copy_rows = [{**c, **cached("copy", c, lambda c=c: run_copy(c))} for c in copy_cases()]
         print("copy done", flush=True)
@@ -999,10 +1252,7 @@ def main() -> None:
                 c = {"r_over_w": r_over_w, "grid": g}
                 f36_rows.append(cached("f36", c, lambda r=r_over_w, g=g: f36_case(r, g)))
         print("rule 6 done", flush=True)
-        ac50_rows = [
-            cached("ac50", c, lambda c=c: ac50_case(c["file"], c["w0"], c["waist"], c["grid"])) for c in ac50_cases()
-        ]
-        review_rows = cached("ac50_review", {}, lambda: {"rows": ac50_review_formula()})["rows"]
+        ac50 = ac50_section(cached)
         print("ac50 done", flush=True)
         scene_rows = cached("scenes", {}, scenes_against_kernel)
         print("scenes done", flush=True)
@@ -1052,29 +1302,9 @@ def main() -> None:
     criteria.append(
         common.Criterion("B′ 세기 rel L2", worst(good, "i_rel_l2"), 1e-6, "<=", case="전체", note="plan 311")
     )
-    negative.append(
-        {
-            "name": "AC-50 추정기: 세기에 격자 간격 비의 −2승을 곱함 (리뷰 스크립트의 인자, LA1131 w0 1, waist −100)",
-            "expected": "간격 차 2.03e-4의 두 배만큼 값이 커짐",
-            "observed": ", ".join(
-                f"s={r['s']:.2f}: {r['with_ratio_factor']:.3e} (없으면 {r['without_factor']:.3e})"
-                for r in review_rows
-                if r["waist"] == -100.0
-            ),
-            "ok": all(r["with_ratio_factor"] > 3.0 * r["without_factor"] for r in review_rows if r["waist"] == -100.0),
-        }
-    )
+    negative += ac50["controls"]
     controls_ok = all(c["ok"] for c in negative)
-
-    ac50_ok = [r for r in ac50_rows if "worst_i_rel_l2" in r]
-    measured = max(r["worst_i_rel_l2"] for r in ac50_ok)
-    proposed = round_up(1.5 * measured)
-    unclipped = max(r["worst_i_rel_l2"] for r in ac50_ok if r["file"] != "45-089")
-    proposals = {
-        "ac50.max_rel_l2_bridge": proposed,
-        "ac50.max_rel_l2_bridge_measured": measured,
-        "ac50.max_rel_l2_bridge_without_hard_clip": round_up(1.5 * unclipped),
-    }
+    proposals = ac50["proposals"]
 
     recomposed = {"split": split_rows, "entry": entry_rows, "reverse": reverse_rows, "builtin": builtin_rows}
     recomposed_worst = {
@@ -1106,7 +1336,7 @@ def main() -> None:
         f"브리지 재구성: frame {max(c.value for c in criteria if c.name == 'frame'):.1e} mm, "
         f"주광선 OPL {max(c.value for c in criteria if c.name == '주광선 OPL'):.1e} mm, "
         f"복소 u {max(c.value for c in criteria if c.name == '복소 u rel L2'):.1e} (한도 1e-11, 1e-9, 1e-6), "
-        f"AC-50b 후보 측정 {measured:.2e}"
+        f"{ac50['summary']}"
     )
     notes = [
         "규칙 3이 정방향 구간을 복사하므로 판정 행은 거의 복사 시험이다. "
@@ -1116,22 +1346,10 @@ def main() -> None:
         "분석 구간과 input_field를 모두 돌렸다.",
         "규칙 6: 알려진 범위가 없는 면(§3.1의 3w 대체값)에는 구경을 넣지 않는다. "
         "3w는 실제 가장자리가 아니기 때문이다(lead 결정, 2026-11-04).",
-        "계획 310의 AC-50b 수치 4.06e-4(LA1131 w0 1, waist −100)는 재현되지만 리뷰 스크립트의 ratio**-2 인자 때문이다"
-        f"(params.ac50_review). 그 인자 없이는 {max(r['without_factor'] for r in review_rows):.2e}이고, "
-        "|u|²는 이미 밀도라 "
-        "인자가 필요 없다(전력 차 ≤ 3e-7). 계획 수치를 측정값으로 고쳐야 한다.",
-        f"AC-50b 최악은 45-089({measured:.2e})이다. 1 mm 빔이 구경 r = 1.25 mm에 4.5 % 잘리는 hard edge가 격자 간격에 "
-        f"민감해서다. 이 경우를 빼면 {unclipped:.2e}. 제안은 측정 × 1.5.",
-        "AC-50b 후보는 extent_apertures=False 기준이다. "
-        "이 파일들과 빔 크기에서 규칙 6이 넣은 구경은 params.ac50의 rule6_added 열에 있다.",
-        "격자가 다른 평면의 세기 rel L2는 3차 스플라인 보간을 거친 값이다(other_grid_planes). "
-        "보간만의 오차는 각 행의 interpolation_floor에 있다.",
-        "params.ac50의 edge_over_peak가 큰 행은 필드가 창을 채운 저표본 평면이다"
-        "(LA1131 w0 5, 상한 512², nyquist 경고). "
-        "상태 A와 B가 같은 v1.1 경로를 지나므로 이 비교는 유효하지만 그 평면의 세기 자체는 수렴값이 아니다.",
+        *ac50["notes"],
         "규칙 7 추가: 축 위 발광점의 축 광선이 접힌 경로의 stop 중심을 지나면 앵커를 stop으로 쓴다. "
         "같은 광선인데 조준 잔차가 없다(S-L-B에서 조준은 콜리메이터에 h = 9.6e-10 mm를 남겨 문턱 1e-12에 걸렸다). "
-        "계획 문구와 다르므로 lead 확인 필요.",
+        + RULE7_DECISION,
         "규칙 6 해석: LED의 w는 파이프라인 pilot(원뿔 전체, 3θ·r)이 아니라 1/e² 반경 r·tan θ다. "
         "그래야 5w로 만든 부품에 구경이 안 붙는다(lead 결정, 2026-11-04).",
         "E1h가 찾은 브리지 결함 3건을 고쳤다(params.e1h_findings, 고치기 전 값을 함께 잰다): "
@@ -1152,7 +1370,7 @@ def main() -> None:
         },
         "grid": ["256² (상한 512²)", "512² (상한 2048²)"],
         "w0_mm": [1.0, 2.0, 5.0],
-        "ac50_waist_mm": [0.0, -10.0, -20.0, -100.0],
+        "ac50": ac50["checked"],
         "recomposed": {
             "split": "면마다 별도 요소, 256²",
             "entry": {"dx": 0.3, "dy": -0.2, "tx": 1.0, "ty": -0.5, "tz": 17.0},
@@ -1187,8 +1405,7 @@ def main() -> None:
         "recomposed_worst": recomposed_worst,
         "f35": f35_rows,
         "f36": f36_rows,
-        "ac50": ac50_rows,
-        "ac50_review": review_rows,
+        **ac50["params"],
         "scenes_vs_kernel": scene_rows,
         "e1h_findings": e1h_rows,
     }
@@ -1212,7 +1429,7 @@ def main() -> None:
     print("recomposed", recomposed_worst)
     print("f35", f35_rows)
     print("f36", f36_rows)
-    print("ac50 worst", measured, "proposal", proposed, "without the hard clip", unclipped)
+    print(ac50["log"])
     print("scenes", scene_rows)
     print("e1h findings", e1h_rows)
 
