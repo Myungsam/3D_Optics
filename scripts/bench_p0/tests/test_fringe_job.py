@@ -367,10 +367,12 @@ class _FakeRecord:
         return {"official": True, **extra}
 
 
-def _run_timed(monkeypatch: pytest.MonkeyPatch, ms: float, *, official: bool = True) -> dict:
+def _run_timed(
+    monkeypatch: pytest.MonkeyPatch, ms: float, *, official: bool = True, name: str = "S-L", seen: list | None = None
+) -> dict:
     """``run_timed`` of one case with the clock, the job and the files replaced: what it would have written."""
     entry = {
-        "label": e2.scene_cases("S-L")[0].label,
+        "label": e2.scene_cases(name)[0].label,
         "final": JobConfig(field_n=128, det_n=128, surface_model="straight").key(),
         "final_row": {},
         "final_commit": "abc",
@@ -393,9 +395,23 @@ def _run_timed(monkeypatch: pytest.MonkeyPatch, ms: float, *, official: bool = T
     monkeypatch.setattr(common, "write_result", write)
     monkeypatch.setattr(e2, "load_detail", lambda name: {"cases": [entry], "l5": {}})
     monkeypatch.setattr(e2, "job_changes_since", lambda commit: [])
-    monkeypatch.setattr(e2, "run_scene", lambda scene, config: stub)
-    e2.run_timed("S-L", None)
+    monkeypatch.setattr(
+        e2, "run_scene", lambda scene, config: (seen.append(config) if seen is not None else None, stub)[1]
+    )
+    e2.run_timed(name, None)
     return written
+
+
+def test_s_l_b_is_timed_on_one_worker_and_says_why(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every wavelength is a build, which holds the GIL: 4 workers read 70.6 s, 1 reads 28 s, the same bits."""
+    seen: list = []
+    written = _run_timed(monkeypatch, 30e3, name="S-L-B", seen=seen)
+    assert [config.workers for config in seen] == [1] * e2.TIMED_RUNS
+    assert any("작업자 1개" in note for note in written["notes_ko"])
+    seen.clear()
+    written = _run_timed(monkeypatch, 30e3, seen=seen)
+    assert [config.workers for config in seen] == [None] * e2.TIMED_RUNS  # everywhere else the job's own default
+    assert not any("작업자 1개" in note for note in written["notes_ko"])
 
 
 def test_an_official_run_past_60_s_goes_to_the_user_with_the_table(monkeypatch: pytest.MonkeyPatch) -> None:

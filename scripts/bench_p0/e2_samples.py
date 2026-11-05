@@ -128,6 +128,14 @@ REV_BY_SCENE = {"S-LI": "e2-3"}  # a scene whose numbers moved alone: EmitterFie
 EXTRAS = ("S-EV", "S-W", "S-LI", "S-EV-lowtilt", "S-W-lowtilt", "S-L-AL", "S-ML")
 REF_N = 64  # reference grid; every detector grid here is a multiple, so pixels coincide
 TIMED_RUNS = 5
+TIMED_WORKERS = {  # job threads when --workers gives none, and why. The budget caps threads; it does not ask for them
+    "S-L-B": (
+        1,
+        "공식 시간은 작업자 1개로 잰다. 모든 파장이 build이고 build는 GIL을 잡아 스레드 풀이 오히려 느리다. "
+        "작업자 4개는 첫 공식 실행에서 최대 70.6 s(55950f0), 같은 PC의 단발 비교에서 1개 28 s, 2개 29 s, 4개 50 s이고 "
+        "지도 비트는 모두 같다.",
+    ),
+}
 TIMED_TABLE = "공식 측정, 프레임별 5회 최대:"
 LIMIT_S = 60.0
 LIMIT_I = 5e-3
@@ -1599,6 +1607,9 @@ def run_timed(name: str, workers: int | None) -> None:
         raise SystemExit(f"{name}: an official run refuses this result: " + "; ".join(refusals))
     for text in refusals:
         print(f"  not official, going on: {text}", flush=True)
+    forced = TIMED_WORKERS.get(name)
+    if workers is None and forced:
+        workers = forced[0]
     cases = {c.label: c for c in scene_cases(name)}
     per_case: list[dict[str, Any]] = []
     with common.timed_section() as rec, common.cpu_slots(1):
@@ -1649,6 +1660,8 @@ def run_timed(name: str, workers: int | None) -> None:
         f"{name}: 최종 조합 시간 측정 ({'공식' if common.official() else '잠정'}), 최악 {worst['max_ms'] / 1e3:.1f} s"
     )
     notes = prior.get("notes_ko", [])
+    if forced and forced[1] not in notes:
+        notes = [*notes, forced[1]]
     if verdict == "사용자 보고":
         missed = "60 s 불가, " if worst["max_ms"] / 1e3 > LIMIT_S else ""
         summary += f". {missed}기준 미달: {', '.join(failed)}. 표는 timing.per_case와 notes_ko"
