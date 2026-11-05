@@ -1,5 +1,10 @@
 {
   "constants": {
+    "ac24.path_power_min": {
+      "from": "row:AC-24",
+      "status": "plan",
+      "value": 0.001
+    },
     "ac25.bracket_bins": {
       "from": "E6",
       "status": "proposed",
@@ -208,6 +213,11 @@
       "from": "E2x.answers",
       "status": "proposed",
       "value": "S-EV-lowtilt"
+    },
+    "ac35.tol_abs_peak_um": {
+      "from": "section:6.5",
+      "status": "plan",
+      "value": 1.0
     },
     "ac36.power_a_gating_scene": {
       "from": "E1e",
@@ -1020,6 +1030,11 @@
       "status": "proposed",
       "value": "T0"
     },
+    "ac38.stop_debounce_ms": {
+      "from": "row:AC-38",
+      "status": "plan",
+      "value": 100
+    },
     "ac38.t0_geometric_limit": {
       "from": "E3",
       "reason": "p0-v-preview: doesn't stand",
@@ -1238,11 +1253,17 @@
       "value": 1e-06
     }
   },
+  "data": {
+    "tests/data/bench_v11_golden.npz": "2babbb68ed9681764a9d6d45893999553b01d4a978797a83ec66ff82e73780bb",
+    "tests/data/gpu_reference.npz": "f14e0b31ae9ff7977e24184892c68ff35d1a04d0edc243076e8fabb5a04db486"
+  },
   "decisions": [],
   "recipe": {
-    "constants": "proposals acNN.* (NN = 24..63) of scripts/bench_p0/results/*.json without *.detail.json: value as stored, from = file name without .json, status proposed or not_adopted (with a reason)",
+    "constants": "proposals acNN.* (NN = 24..63) of scripts/bench_p0/results/*.json without *.detail.json: value as stored, from = file name without .json, status proposed or not_adopted (with a reason); status plan: the number PLAN_CONSTANTS reads from the quoted plan text, from = the row or section that states it",
+    "data": "sha256 of the raw bytes of each file, no line-ending folding",
+    "decisions": "sha256 = what the decision covers: the sha256 of the row or section text as locked, or for a constant the sha256 of its value as JSON text (sorted keys, integral floats as ints)",
     "rows": "the plan line that starts '| AC-NN |' (AC-24..63), verbatim; sha256 of its UTF-8 text after folding CRLF and CR to LF",
-    "sections": "plan lines from a '### 6.x' heading to the next heading of level 1-3 (fences respected), without trailing blank lines and '---' rules, joined with LF; sha256 as for rows"
+    "sections": "plan lines from a '### 3.3' or '### 6.x' heading to the next heading of level 1-3 (fences respected), for 7.scenes from the '## 7.' heading to the AC table header '| AC |'; without trailing blank lines and '---' rules, joined with LF; sha256 as for rows"
   },
   "rows": {
     "AC-24": {
@@ -1408,6 +1429,10 @@
   },
   "schema": 1,
   "sections": {
+    "3.3": {
+      "sha256": "971be36326197762f0553e80d8172b24a14ffdceaf3a9b2cc6be3e2e2e5ea767",
+      "text": "### 3.3 두 팔의 합 (`coherence/compose.py`)\n\n계약이 금지한 것은 서로 다른 frame의 `Field` 덧셈이다(`wave_types.py:39-41`). 이 모듈은 **검출면 점의 complex128 배열**을 더한다. 계약 문서에 추가(v1.16).\n\n**공통 평면 = 검출면.** 팔 frame 지역 좌표 `(ξ, η, ζ) = F_a⁻¹ · P_ij`(f64).\n\n```text\nU_a(P; σ, c) = c_a(σ) · √cos θ_a · û_a(ξ′, η′) · exp(−i·2πσ·[n·G_a(ξ, η, ζ) + OPL_a(σ)])\nI(P)         = Σ_c w_c Σ_σ w_σ |Σ_a U_a|²\n```\n\n| 항 | 정의 |\n|----|------|\n| `û_a` | 잔차 `f.u`를 (ξ′, η′)에서 보간. 창 밖 0. `sphere_exact`는 광선을 따라 `ξ′ = ξ·R/(R+ζ)`, 나머지는 `ξ′ = ξ` |\n| `G_a` | 기준 표면까지의 기하 경로(아래 표). **`ref_Q`, `ref_R`, frame이 λ에 따라 변하므로 유리 뒤에서는 λ 의존**(F26). 공기 팔은 약한 의존 |\n| `OPL_a(σ)` | `PathPhase`: 조밀 σ마다 f64 `trace`의 `opl[-1, 0]`. 공통 기준면에서 측정 |\n| `c_a(σ)` | 분할 계수·Fresnel의 곱. M1은 이상 분할기 `r = i√R`, `t = √T` |\n| `√cos θ_a` | 주광선과 검출면 법선 사이 각 |\n\n| 표현 | `G_a(ξ, η, ζ)` |\n|------|----------------|\n| `plane` | `ζ` |\n| `sphere_quad` | `½·rᵀ Re[(ref_Q + (ζ/n)·I)⁻¹] r / n + ζ` (자유 공간 Q′ = Q + d/n, `wave_types.py:18-20`) |\n| `sphere_exact` | `sphere_exact_phase`의 F(`wave_types.py:331`)를 `(R_x+ζ, R_y+ζ)`에서 + ζ. **`R+ζ = 0`이면 `:346`이 예외를 던지므로** 그 픽셀 줄을 `plane` 경로로 처리하고 경고 `near_caustic`. |\n| `pupil_dc` | 발생 안 함(`pipeline.py:184`) |\n\n**잔차의 ζ 전파**: `ε_ζ = k0·n·ζ_max·θ_res²/2 > 0.05 rad`이면 ζ 구간마다 `propagator.asm`. 구간 > 8이면 `fringe_tilt_steep`.\n\n**공통 위상 기준**: 레이저는 waist면. `OPL_a = OPL_chief(s0→검출면) + n0·(s0 − waist_s)`(`pipeline.py:1422`). **분석 구간 없이** `input_field`만 쓴다(F5, `pipeline.py:1091-1092`). 입력은 Gouy 위상을 곱한 TEM00(`sources/gsm_pipeline.py:251` `_gauss_mode`를 공개 이름으로). LED·점광원은 발광면 기준, 발광점은 `led_section.point_field`(:218)를 `replay`.\n\n**OPD 지도**: 쌍 (a, b)의 픽셀별 기하 OPD `Δ_ab(P; σ_K) = n·(G_a − G_b)`를 성긴 노드 σ_K마다 계산한다. 공기 팔은 사실상 λ 무관이고 이 분리가 L3의 근거다. 유리가 있으면 조건부다(L3).\n\n#### 표본 규칙 (값이 아니라 규칙, 확인 범위 F17, F17a, F28~F33)\n\n**스펙트럼**: 균일 σ 사다리꼴. `w_σ ∝ S_λ(1/σ)·λ²`, 범위 σ₀ ± 4.5 s_σ, **`δσ ≤ 1/(D_max + 3·Δ_FWHM)`**. 띠가 유리 유효 범위를 넘으면 잘라서 재정규화하고 경고한다(`GlassRangeError` 방지).\n- **`D_max = max_{a,b,P,e,σ} |d/dσ[σ·(OPL_ab(σ) + Δ_ab(P))]|`**, 스캔점(프레임)마다 계산한다. 발광점 e까지 최대화한다(a = 1 mm, f = 50 mm, d = 8 mm이면 α·d = 80 µm 추가). 곧 검출면 OPD 범위 + 군지연 퍼짐 + 중심 오프셋 + 발광점 항이다. **결맞음 창 때문에 `D_max ≤ 2·D_spread + 6Δ_FWHM`로 묶인다**(F32).\n- `N_σ = ⌈9·s_σ·(D_max + 3Δ_FWHM)⌉ + 1`(s_σ는 파수 표준편차, 띠 폭 9 s_σ). 530/30 nm에서 N = 12, 13, 14, 17, 21, 48 (D_max = 0, 3, 6, 12, 24, 90 µm, F28).\n- **`OPL_a(σ)`는 조밀하게 추적하지 않는다.** 체비쇼프 노드 K개에서 f64 주광선을 추적해 보간하고 중간점에서 위상 오차 ≤ 1e-3 rad를 확인, 넘으면 K를 두 배로(시작 6, 최대 24). F24에서 K ≤ 10이면 충분했다. LA1131 0.48 ms/λ(리뷰)로 2팔 6노드 약 6 ms. frame이 파장으로 움직이면 같은 노드로 보간한다.\n\n**결맞음 창과 창 밖 응답**: **발광점마다, 픽셀마다** 군 OPD가 `|D − D_g| > D_spread + 6Δ_FWHM` 밖이면 그 간섭항을 0으로 둔다. `D_spread`는 σ₀ 기준 **한쪽** 최대(F32). 세기 합과 같고 참값 차이 ≤ 4.1e-8(30 nm), 2.9e-6(100 nm). 중심 발광점 하나로 창을 정하면 틀린다(F33). 레이저(fwhm = 0)는 N_σ = 1이고 창이 없다.\n\n**스펙트럼 형태의 범위**: 이 규칙들은 **Gaussian 전용**이다. 계약 `Spectrum`은 Gaussian뿐이다(`source_imaging_types.py:44`). 다른 형태는 V 오차 0.176~0.55(F33). 형태를 추가하면 띠와 창을 S에서 수치로 유도해야 한다.\n\n**발광면**: 축별 균일 중점. 단일 경로(팔 하나)도 간섭항 조건만 빠지고 같게 정의한다.\n- **정의**: `u_i = a_i·max_{P,e}|∂Δ_ab/∂x_e,i|/λ_min`(**모서리 차이가 아니라 모서리에서의 기울기**, 짝수 OPD는 차이가 0, F30). `S_i` = 양 모서리 발광점 광선의 검출면 위치 차(전체 폭, f64), w = 검출면 빔 반경. `w_local` = 점 하나의 지역 폭(초점면에서 작아진다). 단일 경로는 u_i = 0.\n- **규칙 (하나의 식)**:\n  ```text\n  M_quad = 3    if u ≤ 0.05 and S/w ≤ 0.2\n           5    elif u ≤ 0.2 and S/w ≤ 0.5\n           15   otherwise\n  M = max( M_quad,\n           ⌈2·a·max|∂ξ_det/∂x_e|/w_local⌉,\n           ⌈18√u⌉ and ⌈2u⌉ + 1   only if u > 0.2,\n           ⌈3S/w⌉                only if S/w > 0.5 )\n  ```\n- **확인 범위**: u = 0.25~300(F29), S/w = 0.2~50에서 최악 rel L2 3.4e-3(하한 15 포함, 리뷰). 하한이 없으면 S/w 0.6, M = 2: 1.2e-2, S/w 1, M = 3: 1.2e-2, S/w 2, M = 6: 6.3e-3으로 5e-3을 넘는다. L4도 이 식을 따른다. E2가 여유를 확인한다.\n\n**상한**: `[ac38].m_cap = 161`/축(u = 80, |sinc| 포락선 ≤ 0.004 = 허용 하한), `[ac38].emitter_cap = 4096`. 간섭항 조건이 상한을 넘으면 **그 축의 간섭항을 0으로 두어**(되돌아오는 가짜 대비를 막음) 배지 \"표본 부족\"을 건다. 경고 `coherence_undersampled`, `FringeResult.undersampled = True`. 빔 이동·결상 조건이 상한을 넘으면 세기가 틀리므로 그대로 배지 + 경고만 내고 값을 믿을 수 없음을 표시한다. L5가 통과된 경우 그쪽으로 넘어간다.\n\n**구적 선택 기록**: Gauss–Hermite, 무작위 지터는 쓰지 않는다(F15, F17b). 합성은 쌍별 상호항 `Σ w U_a U_b*`를 `FringeResult.mutual`로 내보낸다(무늬 없는 장면의 V 측정, §6.2). 사용자가 지정한 표본이 규칙보다 작아도 경고한다.\n\n#### 검출 격자와 Nyquist (F21)\n\n`fringe_aliased` 판정은 주광선 각도가 아니라 **픽셀별 위상 기울기 차**로 한다. 양쪽 팔 세기가 최대의 1e-3 이상인 곳만 본다.\n- 기준 위상: `2πσ_max·|∇Δ_ab(P)|`는 해석식 미분(접힘 없음).\n- 잔차 위상: **필드 픽셀 간격의 국소 차분** `arg(û(i+1)·û(i)*)`을 팔마다 구해 더한다(33×33 격자 위의 위상을 빼면 접힌다).\n- 평가 위치: 33×33 지점의 필드 픽셀 이웃. **중심 발광점과 발광면 네 모서리에서** 각각.\n- 조건: `max s_ab·max(dx, dy) ≤ π/2`(무늬당 4 px). 넘으면 자동 격자를 늘리고(최대 `GRID_N_MAX` 2048), 그래도 넘으면 경고. 시험: R = 100 mm vs 평면 팔(F21, 2048²에서 1.80 px → 경고), 큰 발광면 모서리에서만 넘는 장면.\n\n#### 가속 단계\n\n각 단계는 브루트포스 대비 `|I|` rel L2 ≤ 5e-3 + 해석 기준 ±2 %로 고정한다. **브루트포스 비교 장면에 S-TS를 반드시 포함한다.**\n\n| 단계 | 내용 | 비고 |\n|------|------|------|\n| L0 | 전부 replay + 전부 합성 | 기준 |\n| L1 | 조밀 위상 + 성긴 포락선: `û`, `G_a`는 N_env개 노드에서, `OPL_a`는 체비쇼프 보간으로 조밀 σ | **S-TS에서 그대로는 깨진다**: x_e = 0.5 mm, f = 50 mm, ξ = 2 mm에서 FWHM 밴드에 13.4 rad, ±4.5 s_σ에 51 rad. N_env = 3이면 alias. 아래 L1′ 필요 |\n| L1′ | 발광점 기울기 제거 후 보간: `û_{a,e} = û′·exp(−i2π(σ−σ_K)·τ_{a,e}(ξ, η))`, τ는 발광점 주광선의 f64 추적과 선형·2차 맞춤 | E2가 잔차 측정 |\n| L2 | 보간 가중치 캐시(`InterpMap`): 같은 frame이면 재사용. F19 | frame이 파장마다 움직이면(프리즘) 무효 |\n| L3 | **carrier 없는 LUT**: `Γ̃_ab(Δ) = Σ_σ w_σ c_a c_b* exp(−i2πσ·OPL_ab(σ) − i2π(σ−σ₀)Δ)`, 격자 Δ_FWHM/16, 선형 보간(F27: ≤ 0.0027, 3차 선택). carrier `exp(−i2πσ₀Δ)`는 픽셀에서 해석식으로 곱한다. **N_env 노드마다 LUT 하나**. 유리·렌즈 팔에서 `2πσ·|Δ_ab(P;σ) − Δ_ab(P;σ_K)|`이 띠 안 픽셀에서 0.05 rad를 넘으면(F26: LA1131 1.8 rad) 노드를 늘리고, 노드 ≥ N_σ/2면 **L3를 끄고** 직접 합 | 픽셀당 N_σ회 → 1회 보간 |\n| L4 | 축별 적응 M: §3.3 식의 `M_quad` 3, 5 조건을 만족하는 축만 | 규칙 위반 불가, E2 확인 |\n| L5 | (예비, 측정 조건부) 등평면 근사: `û_{a,e}(x) ≈ û_{a,0}(x − J·x_e)`, 해석적 기울기. `sources/led_section`의 J_eff와 같은 방식 | 오차 측정 후 허용 |\n| L6 | (예비) 성긴 검출 격자 + 포락선만 상향, 무늬는 LUT로 고해상도 | |\n\n**진행**: `FringeAccumulator`(`source_imaging_types.py:135`). 중심 발광점·중심 파장부터. `ProgressKind`에 `\"fringe\"`(`engine_api.py:55`), `_JOB_NAME`(`gui/status_panel.py:25`). 스레드 예산 4 + 4 고정(`engine/scheduler.py:84`).\n\n**미리보기**: T1 = 파동 256², 중심 발광점·중심 파장 빌드, 두 팔 병렬. T0 = 광선 OPD 지도(2팔 × 64² = 8,192 f64 광선 ÷ 0.4 M rays/s ≈ 20 ms, 추정), 배지 \"미리보기(광선 OPD)\". E3이 선택. 둘 다 시간 대비는 표본 규칙의 LUT를 쓴다. **공간 대비도 반영한다**: 중심 발광점만 쓰면 큰 u에서 V ≈ 1이 되어 원칙 3을 어기므로 간섭항에 픽셀별 `sinc(u_x(P))·sinc(u_y(P))`를 곱하고(균일 직사각형 등평면 근사), 배지에 \"공간 대비 근사\"를 쓴다. S-S에서 완성의 면적 적분 V(§6.4)와 ±0.05 이내를 시험한다. 예산: S-D 포함(E3), `OPL_a`는 체비쇼프."
+    },
     "6.1": {
       "sha256": "f9f34f43599bcb0f473f92ad2a91e25e41e699ddc79bd457f04956f411a4684a",
       "text": "### 6.1 무늬 간격 (AC-31)\n두 평면파, 검출면 법선과의 각 θ₁, θ₂(같은 면): `Λ = λ/(n·|sin θ₁ − sin θ₂|)`. 대칭이면 `λ/(2n sin(θ/2))`(spec 기준식). 거울 기울기 α: θ = 2α, 대칭이면 `λ/(2 sin α)`. **MZ는 45° 거울을 z축(MZ 평면 법선)으로 기울인다**(α = 1 mrad, 0.6328 µm: Λ = 316.4 µm. 면내 축이면 447.5 µm, F40). 가정: 평면파(zR ≫ 경로). 비대칭은 일반식. 측정: ≥ 5무늬면 2-D FFT 최대 보간(≥ 4 px/무늬), 그보다 적으면 복조 위상의 선형 맞춤."
@@ -1459,6 +1484,10 @@
     "6.9": {
       "sha256": "5564b4677923924e7228d0dc9f194d053b0bb074a743b59286219da64cdf88f9",
       "text": "### 6.9 산란 (AC-44)\nLambertian: `cos²θ ~ U(0,1)`, `E[cos θ] = 2/3`, N = 1e6, KS p > 0.01. Gaussian: `tan θ_x ~ N(0, σ²)`, 폭 ±1 %. 시드 고정, CPU·GPU 각각."
+    },
+    "7.scenes": {
+      "sha256": "5a14f53fc6a3e1cee9e200344bab17bac4b023fac80f399115ceb578853171e5",
+      "text": "## 7. 추적표와 합격 조건\n\n**기준 장면** (`tests/data/bench_scenes.py`, P0는 순수 데이터). 모두 Fresnel 끔. 반경은 빔이 잘리지 않게 `≥ 5w`, 45° 면은 ×√2 + 이동량. 검출면은 ±3w 이상. 좌표 단위 mm.\n\n**S-Mich**: 소스 +z, BS(0,0,0) 45°(법선 (0,−1,1)/√2), M1(0,100,0) 법선 −y, M2(0,0,100) 법선 −z, 검출면 D(0,−50,0) 법선 +y. 레이저 waist (0,0,−50).\n**S-MZ**: 소스 +x, 레이저 waist (−50,0,0). `BS1(0,0,0), M_A(L,0,0), M_B(0,L,0), BS2(L,L,0)`, 법선 45°(xy 평면), L = 100. 출력: D1(L+50, L, 0) 법선 −x, D2(L, L+50, 0) 법선 −y. 기울임은 z축.\n**광대역·LED 공통 시준기**: 발광면 → 이상 렌즈 f = 100(반경 ≥ 5w), 발광면과 렌즈 간격 f, 렌즈는 소스 앞 50 mm(S-Mich: 발광면 (0,0,−150), 렌즈 (0,0,−50)).\n\n| 장면 | 구성 | 광원 | 부품 반경 | 검출면 | 검출 격자 | 필드 격자 | V 측정 |\n|------|------|------|-----------|--------|-----------|-----------|--------|\n| **S-Mich-L** α = 0.1 | S-Mich, M1 기움 | 0.6328 µm, w0 8 mm | BS 57, M 40 | ±24 | 256² | 256² | 복조 |\n| S-Mich-L α = 0.25 | | w0 3.2 mm | BS 23, M 16 | ±10 | 256² | 256² | 복조 |\n| S-Mich-L α = 0.5, 1, 2 | | w0 2 mm | BS 15, M 10 | ±6 | 512² (Λ 158 µm에 4 px) | 256² | 복조 |\n| **S-MZ-L** α 동일 | S-MZ, M_B z축 기움. R₁·R₂ 변형은 AC-32 | S-Mich-L과 같음 | BS, M: 15(α ≥ 0.5) | ±6 | 512² | 256² | 복조 |\n| **S-T** | S-Mich + 시준기, M1 기움 α | 530/30 nm, 점, Gaussian θ = 0.02 rad(w 2 mm) | BS 15, M 10, 렌즈 10 | ±6 | 512² | 256² | 복조, 픽셀별 |\n| **S-S** | S-MZ + 시준기, M_A +x로 d | 0.2 × 0.2 mm(원거리 1 × 1), 0.53 µm, w 2 mm | M, BS 19, 렌즈 19 | ±8(원거리 ±9.5, §6.4 덮개) | 256² | 256², 원거리 512² | 면적 V, 픽셀 V, 세기 |\n| **S-D** | S-T + N-BK7 판: M2 팔 (0,0,50), 법선 z, 판 두께 L/2(왕복 L), L = 1, 2, 5, 10. M1을 Δ_peak/2 옮겨 균형 | S-T | S-T + 판 12.7 | ±6 | 512² | 256² | 복조, 픽셀별 |\n| **S-L** | S-MZ L = 250. A 팔 M_A 뒤 +y 구간에 LA1131 2장 4f(볼록면 마주봄, 간격 2·EFL 보정), B 팔 공기. 필요 시 M_B 기움 | 0.6328 µm, w0 1 mm | 렌즈 12.7, M, BS 8 | ±3 | 256² | 512² | `mutual` |\n| **S-L-AL** | S-L, L = 500, AL100200G 2장 4f. **볼록면이 평행광 쪽(평면끼리 마주봄, 설계 방향)**. 볼록면 마주봄은 V ≈ 0.81, 1.9 px/무늬, r/w 4.68이라 비게이트 스트레스로만 | w0 5 mm | 렌즈 자체, M, BS 36 | ±15 | 256² | 512² | `mutual` |\n| **S-ML** | S-Mich, M1 팔에 LA1131(볼록면 BS 쪽, (0,50,0)), M1을 그 파장의 초점(BFL, 0.6328 µm에서 46.467 mm. 46.3은 587.6 nm 공칭)에 두어 왕복 | 0.6328 µm, w0 1 mm | BS 8, M 8, 렌즈 12.7 | ±3 | 256² | 512² | `mutual` |\n| **S-L-B** | S-L + 시준기 + **B 팔 트롬본 Δ_t = 2.933 mm**(군 OPD 5.866 mm 상쇄, F40), 양 팔 고정 트롬본 H = 30(§6.4b와 같은 형태, L = 250에 맞춰 좌표 이동) | 530/30 nm, 점, w 1 mm | 렌즈 12.7, M·T·BS 8 | ±3 | 256² | 512² | `mutual` |\n| **S-TS** | §6.4b 트롬본 MZ + 시준기 | 0.2 × 0.2 mm, 530/30 nm, w 2 mm | M, T, BS 17, 렌즈 17 | ±8(§6.4 덮개) | 256² | 256² | 면적 적분 `mutual`, 4-step |\n| **S-EV** (짝수 OPD, F30) | S-Mich + 시준기 f = 50(발광면 (0,0,−100), 렌즈 (0,0,−50)), **M1을 +y로 0.6 mm**(OPD 1.2 mm, 전단 없음) | 2 × 0.01 mm(긴 축 x), 0.53 µm, Gaussian θ = 0.04 rad(w 2 mm) | BS 18, M 12, 렌즈 12 | ±13(S = 10 mm, `c_e = x_e(1 − L/f)`, L = 300) | 256² | **2048²**(§6.4 입력 기울기 규칙: 256²는 k·α·dx = 11.1 rad. 이동한 빔까지 담는 창 ±10 mm에서는 2048²도 2.32 rad, N ≥ 3027이라 replay로 불가). 저기울기 변형 **S-EV′**(a = 1 mm, f = 100, w = 0.4 mm, S = 2 mm, OPD 19.2 mm, 같은 위상·S/w, 256². 기준 V: 이동 포함 Gaussian 0.681, 위상만 0.6854) | 면적 V 0.6854, 픽셀 V(중심 0.9875, 세기 가중 평균 0.888), 세기 |\n| **S-W** (균형, 빔 이동만) | S-EV에서 M1 오프셋 0(OPD 0, u = 0) | S-EV | S-EV | ±13(S/w = 5) | 256² | **2048²**, 저기울기 변형 **S-W′**(S-EV′에서 OPD 0, 256²) | 세기: 규칙 M = 15, rel L2 ≤ 5e-3. 음성 대조 M = 3: 0.27 |\n| **S-LI** (LED 결상 + 균형 Michelson) | S-Mich(M1 = M2 = 100), 발광면 (0,0,−150), **공통 이상 렌즈 f = 200을 (0,−50,0)**, 검출면 (0,−450,0)(1:1 결상, 경로 400 + 400 mm) | 0.1 × 0.1 mm, 0.53 µm, Gaussian θ = 0.01 rad(렌즈에서 w 4 mm), 점 상 크기 w_local = 16.9 µm, S/w = 5.9 | BS 27(되돌아올 때 w = 3.5 mm), M 15, 렌즈 20 | ±0.15 | 256²(1.17 µm, 점 상에 14 px) | 256² | 세기 비교. 규칙 M = 18 × 18. **기준: 브루트포스 M = 36 × 36(규칙의 2배)**, 교차 확인 해석식 `rect ⊗ exp(−2r²/w_local²)` |"
     }
   }
 }
