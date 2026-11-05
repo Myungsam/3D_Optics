@@ -4593,14 +4593,17 @@
     "wall_s": 813.7156992000528
    },
    "chosen": {
-    "det_n": 256
+    "det_n": 256,
+    "l5": true
    },
    "final": {
+    "l5_j_scale": 1.0,
     "field_n": 512,
     "det_n": 256,
     "levels": [
      "L2",
-     "L4"
+     "L4",
+     "L5"
     ],
     "delta_sigma_div": 1.0,
     "n_sigma": null,
@@ -4615,11 +4618,13 @@
    },
    "final_row": {
     "config": {
+     "l5_j_scale": 1.0,
      "field_n": 512,
      "det_n": 256,
      "levels": [
       "L2",
-      "L4"
+      "L4",
+      "L5"
      ],
      "delta_sigma_div": 1.0,
      "n_sigma": null,
@@ -4664,46 +4669,46 @@
     "d_max": {},
     "field_tilt_rad": 1.3911522008380532,
     "field_dx_mm": 0.02346932743179381,
-    "n_replays": 3000,
+    "n_replays": 0,
     "n_builds": 2,
     "seconds": {
-     "plan_paths": 0.11609520006459206,
-     "build": 0.41347390005830675,
-     "trace": 1.4745871006743982,
-     "nyquist": 0.8714256000239402,
-     "lut": 1.1998927220702171e-06,
-     "input": 32.32392899971455,
-     "replay": 141.51657920051366,
-     "compose": 70.72752030461561,
-     "total": 249.27397829992697
+     "plan_paths": 0.2551148000638932,
+     "build": 0.7984886000631377,
+     "trace": 2.6108408973086625,
+     "l5_plan": 0.6707094000885263,
+     "nyquist": 1.800558700109832,
+     "lut": 3.400025889277458e-06,
+     "l5": 25.591989098582417,
+     "compose": 19.480629202444106,
+     "total": 54.352452200022526
     },
     "warnings": {},
     "defects": [],
     "rejected": [],
     "zero_mutual": false,
     "intensity_untrusted": false,
-    "interp_hits": 3000,
+    "interp_hits": 2,
     "interp_misses": 2,
     "tau_residual_um": 0.0039000044526253897,
     "lut_rule": null,
     "score": {
-     "i_rel_l2_ref": 0.0004828600714231084,
-     "v_pixel_usage": 0.35675316437250565,
-     "v_pixel_max_err": 0.0014270126574900226,
+     "i_rel_l2_ref": 0.00048525371171303784,
+     "v_pixel_usage": 0.3566428742188274,
+     "v_pixel_max_err": 0.0014265714968753097,
      "v_pixel_n": 279,
-     "v_pixel_usage_dim": 0.35675316437250565,
-     "v_pixel_lit_max": 0.009881863969894582,
+     "v_pixel_usage_dim": 0.3566428742188274,
+     "v_pixel_lit_max": 0.009881631254574924,
      "v_pixel_lit_max_ref": 0.008466322450775372,
-     "v_area": 0.012177060314014741,
+     "v_area": 0.01217717081768171,
      "v_area_ref": 0.010421180637778986,
      "v_area_ref_1d": 0.010438319580433906,
-     "v_area_usage": 0.43896991905893873
+     "v_area_usage": 0.4389975449756809
     },
-    "wall_s": 249.27397829992697,
+    "wall_s": 54.352452200022526,
     "change": {
-     "i_rel_l2": 0.0,
-     "v_usage": 0.0,
-     "v_max_err": 0.0
+     "i_rel_l2": 3.91325696308478e-06,
+     "v_usage": 0.00031135904343193924,
+     "v_max_err": 1.245436173727757e-06
     }
    },
    "table": [
@@ -4895,9 +4900,7 @@
      "reason": "기준점과 같은 설정이라 자기 자신과 비교한다"
     }
    ],
-   "not_applicable": {
-    "final_vs_base": "최종과 기준점은 det_n만 다른 같은 작업이라 공통 픽셀이 같다. 검출면은 detector_row가 판정한다"
-   },
+   "not_applicable": {},
    "final_commit": "b35fc55000873450168978858148fe7bcbd125c5"
   },
   {
