@@ -1149,3 +1149,87 @@ def test_a_flagged_stop_further_down_still_wins_over_the_files_implicit_one() ->
     assert not isinstance(path, BridgeRejected)
     assert path.origin[path.system.stop_index].part == "B"
     assert sum(s.is_stop for s in path.system.surfaces) == 1
+
+
+# ---- AC-50b on one pitch (p0-v-bridge R1) ---------------------------------------------------------------------------
+
+
+def test_ac50_one_pitch_takes_the_grid_out_of_a_hard_clip() -> None:
+    """The verifier's refuting case at its own 256²: on two pitches 45-089 w0 1.1 reads far above the old bound; on one
+    pitch it does not, and the analysis route is still v1.1 from the first operator on, bit for bit. At 128² the same
+    case reads 8.6e-6 on two pitches, which is the discontinuity itself, so this test does not shrink the grid."""
+    row = e1a.ac50_case("45-089", 1.1, -20.0, "256")
+    assert row["worst_i_rel_l2"] > 1e-4  # the different-pitch value stays on record
+    assert row["one_pitch_i_rel_l2"] < row["worst_i_rel_l2"] / 10.0
+    assert row["one_pitch_other_grid_planes"] == 0
+    assert row["first_op_inside_rayleigh"] is True
+    assert row["analysis_moved_from_first_op"] == 0.0
+    assert row["one_pitch_vs_v11"] < row["worst_i_rel_l2"] / 10.0
+
+
+def test_ac50_one_pitch_says_when_it_cannot_hold(monkeypatch) -> None:
+    """A lens outside the source's Rayleigh range: B's first gap has a Fresnel leg with its own pitch, so ``dx_mm`` does
+    not reach the first operator and the row says so instead of claiming one pitch."""
+    monkeypatch.setitem(e1a.GRIDS, "256", GridSpec(n=128, preview_n=128, n_max=256))
+    row = e1a.ac50_case("LA1131", 0.3, -1000.0, "256")
+    assert row["first_op_inside_rayleigh"] is False
+    assert row["one_pitch_other_grid_planes"] > 0
+    assert row["b_first_op_pitch_rel"] > 0.1
+
+
+def test_ac50_controls_catch_what_they_plant(monkeypatch) -> None:
+    """An amplitude error reads 2e-3, and a 0.1 % larger aperture is above the constant the table would propose."""
+    monkeypatch.setitem(e1a.GRIDS, "256", GridSpec(n=128, preview_n=128, n_max=256))
+    amplitude, aperture = e1a.ac50_planted()
+    assert amplitude == pytest.approx(2e-3, rel=0.05)
+    assert aperture > 1e-4
+
+
+def test_ac50_only_rewrites_that_section_and_nothing_else(tmp_path, monkeypatch) -> None:
+    """``--ac50-only`` through the real ``write_result``: the other criteria, controls, notes and params stay, the old
+    AC-50 proposals, controls, notes and range key go, and the result says which commit measured what."""
+    monkeypatch.setenv("OPTRAY_BENCH_RESULTS_DIR", str(tmp_path))
+    monkeypatch.setenv("OPTRAY_BENCH_QUICK", "1")
+    monkeypatch.setitem(e1a.GRIDS, "256", GridSpec(n=64, preview_n=64, n_max=128))
+    kept = common.Criterion("복소 u rel L2", 1e-7, 1e-6, "<=", case="c", note="n")
+    other = {"name": "기하 대조", "expected": "e", "observed": "o", "ok": True}
+    common.write_result(
+        "E1a",
+        "미완료",
+        "기하 통과, AC-50b 후보 측정 3.85e-04",
+        [kept],
+        proposals={"ac50.max_rel_l2_bridge": 5.8e-4, "ac50.max_rel_l2_bridge_without_hard_clip": 3.9e-5},
+        negative_controls=[other, {**other, "name": "AC-50 추정기: 옛 값"}],
+        checked_range={"grid": ["256"], "ac50_waist_mm": [0.0]},
+        params={"copy": [1], "ac50": [{"old": True}]},
+        notes_ko=[
+            "AC-50b 최악은 옛 값",
+            "격자가 다른 평면의 옛 설명",
+            "규칙 7. 계획 문구와 다르므로 lead 확인 필요.",
+            "다른 기록",
+        ],
+    )
+    gating = common.read_result("E1a")["env"]["git_commit"]
+    review = [{"waist": -100.0, "s": 25.0, "with_ratio_factor": 4e-4, "without_factor": 2e-5}]
+
+    e1a.ac50_only(lambda group, params, fn: {"rows": review} if group == "ac50_review" else fn(), "abc1234def")
+
+    out = common.read_result("E1a")
+    assert out["verdict"] == "미완료"
+    assert out["criteria"] == [kept.to_dict()]
+    assert out["summary_ko"].startswith("기하 통과, AC-50b 한 간격 측정 ")
+    names = [c["name"] for c in out["negative_controls"]]
+    assert names[0] == "기하 대조" and "AC-50 추정기: 옛 값" not in names and len(names) == 5
+    assert "ac50_waist_mm" not in out["checked_range"] and out["checked_range"]["grid"] == ["256"]
+    assert out["params"]["copy"] == [1] and out["params"]["gating_from_commit"] == gating
+    assert {"old": True} not in out["params"]["ac50"]
+    assert "ac50.max_rel_l2_bridge_without_hard_clip" not in out["proposals"]
+    assert out["proposals"]["ac50.max_rel_l2_bridge"] < 5.8e-4
+    assert out["proposals"]["ac50.max_rel_l2_bridge_table"] == [
+        ["LA1131", 1.0, -10.0, 256],
+        ["LA1131", 1.0, -100.0, 256],
+    ]
+    notes = out["notes_ko"]
+    assert "다른 기록" in notes and "AC-50b 최악은 옛 값" not in notes and "격자가 다른 평면의 옛 설명" not in notes
+    assert f"규칙 7. {e1a.RULE7_DECISION}" in notes
+    assert f"AC-50b 절만 abc1234에서 다시 쟀다. 나머지 수치는 {gating[:7]}의 측정값이다." in notes
