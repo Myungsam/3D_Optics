@@ -321,48 +321,68 @@ def arms_table() -> dict:
     return {"rows": rows}
 
 
+def _ridge(sinc_scale: float, *, squared: bool = False, w: float = 2.0) -> float:
+    """``int exp(-2 s^2 / w^2) f(s) ds / int exp(-2 s^2 / w^2) ds`` with ``f = sinc(sinc_scale s)``, or its square."""
+    s = np.linspace(-12.0 * w, 12.0 * w, 400001)
+    g = np.exp(-2.0 * s**2 / w**2)
+    f = np.sinc(sinc_scale * s)
+    return float(np.sum(g * (f * f if squared else f)) / np.sum(g))
+
+
 def zero_rule() -> dict:
     """``sampling.emitter_grid`` zeroes the interference term past the cap on the word that the true V is below the
     tolerance there. That holds for a uniform shear. Under image reversal or rotation the shear goes to 0 on a line or a
-    point: V is 1 there, and the area V may be well above the tolerance. Control: S-S at the same emitter size."""
+    point: V is 1 there, and the area V may be well above the tolerance. Plans only: a zeroed job's mutual is 0 by
+    construction, so running it would add nothing. The V here is closed form, with the walk of the beam left out:
+
+    - one axis reversed (odd arms): ``sinc(2 a y / (lam f))`` over the beam;
+    - both axes reversed (a half turn, the periscope): the square of that;
+    - axes swapped (the twist): ``sinc^2(a (y - z) / (lam f))``, a ridge along y = z.
+
+    This file's table has the same V by the emitter sum at the sizes that job can reach: 0.05286, 0.002794, 0.07304."""
+    lam_f = 0.53e-3 * 100.0
     rows = []
-    for title, scene, field_n, nx, ny in (
-        ("control: S-S far, u = 41.5, translation shear", bs.s_s(2199.5, far=True), 512, 700, 15),
-        ("odd (2,3), 0.2 mm", job.odd_scene(emitter=(0.2, 0.2)), 128, 200, 20),
-        ("odd (2,3), 1 mm", job.odd_scene(emitter=(1.0, 1.0), half=9.5, field_n=512), 512, 900, 15),
-        ("periscope (4,2), 0.2 mm", periscope_scene(emitter=(0.2, 0.2)), 128, 200, 200),
-        ("twist (3,4), 0.2 mm", twisted_scene(emitter=(0.2, 0.2)), 128, 200, 200),
-        ("twist (3,4), 0.1 mm", twisted_scene(emitter=(0.1, 0.1)), 128, 150, 150),
-    ):
-        config = JobConfig(field_n=field_n, det_n=128, surface_model="ray" if "S-S" not in title else "straight")
+    frames = (
+        ("control: S-S far, u = 41.5, translation shear", bs.s_s(2199.5, far=True), 512, None),
+        ("odd (2,3), 0.2 mm", job.odd_scene(emitter=(0.2, 0.2)), 128, _ridge(2.0 * 0.2 / lam_f)),
+        ("odd (2,3), 0.5 mm", job.odd_scene(emitter=(0.5, 0.5), half=9.5), 256, _ridge(2.0 * 0.5 / lam_f)),
+        ("odd (2,3), 1 mm", job.odd_scene(emitter=(1.0, 1.0), half=9.5, field_n=512), 512, _ridge(2.0 / lam_f)),
+        ("periscope (4,2), 0.2 mm", periscope_scene(emitter=(0.2, 0.2)), 128, _ridge(2.0 * 0.2 / lam_f) ** 2),
+        (
+            "twist (3,4), 0.05 mm",
+            twisted_scene(emitter=(0.05, 0.05)),
+            128,
+            _ridge(math.sqrt(2.0) * 0.05 / lam_f, squared=True),
+        ),
+        (
+            "twist (3,4), 0.1 mm",
+            twisted_scene(emitter=(0.1, 0.1)),
+            128,
+            _ridge(math.sqrt(2.0) * 0.1 / lam_f, squared=True),
+        ),
+        (
+            "twist (3,4), 0.2 mm",
+            twisted_scene(emitter=(0.2, 0.2)),
+            128,
+            _ridge(math.sqrt(2.0) * 0.2 / lam_f, squared=True),
+        ),
+    )
+    for title, scene, field_n, closed in frames:
+        config = JobConfig(field_n=field_n, det_n=128, surface_model="straight" if "S-S" in title else "ray")
         plan = fj.plan_job(scene, config)
         row = {
             "title": title,
             "zero_mutual": plan.zero_mutual,
             "m": list(plan.m),
+            "m_required": [plan.rule.rule_x.m_required, plan.rule.rule_y.m_required],
             "u": [plan.rule.rule_x.u, plan.rule.rule_y.u],
             "warnings": dict(plan.warnings),
+            "V_closed_form": closed,
+            "tolerance": None if closed is None else 0.02 * max(closed, 0.2),
+            "over_tolerance_if_zeroed": None if closed is None else closed > 0.02 * max(closed, 0.2),
         }
-        got = fj.run_job(plan)
-        pts = detector_points(scene, got.det)
-        step = 2
-        mom = moments(scene, pts[::step, ::step], nx, ny)
-        v_ref = mt.v_mutual(mom["m"], mom["ia"], mom["ib"])
-        total = mom["ia"] + mom["ib"]
-        lit = total >= 0.1 * float(total.max())
-        vmap = mt.v_map_from_mutual(mom["m"], mom["ia"], mom["ib"])
-        row.update(
-            {
-                "V_area_like_job": mt.v_mutual(got.mutual[(0, 1)], *got.arm_intensity) if got.mutual else 0.0,
-                "V_area_like_ref": v_ref,
-                "tolerance": 0.02 * max(v_ref, 0.2),
-                "lit_pixels_ref_V_over_0.5": int(np.count_nonzero(vmap[lit] > 0.5)),
-                "lit_pixels": int(np.count_nonzero(lit)),
-                "V_pixel_max_ref": float(np.max(vmap[lit])),
-            }
-        )
         rows.append(row)
-    return {"rows": rows}
+    return {"rows": rows, "sinc_checks": {"a = 0.2, one axis": _ridge(2.0 * 0.2 / lam_f)}}
 
 
 CHECKS = {"table": arms_table, "three": three_arms, "laser": laser, "zero": zero_rule}

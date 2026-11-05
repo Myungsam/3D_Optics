@@ -37,11 +37,23 @@ def show(obj) -> None:
 
 
 def coverage() -> dict:
-    """E2's final combination per case against ``GATED_CASES`` and ``EXTRA_CASE``: E2's own single-thread wall."""
-    out: dict = {"gated": {k: list(v) for k, v in e7.GATED_CASES.items()}, "extra": dict(e7.EXTRA_CASE), "scenes": {}}
+    """E2's final combination per case against the clock's table and ``EXTRA_CASE``: E2's own single-thread wall. The
+    gate read ``GATED_CASES`` alone until 1096bbd, which left S-S's two slowest finals out; ``clock_table`` adds each
+    scene's slowest, by position in E2's rows, so the labels are held against ``scene_cases`` here too."""
+    table = e7.clock_table()
+    out: dict = {
+        "gated_constant": {k: list(v) for k, v in e7.GATED_CASES.items()},
+        "clock_table": {k: list(v) for k, v in table.items()},
+        "extra": dict(e7.EXTRA_CASE),
+        "scenes": {},
+    }
     for name in ("S-S", "S-TS"):
         prior = common.read_result(e7.exp_name(name)) or {}
-        finals = {row["label"]: row for row in prior.get("params", {}).get("cases", [])}
+        ordered = prior.get("params", {}).get("cases", [])
+        finals = {row["label"]: row for row in ordered}
+        out[f"{name}_rows_align_with_scene_cases"] = [row["label"] for row in ordered] == [
+            case.label for case in scene_cases(name)
+        ]
         rows = []
         for case in scene_cases(name):
             row = finals.get(case.label) or {}
@@ -51,7 +63,8 @@ def coverage() -> dict:
                 {
                     "index": case.index,
                     "label": case.label,
-                    "gated": case.index in e7.GATED_CASES[name],
+                    "gated": case.index in table[name],
+                    "gated_before_1096bbd": case.index in e7.GATED_CASES[name],
                     "m": row.get("m"),
                     "field": final.get("field_n"),
                     "det": final.get("det_n"),
@@ -131,7 +144,7 @@ def logic() -> dict:
     try:
         missing = []
         for name in ("S-S", "S-TS"):
-            for case in [scene_cases(name)[i] for i in e7.GATED_CASES[name]]:
+            for case in [scene_cases(name)[i] for i in e7.clock_table()[name]]:
                 try:
                     e7.case_config(name, case)
                 except SystemExit as e:
@@ -365,7 +378,6 @@ def repro() -> dict:
     out: dict = {}
     with common.cpu_slots(1):
         keys = ("i_rel_l2", "plain_vs_pair_rel_l2", "v_max_abs_err", "v_literal_max")
-        worst = {k: 0.0 for k in keys}
         sources = {
             "Δψ = 0°": VectorSource(inserts=e7.hwp_arm_b(0.0)),
             "Δψ = 30°": VectorSource(inserts=e7.hwp_arm_b(30.0)),
@@ -373,16 +385,20 @@ def repro() -> dict:
             "원편광 쌍": VectorSource(inserts=e7.CIRCULAR_PAIR),
             "2 replay, theta": VectorSource(jx=SQ, jy=SQ, y_field="theta"),
         }
-        case = scene_cases("S-S")[1]
-        mine = []
-        for title, source in sources.items():
-            row = e7.literal_row("S-S", case, title, source)
-            mine.append(row)
-            theirs = next(r for r in kept["literal"] if r["scene"] == "S-S" and r["source"] == title)
-            for k in keys:
-                worst[k] = max(worst[k], abs(row[k] - theirs[k]))
-        out["literal S-S: max |mine - E7.json|"] = worst
-        out["literal S-S: i_rel_l2, v_literal_max"] = [[r["i_rel_l2"], r["v_literal_max"]] for r in mine]
+        for name in ("S-S", "S-TS"):
+            case = scene_cases(name)[1]
+            worst = {k: 0.0 for k in keys}
+            mine = []
+            for title, source in sources.items():
+                row = e7.literal_row(name, case, title, source)
+                mine.append(row)
+                theirs = next(r for r in kept["literal"] if r["scene"] == name and r["source"] == title)
+                for k in keys:
+                    worst[k] = max(worst[k], abs(row[k] - theirs[k]))
+            out[f"literal {name}: max |mine - E7.json|"] = worst
+            out[f"literal {name}: i_rel_l2, v_max_abs_err, v_literal_max"] = [
+                [r["i_rel_l2"], r["v_max_abs_err"], r["v_literal_max"]] for r in mine
+            ]
         rows = e7.parity_rows()
         out["parity"] = [[r["mirrors"], r["conductor_max_abs"]] for r in rows]
         frames = e7.frame_rows()

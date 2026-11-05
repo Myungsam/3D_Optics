@@ -648,7 +648,59 @@ def check_scalefar() -> dict:
     return {"rows": rows}
 
 
+def check_tsfinal() -> dict:
+    """All five S-TS frames at E2's final combination (N_env = 1), the dense V(delta, d), and the routes against it."""
+    finals = {row["label"]: row["final"] for row in common.read_result("E2.S-TS")["params"]["cases"]}
+    frames = {
+        "d_um=0": (0.0, 0.0),
+        "d_um=133,delta_t_mm=0.0645": (133.0, 4.0),
+        "d_um=1391,delta_t_mm=0.6955": (1391.0, 0.0),
+        "d_um=400,opd_um=4": (400.0, 4.0),
+        "d_um=663,opd_um=2": (663.0, 2.0),
+    }
+    rows = []
+    with common.cpu_slots(1):
+        for label, (d, delta) in frames.items():
+            scene = bs.s_ts(d, bs.delta_t_for_opd_mm(delta, d))
+            config = config_from(finals[label])
+            scalar = fj.run_scene(scene, config)
+            arms = scene.arms_at(scene.detector.id)
+            v_ref = v_ts(delta, d)
+            v_job = mt.v_area(scalar.mutual[(0, 1)], *scalar.arm_intensity, shear_mm=d * 1e-3, w_mm=2.0)
+            inserts = {1: (("BS2:T", half_wave(math.radians(30.0))),)}
+            got = vf.with_output_jones(scalar, scene, VectorSource(inserts=inserts))
+            st = np.array([1.0, 0.0], dtype=complex)
+            ov = abs(complex(np.vdot(my_chain(scene, arms[1], inserts[1], st), my_chain(scene, arms[0], [], st))))
+            theta = vf.run_vector_scene(scene, config, VectorSource(jx=SQ, jy=SQ, y_field="theta"))
+            same = vf.run_vector_scene(scene, config, VectorSource(jx=SQ, jy=SQ, y_field="same"))
+            o_x = math.exp(-((d * 1e-3) ** 2) / (2.0 * 2.0**2))
+            o_y = math.exp(-((d * 1e-3) ** 2) / (2.0 * 1.5**2))
+            v_two = mt.v_mutual(theta.mutual[(0, 1)], *theta.arm_intensity)
+            v_two_ref = v_ref * (4.0 * o_x + 2.25 * o_y) / 6.25
+            rows.append(
+                {
+                    "label": label,
+                    "m": list(scalar.m),
+                    "n_sigma": scalar.n_sigma,
+                    "nodes": scalar.n_nodes,
+                    "V_area_job": v_job,
+                    "V_ref_dense": v_ref,
+                    "usage": abs(v_job - v_ref) / (0.02 * max(v_ref, 0.2)),
+                    "dpsi60_V_area_job": mt.v_area(got.mutual[(0, 1)], *got.arm_intensity, shear_mm=d * 1e-3, w_mm=2.0),
+                    "dpsi60_V_ref": ov * v_ref,
+                    "two_V_job": v_two,
+                    "two_V_ref": v_two_ref,
+                    "two_usage": abs(v_two - v_two_ref) / (0.02 * max(v_two_ref, 0.2)),
+                    "two_power_ratio": float(np.sum(theta.arm_intensity[0]) / np.sum(scalar.arm_intensity[0])),
+                    "same45_rel_l2": mt.rel_l2(same.intensity, scalar.intensity),
+                    "replays": [scalar.n_replays, theta.n_replays],
+                }
+            )
+    return {"rows": rows}
+
+
 CHECKS = {
+    "tsfinal": check_tsfinal,
     "ts": check_ts,
     "tilt": check_tilt,
     "far": check_far,
