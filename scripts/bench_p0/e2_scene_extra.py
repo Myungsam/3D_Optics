@@ -873,6 +873,8 @@ def _target_criteria(detail: dict[str, Any], scene: bs.Scene) -> list[common.Cri
             note = f"입력 평면 {row['plane_r_mm']} mm, 중심 V {row['v_center']:.4f}"
             power = row["power_b_over_a"]
             out.append(common.Criterion("두 팔 전력비 − 1", power - 1.0, 1e-3, "abs<=", case=tag, note=note))
+    if e2.arms_identical(scene):  # V = 1 for any samples: such a row cannot fail, only intensity tests this scene
+        out = [c for c in out if "V" not in c.name]
     note = f"k·α_max·dx = {table['field_tilt_rad']:.3f} rad"
     out.append(common.Criterion("입력 기울기 규칙", table["field_tilt_rad"], bs.INPUT_TILT_LIMIT, "<=", note=note))
     out.append(common.Criterion("작업 결함 수", len(table["defects"]), 0, "==", note="; ".join(table["defects"])))
