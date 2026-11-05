@@ -227,6 +227,31 @@ def ss_moments(
     return {"ia": ia, "ib": ib, "m": m, "axis": ax}
 
 
+def ss_maps_on(
+    sc: SSScene,
+    u_axis: np.ndarray,
+    v_axis: np.ndarray,
+    n_ex: int,
+    n_ey: int,
+    lam: float = LAM,
+) -> dict:
+    """The moments of ``ss_moments`` on a detector's pixels: D1 has u = +Y, v = normal x u = -Z, maps (ny, nx). Emitter
+    local x is bench Y, local y is bench Z, both midpoint grids with equal weights, so the sums are means."""
+    yy, zz = np.meshgrid(u_axis, -v_axis, indexing="xy")
+    ex = (np.arange(n_ex) - n_ex / 2 + 0.5) * (sc.a / n_ex)
+    ey = (np.arange(n_ey) - n_ey / 2 + 0.5) * (sc.a / n_ey)
+    ia, ib, m = np.zeros_like(yy), np.zeros_like(yy), np.zeros_like(yy, dtype=complex)
+    for ye in ex:
+        for ze in ey:
+            ua = emitter_field(sc, ye, ze, "a", yy, zz, lam)
+            ub = emitter_field(sc, ye, ze, "b", yy, zz, lam)
+            ia += np.abs(ua) ** 2
+            ib += np.abs(ub) ** 2
+            m += ua * np.conj(ub)
+    n = n_ex * n_ey
+    return {"ia": ia / n, "ib": ib / n, "m": m / n}
+
+
 def vector_sum(mom: dict, ea: np.ndarray, eb: np.ndarray) -> dict:
     """``I = sum_c |E_a,c U_a + E_b,c U_b|^2`` expanded; ea, eb are the arms' global Jones vectors (3-vectors)."""
     ia, ib, m = mom["ia"], mom["ib"], mom["m"]
@@ -313,7 +338,7 @@ def planted() -> list[dict]:
     return res
 
 
-# ---------------------------------------------------------------- sign test the preamble requires of anything with phase
+# ---------------------------------------------------------------- the preamble's sign test for anything with phase
 def lens_sign_test() -> dict:
     """Converging f = 100 mm PARAXIAL lens exp(+i k r^2 / 2f) with H = exp(-i k_z ds) must focus at +100 mm."""
     lam, f, w, n, dx = 0.53e-3, 100.0, 0.3, 256, 0.02
@@ -367,10 +392,10 @@ def toy_job(mode: str, n_f: int, n_d: int, m_e: int, n_sig: int, seed: int = 0) 
             k = 2 * np.pi / lam
             h = np.exp(-1j * (250.0 + i_e) * (lam / 2) * (2 * np.pi) * (fxx**2 + fyy**2) / 1.0).astype(np.complex64)
 
-            def replay(u: np.ndarray) -> np.ndarray:
+            def replay(u: np.ndarray, h: np.ndarray = h) -> np.ndarray:
                 return sfft.ifft2(sfft.fft2(u) * h)
 
-            def sample(u: np.ndarray) -> np.ndarray:
+            def sample(u: np.ndarray, k: float = k) -> np.ndarray:
                 v = (
                     u[ix, iy] * (1 - tx) * (1 - ty)
                     + u[ix + 1, iy] * tx * (1 - ty)
