@@ -1,6 +1,6 @@
 # E2 finals against the job files at HEAD (evidence for `e2_samples.NO_NUMBER_CHANGE`)
 
-Run by p0-samples on 2026-11-05 at ad43f79, one thread, short test queue, under other lanes' load. Every final's stored row and, where its base map survives, its change against the base were compared exactly. The run's script was the scratchpad's first form of `e2_finals_bits.py`, which read each result from the lane's worktree; S-S's results were then in `p0-e2-ss` at b35fc55. The committed form reads the merged results, so it needs S-S merged, and it hasn't been run yet.
+Run by p0-samples on 2026-11-05 at ad43f79, one thread, short test queue, under other lanes' load. Every final's stored row and, where its base map survives, its change against the base were compared exactly. The run's script was the scratchpad's first form of `e2_finals_bits.py`, which read each result from the lane's worktree; S-S's results were then in `p0-e2-ss` at b35fc55. The committed form reads the merged results; only its `sts` plan has been run.
 
 **16 rows, 0 differ.** S-W and S-EV have no base point, so "no base read": only their stored row is compared.
 
@@ -25,6 +25,14 @@ Run by p0-samples on 2026-11-05 at ad43f79, one thread, short test queue, under 
 
 S-T and S-D aren't here: `lead_regen.sh` regenerated them after the listed commits (`final_commit` 0761b96).
 
-S-TS isn't here yet. Its lane holds 05f4b70, 17a3a2b and 2da2cd1 but not 5573af0, so its finals are older than that commit, as S-S's above are (b35fc55): run `sts` once it's merged and add the result here.
+S-TS's finals are older than 5573af0 as well: its lane held 05f4b70, 17a3a2b and 2da2cd1, not 5573af0. Run by the lead with the committed form, at b31acb9, on 2026-11-05: **5 rows, 0 differ.**
+
+| Scene | Frame | Values | Change vs base (dI) | Wall (s) |
+|---|---|---|---|---|
+| S-TS | d_um=0 | 21 | 3.714e-04 | 1.0 |
+| S-TS | d_um=133,delta_t_mm=0.0645 | 21 | 6.426e-04 | 2.2 |
+| S-TS | d_um=1391,delta_t_mm=0.6955 | 21 | 8.231e-06 | 6.3 |
+| S-TS | d_um=400,opd_um=4 | 21 | 2.522e-04 | 3.7 |
+| S-TS | d_um=663,opd_um=2 | 21 | 1.057e-05 | 4.0 |
 
 Times are one-thread and under load, so they say nothing about the 60 s limit.

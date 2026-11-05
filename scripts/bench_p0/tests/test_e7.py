@@ -733,6 +733,25 @@ def test_official_run_refuses_a_case_with_no_e2_final(monkeypatch, tmp_path) -> 
         e7.case_config("S-S", case)
 
 
+def test_clock_takes_each_scenes_slowest_final(monkeypatch, tmp_path) -> None:
+    """L5 on one frame moves which job is the largest; the clock must follow it, or the worst case reads low."""
+    monkeypatch.setenv("OPTRAY_BENCH_RESULTS_DIR", str(tmp_path))
+    assert e7.clock_table() == e7.GATED_CASES
+
+    def write(walls: list[float]) -> None:
+        cases = [{"label": str(i), "wall_s": wall} for i, wall in enumerate(walls)]
+        text = json.dumps({"params": {"cases": cases}})
+        (tmp_path / f"{e7.exp_name('S-S')}.json").write_text(text, encoding="utf-8")
+
+    write([0.9, 1.9, 3.3, 5.0, 66.6, 153.9, 225.4, 249.3, 38.1])
+    assert e7.clock_table()["S-S"] == (0, 3, 5, 7, 8)
+    assert e7.clock_table()["S-TS"] == e7.GATED_CASES["S-TS"]
+    write([0.9, 1.9, 3.3, 5.0, 66.6, 153.9, 225.4, 54.4, 38.1])  # L5 on d = 1616.5 too
+    assert e7.clock_table()["S-S"] == (0, 3, 5, 6, 8)
+    write([0.9, 1.9, 3.3, 5.0, 66.6, 153.9, 100.0, 54.4, 38.1])  # the slowest is in the table already
+    assert e7.clock_table()["S-S"] == e7.GATED_CASES["S-S"]
+
+
 def test_official_run_refuses_accuracy_kept_from_rule_grids(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("OPTRAY_BENCH_RESULTS_DIR", str(tmp_path))
     monkeypatch.setenv("OPTRAY_BENCH_CKPT_DIR", str(tmp_path))
