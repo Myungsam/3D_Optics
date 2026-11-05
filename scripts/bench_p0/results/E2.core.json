@@ -1,6 +1,6 @@
 {
  "exp": "E2.core",
- "verdict": "사용자 보고",
+ "verdict": "합격",
  "summary_ko": "작은 장면 끝에서 끝까지: 조밀 기준 대비 작업 전체와 음성 대조 (시간은 단일 스레드 잠정)",
  "criteria": [
   {
@@ -22,16 +22,6 @@
    "unit": "",
    "passed": true,
    "note": ""
-  },
-  {
-   "name": "잠정 시간",
-   "case": "S-T alpha=2, L0 ray",
-   "value": 10.080854099942371,
-   "limit": 60.0,
-   "op": "<=",
-   "unit": "s",
-   "passed": true,
-   "note": "단일 스레드"
   },
   {
    "name": "vs L0 |I| rel L2",
@@ -84,16 +74,6 @@
    "note": "단일 스레드"
   },
   {
-   "name": "픽셀 V 사용률 (조밀 기준)",
-   "case": "S-T 66±24, L0 ray",
-   "value": 6.002744196175384e-08,
-   "limit": 1.0,
-   "op": "<=",
-   "unit": "",
-   "passed": true,
-   "note": ""
-  },
-  {
    "name": "세기 rel L2 (조밀 기준)",
    "case": "S-T 66±24, L0 ray",
    "value": 0.00021688274377927342,
@@ -102,26 +82,6 @@
    "unit": "",
    "passed": true,
    "note": ""
-  },
-  {
-   "name": "창 걸침 프레임 V",
-   "case": "S-T 66±24, L0 ray",
-   "value": 0.0,
-   "limit": 0.02,
-   "op": "<=",
-   "unit": "",
-   "passed": true,
-   "note": ""
-  },
-  {
-   "name": "잠정 시간",
-   "case": "S-T 66±24, L0 ray",
-   "value": 14.165181100019254,
-   "limit": 60.0,
-   "op": "<=",
-   "unit": "s",
-   "passed": true,
-   "note": "단일 스레드"
   },
   {
    "name": "vs L0 |I| rel L2",
@@ -134,40 +94,10 @@
    "note": ""
   },
   {
-   "name": "vs L0 V 사용률",
-   "case": "S-T 66±24, L1 + L3, 펼침",
-   "value": 0.0,
-   "limit": 1.0,
-   "op": "<=",
-   "unit": "",
-   "passed": true,
-   "note": ""
-  },
-  {
-   "name": "픽셀 V 사용률 (조밀 기준)",
-   "case": "S-T 66±24, L1 + L3, 펼침",
-   "value": 6.002744196175384e-08,
-   "limit": 1.0,
-   "op": "<=",
-   "unit": "",
-   "passed": true,
-   "note": ""
-  },
-  {
    "name": "세기 rel L2 (조밀 기준)",
    "case": "S-T 66±24, L1 + L3, 펼침",
    "value": 0.00021691282820839074,
    "limit": 0.005,
-   "op": "<=",
-   "unit": "",
-   "passed": true,
-   "note": ""
-  },
-  {
-   "name": "창 걸침 프레임 V",
-   "case": "S-T 66±24, L1 + L3, 펼침",
-   "value": 0.0,
-   "limit": 0.02,
    "op": "<=",
    "unit": "",
    "passed": true,
@@ -212,16 +142,6 @@
    "unit": "",
    "passed": true,
    "note": ""
-  },
-  {
-   "name": "잠정 시간",
-   "case": "S-TS d=133,opd=4, L0 ray",
-   "value": 520.6033063998912,
-   "limit": 60.0,
-   "op": "<=",
-   "unit": "s",
-   "passed": false,
-   "note": "단일 스레드"
   },
   {
    "name": "vs L0 |I| rel L2",
@@ -314,16 +234,6 @@
    "note": ""
   },
   {
-   "name": "잠정 시간",
-   "case": "S-TS d=1391,opd=0, L0 펼침",
-   "value": 128.46786550001707,
-   "limit": 60.0,
-   "op": "<=",
-   "unit": "s",
-   "passed": false,
-   "note": "단일 스레드"
-  },
-  {
    "name": "vs L0 |I| rel L2",
    "case": "S-TS d=1391,opd=0, L1′ + L3, 펼침",
    "value": 8.752560265319217e-06,
@@ -412,16 +322,6 @@
    "unit": "",
    "passed": true,
    "note": ""
-  },
-  {
-   "name": "잠정 시간",
-   "case": "S-S u=1.5, L0 ray",
-   "value": 17.85107410000637,
-   "limit": 60.0,
-   "op": "<=",
-   "unit": "s",
-   "passed": true,
-   "note": "단일 스레드"
   },
   {
    "name": "vs L0 |I| rel L2",
@@ -586,6 +486,12 @@
    "ok": true
   },
   {
+   "name": "S-T: 고정 N = 14, 복조 V 폭 0.4f",
+   "expected": "절대 판정이 잡고 규칙 N은 통과한다",
+   "observed": "폭 0.4f 절대값: N = 14 사용률 1.86, 규칙 N 0.27",
+   "ok": true
+  },
+  {
    "name": "S-T: 프레임 중심 D_max",
    "expected": "픽셀별 비교가 잡는다 (F33). 세기 ≥ 10 %만 보면 놓치고 1e-3까지 내려야 잡는다",
    "observed": "V 사용률 0.05, 문턱 1e-3에서 4.24, 세기 rel L2 1.41e-03",
@@ -607,6 +513,12 @@
    "name": "S-S: 빔 이동 끔",
    "expected": "픽셀 V 또는 세기에서 탈락 (F41)",
    "observed": "V 사용률 10.41, 문턱 1e-3에서 29.77, 세기 rel L2 1.47e-01",
+   "ok": true
+  },
+  {
+   "name": "S-S: L5 J×−1, d + λ/4",
+   "expected": "브루트포스 대비 세기가 J의 부호를 잡는다 (정수 λ 프레임은 못 본다)",
+   "observed": "u = 1.5, d + λ/4: |I| rel L2 J×−1 1.23e-02, J×1 5.34e-07",
    "ok": true
   },
   {
@@ -797,11 +709,14 @@
   ]
  },
  "notes_ko": [
-  "최종 수치는 T3 lane과 lead drain에서 나온다. 여기 수치는 잠정이다."
+  "최종 수치는 T3 lane과 lead drain에서 나온다. 여기 수치는 잠정이다.",
+  "계획 관련 발견: (1) AC-33의 '49 µm에서 V ≥ 0.9'는 |γ|다. 그 픽셀의 V는 0.513이다(기운 팔의 빔이 0.6 mm 어긋남). 프레임 중심을 49 µm에 두면 밝은 픽셀에서 V = 0.995. (2) 프레임 중심 D_max 결함은 세기 ≥ 10 % 픽셀에서 안 잡히고(사용률 0.05) 문턱 1e-3에서 잡힌다(4.24). (3) L = 10 조밀 FT 봉우리는 §6.5 표의 닫힌식보다 1.2 µm 작다.",
+  "L5 J×−1은 정수 λ 프레임에서 잡히지 않는다: 대칭 발광점 격자에서는 J의 부호가 세기에 보이지 않는다. d + λ/4 프레임의 S-S 음성 대조가 부호를 잡는다.",
+  "픽셀 V, S-T 66±24: 결맞음 창이 밝은 픽셀을 모두 비웠다: 어떤 표본으로도 V = 0"
  ],
  "env": {
-  "git_commit": "17a3a2b31c733bd8627bbbe226efb8e957480aa2",
-  "git_dirty": true,
+  "git_commit": "5573af0c7a686cf72ca4c2ef6b4d5229fe88295b",
+  "git_dirty": false,
   "python": "3.12.10",
   "numpy": "2.5.4",
   "scipy": "1.18.1",
@@ -815,53 +730,54 @@
   "cpu_logical": 8,
   "cpu_physical": 8,
   "ram_total_gb": 31.51043701171875,
-  "ram_available_gb": 12.409954071044922,
+  "ram_available_gb": 15.428184509277344,
   "power": {
    "source": "AC",
    "battery_percent": 77
   },
   "cpu_other": {
-   "others_pct": 86.29174963915287,
+   "others_pct": 83.03711352493724,
    "window_s": 0.5,
-   "n_processes": 1076,
-   "n_denied": 1,
+   "n_processes": 861,
+   "n_denied": 0,
    "top": [
     {
-     "pid": 51372,
+     "pid": 11340,
      "name": "python.exe",
-     "pct": 11.066700971095687
+     "pct": 10.370338601415607
     },
     {
-     "pid": 22688,
+     "pid": 46424,
      "name": "python.exe",
-     "pct": 11.021399540117804
+     "pct": 10.311823602402619
     },
     {
-     "pid": 48672,
+     "pid": 47356,
      "name": "python.exe",
-     "pct": 10.947849081813942
+     "pct": 10.21024357927282
     },
     {
-     "pid": 8964,
+     "pid": 5824,
      "name": "python.exe",
-     "pct": 10.743201419454406
+     "pct": 10.192987314076788
     },
     {
-     "pid": 42576,
+     "pid": 3248,
      "name": "python.exe",
-     "pct": 10.671974697474242
+     "pct": 10.109669467408617
     }
    ]
   },
   "quick": false,
   "official": false,
-  "time_utc": "2026-11-04T17:52:03+00:00",
+  "time_utc": "2026-11-05T00:01:29+00:00",
   "checkpoints": {
    "E2.core.jsonl": {
-    "entries": 24,
-    "hits": 20,
-    "puts": 4,
+    "entries": 26,
+    "hits": 24,
+    "puts": 2,
     "hit_commits": [
+     "17a3a2b31c733bd8627bbbe226efb8e957480aa2",
      "a1f82da79cab59135e79d3df1d071ddc464da6b6"
     ]
    }

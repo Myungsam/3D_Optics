@@ -2,10 +2,11 @@
 
     uv run python scripts/bench_p0/make_report.py
 
-Reads only the registry's results (``run_all.REGISTRY``) from ``common.results_dir()`` and writes the Korean tables next
-to them: the verdict per experiment, the items needing attention, every criterion, negative controls, proposals in one
-constants table, recovery and checked ranges, timing, and the environment. A missing result is ``미실행``. A result that
-contradicts itself is listed in the attention section, not corrected: ``passed`` is recomputed from value, op and limit.
+Reads the registry's results (``run_all.REGISTRY``) from ``common.results_dir()`` and writes the Korean tables next to
+them: the verdict per experiment, the items needing attention, every criterion, negative controls, proposals in one
+constants table, recovery and checked ranges, timing, and the environment. Any other result in the folder gets one row
+at the end. A missing result is ``미실행``. A result that contradicts itself is listed in the attention section, not
+corrected: ``passed`` is recomputed from value, op and limit.
 """
 
 from __future__ import annotations
@@ -111,6 +112,13 @@ def _problems(loaded: Loaded, report_is_quick: bool) -> list[str]:
     env = data.get("env") or {}
     if env.get("git_dirty"):
         out.append("커밋되지 않은 상태에서 실행함")
+    if env.get("git_commit") is None or env.get("git_dirty") is None:
+        out.append("커밋 기록이 없음")
+    source = env.get("measured_from")
+    if source and source.get("git_dirty"):
+        out.append(f"재사용한 값이 커밋되지 않은 상태에서 측정됨: {source.get('git_commit')}")
+    if source and source.get("git_commit") is None:
+        out.append("재사용한 값의 커밋 기록이 없음")
     if env.get("optray_in_repo") is False:
         out.append(f"optray를 다른 곳에서 읽음: {env.get('optray_file')}")
     if env.get("quick") and not report_is_quick:
@@ -118,6 +126,8 @@ def _problems(loaded: Loaded, report_is_quick: bool) -> list[str]:
     timing = data.get("timing") or {}
     if timing.get("official") and (timing.get("power") or {}).get("source") == "battery":
         out.append("공식 시간을 배터리 전원으로 측정함")
+    if timing and not timing.get("official") and verdict in ("합격", "복구"):
+        out.append(f"공식 시간 측정 전 판정: {verdict}")
     commit = env.get("git_commit")
     for name, info in (env.get("checkpoints") or {}).items():
         others = sorted(set(info.get("hit_commits") or []) - {commit})
@@ -299,6 +309,24 @@ def _env_section(loaded: Sequence[Loaded]) -> list[str]:
     return ["## 8. 실행 환경", "", *(_table(header, rows) if rows else ["없음"]), ""]
 
 
+def _extras_section(entries: Sequence[Any], results: Path) -> list[str]:
+    """Results no registry entry names, such as a driver's proof or a lane's answers: a failure there can't vanish."""
+    known = {entry.exp for entry in entries}
+    rows = []
+    for path in sorted(results.glob("*.json")):
+        if path.name.endswith(".detail.json") or path.stem in known:
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            rows.append([path.stem, "결과 손상", _text(f"{type(exc).__name__}: {exc}"), "-"])
+            continue
+        criteria = data.get("criteria") or []
+        passed = sum(1 for item in criteria if item.get("passed"))
+        rows.append([path.stem, _text(data.get("verdict")), _text(data.get("summary_ko")), f"{passed}/{len(criteria)}"])
+    return ["## 9. 등록 밖 결과", "", *(_table(["결과", "판정", "요약", "기준"], rows) if rows else ["없음"]), ""]
+
+
 def build_report(entries: Sequence[Any], results: Path) -> str:
     report_is_quick = common.quick()
     loaded = [_load(entry, results) for entry in entries]
@@ -321,6 +349,7 @@ def build_report(entries: Sequence[Any], results: Path) -> str:
             *_notes_section(loaded),
             *_timing_section(loaded),
             *_env_section(loaded),
+            *_extras_section(entries, results),
         ]
     )
 

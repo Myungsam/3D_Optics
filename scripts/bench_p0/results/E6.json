@@ -1,7 +1,7 @@
 {
  "exp": "E6",
  "verdict": "복구",
- "summary_ko": "사본 21개, 교차 거리 ≤ 1000 mm: 위치 2.72e-13 mm, 방향 9.12e-16, OPL 4.55e-13 mm. cap 없음: 위치 1.68e-09 mm, 방향 9.12e-16, OPL 1.67e-09 mm. rim 0, mismatch 0",
+ "summary_ko": "사본 21개, 비교 3312487개. 표 상한 1e-9 mm: 위치 1.68e-09 mm, OPL 1.67e-09 mm, 방향 9.12e-16. A: cos i ≥ 0.1: 위치 2.72e-13 mm, 방향 9.12e-16, OPL 4.55e-13 mm, 제외 14441개. B 상한: 위치 3.36e-09 mm, OPL 3.35e-09 mm. rim 0, mismatch 0",
  "criteria": [
   {
    "name": "로드 가능한 사본 수",
@@ -21,7 +21,7 @@
    "op": "<=",
    "unit": "mm",
    "passed": false,
-   "note": "cap 없음, plan 410 표 그대로"
+   "note": "전체 비교, plan 410 표 그대로"
   },
   {
    "name": "방향 오차",
@@ -31,7 +31,7 @@
    "op": "<=",
    "unit": "",
    "passed": true,
-   "note": "cap 없음, plan 410 표 그대로"
+   "note": "전체 비교, plan 410 표 그대로"
   },
   {
    "name": "OPL 오차",
@@ -41,37 +41,87 @@
    "op": "<=",
    "unit": "mm",
    "passed": false,
-   "note": "cap 없음, plan 410 표 그대로"
+   "note": "전체 비교, plan 410 표 그대로"
   },
   {
-   "name": "위치 오차, 교차 거리 ≤ 1000 mm",
+   "name": "위치 오차, A: cos i ≥ 0.1",
    "case": "cyl45.zmx",
    "value": 2.719624946082126e-13,
    "limit": 1e-09,
    "op": "<=",
    "unit": "mm",
    "passed": true,
-   "note": "lead 결정 2026-11-04, AC-25가 쓰는 값: 실제 면은 항상, 표 밖의 면은 교차 거리 ≤ cap일 때만"
+   "note": "제안(C의 앞 단): 그 행까지 모든 행의 cos i가 문턱 이상인 비교만. row 문구에는 없다"
   },
   {
-   "name": "방향 오차, 교차 거리 ≤ 1000 mm",
+   "name": "방향 오차, A: cos i ≥ 0.1",
    "case": "MPD124-M01.zmx",
    "value": 9.117820289983585e-16,
    "limit": 1e-12,
    "op": "<=",
    "unit": "",
    "passed": true,
-   "note": "lead 결정 2026-11-04, AC-25가 쓰는 값: 실제 면은 항상, 표 밖의 면은 교차 거리 ≤ cap일 때만"
+   "note": "제안(C의 앞 단): 그 행까지 모든 행의 cos i가 문턱 이상인 비교만. row 문구에는 없다"
   },
   {
-   "name": "OPL 오차, 교차 거리 ≤ 1000 mm",
+   "name": "OPL 오차, A: cos i ≥ 0.1",
    "case": "MPD124-M01.zmx",
    "value": 4.547473508864641e-13,
    "limit": 1e-09,
    "op": "<=",
    "unit": "mm",
    "passed": true,
-   "note": "lead 결정 2026-11-04, AC-25가 쓰는 값: 실제 면은 항상, 표 밖의 면은 교차 거리 ≤ cap일 때만"
+   "note": "제안(C의 앞 단): 그 행까지 모든 행의 cos i가 문턱 이상인 비교만. row 문구에는 없다"
+  },
+  {
+   "name": "위치 오차, 상한",
+   "case": "plate_coordbrk20.zmx",
+   "value": 1.678376554774791e-09,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "전체 비교, plan 410의 1e-6 mm(C의 뒤 단)"
+  },
+  {
+   "name": "OPL 오차, 상한",
+   "case": "plate_coordbrk20.zmx",
+   "value": 1.673470251262188e-09,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "전체 비교, plan 410의 1e-6 mm(C의 뒤 단)"
+  },
+  {
+   "name": "방향 오차, C의 상한",
+   "case": "MPD124-M01.zmx",
+   "value": 9.117820289983585e-16,
+   "limit": 2e-10,
+   "op": "<=",
+   "unit": "",
+   "passed": true,
+   "note": "전체 비교. p0-v-nonseq §3의 2 ulp 바닥 9.0e-11 × 2. row에는 없다"
+  },
+  {
+   "name": "B 상한(측정 × 2), 위치",
+   "case": "",
+   "value": 3.356753109549582e-09,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "plan 410 복구: 1e-6 mm 이내"
+  },
+  {
+   "name": "B 상한(측정 × 2), OPL",
+   "case": "",
+   "value": 3.346940502524376e-09,
+   "limit": 1e-06,
+   "op": "<=",
+   "unit": "mm",
+   "passed": true,
+   "note": "plan 410 복구: 1e-6 mm 이내"
   },
   {
    "name": "rim_absorbed",
@@ -115,14 +165,20 @@
   }
  ],
  "recovery": [
-  "plan 410: 파일별 원인 기록(notes_ko). 보고서에 항상 표시",
-  "lead 결정 2026-11-04: AC-25 상한은 1e-9 mm 유지. 고정 광선 집합에서 실제 면은 항상, 표 밖의 면은 교차 거리 ≤ 1000 mm일 때만 비교"
+  "plan 410 복구(B): 파일별 원인 기록(notes_ko), 상한 = 측정 × 2: 위치 3.36e-09 mm, OPL 3.35e-09 mm. 보고서에 항상 표시",
+  "AC-25 gate는 G0에서 사용자 결정: C(제안, ac25.min_cos_i + 상한) 또는 B(ac25.option_b_*). C는 row 문구에 그대로 있지 않다"
  ],
  "proposals": {
-  "ac25.crossing_cap_mm": 1000.0,
+  "ac25.min_cos_i": 0.1,
   "ac25.max_pos_mm": 1e-09,
   "ac25.max_dir": 1e-12,
   "ac25.max_opl_mm": 1e-09,
+  "ac25.ceiling_pos_mm": 1e-06,
+  "ac25.ceiling_opl_mm": 1e-06,
+  "ac25.ceiling_dir": 2e-10,
+  "ac25.option_b_max_pos_mm": 3.356753109549582e-09,
+  "ac25.option_b_max_dir": 1e-12,
+  "ac25.option_b_max_opl_mm": 3.346940502524376e-09,
   "ac25.max_rim_absorbed": 0,
   "ac25.max_medium_mismatch": 0,
   "ac25.n_files": 21,
@@ -159,14 +215,20 @@
   },
   {
    "name": "심은 결함: LA1131 S2 꼭짓점 1e-8 mm 이동",
-   "expected": "cap을 적용해도 위치 오차 > 1e-09 mm",
-   "observed": "위치 1.56e-07 mm, OPL 1.45e-07 mm",
+   "expected": "A에서 위치 오차 > 1e-09 mm",
+   "observed": "위치 7.95e-08 mm, OPL 6.86e-08 mm",
+   "ok": true
+  },
+  {
+   "name": "심은 결함: LA1131 S2 꼭짓점 2e-6 mm 이동",
+   "expected": "전체 비교에서 위치 오차 > 1e-06 mm",
+   "observed": "위치 0.000114 mm",
    "ok": true
   },
   {
    "name": "심은 결함: LA1131 이미지 면 1e-8 mm 이동",
-   "expected": "cap 안쪽 비교로 위치 오차 > 1e-09 mm, 실제 면은 0",
-   "observed": "위치 1.65e-07 mm, 실제 면 0 mm",
+   "expected": "A에서 위치 오차 > 1e-09 mm, 실제 면은 0",
+   "observed": "위치 8.87e-08 mm, 실제 면 0 mm",
    "ok": true
   },
   {
@@ -178,25 +240,25 @@
   {
    "name": "심은 결함: 유리 구간의 한쪽 면만 굴절률 변경",
    "expected": "medium_mismatch > 0",
-   "observed": "medium_mismatch = 8182",
+   "observed": "medium_mismatch = 8201",
    "ok": true
   },
   {
    "name": "심은 결함: LA1131 S2 범위를 5 mm로 축소",
    "expected": "rim_absorbed > 0, 순서 불일치 > 0",
-   "observed": "rim_absorbed = 5163, 순서 불일치 = 5163",
+   "observed": "rim_absorbed = 5182, 순서 불일치 = 5182",
    "ok": true
   },
   {
    "name": "심은 결함: LA1131 S2의 앞뒤 매질 뒤바꿈",
    "expected": "medium_mismatch > 0",
-   "observed": "medium_mismatch = 8182",
+   "observed": "medium_mismatch = 8201",
    "ok": true
   },
   {
    "name": "심은 결함: T_EPS = 0 (방금 맞힌 면을 빼지 않음)",
    "expected": "순서 불일치 > 0",
-   "observed": "순서 불일치 = 2017, medium_mismatch = 2017",
+   "observed": "순서 불일치 = 2024, medium_mismatch = 2024",
    "ok": true
   },
   {
@@ -208,7 +270,7 @@
  ],
  "checked_range": {
   "rays": 1285416,
-  "eligible": 1070733,
+  "eligible": 1071645,
   "eligible_theta_max_deg": 98.39238042963987,
   "longest_segment_mm": 73854.34365794256,
   "range_fraction": [
@@ -220,16 +282,12 @@
    1000.0
   ],
   "eligible_by_angle": {
-   "le_1deg": 200640,
-   "le_20deg": 377613,
-   "gt_20deg": 492480
+   "le_1deg": 201010,
+   "le_20deg": 378083,
+   "gt_20deg": 492552
   },
   "zero_gap_rays": 1072,
-  "crossing_cap": {
-   "cap_mm": 1000.0,
-   "rays_removed": 2073,
-   "farthest_mm": 73854.34365794256
-  },
+  "cos_i_min": 1.037699243039425e-05,
   "self_root": {
    "cos_ge_1e-3": {
     "rays": 89225,
@@ -252,13 +310,13 @@
  "timing": {
   "official": false,
   "samples_ms": [
-   212.52539998386055,
-   207.98459998331964,
-   197.30090000666678
+   259.93539998307824,
+   234.54550001770258,
+   225.96429998520762
   ],
-  "p95_ms": 212.07131998380646,
-  "max_ms": 212.52539998386055,
-  "median_ms": 207.98459998331964,
+  "p95_ms": 257.3964099865407,
+  "max_ms": 259.93539998307824,
+  "median_ms": 234.54550001770258,
   "gpu": false,
   "power": {
    "source": "AC",
@@ -271,150 +329,150 @@
   "rays_per_sample": 50000,
   "per_file": {
    "LA1131.zmx": {
-    "nonseq_rays_per_s_equivalent": 253420.03000650532,
-    "seq_rays_per_s_equivalent": 556586.4775299449,
-    "nonseq_rays_per_s_all": 245652.08111361705,
-    "seq_rays_per_s_all": 540051.2827801255,
+    "nonseq_rays_per_s_equivalent": 221273.8915097348,
+    "seq_rays_per_s_equivalent": 510867.688542012,
+    "nonseq_rays_per_s_all": 218682.67307171013,
+    "seq_rays_per_s_all": 480045.00918395125,
     "bracket_fraction_all": 0.0
    },
    "AL100200G.zmx": {
-    "nonseq_rays_per_s_equivalent": 193543.46730342612,
-    "seq_rays_per_s_equivalent": 463131.0626353031,
-    "nonseq_rays_per_s_all": 211373.4114080775,
-    "seq_rays_per_s_all": 500238.6140052115,
+    "nonseq_rays_per_s_equivalent": 165583.69412939242,
+    "seq_rays_per_s_equivalent": 417958.5064665023,
+    "nonseq_rays_per_s_all": 192349.7873741199,
+    "seq_rays_per_s_all": 426766.4502648514,
     "bracket_fraction_all": 0.0022287045392541606
    },
    "AL75150G.zmx": {
-    "nonseq_rays_per_s_equivalent": 169784.87916095776,
-    "seq_rays_per_s_equivalent": 387488.7628305318,
-    "nonseq_rays_per_s_all": 154685.1661709101,
-    "seq_rays_per_s_all": 326226.3828558164,
+    "nonseq_rays_per_s_equivalent": 196407.3944933514,
+    "seq_rays_per_s_equivalent": 584438.506709627,
+    "nonseq_rays_per_s_all": 212438.62121716668,
+    "seq_rays_per_s_all": 540916.5506167235,
     "bracket_fraction_all": 0.0013156456751826351
    },
    "45-089.zmx": {
-    "nonseq_rays_per_s_equivalent": 163525.50521623797,
-    "seq_rays_per_s_equivalent": 394305.2853175615,
-    "nonseq_rays_per_s_all": 208658.4928729776,
-    "seq_rays_per_s_all": 463386.87584143324,
+    "nonseq_rays_per_s_equivalent": 158455.90430505088,
+    "seq_rays_per_s_equivalent": 494640.5696184591,
+    "nonseq_rays_per_s_all": 190553.21029771515,
+    "seq_rays_per_s_all": 410816.9753950571,
     "bracket_fraction_all": 0.0
    },
    "MPD124-M01.zmx": {
-    "nonseq_rays_per_s_equivalent": 515640.936900424,
-    "seq_rays_per_s_equivalent": 463479.6568564301,
-    "nonseq_rays_per_s_all": 1866486.4871324766,
-    "seq_rays_per_s_all": 823316.3177698387,
+    "nonseq_rays_per_s_equivalent": 519728.9097082514,
+    "seq_rays_per_s_equivalent": 551550.0767094496,
+    "nonseq_rays_per_s_all": 1858162.7228805823,
+    "seq_rays_per_s_all": 693015.1006994268,
     "bracket_fraction_all": 0.0
    },
    "PS810-A.zmx": {
-    "nonseq_rays_per_s_equivalent": 260029.4665334576,
-    "seq_rays_per_s_equivalent": 459998.9514086084,
-    "nonseq_rays_per_s_all": 292252.2182739989,
-    "seq_rays_per_s_all": 425944.4466229429,
+    "nonseq_rays_per_s_equivalent": 226775.98475251213,
+    "seq_rays_per_s_equivalent": 408783.2809635292,
+    "nonseq_rays_per_s_all": 368528.8184681595,
+    "seq_rays_per_s_all": 539864.1055289994,
     "bracket_fraction_all": 0.0
    },
    "45-940.zmx": {
-    "nonseq_rays_per_s_equivalent": 185510.10275649556,
-    "seq_rays_per_s_equivalent": 461326.110013476,
-    "nonseq_rays_per_s_all": 234006.3668849931,
-    "seq_rays_per_s_all": 538704.8674031087,
+    "nonseq_rays_per_s_equivalent": 229583.27422298543,
+    "seq_rays_per_s_equivalent": 461278.0169392136,
+    "nonseq_rays_per_s_all": 257461.88913246608,
+    "seq_rays_per_s_all": 523307.5973977069,
     "bracket_fraction_all": 0.0
    },
    "AX2510-A.zmx": {
-    "nonseq_rays_per_s_equivalent": 224878.58805518414,
-    "seq_rays_per_s_equivalent": 478346.6808628717,
-    "nonseq_rays_per_s_all": 217116.22753837233,
-    "seq_rays_per_s_all": 516918.21647169325,
+    "nonseq_rays_per_s_equivalent": 190968.70784046053,
+    "seq_rays_per_s_equivalent": 513247.4294153309,
+    "nonseq_rays_per_s_all": 175937.95165602828,
+    "seq_rays_per_s_all": 473721.70900968584,
     "bracket_fraction_all": 0.0002661363653165175
    },
    "22-155.zmx": {
-    "nonseq_rays_per_s_equivalent": 223878.32482459603,
-    "seq_rays_per_s_equivalent": 395593.7188965524,
-    "nonseq_rays_per_s_all": 236434.5667132481,
-    "seq_rays_per_s_all": 553170.162811789,
+    "nonseq_rays_per_s_equivalent": 227259.71153925813,
+    "seq_rays_per_s_equivalent": 471453.9357336807,
+    "nonseq_rays_per_s_all": 220866.00675888965,
+    "seq_rays_per_s_all": 491961.8357545289,
     "bracket_fraction_all": 0.0
    },
    "LA1116-AB.zmx": {
-    "nonseq_rays_per_s_equivalent": 261249.3990777073,
-    "seq_rays_per_s_equivalent": 511036.34109300474,
-    "nonseq_rays_per_s_all": 248564.91047107574,
-    "seq_rays_per_s_all": 468170.9308332201,
+    "nonseq_rays_per_s_equivalent": 235796.33615446647,
+    "seq_rays_per_s_equivalent": 495689.97584911954,
+    "nonseq_rays_per_s_all": 250833.89727539933,
+    "seq_rays_per_s_all": 489044.904902826,
     "bracket_fraction_all": 0.0
    },
    "plate.zmx": {
-    "nonseq_rays_per_s_equivalent": 188212.12408658915,
-    "seq_rays_per_s_equivalent": 408370.2838755017,
-    "nonseq_rays_per_s_all": 247709.4308117388,
-    "seq_rays_per_s_all": 480011.82793913747,
+    "nonseq_rays_per_s_equivalent": 221136.49118551164,
+    "seq_rays_per_s_equivalent": 553739.903921566,
+    "nonseq_rays_per_s_all": 281027.86516929424,
+    "seq_rays_per_s_all": 567643.8471080482,
     "bracket_fraction_all": 0.0
    },
    "plate_coordbrk20.zmx": {
-    "nonseq_rays_per_s_equivalent": 252268.77927364697,
-    "seq_rays_per_s_equivalent": 367267.09950231994,
-    "nonseq_rays_per_s_all": 278077.9473416492,
-    "seq_rays_per_s_all": 356498.3591342927,
+    "nonseq_rays_per_s_equivalent": 253337.33955028016,
+    "seq_rays_per_s_equivalent": 417399.89908641623,
+    "nonseq_rays_per_s_all": 311796.31471517903,
+    "seq_rays_per_s_all": 370225.2970489517,
     "bracket_fraction_all": 0.0
    },
    "plate_scbd20.zmx": {
-    "nonseq_rays_per_s_equivalent": 250243.7374208558,
-    "seq_rays_per_s_equivalent": 500058.0067047543,
-    "nonseq_rays_per_s_all": 255747.14985777697,
-    "seq_rays_per_s_all": 500134.53616663394,
+    "nonseq_rays_per_s_equivalent": 270273.33817961765,
+    "seq_rays_per_s_equivalent": 591582.9574999077,
+    "nonseq_rays_per_s_all": 296003.88820435887,
+    "seq_rays_per_s_all": 539728.904736193,
     "bracket_fraction_all": 0.0
    },
    "mirror_fold.zmx": {
-    "nonseq_rays_per_s_equivalent": 550689.9045010401,
-    "seq_rays_per_s_equivalent": 401287.6515303842,
-    "nonseq_rays_per_s_all": 1144303.5425869261,
-    "seq_rays_per_s_all": 338379.244657134,
+    "nonseq_rays_per_s_equivalent": 526823.7586366452,
+    "seq_rays_per_s_equivalent": 360795.3949697543,
+    "nonseq_rays_per_s_all": 1393930.2692545946,
+    "seq_rays_per_s_all": 408617.2475711841,
     "bracket_fraction_all": 0.0
    },
    "landscape.zmx": {
-    "nonseq_rays_per_s_equivalent": 154677.31840053087,
-    "seq_rays_per_s_equivalent": 429850.1717544743,
-    "nonseq_rays_per_s_all": 262007.68116473308,
-    "seq_rays_per_s_all": 559809.485644992,
+    "nonseq_rays_per_s_equivalent": 150628.4974215342,
+    "seq_rays_per_s_equivalent": 406363.65484861424,
+    "nonseq_rays_per_s_all": 281038.2903707711,
+    "seq_rays_per_s_all": 675921.3828358317,
     "bracket_fraction_all": 0.0
    },
    "cyl45.zmx": {
-    "nonseq_rays_per_s_equivalent": 282170.0683828239,
-    "seq_rays_per_s_equivalent": 388295.53001658095,
-    "nonseq_rays_per_s_all": 290472.7267602076,
-    "seq_rays_per_s_all": 377000.26924607484,
+    "nonseq_rays_per_s_equivalent": 236327.39657573676,
+    "seq_rays_per_s_equivalent": 410469.9386458027,
+    "nonseq_rays_per_s_all": 262541.750591904,
+    "seq_rays_per_s_all": 389473.6186240154,
     "bracket_fraction_all": 0.0
    },
    "enc_ascii_crlf.zmx": {
-    "nonseq_rays_per_s_equivalent": 255330.9268338052,
-    "seq_rays_per_s_equivalent": 559025.8637621574,
-    "nonseq_rays_per_s_all": 248289.65674107496,
-    "seq_rays_per_s_all": 536641.9101268891,
+    "nonseq_rays_per_s_equivalent": 241879.38335171028,
+    "seq_rays_per_s_equivalent": 585657.7110602887,
+    "nonseq_rays_per_s_all": 240483.81492435432,
+    "seq_rays_per_s_all": 621243.8043964837,
     "bracket_fraction_all": 0.0
    },
    "enc_ascii_lf.zmx": {
-    "nonseq_rays_per_s_equivalent": 254198.3398483631,
-    "seq_rays_per_s_equivalent": 545118.9501124534,
-    "nonseq_rays_per_s_all": 237200.20259713512,
-    "seq_rays_per_s_all": 547588.1484407187,
+    "nonseq_rays_per_s_equivalent": 242860.27239791024,
+    "seq_rays_per_s_equivalent": 563825.624984132,
+    "nonseq_rays_per_s_all": 268102.5525577967,
+    "seq_rays_per_s_all": 680236.9404148163,
     "bracket_fraction_all": 0.0
    },
    "enc_utf8bom_crlf.zmx": {
-    "nonseq_rays_per_s_equivalent": 243395.93807689758,
-    "seq_rays_per_s_equivalent": 568860.5722464911,
-    "nonseq_rays_per_s_all": 246482.32742200835,
-    "seq_rays_per_s_all": 553931.305884348,
+    "nonseq_rays_per_s_equivalent": 237819.25443110423,
+    "seq_rays_per_s_equivalent": 523100.1004618043,
+    "nonseq_rays_per_s_all": 190182.76563017847,
+    "seq_rays_per_s_all": 455193.89912335895,
     "bracket_fraction_all": 0.0
    },
    "enc_utf16le_bom.zmx": {
-    "nonseq_rays_per_s_equivalent": 266589.60440812487,
-    "seq_rays_per_s_equivalent": 546072.1026990761,
-    "nonseq_rays_per_s_all": 256395.92449372297,
-    "seq_rays_per_s_all": 548761.8837207312,
+    "nonseq_rays_per_s_equivalent": 213789.417392338,
+    "seq_rays_per_s_equivalent": 488135.8580972914,
+    "nonseq_rays_per_s_all": 220614.38458099932,
+    "seq_rays_per_s_all": 462514.5808158807,
     "bracket_fraction_all": 0.0
    },
    "unknown_kw_zero.zmx": {
-    "nonseq_rays_per_s_equivalent": 257840.54406284296,
-    "seq_rays_per_s_equivalent": 553830.0671696797,
-    "nonseq_rays_per_s_all": 278544.5490169678,
-    "seq_rays_per_s_all": 556391.9975655469,
+    "nonseq_rays_per_s_equivalent": 235215.30670153984,
+    "seq_rays_per_s_equivalent": 559256.5908425582,
+    "nonseq_rays_per_s_all": 301246.19521054154,
+    "seq_rays_per_s_all": 599444.1955758984,
     "bracket_fraction_all": 0.0
    }
   }
@@ -429,11 +487,11 @@
      0.6563
     ],
     "rays": 142824,
-    "eligible": 134987,
+    "eligible": 135077,
     "eligible_by_angle": {
-     "le_1deg": 23298,
-     "le_20deg": 45367,
-     "gt_20deg": 66322
+     "le_1deg": 23328,
+     "le_20deg": 45418,
+     "gt_20deg": 66331
     },
     "theta_max_deg": 70.77242558477525,
     "cos_i_min": 0.00033667334279047223,
@@ -442,7 +500,7 @@
     "excluded": {
      "missed": 0,
      "tir": 2494,
-     "vignetted": 5343,
+     "vignetted": 5253,
      "no_convergence": 0,
      "virtual_segment": 0,
      "out_of_range": 0
@@ -452,6 +510,14 @@
     "opl_max_mm": 0.0,
     "surfaces_pos_max_mm": 0.0,
     "surfaces_opl_max_mm": 0.0,
+    "comparisons": 405231,
+    "a_pos_max_mm": 0.0,
+    "a_dir_max": 0.0,
+    "a_opl_max_mm": 0.0,
+    "a_dropped": 1006,
+    "a_dropped_pos_max_mm": 0.0,
+    "a_dropped_dir_max": 0.0,
+    "a_dropped_opl_max_mm": 0.0,
     "capped_pos_max_mm": 0.0,
     "capped_dir_max": 0.0,
     "capped_opl_max_mm": 0.0,
@@ -474,10 +540,10 @@
     "missed_root_sequential": 0.0,
     "missed_root_plan_rule_sequential": 0.0,
     "speed": {
-     "nonseq_rays_per_s_equivalent": 253420.03000650532,
-     "seq_rays_per_s_equivalent": 556586.4775299449,
-     "nonseq_rays_per_s_all": 245652.08111361705,
-     "seq_rays_per_s_all": 540051.2827801255,
+     "nonseq_rays_per_s_equivalent": 221273.8915097348,
+     "seq_rays_per_s_equivalent": 510867.688542012,
+     "nonseq_rays_per_s_all": 218682.67307171013,
+     "seq_rays_per_s_all": 480045.00918395125,
      "bracket_fraction_all": 0.0
     }
    },
@@ -510,6 +576,14 @@
     "opl_max_mm": 0.0,
     "surfaces_pos_max_mm": 0.0,
     "surfaces_opl_max_mm": 0.0,
+    "comparisons": 95586,
+    "a_pos_max_mm": 0.0,
+    "a_dir_max": 0.0,
+    "a_opl_max_mm": 0.0,
+    "a_dropped": 778,
+    "a_dropped_pos_max_mm": 0.0,
+    "a_dropped_dir_max": 0.0,
+    "a_dropped_opl_max_mm": 0.0,
     "capped_pos_max_mm": 0.0,
     "capped_dir_max": 0.0,
     "capped_opl_max_mm": 0.0,
@@ -532,10 +606,10 @@
     "missed_root_sequential": 0.0,
     "missed_root_plan_rule_sequential": 0.0,
     "speed": {
-     "nonseq_rays_per_s_equivalent": 193543.46730342612,
-     "seq_rays_per_s_equivalent": 463131.0626353031,
-     "nonseq_rays_per_s_all": 211373.4114080775,
-     "seq_rays_per_s_all": 500238.6140052115,
+     "nonseq_rays_per_s_equivalent": 165583.69412939242,
+     "seq_rays_per_s_equivalent": 417958.5064665023,
+     "nonseq_rays_per_s_all": 192349.7873741199,
+     "seq_rays_per_s_all": 426766.4502648514,
      "bracket_fraction_all": 0.0022287045392541606
     }
    },
@@ -568,6 +642,14 @@
     "opl_max_mm": 0.0,
     "surfaces_pos_max_mm": 0.0,
     "surfaces_opl_max_mm": 0.0,
+    "comparisons": 95205,
+    "a_pos_max_mm": 0.0,
+    "a_dir_max": 0.0,
+    "a_opl_max_mm": 0.0,
+    "a_dropped": 651,
+    "a_dropped_pos_max_mm": 0.0,
+    "a_dropped_dir_max": 0.0,
+    "a_dropped_opl_max_mm": 0.0,
     "capped_pos_max_mm": 0.0,
     "capped_dir_max": 0.0,
     "capped_opl_max_mm": 0.0,
@@ -590,10 +672,10 @@
     "missed_root_sequential": 0.0,
     "missed_root_plan_rule_sequential": 0.0,
     "speed": {
-     "nonseq_rays_per_s_equivalent": 169784.87916095776,
-     "seq_rays_per_s_equivalent": 387488.7628305318,
-     "nonseq_rays_per_s_all": 154685.1661709101,
-     "seq_rays_per_s_all": 326226.3828558164,
+     "nonseq_rays_per_s_equivalent": 196407.3944933514,
+     "seq_rays_per_s_equivalent": 584438.506709627,
+     "nonseq_rays_per_s_all": 212438.62121716668,
+     "seq_rays_per_s_all": 540916.5506167235,
      "bracket_fraction_all": 0.0013156456751826351
     }
    },
@@ -603,20 +685,20 @@
      0.5876
     ],
     "rays": 47608,
-    "eligible": 33216,
+    "eligible": 33312,
     "eligible_by_angle": {
-     "le_1deg": 8152,
-     "le_20deg": 14487,
-     "gt_20deg": 10577
+     "le_1deg": 8198,
+     "le_20deg": 14530,
+     "gt_20deg": 10584
     },
     "theta_max_deg": 58.8565168998898,
-    "cos_i_min": 0.7164579092596017,
-    "longest_segment_mm": 1000.2569118894254,
+    "cos_i_min": 0.006526819969757678,
+    "longest_segment_mm": 1000.2569118890144,
     "zero_gap": 0,
     "excluded": {
      "missed": 0,
-     "tir": 39,
-     "vignetted": 14350,
+     "tir": 43,
+     "vignetted": 14250,
      "no_convergence": 0,
      "virtual_segment": 3,
      "out_of_range": 0
@@ -626,6 +708,14 @@
     "opl_max_mm": 0.0,
     "surfaces_pos_max_mm": 0.0,
     "surfaces_opl_max_mm": 0.0,
+    "comparisons": 133248,
+    "a_pos_max_mm": 0.0,
+    "a_dir_max": 0.0,
+    "a_opl_max_mm": 0.0,
+    "a_dropped": 20,
+    "a_dropped_pos_max_mm": 0.0,
+    "a_dropped_dir_max": 0.0,
+    "a_dropped_opl_max_mm": 0.0,
     "capped_pos_max_mm": 0.0,
     "capped_dir_max": 0.0,
     "capped_opl_max_mm": 0.0,
@@ -640,10 +730,10 @@
     "missed_root_sequential": 0.0,
     "missed_root_plan_rule_sequential": 0.0,
     "speed": {
-     "nonseq_rays_per_s_equivalent": 163525.50521623797,
-     "seq_rays_per_s_equivalent": 394305.2853175615,
-     "nonseq_rays_per_s_all": 208658.4928729776,
-     "seq_rays_per_s_all": 463386.87584143324,
+     "nonseq_rays_per_s_equivalent": 158455.90430505088,
+     "seq_rays_per_s_equivalent": 494640.5696184591,
+     "nonseq_rays_per_s_all": 190553.21029771515,
+     "seq_rays_per_s_all": 410816.9753950571,
      "bracket_fraction_all": 0.0
     }
    },
@@ -676,6 +766,14 @@
     "opl_max_mm": 4.547473508864641e-13,
     "surfaces_pos_max_mm": 3.177648564852328e-14,
     "surfaces_opl_max_mm": 4.547473508864641e-13,
+    "comparisons": 41493,
+    "a_pos_max_mm": 4.0351070721557915e-14,
+    "a_dir_max": 9.117820289983585e-16,
+    "a_opl_max_mm": 4.547473508864641e-13,
+    "a_dropped": 0,
+    "a_dropped_pos_max_mm": 0.0,
+    "a_dropped_dir_max": 0.0,
+    "a_dropped_opl_max_mm": 0.0,
     "capped_pos_max_mm": 4.0351070721557915e-14,
     "capped_dir_max": 9.117820289983585e-16,
     "capped_opl_max_mm": 4.547473508864641e-13,
@@ -698,10 +796,10 @@
     "missed_root_sequential": 0.0,
     "missed_root_plan_rule_sequential": 0.0,
     "speed": {
-     "nonseq_rays_per_s_equivalent": 515640.936900424,
-     "seq_rays_per_s_equivalent": 463479.6568564301,
-     "nonseq_rays_per_s_all": 1866486.4871324766,
-     "seq_rays_per_s_all": 823316.3177698387,
+     "nonseq_rays_per_s_equivalent": 519728.9097082514,
+     "seq_rays_per_s_equivalent": 551550.0767094496,
+     "nonseq_rays_per_s_all": 1858162.7228805823,
+     "seq_rays_per_s_all": 693015.1006994268,
      "bracket_fraction_all": 0.0
     }
    },
@@ -718,7 +816,7 @@
      "gt_20deg": 16546
     },
     "theta_max_deg": 63.88909614149504,
-    "cos_i_min": 0.44011006392850105,
+    "cos_i_min": 0.3686295307727645,
     "longest_segment_mm": 1000.2275195518446,
     "zero_gap": 0,
     "excluded": {
@@ -734,6 +832,14 @@
     "opl_max_mm": 2.2737367544323206e-13,
     "surfaces_pos_max_mm": 7.068494519190119e-14,
     "surfaces_opl_max_mm": 2.2737367544323206e-13,
+    "comparisons": 146892,
+    "a_pos_max_mm": 7.39325179625068e-14,
+    "a_dir_max": 0.0,
+    "a_opl_max_mm": 2.2737367544323206e-13,
+    "a_dropped": 0,
+    "a_dropped_pos_max_mm": 0.0,
+    "a_dropped_dir_max": 0.0,
+    "a_dropped_opl_max_mm": 0.0,
     "capped_pos_max_mm": 7.39325179625068e-14,
     "capped_dir_max": 0.0,
     "capped_opl_max_mm": 2.2737367544323206e-13,
@@ -756,10 +862,10 @@
     "missed_root_sequential": 0.0,
     "missed_root_plan_rule_sequential": 0.0,
     "speed": {
-     "nonseq_rays_per_s_equivalent": 260029.4665334576,
-     "seq_rays_per_s_equivalent": 459998.9514086084,
-     "nonseq_rays_per_s_all": 292252.2182739989,
-     "seq_rays_per_s_all": 425944.4466229429,
+     "nonseq_rays_per_s_equivalent": 226775.98475251213,
+     "seq_rays_per_s_equivalent": 408783.2809635292,
+     "nonseq_rays_per_s_all": 368528.8184681595,
+     "seq_rays_per_s_all": 539864.1055289994,
      "bracket_fraction_all": 0.0
     }
    },
@@ -794,6 +900,14 @@
     "opl_max_mm": 0.0,
     "surfaces_pos_max_mm": 0.0,
     "surfaces_opl_max_mm": 0.0,
+    "comparisons": 413466,
+    "a_pos_max_mm": 0.0,
+    "a_dir_max": 0.0,
+    "a_opl_max_mm": 0.0,
+    "a_dropped": 10022,
+    "a_dropped_pos_max_mm": 0.0,
+    "a_dropped_dir_max": 0.0,
+    "a_dropped_opl_max_mm": 0.0,
     "capped_pos_max_mm": 0.0,
     "capped_dir_max": 0.0,
     "capped_opl_max_mm": 0.0,
@@ -816,10 +930,10 @@
     "missed_root_sequential": 0.0,
     "missed_root_plan_rule_sequential": 0.0,
     "speed": {
-     "nonseq_rays_per_s_equivalent": 185510.10275649556,
-     "seq_rays_per_s_equivalent": 461326.110013476,
-     "nonseq_rays_per_s_all": 234006.3668849931,
-     "seq_rays_per_s_all": 538704.8674031087,
+     "nonseq_rays_per_s_equivalent": 229583.27422298543,
+     "seq_rays_per_s_equivalent": 461278.0169392136,
+     "nonseq_rays_per_s_all": 257461.88913246608,
+     "seq_rays_per_s_all": 523307.5973977069,
      "bracket_fraction_all": 0.0
     }
    },
@@ -836,7 +950,7 @@
      "gt_20deg": 19959
     },
     "theta_max_deg": 73.89445941071112,
-    "cos_i_min": 0.2774075608155865,
+    "cos_i_min": 0.18776200693347156,
     "longest_segment_mm": 1000.2275195518446,
     "zero_gap": 264,
     "excluded": {
@@ -852,6 +966,14 @@
     "opl_max_mm": 0.0,
     "surfaces_pos_max_mm": 0.0,
     "surfaces_opl_max_mm": 0.0,
+    "comparisons": 124083,
+    "a_pos_max_mm": 0.0,
+    "a_dir_max": 0.0,
+    "a_opl_max_mm": 0.0,
+    "a_dropped": 0,
+    "a_dropped_pos_max_mm": 0.0,
+    "a_dropped_dir_max": 0.0,
+    "a_dropped_opl_max_mm": 0.0,
     "capped_pos_max_mm": 0.0,
     "capped_dir_max": 0.0,
     "capped_opl_max_mm": 0.0,
@@ -866,10 +988,10 @@
     "missed_root_sequential": 0.0,
     "missed_root_plan_rule_sequential": 0.0,
     "speed": {
-     "nonseq_rays_per_s_equivalent": 224878.58805518414,
-     "seq_rays_per_s_equivalent": 478346.6808628717,
-     "nonseq_rays_per_s_all": 217116.22753837233,
-     "seq_rays_per_s_all": 516918.21647169325,
+     "nonseq_rays_per_s_equivalent": 190968.70784046053,
+     "seq_rays_per_s_equivalent": 513247.4294153309,
+     "nonseq_rays_per_s_all": 175937.95165602828,
+     "seq_rays_per_s_all": 473721.70900968584,
      "bracket_fraction_all": 0.0002661363653165175
     }
    },
@@ -879,29 +1001,37 @@
      0.5876
     ],
     "rays": 47608,
-    "eligible": 42285,
+    "eligible": 42362,
     "eligible_by_angle": {
-     "le_1deg": 7987,
-     "le_20deg": 14577,
-     "gt_20deg": 19721
+     "le_1deg": 8022,
+     "le_20deg": 14610,
+     "gt_20deg": 19730
     },
     "theta_max_deg": 66.12000572057953,
-    "cos_i_min": 0.2670172355411927,
-    "longest_segment_mm": 1000.4253407759991,
+    "cos_i_min": 0.09582959302560726,
+    "longest_segment_mm": 1000.4284159714953,
     "zero_gap": 808,
     "excluded": {
      "missed": 0,
-     "tir": 296,
-     "vignetted": 1329,
+     "tir": 303,
+     "vignetted": 1212,
      "no_convergence": 0,
      "virtual_segment": 0,
-     "out_of_range": 3698
+     "out_of_range": 3731
     },
     "pos_max_mm": 0.0,
     "dir_max": 0.0,
     "opl_max_mm": 0.0,
     "surfaces_pos_max_mm": 0.0,
     "surfaces_opl_max_mm": 0.0,
+    "comparisons": 127086,
+    "a_pos_max_mm": 0.0,
+    "a_dir_max": 0.0,
+    "a_opl_max_mm": 0.0,
+    "a_dropped": 1,
+    "a_dropped_pos_max_mm": 0.0,
+    "a_dropped_dir_max": 0.0,
+    "a_dropped_opl_max_mm": 0.0,
     "capped_pos_max_mm": 0.0,
     "capped_dir_max": 0.0,
     "capped_opl_max_mm": 0.0,
@@ -916,10 +1046,10 @@
     "missed_root_sequential": 0.0,
     "missed_root_plan_rule_sequential": 0.0,
     "speed": {
-     "nonseq_rays_per_s_equivalent": 223878.32482459603,
-     "seq_rays_per_s_equivalent": 395593.7188965524,
-     "nonseq_rays_per_s_all": 236434.5667132481,
-     "seq_rays_per_s_all": 553170.162811789,
+     "nonseq_rays_per_s_equivalent": 227259.71153925813,
+     "seq_rays_per_s_equivalent": 471453.9357336807,
+     "nonseq_rays_per_s_all": 220866.00675888965,
+     "seq_rays_per_s_all": 491961.8357545289,
      "bracket_fraction_all": 0.0
     }
    },
@@ -931,11 +1061,11 @@
      0.656
     ],
     "rays": 142824,
-    "eligible": 133685,
+    "eligible": 133877,
     "eligible_by_angle": {
-     "le_1deg": 24114,
-     "le_20deg": 45264,
-     "gt_20deg": 64307
+     "le_1deg": 24144,
+     "le_20deg": 45390,
+     "gt_20deg": 64343
     },
     "theta_max_deg": 65.74487380579288,
     "cos_i_min": 0.001164899352076032,
@@ -943,8 +1073,8 @@
     "zero_gap": 0,
     "excluded": {
      "missed": 0,
-     "tir": 4112,
-     "vignetted": 5027,
+     "tir": 4118,
+     "vignetted": 4829,
      "no_convergence": 0,
      "virtual_segment": 0,
      "out_of_range": 0
@@ -954,6 +1084,14 @@
     "opl_max_mm": 0.0,
     "surfaces_pos_max_mm": 0.0,
     "surfaces_opl_max_mm": 0.0,
+    "comparisons": 401631,
+    "a_pos_max_mm": 0.0,
+    "a_dir_max": 0.0,
+    "a_opl_max_mm": 0.0,
+    "a_dropped": 1853,
+    "a_dropped_pos_max_mm": 0.0,
+    "a_dropped_dir_max": 0.0,
+    "a_dropped_opl_max_mm": 0.0,
     "capped_pos_max_mm": 0.0,
     "capped_dir_max": 0.0,
     "capped_opl_max_mm": 0.0,
@@ -976,10 +1114,10 @@
     "missed_root_sequential": 0.0,
     "missed_root_plan_rule_sequential": 0.0,
     "speed": {
-     "nonseq_rays_per_s_equivalent": 261249.3990777073,
-     "seq_rays_per_s_equivalent": 511036.34109300474,
-     "nonseq_rays_per_s_all": 248564.91047107574,
-     "seq_rays_per_s_all": 468170.9308332201,
+     "nonseq_rays_per_s_equivalent": 235796.33615446647,
+     "seq_rays_per_s_equivalent": 495689.97584911954,
+     "nonseq_rays_per_s_all": 250833.89727539933,
+     "seq_rays_per_s_all": 489044.904902826,
      "bracket_fraction_all": 0.0
     }
    },
@@ -996,7 +1134,7 @@
      "gt_20deg": 20287
     },
     "theta_max_deg": 78.42626018199276,
-    "cos_i_min": 0.20062893461137268,
+    "cos_i_min": 0.20062893461137266,
     "longest_segment_mm": 1000.5223671982748,
     "zero_gap": 0,
     "excluded": {
@@ -1012,6 +1150,14 @@
     "opl_max_mm": 0.0,
     "surfaces_pos_max_mm": 0.0,
     "surfaces_opl_max_mm": 0.0,
+    "comparisons": 124863,
+    "a_pos_max_mm": 0.0,
+    "a_dir_max": 0.0,
+    "a_opl_max_mm": 0.0,
+    "a_dropped": 0,
+    "a_dropped_pos_max_mm": 0.0,
+    "a_dropped_dir_max": 0.0,
+    "a_dropped_opl_max_mm": 0.0,
     "capped_pos_max_mm": 0.0,
     "capped_dir_max": 0.0,
     "capped_opl_max_mm": 0.0,
@@ -1026,10 +1172,10 @@
     "missed_root_sequential": 0.0,
     "missed_root_plan_rule_sequential": 0.0,
     "speed": {
-     "nonseq_rays_per_s_equivalent": 188212.12408658915,
-     "seq_rays_per_s_equivalent": 408370.2838755017,
-     "nonseq_rays_per_s_all": 247709.4308117388,
-     "seq_rays_per_s_all": 480011.82793913747,
+     "nonseq_rays_per_s_equivalent": 221136.49118551164,
+     "seq_rays_per_s_equivalent": 553739.903921566,
+     "nonseq_rays_per_s_all": 281027.86516929424,
+     "seq_rays_per_s_all": 567643.8471080482,
      "bracket_fraction_all": 0.0
     }
    },
@@ -1046,7 +1192,7 @@
      "gt_20deg": 20867
     },
     "theta_max_deg": 89.98140807413566,
-    "cos_i_min": 0.1745951621206381,
+    "cos_i_min": 0.00032449031492467367,
     "longest_segment_mm": 73854.34365794256,
     "zero_gap": 0,
     "excluded": {
@@ -1062,6 +1208,14 @@
     "opl_max_mm": 1.673470251262188e-09,
     "surfaces_pos_max_mm": 1.284840341712311e-14,
     "surfaces_opl_max_mm": 2.842170943040401e-14,
+    "comparisons": 121272,
+    "a_pos_max_mm": 5.859285502108464e-14,
+    "a_dir_max": 0.0,
+    "a_opl_max_mm": 2.2737367544323206e-13,
+    "a_dropped": 35,
+    "a_dropped_pos_max_mm": 1.678376554774791e-09,
+    "a_dropped_dir_max": 0.0,
+    "a_dropped_opl_max_mm": 1.673470251262188e-09,
     "capped_pos_max_mm": 2.274846706538671e-13,
     "capped_dir_max": 0.0,
     "capped_opl_max_mm": 2.2737367544323206e-13,
@@ -1084,10 +1238,10 @@
     "missed_root_sequential": 0.0,
     "missed_root_plan_rule_sequential": 0.0,
     "speed": {
-     "nonseq_rays_per_s_equivalent": 252268.77927364697,
-     "seq_rays_per_s_equivalent": 367267.09950231994,
-     "nonseq_rays_per_s_all": 278077.9473416492,
-     "seq_rays_per_s_all": 356498.3591342927,
+     "nonseq_rays_per_s_equivalent": 253337.33955028016,
+     "seq_rays_per_s_equivalent": 417399.89908641623,
+     "nonseq_rays_per_s_all": 311796.31471517903,
+     "seq_rays_per_s_all": 370225.2970489517,
      "bracket_fraction_all": 0.0
     }
    },
@@ -1120,6 +1274,14 @@
     "opl_max_mm": 0.0,
     "surfaces_pos_max_mm": 0.0,
     "surfaces_opl_max_mm": 0.0,
+    "comparisons": 121383,
+    "a_pos_max_mm": 0.0,
+    "a_dir_max": 0.0,
+    "a_opl_max_mm": 0.0,
+    "a_dropped": 0,
+    "a_dropped_pos_max_mm": 0.0,
+    "a_dropped_dir_max": 0.0,
+    "a_dropped_opl_max_mm": 0.0,
     "capped_pos_max_mm": 0.0,
     "capped_dir_max": 0.0,
     "capped_opl_max_mm": 0.0,
@@ -1134,10 +1296,10 @@
     "missed_root_sequential": 0.0,
     "missed_root_plan_rule_sequential": 0.0,
     "speed": {
-     "nonseq_rays_per_s_equivalent": 250243.7374208558,
-     "seq_rays_per_s_equivalent": 500058.0067047543,
-     "nonseq_rays_per_s_all": 255747.14985777697,
-     "seq_rays_per_s_all": 500134.53616663394,
+     "nonseq_rays_per_s_equivalent": 270273.33817961765,
+     "seq_rays_per_s_equivalent": 591582.9574999077,
+     "nonseq_rays_per_s_all": 296003.88820435887,
+     "seq_rays_per_s_all": 539728.904736193,
      "bracket_fraction_all": 0.0
     }
    },
@@ -1155,7 +1317,7 @@
     },
     "theta_max_deg": 39.829226674323984,
     "cos_i_min": 0.40423581804558095,
-    "longest_segment_mm": 1000.1994805202888,
+    "longest_segment_mm": 1000.1994805200893,
     "zero_gap": 0,
     "excluded": {
      "missed": 0,
@@ -1165,19 +1327,27 @@
      "virtual_segment": 6821,
      "out_of_range": 16399
     },
-    "pos_max_mm": 1.8719413757961686e-13,
+    "pos_max_mm": 1.9162642374456838e-13,
     "dir_max": 0.0,
     "opl_max_mm": 4.547473508864641e-13,
-    "surfaces_pos_max_mm": 1.8719413757961686e-13,
+    "surfaces_pos_max_mm": 1.9162642374456838e-13,
     "surfaces_opl_max_mm": 2.2737367544323206e-13,
-    "capped_pos_max_mm": 1.8719413757961686e-13,
+    "comparisons": 73164,
+    "a_pos_max_mm": 1.9162642374456838e-13,
+    "a_dir_max": 0.0,
+    "a_opl_max_mm": 4.547473508864641e-13,
+    "a_dropped": 0,
+    "a_dropped_pos_max_mm": 0.0,
+    "a_dropped_dir_max": 0.0,
+    "a_dropped_opl_max_mm": 0.0,
+    "capped_pos_max_mm": 1.9162642374456838e-13,
     "capped_dir_max": 0.0,
     "capped_opl_max_mm": 4.547473508864641e-13,
     "cap_rays_removed": 640,
     "cap_removed_by_surface": {
      "S1": {
       "rays": 640,
-      "crossing_max_mm": 1000.1994805202888,
+      "crossing_max_mm": 1000.1994805200893,
       "pos_max_mm": 0.0,
       "dir_max": 0.0,
       "opl_max_mm": 0.0
@@ -1192,10 +1362,10 @@
     "missed_root_sequential": 0.0,
     "missed_root_plan_rule_sequential": 0.0,
     "speed": {
-     "nonseq_rays_per_s_equivalent": 550689.9045010401,
-     "seq_rays_per_s_equivalent": 401287.6515303842,
-     "nonseq_rays_per_s_all": 1144303.5425869261,
-     "seq_rays_per_s_all": 338379.244657134,
+     "nonseq_rays_per_s_equivalent": 526823.7586366452,
+     "seq_rays_per_s_equivalent": 360795.3949697543,
+     "nonseq_rays_per_s_all": 1393930.2692545946,
+     "seq_rays_per_s_all": 408617.2475711841,
      "bracket_fraction_all": 0.0
     }
    },
@@ -1205,29 +1375,37 @@
      0.5876
     ],
     "rays": 47608,
-    "eligible": 27476,
+    "eligible": 27517,
     "eligible_by_angle": {
-     "le_1deg": 8016,
-     "le_20deg": 15005,
-     "gt_20deg": 4455
+     "le_1deg": 8031,
+     "le_20deg": 15029,
+     "gt_20deg": 4457
     },
     "theta_max_deg": 33.217455157198124,
     "cos_i_min": 0.473288606841853,
-    "longest_segment_mm": 1000.0843465677865,
+    "longest_segment_mm": 1000.0843465677478,
     "zero_gap": 0,
     "excluded": {
-     "missed": 14384,
+     "missed": 14394,
      "tir": 0,
-     "vignetted": 1226,
+     "vignetted": 1170,
      "no_convergence": 0,
-     "virtual_segment": 1695,
-     "out_of_range": 2827
+     "virtual_segment": 1699,
+     "out_of_range": 2828
     },
     "pos_max_mm": 0.0,
     "dir_max": 0.0,
     "opl_max_mm": 0.0,
     "surfaces_pos_max_mm": 0.0,
     "surfaces_opl_max_mm": 0.0,
+    "comparisons": 110068,
+    "a_pos_max_mm": 0.0,
+    "a_dir_max": 0.0,
+    "a_opl_max_mm": 0.0,
+    "a_dropped": 0,
+    "a_dropped_pos_max_mm": 0.0,
+    "a_dropped_dir_max": 0.0,
+    "a_dropped_opl_max_mm": 0.0,
     "capped_pos_max_mm": 0.0,
     "capped_dir_max": 0.0,
     "capped_opl_max_mm": 0.0,
@@ -1242,10 +1420,10 @@
     "missed_root_sequential": 0.0,
     "missed_root_plan_rule_sequential": 0.0,
     "speed": {
-     "nonseq_rays_per_s_equivalent": 154677.31840053087,
-     "seq_rays_per_s_equivalent": 429850.1717544743,
-     "nonseq_rays_per_s_all": 262007.68116473308,
-     "seq_rays_per_s_all": 559809.485644992,
+     "nonseq_rays_per_s_equivalent": 150628.4974215342,
+     "seq_rays_per_s_equivalent": 406363.65484861424,
+     "nonseq_rays_per_s_all": 281038.2903707711,
+     "seq_rays_per_s_all": 675921.3828358317,
      "bracket_fraction_all": 0.0
     }
    },
@@ -1255,15 +1433,15 @@
      0.5876
     ],
     "rays": 47608,
-    "eligible": 42039,
+    "eligible": 42121,
     "eligible_by_angle": {
-     "le_1deg": 7817,
-     "le_20deg": 14076,
-     "gt_20deg": 20146
+     "le_1deg": 7866,
+     "le_20deg": 14100,
+     "gt_20deg": 20155
     },
     "theta_max_deg": 69.29109470845135,
     "cos_i_min": 0.29031994974821845,
-    "longest_segment_mm": 1000.4037168139944,
+    "longest_segment_mm": 1000.4853378597568,
     "zero_gap": 0,
     "excluded": {
      "missed": 0,
@@ -1271,13 +1449,21 @@
      "vignetted": 0,
      "no_convergence": 0,
      "virtual_segment": 0,
-     "out_of_range": 5569
+     "out_of_range": 5487
     },
     "pos_max_mm": 2.719624946082126e-13,
     "dir_max": 8.308148362110449e-16,
     "opl_max_mm": 2.2737367544323206e-13,
     "surfaces_pos_max_mm": 5.17892563931115e-15,
     "surfaces_opl_max_mm": 1.1368683772161603e-13,
+    "comparisons": 126363,
+    "a_pos_max_mm": 2.719624946082126e-13,
+    "a_dir_max": 8.308148362110449e-16,
+    "a_opl_max_mm": 2.2737367544323206e-13,
+    "a_dropped": 0,
+    "a_dropped_pos_max_mm": 0.0,
+    "a_dropped_dir_max": 0.0,
+    "a_dropped_opl_max_mm": 0.0,
     "capped_pos_max_mm": 2.719624946082126e-13,
     "capped_dir_max": 8.308148362110449e-16,
     "capped_opl_max_mm": 2.2737367544323206e-13,
@@ -1292,10 +1478,10 @@
     "missed_root_sequential": 0.0,
     "missed_root_plan_rule_sequential": 0.0,
     "speed": {
-     "nonseq_rays_per_s_equivalent": 282170.0683828239,
-     "seq_rays_per_s_equivalent": 388295.53001658095,
-     "nonseq_rays_per_s_all": 290472.7267602076,
-     "seq_rays_per_s_all": 377000.26924607484,
+     "nonseq_rays_per_s_equivalent": 236327.39657573676,
+     "seq_rays_per_s_equivalent": 410469.9386458027,
+     "nonseq_rays_per_s_all": 262541.750591904,
+     "seq_rays_per_s_all": 389473.6186240154,
      "bracket_fraction_all": 0.0
     }
    },
@@ -1305,15 +1491,15 @@
      0.5876
     ],
     "rays": 47608,
-    "eligible": 43287,
+    "eligible": 43359,
     "eligible_by_angle": {
-     "le_1deg": 7836,
-     "le_20deg": 14819,
+     "le_1deg": 7870,
+     "le_20deg": 14857,
      "gt_20deg": 20632
     },
     "theta_max_deg": 72.37024257891225,
     "cos_i_min": 0.08238386931272013,
-    "longest_segment_mm": 1001.4693940565239,
+    "longest_segment_mm": 1001.4693940537431,
     "zero_gap": 0,
     "excluded": {
      "missed": 0,
@@ -1321,13 +1507,21 @@
      "vignetted": 0,
      "no_convergence": 0,
      "virtual_segment": 0,
-     "out_of_range": 2455
+     "out_of_range": 2383
     },
     "pos_max_mm": 0.0,
     "dir_max": 0.0,
     "opl_max_mm": 0.0,
     "surfaces_pos_max_mm": 0.0,
     "surfaces_opl_max_mm": 0.0,
+    "comparisons": 130077,
+    "a_pos_max_mm": 0.0,
+    "a_dir_max": 0.0,
+    "a_opl_max_mm": 0.0,
+    "a_dropped": 19,
+    "a_dropped_pos_max_mm": 0.0,
+    "a_dropped_dir_max": 0.0,
+    "a_dropped_opl_max_mm": 0.0,
     "capped_pos_max_mm": 0.0,
     "capped_dir_max": 0.0,
     "capped_opl_max_mm": 0.0,
@@ -1342,10 +1536,10 @@
     "missed_root_sequential": 0.0,
     "missed_root_plan_rule_sequential": 0.0,
     "speed": {
-     "nonseq_rays_per_s_equivalent": 255330.9268338052,
-     "seq_rays_per_s_equivalent": 559025.8637621574,
-     "nonseq_rays_per_s_all": 248289.65674107496,
-     "seq_rays_per_s_all": 536641.9101268891,
+     "nonseq_rays_per_s_equivalent": 241879.38335171028,
+     "seq_rays_per_s_equivalent": 585657.7110602887,
+     "nonseq_rays_per_s_all": 240483.81492435432,
+     "seq_rays_per_s_all": 621243.8043964837,
      "bracket_fraction_all": 0.0
     }
    },
@@ -1355,15 +1549,15 @@
      0.5876
     ],
     "rays": 47608,
-    "eligible": 43374,
+    "eligible": 43446,
     "eligible_by_angle": {
-     "le_1deg": 7792,
-     "le_20deg": 14863,
+     "le_1deg": 7826,
+     "le_20deg": 14901,
      "gt_20deg": 20719
     },
     "theta_max_deg": 72.37024257891225,
     "cos_i_min": 0.08238386931272013,
-    "longest_segment_mm": 1001.4693940565239,
+    "longest_segment_mm": 1001.4693940537431,
     "zero_gap": 0,
     "excluded": {
      "missed": 0,
@@ -1371,13 +1565,21 @@
      "vignetted": 0,
      "no_convergence": 0,
      "virtual_segment": 0,
-     "out_of_range": 2436
+     "out_of_range": 2364
     },
     "pos_max_mm": 0.0,
     "dir_max": 0.0,
     "opl_max_mm": 0.0,
     "surfaces_pos_max_mm": 0.0,
     "surfaces_opl_max_mm": 0.0,
+    "comparisons": 130338,
+    "a_pos_max_mm": 0.0,
+    "a_dir_max": 0.0,
+    "a_opl_max_mm": 0.0,
+    "a_dropped": 19,
+    "a_dropped_pos_max_mm": 0.0,
+    "a_dropped_dir_max": 0.0,
+    "a_dropped_opl_max_mm": 0.0,
     "capped_pos_max_mm": 0.0,
     "capped_dir_max": 0.0,
     "capped_opl_max_mm": 0.0,
@@ -1392,10 +1594,10 @@
     "missed_root_sequential": 0.0,
     "missed_root_plan_rule_sequential": 0.0,
     "speed": {
-     "nonseq_rays_per_s_equivalent": 254198.3398483631,
-     "seq_rays_per_s_equivalent": 545118.9501124534,
-     "nonseq_rays_per_s_all": 237200.20259713512,
-     "seq_rays_per_s_all": 547588.1484407187,
+     "nonseq_rays_per_s_equivalent": 242860.27239791024,
+     "seq_rays_per_s_equivalent": 563825.624984132,
+     "nonseq_rays_per_s_all": 268102.5525577967,
+     "seq_rays_per_s_all": 680236.9404148163,
      "bracket_fraction_all": 0.0
     }
    },
@@ -1405,15 +1607,15 @@
      0.5876
     ],
     "rays": 47608,
-    "eligible": 43321,
+    "eligible": 43393,
     "eligible_by_angle": {
-     "le_1deg": 7863,
-     "le_20deg": 14784,
+     "le_1deg": 7897,
+     "le_20deg": 14822,
      "gt_20deg": 20674
     },
     "theta_max_deg": 72.37024257891225,
-    "cos_i_min": 0.08238386931272013,
-    "longest_segment_mm": 1001.4693940565239,
+    "cos_i_min": 0.08116228152243843,
+    "longest_segment_mm": 1001.4693940537431,
     "zero_gap": 0,
     "excluded": {
      "missed": 0,
@@ -1421,13 +1623,21 @@
      "vignetted": 0,
      "no_convergence": 0,
      "virtual_segment": 0,
-     "out_of_range": 2377
+     "out_of_range": 2305
     },
     "pos_max_mm": 0.0,
     "dir_max": 0.0,
     "opl_max_mm": 0.0,
     "surfaces_pos_max_mm": 0.0,
     "surfaces_opl_max_mm": 0.0,
+    "comparisons": 130179,
+    "a_pos_max_mm": 0.0,
+    "a_dir_max": 0.0,
+    "a_opl_max_mm": 0.0,
+    "a_dropped": 19,
+    "a_dropped_pos_max_mm": 0.0,
+    "a_dropped_dir_max": 0.0,
+    "a_dropped_opl_max_mm": 0.0,
     "capped_pos_max_mm": 0.0,
     "capped_dir_max": 0.0,
     "capped_opl_max_mm": 0.0,
@@ -1442,10 +1652,10 @@
     "missed_root_sequential": 0.0,
     "missed_root_plan_rule_sequential": 0.0,
     "speed": {
-     "nonseq_rays_per_s_equivalent": 243395.93807689758,
-     "seq_rays_per_s_equivalent": 568860.5722464911,
-     "nonseq_rays_per_s_all": 246482.32742200835,
-     "seq_rays_per_s_all": 553931.305884348,
+     "nonseq_rays_per_s_equivalent": 237819.25443110423,
+     "seq_rays_per_s_equivalent": 523100.1004618043,
+     "nonseq_rays_per_s_all": 190182.76563017847,
+     "seq_rays_per_s_all": 455193.89912335895,
      "bracket_fraction_all": 0.0
     }
    },
@@ -1455,15 +1665,15 @@
      0.5876
     ],
     "rays": 47608,
-    "eligible": 43415,
+    "eligible": 43487,
     "eligible_by_angle": {
-     "le_1deg": 7824,
-     "le_20deg": 14706,
+     "le_1deg": 7858,
+     "le_20deg": 14744,
      "gt_20deg": 20885
     },
     "theta_max_deg": 72.37024257891225,
     "cos_i_min": 0.08238386931272013,
-    "longest_segment_mm": 1001.4693940565239,
+    "longest_segment_mm": 1001.4693940537431,
     "zero_gap": 0,
     "excluded": {
      "missed": 0,
@@ -1471,13 +1681,21 @@
      "vignetted": 0,
      "no_convergence": 0,
      "virtual_segment": 0,
-     "out_of_range": 2376
+     "out_of_range": 2304
     },
     "pos_max_mm": 0.0,
     "dir_max": 0.0,
     "opl_max_mm": 0.0,
     "surfaces_pos_max_mm": 0.0,
     "surfaces_opl_max_mm": 0.0,
+    "comparisons": 130461,
+    "a_pos_max_mm": 0.0,
+    "a_dir_max": 0.0,
+    "a_opl_max_mm": 0.0,
+    "a_dropped": 18,
+    "a_dropped_pos_max_mm": 0.0,
+    "a_dropped_dir_max": 0.0,
+    "a_dropped_opl_max_mm": 0.0,
     "capped_pos_max_mm": 0.0,
     "capped_dir_max": 0.0,
     "capped_opl_max_mm": 0.0,
@@ -1492,10 +1710,10 @@
     "missed_root_sequential": 0.0,
     "missed_root_plan_rule_sequential": 0.0,
     "speed": {
-     "nonseq_rays_per_s_equivalent": 266589.60440812487,
-     "seq_rays_per_s_equivalent": 546072.1026990761,
-     "nonseq_rays_per_s_all": 256395.92449372297,
-     "seq_rays_per_s_all": 548761.8837207312,
+     "nonseq_rays_per_s_equivalent": 213789.417392338,
+     "seq_rays_per_s_equivalent": 488135.8580972914,
+     "nonseq_rays_per_s_all": 220614.38458099932,
+     "seq_rays_per_s_all": 462514.5808158807,
      "bracket_fraction_all": 0.0
     }
    },
@@ -1505,15 +1723,15 @@
      0.5876
     ],
     "rays": 47608,
-    "eligible": 43420,
+    "eligible": 43466,
     "eligible_by_angle": {
-     "le_1deg": 7795,
-     "le_20deg": 14501,
+     "le_1deg": 7824,
+     "le_20deg": 14518,
      "gt_20deg": 21124
     },
     "theta_max_deg": 71.98071476090313,
-    "cos_i_min": 0.17670042656638438,
-    "longest_segment_mm": 1001.2074867763566,
+    "cos_i_min": 0.14701677975579844,
+    "longest_segment_mm": 1001.2094843895939,
     "zero_gap": 0,
     "excluded": {
      "missed": 0,
@@ -1521,13 +1739,21 @@
      "vignetted": 0,
      "no_convergence": 0,
      "virtual_segment": 0,
-     "out_of_range": 4188
+     "out_of_range": 4142
     },
     "pos_max_mm": 0.0,
     "dir_max": 0.0,
     "opl_max_mm": 0.0,
     "surfaces_pos_max_mm": 0.0,
     "surfaces_opl_max_mm": 0.0,
+    "comparisons": 130398,
+    "a_pos_max_mm": 0.0,
+    "a_dir_max": 0.0,
+    "a_opl_max_mm": 0.0,
+    "a_dropped": 0,
+    "a_dropped_pos_max_mm": 0.0,
+    "a_dropped_dir_max": 0.0,
+    "a_dropped_opl_max_mm": 0.0,
     "capped_pos_max_mm": 0.0,
     "capped_dir_max": 0.0,
     "capped_opl_max_mm": 0.0,
@@ -1542,10 +1768,10 @@
     "missed_root_sequential": 0.0,
     "missed_root_plan_rule_sequential": 0.0,
     "speed": {
-     "nonseq_rays_per_s_equivalent": 257840.54406284296,
-     "seq_rays_per_s_equivalent": 553830.0671696797,
-     "nonseq_rays_per_s_all": 278544.5490169678,
-     "seq_rays_per_s_all": 556391.9975655469,
+     "nonseq_rays_per_s_equivalent": 235215.30670153984,
+     "seq_rays_per_s_equivalent": 559256.5908425582,
+     "nonseq_rays_per_s_all": 301246.19521054154,
+     "seq_rays_per_s_all": 599444.1955758984,
      "bracket_fraction_all": 0.0
     }
    }
@@ -1627,7 +1853,7 @@
        ]
       }
      ],
-     "exact": {
+     "same_last_segment": {
       "t_mm": 73854.34365808486,
       "trace_pos_err_mm": 1.666961241724531e-09,
       "nonseq_pos_err_mm": 8.04290569070984e-12,
@@ -1637,69 +1863,149 @@
     }
    ]
   },
+  "gates": {
+   "comparisons": 3312487,
+   "A": {
+    "min_cos_i": 0.1,
+    "pos_max_mm": 2.719624946082126e-13,
+    "dir_max": 9.117820289983585e-16,
+    "opl_max_mm": 4.547473508864641e-13,
+    "dropped": 14441,
+    "dropped_pos_max_mm": 1.678376554774791e-09,
+    "dropped_dir_max": 0.0,
+    "dropped_opl_max_mm": 1.673470251262188e-09
+   },
+   "ceiling": {
+    "limit_mm": 1e-06,
+    "dir_limit": 2e-10,
+    "pos_max_mm": 1.678376554774791e-09,
+    "dir_max": 9.117820289983585e-16,
+    "opl_max_mm": 1.673470251262188e-09
+   },
+   "B": {
+    "pos_limit_mm": 3.356753109549582e-09,
+    "dir_limit": 1e-12,
+    "opl_limit_mm": 3.346940502524376e-09
+   },
+   "C": "A + 상한(p0-v-nonseq §3). row 문구에 그대로 있지 않아 lead가 G0에서 B와 함께 사용자에게 묻는다",
+   "retired_crossing_cap": {
+    "cap_mm": 1000.0,
+    "pos_max_mm": 2.719624946082126e-13,
+    "dir_max": 9.117820289983585e-16,
+    "opl_max_mm": 4.547473508864641e-13,
+    "comparisons_removed": 2073,
+    "farthest_mm": 73854.34365794256,
+    "why": "거리는 오차를 묶지 못한다: 1000 mm 안쪽에서 mirror_fold 1.4e-6 mm (p0-v-nonseq R5, check 13)"
+   }
+  },
+  "verified_far_ray": {
+   "source": "p0-v-nonseq check 03",
+   "file": "plate_coordbrk20.zmx",
+   "ray": 45395,
+   "trace_pos_err_mm": 2.335e-07,
+   "nonseq_pos_err_mm": 2.319e-07,
+   "gap_mm": 1.66e-09
+  },
+  "verified_trend": [
+   {
+    "elevation_rad": 0.1,
+    "crossing_mm": 200.0,
+    "trace_pos_err_mm": 9.53e-13,
+    "nonseq_pos_err_mm": 9.53e-13,
+    "gap_mm": 0.0
+   },
+   {
+    "elevation_rad": 0.023,
+    "crossing_mm": 870.0,
+    "trace_pos_err_mm": 2.36e-12,
+    "nonseq_pos_err_mm": 2.82e-12,
+    "gap_mm": 4.5e-13
+   },
+   {
+    "elevation_rad": 0.01,
+    "crossing_mm": 2000.0,
+    "trace_pos_err_mm": 2.55e-11,
+    "nonseq_pos_err_mm": 2.45e-11,
+    "gap_mm": 9.1e-13
+   },
+   {
+    "elevation_rad": 0.001,
+    "crossing_mm": 20000.0,
+    "trace_pos_err_mm": 1.06e-08,
+    "nonseq_pos_err_mm": 1.07e-08,
+    "gap_mm": 1.2e-10
+   },
+   {
+    "elevation_rad": 0.0001,
+    "crossing_mm": 200000.0,
+    "trace_pos_err_mm": 9.13e-08,
+    "nonseq_pos_err_mm": 7.93e-08,
+    "gap_mm": 1.2e-08
+   },
+   {
+    "elevation_rad": 1e-05,
+    "crossing_mm": 2000000.0,
+    "trace_pos_err_mm": 7.84e-05,
+    "nonseq_pos_err_mm": 7.72e-05,
+    "gap_mm": 1.2e-06
+   },
+   {
+    "elevation_rad": 1e-06,
+    "crossing_mm": 20000000.0,
+    "trace_pos_err_mm": 3.94e-05,
+    "nonseq_pos_err_mm": 0.000159,
+    "gap_mm": 0.00012
+   }
+  ],
   "near_parallel_trend": [
    {
     "elevation_rad": 0.1,
     "t_image_mm": 225.6244743692398,
     "valid": true,
-    "trace_pos_err_mm": 3.828769687925133e-14,
-    "nonseq_pos_err_mm": 3.828769687925133e-14,
-    "trace_opl_err_mm": 7.946981031464209e-15,
-    "nonseq_opl_err_mm": 7.946981031464209e-15
+    "gap_pos_mm": 0.0,
+    "gap_opl_mm": 0.0
    },
    {
     "elevation_rad": 0.023,
-    "t_image_mm": 985.3816973781611,
+    "t_image_mm": 985.381697378161,
     "valid": true,
-    "trace_pos_err_mm": 3.6335096332955897e-13,
-    "nonseq_pos_err_mm": 9.139638755690516e-14,
-    "trace_opl_err_mm": 2.8136261368215057e-13,
-    "nonseq_opl_err_mm": 1.7338473720431357e-13
+    "gap_pos_mm": 4.547473508864641e-13,
+    "gap_opl_mm": 4.547473508864641e-13
    },
    {
     "elevation_rad": 0.01,
     "t_image_mm": 2268.357689627852,
     "valid": true,
-    "trace_pos_err_mm": 1.1498355206750073e-12,
-    "nonseq_pos_err_mm": 2.403408189020791e-13,
-    "trace_opl_err_mm": 1.2393799203426957e-12,
-    "nonseq_opl_err_mm": 3.2988521856976756e-13
+    "gap_pos_mm": 9.094947017729282e-13,
+    "gap_opl_mm": 9.094947017729282e-13
    },
    {
     "elevation_rad": 0.001,
     "t_image_mm": 22697.714095310934,
     "valid": true,
-    "trace_pos_err_mm": 1.1548968267108419e-10,
-    "nonseq_pos_err_mm": 4.563617962942343e-12,
-    "trace_opl_err_mm": 1.1767546924707158e-10,
-    "nonseq_opl_err_mm": 2.377831386954951e-12
+    "gap_pos_mm": 1.2005330063402653e-10,
+    "gap_opl_mm": 1.2005330063402653e-10
    },
    {
     "elevation_rad": 0.0001,
-    "t_image_mm": 226991.46959755183,
+    "t_image_mm": 226991.46959755186,
     "valid": true,
-    "trace_pos_err_mm": 1.2031498079741338e-08,
-    "nonseq_pos_err_mm": 1.1616101110318373e-11,
-    "trace_opl_err_mm": 1.2014074135771713e-08,
-    "nonseq_opl_err_mm": 2.3295987597427123e-11
+    "gap_pos_mm": 1.201988197863102e-08,
+    "gap_opl_mm": 1.1990778148174286e-08
    },
    {
     "elevation_rad": 1e-05,
     "t_image_mm": 2269929.0437320387,
     "valid": true,
-    "trace_pos_err_mm": 1.1989333396919836e-06,
-    "nonseq_pos_err_mm": 1.4447512544505271e-10,
-    "trace_opl_err_mm": 1.1989939410868838e-06,
-    "nonseq_opl_err_mm": 8.387373054483709e-11
+    "gap_pos_mm": 1.1990778148174286e-06,
+    "gap_opl_mm": 1.1990778148174286e-06
    },
    {
     "elevation_rad": 1e-06,
-    "t_image_mm": 22699304.78597117,
+    "t_image_mm": 22699304.785971165,
     "valid": true,
-    "trace_pos_err_mm": 0.0001199622999887755,
-    "nonseq_pos_err_mm": 3.2234925935191814e-09,
-    "trace_opl_err_mm": 0.00011996283422507201,
-    "nonseq_opl_err_mm": 2.689256297002913e-09
+    "gap_pos_mm": 0.00011996552348136902,
+    "gap_opl_mm": 0.00011996552348136902
    }
   ],
   "root_survey": {
@@ -5150,18 +5456,22 @@
  },
  "notes_ko": [
   "등가 광선 판정은 trace 결과와 면 범위만 쓴다. 비순차 결과는 쓰지 않는다.",
-  "실제 면(표의 면)만의 최악: 위치 1.87e-13 mm, OPL 4.55e-13 mm. 이미지·dummy 면을 합한 cap 없는 값은 criteria에 함께 있다.",
-  "교차 거리 cap(lead 결정 2026-11-04): 실제 면은 항상, 표 밖의 면(ZMX 이미지 면, 구경 없는 공기-공기 면)은 trace 구간 거리 ≤ 1000 mm일 때만 비교한다. 최악: 위치 2.72e-13 mm, 방향 9.12e-16, OPL 4.55e-13 mm. cap이 뺀 광선 2073개, 가장 먼 교차 7.39e+04 mm. 파일·면별로 무엇을 뺐는지는 params.files의 cap_removed_by_surface. cap 없는 값의 측정 × 2(3.36e-09 mm)는 더 이상 제안하지 않는다.",
-  "AC-25는 이 광선 집합을 그대로 쓴다(launch_rays, 파일 이름에서 만든 시드).",
-  "plate_coordbrk20.zmx (0.5876 µm) 원인: 광선 45395, 광축에서 89.98°, S5까지 7.39e+04 mm. 60자리 정확 교차 기준 trace 1.67e-09 mm, 비순차 8.04e-12 mm. trace가 먼 COORDBRK 평면을 거치며 잃는 정밀도이고 비순차 결함이 아니다.",
-  "표본 밖 추세(판정 미반영): plate_coordbrk20에서 이미지 면과 1e-05 rad로 나란한 광선은 이미지 면이 2.27e+06 mm 떨어지고 trace 오차가 1.2e-06 mm로 복구 한도 1e-06 mm를 넘는다. 같은 광선의 비순차 오차는 1.44e-10 mm. 그래서 AC-25는 고정 광선 집합과 교차 거리 cap을 함께 쓴다(lead 결정).",
-  "cap 바로 안쪽의 같은 추세: 이미지 면 985 mm에서 trace 오차 3.63e-13 mm, 비순차 9.14e-14 mm.",
-  "T_EPS 여유(F39 재측정, 판정 미반영): cos i ≥ 1e-5에서 자기 근 최대 5.08e-09 mm, cos i < 1e-5에서 5.15e-07 mm이고 4666개가 T_EPS를 넘는다. 등가 광선의 최소 cos i는 1.04e-05.",
-  "M1의 forward_roots 필수(lead 채택 2026-11-04, plan 168 본문에는 없다): 극값 탐색과 단조 현 건너뛰기. plan 168 규칙은 AX2510-A.zmx S2 tangent에서 근을 7.8% 놓친다(64등분). 극값 탐색을 더한 시제품 규칙은 같은 광선에서 0, 전체 최악 0. 단조 현 건너뛰기는 AX2510-A.zmx S2 axial의 보조 탐색 비율을 0.935에서 0.0001로 줄인다. 축 근처 광선족(axial) 놓침 최악: 시제품 규칙 0, plan 규칙 0. 판정에는 넣지 않았다.",
+  "E6은 두 추적기의 일치만 잰다. 16개 파일은 trace와 bit를 공유해 차이가 0이므로 산술이 아니라 경로와 근 선택의 시험이다. 산술이 갈리는 파일은 MPD124-M01, PS810-A, plate_coordbrk20, mirror_fold, cyl45다(p0-v-nonseq §2).",
+  "실제 면(표의 면)만의 최악: 위치 1.92e-13 mm, OPL 4.55e-13 mm.",
+  "gate, 비교 3312487개 전부에 대해. A: cos i ≥ 0.1(그 행까지 COORDBRK·평면을 포함한 모든 행의 최솟값): 위치 2.72e-13 mm, 방향 9.12e-16, OPL 4.55e-13 mm, 제외 14441개. row 상한 1e-06 mm: 위치 1.68e-09 mm, OPL 1.67e-09 mm. B(측정 × 2): 위치 3.36e-09 mm, OPL 3.35e-09 mm.",
+  "제안은 p0-v-nonseq의 C(A + 상한, 나머지 방향 2e-10). B는 trace와 bit 공유를 전제한다(1-2 ulp에서 2.8e-7 ~ 1.0e-6 mm, check 13). C는 row 문구에 그대로 있지 않아 lead가 G0에서 사용자에게 묻는다.",
+  "거리 cap 1000 mm는 폐기하고 ac25.crossing_cap_mm 제안을 철회한다. 거리는 오차를 묶지 못한다: 1000 mm 안쪽에서 mirror_fold 1.4e-6 mm(p0-v-nonseq R5, check 13). 기록: 위치 2.72e-13 mm, 뺀 비교 2073개(광선이 아니라 비교), 가장 먼 교차 7.39e+04 mm. 값은 params.gates.",
+  "AC-25는 이 광선 집합을 그대로 쓴다(launch_rays, 파일 이름에서 만든 시드). plan에는 광선 집합이 없고 이 lane이 정했다. point 족의 끝은 1 − 1e-9로 고쳤다: 범위 가장자리에 정확히 놓이면 경로가 마지막 bit에 달린다(check 15).",
+  "plate_coordbrk20.zmx (0.5876 µm) S5, 광선 45395 원인: 광축에서 89.98°, S5까지 7.39e+04 mm, 두 추적기 차이 1.68e-09 mm. 같은 마지막 구간에서 출발하면 trace 1.67e-09 mm, 비순차 8.04e-12 mm이므로 차이는 trace의 먼 COORDBRK 재기준에서 온다. 이 값들은 절대 오차가 아니다. 발사점부터 60자리로 추적하면(p0-v-nonseq check 03) trace 2.335e-07 mm, 비순차 2.319e-07 mm이고 둘의 차이는 1.66e-09 mm다. 공통 2.3e-7 mm는 두 추적기가 bit까지 공유해 E6에 보이지 않는다.",
+  "이미지 면과 거의 나란한 광선(plate_coordbrk20, 판정 미반영), 발사점부터 60자리 대비 mm(p0-v-nonseq check 07 --part a): 0.1 rad: trace 9.53e-13, 비순차 9.53e-13, 차이 0 (이 실행 0) / 0.023 rad: trace 2.36e-12, 비순차 2.82e-12, 차이 4.5e-13 (이 실행 4.5e-13) / 0.01 rad: trace 2.55e-11, 비순차 2.45e-11, 차이 9.1e-13 (이 실행 9.1e-13) / 0.001 rad: trace 1.06e-08, 비순차 1.07e-08, 차이 1.2e-10 (이 실행 1.2e-10) / 0.0001 rad: trace 9.13e-08, 비순차 7.93e-08, 차이 1.2e-08 (이 실행 1.2e-08) / 1e-05 rad: trace 7.84e-05, 비순차 7.72e-05, 차이 1.2e-06 (이 실행 1.2e-06) / 1e-06 rad: trace 3.94e-05, 비순차 0.000159, 차이 0.00012 (이 실행 0.00012). 비순차도 정확값에서 멀어진다. 1e-5 rad부터 두 추적기 차이가 복구 한도 1e-06 mm를 넘으므로 이런 광선이 표본에 들어오면 B는 판정이 바뀐다.",
+  "T_EPS 여유(판정 미반영): F39의 3.9e-9는 낮고 5.04e-9 mm다(p0-v-nonseq check 08, 이 실행 5.08e-09). cos i < 1e-5에서는 5.15e-07 mm이고 4666개가 T_EPS를 넘는다. 등가 광선의 최소 cos i는 1.04e-05.",
+  "면 근 놓침(판정 미반영): plan 168 규칙은 AX2510-A.zmx S2 tangent에서 근을 7.8% 놓친다(64등분, 값은 광선족에 달렸다). 시제품 규칙(극값 탐색 + 단조 현 건너뛰기)은 이 lane의 광선족에서 0, 단조 현 건너뛰기는 AX2510-A.zmx S2 axial의 보조 탐색 비율을 0.935에서 0.0001로 줄인다. 축 근처 광선족 놓침: 시제품 규칙 0, plan 규칙 0.",
+  "시제품 규칙은 측정한 그대로 둔다. 0은 이 광선족에서만 맞다: 다른 광선에서 AX2510-A 3240개 중 94개, 사본 밖 합성 비정확면 55008개 중 2221개가 근을 잃고 그중 첫 근이 1개, 1351개다(p0-v-nonseq check 04, 12). 그래서 M1의 forward_roots는 plan 168 본문에 없는 forward_hits_fixed를 따른다(check 14, 같은 광선에서 3개, 10개).",
+  "v1.1 결함 보고(수정 안 함, 결정은 lead·사용자): tracer.py:193-196 Newton의 자유 마지막 단계. 정확한 중근에서 g = 3.3e-16, den = 2.2e-16이라 dt = −1.5 mm인데 같은 den으로 나눈 floor가 8.6 mm라 수렴으로 판정한다. 45-940 S1 재현(p0-v-nonseq check 12): _intersect가 fail = 0, t = 2.8780(정확한 중근 4.3780), 표면에서 0.349 mm 벗어난 hit를 돌려준다. proto/roots.py 사본도 같다. E6 광선은 여기 닿지 않고, 두 추적기가 같은 단계를 공유해 E6로는 보이지 않는다.",
   "plan 158의 22-155 시험은 S1에 명시 구경(CLAP 2.7)이 있어 빔이 렌즈를 비켜 가는 경우로 읽었다: 렌즈 옆 통과, 흡수 0."
  ],
  "env": {
-  "git_commit": "429a31f8f9bcde6f634dca506f5a277de17bbc4b",
+  "git_commit": "1edc30ed7d8c68b30ae2a160d370a3897dd30ecc",
   "git_dirty": false,
   "python": "3.12.10",
   "numpy": "2.5.4",
@@ -5176,50 +5486,50 @@
   "cpu_logical": 8,
   "cpu_physical": 8,
   "ram_total_gb": 31.51043701171875,
-  "ram_available_gb": 14.459575653076172,
+  "ram_available_gb": 16.61827850341797,
   "power": {
    "source": "AC",
    "battery_percent": 77
   },
   "cpu_other": {
-   "others_pct": 81.3357283497116,
+   "others_pct": 59.4919512263883,
    "window_s": 0.5,
-   "n_processes": 808,
-   "n_denied": 3,
+   "n_processes": 774,
+   "n_denied": 0,
    "top": [
     {
-     "pid": 46956,
+     "pid": 16188,
      "name": "python.exe",
-     "pct": 14.006393286463553
+     "pct": 12.354337332431564
     },
     {
-     "pid": 3008,
+     "pid": 28624,
      "name": "python.exe",
-     "pct": 12.627543186117634
+     "pct": 12.29122200555
     },
     {
-     "pid": 42564,
+     "pid": 54520,
      "name": "python.exe",
-     "pct": 11.7159307937261
+     "pct": 12.21953604801087
     },
     {
-     "pid": 5868,
+     "pid": 11340,
      "name": "python.exe",
-     "pct": 11.641195686048396
+     "pct": 12.160307116880462
     },
     {
-     "pid": 49420,
-     "name": "python.exe",
-     "pct": 11.440422880662922
+     "pid": 4,
+     "name": "System",
+     "pct": 4.45633842115774
     }
    ]
   },
   "quick": false,
   "official": false,
-  "time_utc": "2026-11-04T12:31:21+00:00",
+  "time_utc": "2026-11-05T01:11:11+00:00",
   "checkpoints": {
    "E6.jsonl": {
-    "entries": 102,
+    "entries": 129,
     "hits": 42,
     "puts": 27,
     "hit_commits": [

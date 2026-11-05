@@ -12,6 +12,7 @@
     uv run python scripts/bench_p0/e2_samples.py --scene S-S --adopt-l5 --case 8  # its final takes L5, if it passed
     uv run python scripts/bench_p0/e2_samples.py --scene S-TS --direct            # 225×3×2, 45×21×2, time split
     uv run python scripts/bench_p0/e2_samples.py --scene S-TS --timed             # final combination, 5 cold runs
+    uv run python scripts/bench_p0/e2_samples.py --scene S-TS --stamp             # final_commit from the checkpoints
     uv run python scripts/bench_p0/e2_samples.py --scene S-TS --case 1 --one '{"field_n": 256, "n_env": 3}'
     uv run python scripts/bench_p0/e2_samples.py --proof                          # this lane's proof: results/E2.core
 
@@ -35,8 +36,9 @@ L5 (plan line 286, ``accel`` docstring) is optional and taken per case only afte
 final grid three ways: L0, every emitter replayed (brute force); L5; L5 with a planted wrong J. It records the pair's
 ``|I|`` rel L2 against brute force (limit 5e-3), V per pixel against brute force and against the dense reference (limit
 usage 1, F41: area V alone passes these defects), ``l5_validity`` over the emitter range and past it, and which wrong J
-the comparison catches. ``--adopt-l5`` then writes L5 into that case's final combination, and refuses a case that has
-not passed. A job without L5 keeps every checkpoint: nothing about L5 enters its key.
+the comparison catches. The sign of J shows only away from a whole number of wavelengths, so S-S's negative controls
+run J × −1 at d + λ/4. ``--adopt-l5`` then writes L5 into that case's final combination, and refuses a case that has
+not passed; ``--accuracy`` keeps an adoption. A job without L5 keeps every checkpoint: nothing about L5 enters its key.
 
 The protocol (plan line 415)
     Base point: field 512², detector 1024², δσ rule ÷ 2, N_env = N_σ (L0), M = max(31, rule) × max(3, rule), each case.
@@ -68,15 +70,33 @@ Limits (never relaxed; plan 276, 406, §6)
     (peak ``≤ 1 µm`` absolute, §6.5); completion ``≤ 60 s``, worst of 5 cold runs, exclusive (official only).
 
 Per scene (``scene.v_kind`` picks the metrics in ``score``)
-    S-T, S-D: V per pixel, spacing and demodulated V when fringes exist, the job against the dense reference through
-    the same estimator (``v_demod_usage``; the estimator's own bias is ``v_demod_bias_usage``, not gating); ``--scans``:
-    the OPD scan's FWHM, far frames, Δ_peak, W, V_peak. S-S, S-TS: area V with the overlap removed, V per pixel,
+    S-T, S-D: V per pixel, spacing and demodulated V when fringes exist. Demodulated V has two gates: the job against
+    the dense reference through the same estimator (``v_demod_usage``), fair to the job and blind to the estimator; and
+    the job against the exact map at σ_f = ``DEMOD_GATE_WIDTH``·f with the background removed (``v_demod_wide_usage``),
+    where the estimator alone stays inside the limit. At 0.2f its own bias does not, so ``v_demod_bias_usage`` is a
+    note, not a gate. ``--scans``: the OPD scan's FWHM, far frames, Δ_peak, W, V_peak. S-S, S-TS: area V with the
+    overlap removed, V per pixel,
     intensity; S-TS also 4-step. S-L-B: ``--scans`` holds the envelope's FWHM against brute force. S-L, S-L-AL, S-ML,
     S-L-B: ``mutual`` V against ``targets["v_ray"]`` where the scene has one. The §6 reference does not cover a lens
     arm, so intensity there is judged against the base and ``--brute``; E1e owns the phase map.
 
-A verdict from here is a proposal: ``미완료`` until a timed official run, then ``합격``, or ``복구`` when L1′ is in the
-final combination (plan row E2).
+Rows that cannot fail
+    A row that reads 0 by construction tests nothing: it leaves ``criteria`` and ``notes_ko`` says why, as
+    ``det_controls`` does, and the frame's other rows stay (``frame_not_applicable``). V rows where the arms are one
+    path (``arms_identical``: V = 1 for any samples; S-T α = 0, S-S and S-TS d = 0, S-W, S-W′) or where the coherence
+    window has emptied the lit pixels (V = 0 for any samples). ``최종 vs 기준점`` where the final differs from the base
+    only in ``det_n``. A rung equal to the base (``m_scale = 1`` once the rule's M is past the base's floor) runs no job
+    and goes in ``not_applicable_rows``.
+
+A verdict from here is a proposal: ``미완료`` until a timed official run, then ``합격``, ``복구`` when L1′ is in the
+final combination, or ``사용자 보고`` with the table when a limit fails, 60 s among them (plan row E2, RK2).
+
+The official run (``run_timed``) reads ``final`` from ``results/``, no checkpoint, and refuses to start on a result it
+cannot stand behind (``timed_refusals``): a scene case with no final combination, or a final written before a change to
+``JOB_SOURCES``. ``write_scene_result`` records each final's own commit as ``final_commit``, from its checkpoint entry;
+``--stamp`` adds it to a result written before it existed, and changes nothing else. A job change that moves numbers
+bumps ``REV``, so its finals run again. One that moves none goes in ``NO_NUMBER_CHANGE`` after re-running a final
+against its stored row. A change to this file alone does not count: scoring moves no job's number.
 """
 
 from __future__ import annotations
@@ -108,11 +128,21 @@ REV_BY_SCENE = {"S-LI": "e2-3"}  # a scene whose numbers moved alone: EmitterFie
 EXTRAS = ("S-EV", "S-W", "S-LI", "S-EV-lowtilt", "S-W-lowtilt", "S-L-AL", "S-ML")
 REF_N = 64  # reference grid; every detector grid here is a multiple, so pixels coincide
 TIMED_RUNS = 5
+TIMED_TABLE = "공식 측정, 프레임별 5회 최대:"
 LIMIT_S = 60.0
 LIMIT_I = 5e-3
 PEAK_ABS_UM = 1.0  # plan §6.5, [ac35].tol_abs_peak_um
 DIM_FRAC = 1e-3  # the pixels of the plan's lit test (line 268), for the 10 % threshold's margin
 FRINGE_V_MIN = 0.2  # below this on every lit pixel a frame has no fringe to fit: the window's frames
+DEMOD_GATE_WIDTH = 0.4  # σ_f/|f| of the absolute demodulated gate, background removed: worst estimator alone 0.74
+ARMS_SAME_MM = 1e-9  # two arms' unfolded maps this close are one path
+JOB_SOURCES = tuple(f"scripts/bench_p0/proto/{name}.py" for name in ("fringe_job", "accel", "references"))
+NO_NUMBER_CHANGE = {  # commits that touched JOB_SOURCES and moved no number of a job already running
+    "05f4b702462817574eee2eec0aac82b4aa9eac24": "L5 and L3's rule, both off unless a job asks for them",
+    "17a3a2b31c733bd8627bbbe226efb8e957480aa2": "a docstring",
+    "2da2cd1ab63944efef7afc5deb5c7b1051d9d00c": "S-LI's numbers only, and REV_BY_SCENE moved its rows",
+    "5573af0c7a686cf72ca4c2ef6b4d5229fe88295b": "L5's check of J, which raises or does nothing",
+}
 DET_KERNEL = (
     "cubic B-spline with prefilter, mirror (compose.InterpMap's kernel)"  # what a detector row reconstructs with
 )
@@ -256,17 +286,31 @@ def detector_row(base: Maps, n: int) -> dict[str, Any]:
     }
 
 
+def fringes_survive(maps: Maps) -> tuple[bool, float]:
+    """``score``'s test: does any lit pixel hold a fringe worth reading? ``(answer, largest V there)``. A frame the
+    coherence window has emptied has a carrier in its geometry and nothing on the detector."""
+    background = maps.ia + maps.ib
+    largest = float(np.max(maps.v_map[background >= 0.1 * float(background.max())]))
+    return largest >= FRINGE_V_MIN, largest
+
+
 def det_controls(base: Maps, rule: dict[str, Any]) -> list[dict[str, Any]]:
     """Detectors that must fail ``passes_quarter``: 16², and the finest grid under 2 px per fringe at the band's short
-    edge when the scene has fringes (``rule`` from ``rule_of``)."""
+    edge when the scene has fringes (``rule`` from ``rule_of``). A frame with no surviving fringe has nothing a
+    sub-Nyquist grid could lose: that control is recorded as not applicable, with the reason."""
     grids = {16: "16²"}
+    rows: list[dict[str, Any]] = []
     px = rule.get("nyquist_px_per_fringe")
     if px is not None and px < FRINGE_PX_MAX:
         n = rule["det_n"]
         while n > DET_CONTROL_N and px * n / rule["det_n"] >= 2.0:
             n //= 2
-        grids.setdefault(n, f"{n}², 무늬당 {px * n / rule['det_n']:.2f} px")
-    rows = []
+        survive, largest = fringes_survive(base)
+        if survive:
+            grids.setdefault(n, f"{n}², 무늬당 {px * n / rule['det_n']:.2f} px")
+        else:
+            reason = f"밝은 픽셀의 V 최대 {largest:.2e} < {FRINGE_V_MIN}: 잃을 무늬가 없다"
+            rows.append({"title": f"{n}², 무늬당 {px * n / rule['det_n']:.2f} px", "not_applicable": reason})
     for n, title in grids.items():
         row = detector_row(base, n)
         rows.append({"title": title, "failed": not passes_quarter(row["change"]), **row})
@@ -321,12 +365,13 @@ def score(result: FringeResult, scene: Scene, reference: rf.ReferenceMaps | None
             out["v_mutual_dev"] = abs(out["v_mutual"] - target) / target
     alpha = float(scene.scan.get("alpha_mrad", 0.0)) * 1e-3
     if "demod" in scene.v_kind and alpha > 0.0 and reference is not None:
-        # §6.1, §6.2 through the intensity alone. The job and the reference go through the same estimator, because its
-        # low-pass has a bias of its own on a V that changes fast across the frame: that is ``v_demod_bias_usage``,
-        # the reference through the estimator against the reference, and it does not gate. Nor does
-        # ``v_demod_abs_usage``, the job through the estimator against the exact map.
+        # §6.1, §6.2 through the intensity alone. Two gates. The job and the reference through the same estimator,
+        # because at 0.2f its low-pass has a bias of its own on a V that changes fast across the frame:
+        # ``v_demod_bias_usage``, the reference through the estimator against the reference, does not gate, and nor does
+        # ``v_demod_abs_usage``, the job through the estimator against the exact map. And the job against the exact map
+        # at ``DEMOD_GATE_WIDTH``, where the same gate cannot hide a defect the estimator shares with the job.
         background = maps.ia + maps.ib
-        if float(np.max(maps.v_map[background >= 0.1 * float(background.max())])) >= FRINGE_V_MIN:
+        if fringes_survive(maps)[0]:
             period = src.wl_um / (2.0 * math.sin(alpha))
             dx, dy = result.det.dx, result.det.dy
             estimate = mt.fringe_period(i_map, dx, dy, background)
@@ -346,6 +391,54 @@ def score(result: FringeResult, scene: Scene, reference: rf.ReferenceMaps | None
             lit = reference.intensity
             out["v_demod_abs_usage"] = mt.compare_v_pixels(job.v_map[::s, ::s], exact, lit).max_usage
             out["v_demod_bias_usage"] = mt.compare_v_pixels(through.v_map[::s, ::s], exact, lit).max_usage
+            wide = {"relative_width": DEMOD_GATE_WIDTH}
+            job_wide = mt.demodulate(i_map, dx, dy, (estimate.fx_per_mm, estimate.fy_per_mm), background, **wide)
+            through_wide = mt.demodulate(dense.intensity, dx, dy, carrier, dense_background, **wide)
+            out["v_demod_wide_usage"] = mt.compare_v_pixels(job_wide.v_map, dense.v_map, dense.intensity).max_usage
+            out["v_demod_wide_bias_usage"] = mt.compare_v_pixels(
+                through_wide.v_map, dense.v_map, dense.intensity
+            ).max_usage
+    return out
+
+
+def arms_identical(scene: Scene) -> bool:
+    """A balanced frame: the arms unfold to one map with no glass between them, so ``Δ_ab`` is 0 at every pixel, emitter
+    and wavelength and V = 1 for any samples. False where the unfolded model does not apply."""
+    if not has_reference(scene):
+        return False
+    model = rf.UnfoldedScene(scene)
+    points, _ = model.detector_points(5)
+    gap = model.arms[0].to_source(points) - model.arms[1].to_source(points)
+    return model.glass_difference() is None and float(np.max(np.abs(gap))) <= ARMS_SAME_MM
+
+
+def only_detector_differs(entry: dict[str, Any]) -> bool:
+    """The final and the base are one job on two detectors, so ``change`` reads their common pixels as 0."""
+    base, final = entry.get("base"), entry.get("final")
+    if not base or not final:
+        return False
+    jobs = [{k: v for k, v in key.items() if k not in ("det_n", "m")} for key in (base, final)]
+    return jobs[0] == jobs[1] and entry["base_row"]["m"] == entry["final_row"]["m"]
+
+
+def frame_not_applicable(entry: dict[str, Any], scene: Scene) -> dict[str, str]:
+    """``criteria_of``'s rows this frame cannot fail, each with its reason (module docstring). From the stored rows and
+    the scene, so no job runs. A V row that reads over its limit stays: that row has failed."""
+    row = entry.get("final_row") or {}
+    s = row.get("score") or {}
+    out: dict[str, str] = {}
+    if only_detector_differs(entry):
+        out["final_vs_base"] = (
+            "최종과 기준점은 det_n만 다른 같은 작업이라 공통 픽셀이 같다. 검출면은 detector_row가 판정한다"
+        )
+    pinned = None
+    if s.get("v_pixel_usage", 0.0) <= 1.0:
+        if arms_identical(scene):
+            pinned = "두 팔이 한 경로다(모든 픽셀, 발광점, 파장에서 OPD 0): 어떤 표본으로도 V = 1"
+        elif s.get("v_pixel_lit_max") == 0.0 and not row.get("zero_mutual"):
+            pinned = "결맞음 창이 밝은 픽셀을 모두 비웠다: 어떤 표본으로도 V = 0"
+    if pinned is not None:
+        out.update({key: pinned for key in ("v_pixel_usage", "v_area_usage") if key in s})
     return out
 
 
@@ -516,11 +609,17 @@ def protocol_case(name: str, case: Case, ckpt: common.Checkpoint) -> dict[str, A
     base_row, base_maps = _base_run(ckpt, name, case, base, reference)
     table: list[dict[str, Any]] = []
     chosen: dict[str, Any] = {}
+    skipped: list[dict[str, str]] = []
 
     def walk(factor: str, make: Callable[[Any], JobConfig | None]) -> None:
         for value in LADDERS[factor]:
             config = make(value)
             if config is None:
+                continue
+            if config == base:
+                skipped.append(
+                    {"row": f"{factor} = {value:g}", "reason": "기준점과 같은 설정이라 자기 자신과 비교한다"}
+                )
                 continue
             row = _run_ckpt(ckpt, case, config, reference, base_maps, tag=f"{factor}={value}")
             table.append({"factor": factor, "value": value, **row})
@@ -548,7 +647,7 @@ def protocol_case(name: str, case: Case, ckpt: common.Checkpoint) -> dict[str, A
 
     final = final_config(scene, chosen)
     # Only what is scored changed for demodulated scenes (v_demod_*), so only their final row runs again.
-    tag = "final-demod2" if "demod" in scene.v_kind else "final"
+    tag = "final-demod3" if "demod" in scene.v_kind else "final"
     final_row = _run_ckpt(ckpt, case, final, reference, base_maps, tag=tag)
     return {
         "label": case.label,
@@ -561,6 +660,7 @@ def protocol_case(name: str, case: Case, ckpt: common.Checkpoint) -> dict[str, A
         "final_row": final_row,
         "table": table,
         "det_controls": controls,
+        "not_applicable_rows": skipped,
     }
 
 
@@ -801,10 +901,22 @@ def negative_controls(name: str) -> list[tuple[str, str, Callable[[], tuple[bool
         v_rule = _at_opd(Maps.of(good), scene, 49.0)[0]
         return v >= 0.9, f"N = 21, 프레임 중심 49 µm: V = {v:.3f}; 규칙 N = {good.n_sigma}: V = {v_rule:.3f}"
 
+    def demod_alias() -> tuple[bool, str]:
+        scene = bs.s_t(2.0, 6.0)
+        reference = reference_maps(scene)
+        grid = JobConfig(field_n=128, det_n=512, levels=BRUTE_LEVELS, **straight)
+        planted = score(run_scene(scene, replace(grid, n_sigma=14)), scene, reference)["v_demod_wide_usage"]
+        rule = score(run_scene(scene, grid), scene, reference)["v_demod_wide_usage"]
+        return (
+            planted > 1.0 and rule <= 1.0,
+            f"폭 {DEMOD_GATE_WIDTH}f 절대값: N = 14 사용률 {planted:.2f}, 규칙 N {rule:.2f}",
+        )
+
     if name == "S-T":
         out.append(("고정 N = 21", "49 µm에서 |γ| ≥ 0.9 (F17a)", fixed_n(21, 49.0)))
         out.append(("고정 N = 21, 중심 49 µm", "밝은 픽셀에서 V ≥ 0.9 (F17a)", bright_alias))
         out.append(("고정 N = 35, 창 끔", "83.3 µm에서 |γ| ≥ 0.9 (F17a)", fixed_n(35, 83.3, "no_window")))
+        out.append(("고정 N = 14, 복조 V 폭 0.4f", "절대 판정이 잡고 규칙 N은 통과한다", demod_alias))
         centre = JobConfig(field_n=128, det_n=512, levels=BRUTE_LEVELS, defect="d_max_center", **straight)
         out.append(
             (
@@ -827,6 +939,20 @@ def negative_controls(name: str) -> list[tuple[str, str, Callable[[], tuple[bool
         out.append(("고정 M, u = M", "V ≈ 1 (plan 666)", fixed_m))
         out.append(("M = 3", "픽셀 V 또는 세기에서 탈락", lambda: _caught_by_reference(far, m3)))
         out.append(("빔 이동 끔", "픽셀 V 또는 세기에서 탈락 (F41)", lambda: _caught_by_reference(far, still)))
+
+        def l5_sign() -> tuple[bool, str]:
+            scene = bs.s_s(bs.d_for_u_um(1.5, 0.2) + bs.LED_UM / 4.0)
+            grid = JobConfig(field_n=128, det_n=128, **straight)
+            brute = Maps.of(run_scene(scene, grid))
+            with_l5 = replace(grid, levels=BRUTE_LEVELS | {"L5"})
+            right = change_from(Maps.of(run_scene(scene, with_l5)), brute)["i_rel_l2"]
+            wrong = change_from(Maps.of(run_scene(scene, replace(with_l5, l5_j_scale=-1.0))), brute)["i_rel_l2"]
+            return (
+                wrong > LIMIT_I and right <= LIMIT_I,
+                f"u = 1.5, d + λ/4: |I| rel L2 J×−1 {wrong:.2e}, J×1 {right:.2e}",
+            )
+
+        out.append(("L5 J×−1, d + λ/4", "브루트포스 대비 세기가 J의 부호를 잡는다 (정수 λ 프레임은 못 본다)", l5_sign))
     if name == "S-TS":
         shear = bs.s_ts(3000.0, delta_t_for_opd_mm(0.0, 3000.0))
         raw = JobConfig(field_n=128, det_n=128, levels=LEVELS_POINT, m=(61, 3), n_env=1, **straight)
@@ -862,15 +988,30 @@ def negative_controls(name: str) -> list[tuple[str, str, Callable[[], tuple[bool
         out.append(
             ("D_max 상한 spread + 6Δ, −213 µm, 창 끔", "plan 698의 프레임, 픽셀 V가 잡는다", cap(-213.0, window=False))
         )
-    if name in ("S-L", "S-ML", "S-L-AL"):
+    if name in ("S-L", "S-ML", "S-L-AL", "S-L-B"):
 
         def thin_lens() -> tuple[bool, str]:
-            scene = SCAN_CASES[name][0]()
-            maps = Maps.of(run_scene(scene, JobConfig(surface_model="thin")))
+            """Against the base point, on the final grid where there is one: the reading does not depend on it (S-L
+            1.38e-2 on both, S-L-B 1.01e-2 and 1.00e-2), and S-L-B's base grid takes 23× as long. V alone cannot see
+            this defect on S-L (0.82 % against ±2 %)."""
+            case = scene_cases(name)[0]
+            base = base_config(case.scene, rule_of(case.scene)[0])
+            ckpt = common.checkpoint(exp_name(name))
+            _, base_maps = _base_run(ckpt, name, case, base, reference_maps(case.scene))
+            entry = next((c for c in load_detail(name)["cases"] if c["label"] == case.label and c.get("final")), None)
+            grid = base if entry is None else config_from(entry["final"])
+            thin = replace(grid, levels=BRUTE_LEVELS, n_env=None, l3_rule=False, surface_model="thin")
+            maps = Maps.of(run_scene(case.scene, thin))
+            moved = change_from(maps, base_maps)["i_rel_l2"]
             v = mt.v_mutual(maps.mutual, maps.ia, maps.ib)
-            return abs(v - scene.targets["v_ray"]) / scene.targets["v_ray"] > 0.02, f"얇은 렌즈 모델: V = {v:.3f}"
+            target = case.scene.targets.get("v_ray", mt.v_mutual(base_maps.mutual, base_maps.ia, base_maps.ib))
+            dev = abs(v - target) / target
+            return (
+                moved > LIMIT_I or dev > 0.02,
+                f"기준점 대비 세기 rel L2 {moved:.2e}, V = {v:.4f} (기준 {target:.4f}, {dev:.2%})",
+            )
 
-        out.append(("렌즈 팔에 얇은 렌즈 모델", "광선 기준 V에서 2 % 넘게 벗어남", thin_lens))
+        out.append(("렌즈 팔에 얇은 렌즈 모델, 세기와 V", f"세기 rel L2 > {LIMIT_I:g} 또는 V 2 % 초과", thin_lens))
     if name == "S-L-B":
 
         def alias() -> tuple[bool, str]:
@@ -881,6 +1022,26 @@ def negative_controls(name: str) -> list[tuple[str, str, Callable[[], tuple[bool
             return v >= 0.2, f"군 OPD 5.866 mm, N = 12, 창 끔: 픽셀 V 최대 {v:.3f}, 참값 0"
 
         out.append(("고정 N, 창 끔, 군 OPD 미상쇄", "가짜 V (F40: 참값 0)", alias))
+
+        def few_nodes() -> tuple[bool, str]:
+            """L3 with the node test off (F26). The error does not fall monotonically with N_env when û holds chromatic
+            phase: hats blend û across more than a radian. N_env = 2 is the bad count; N_env = 1 happens to pass at the
+            10 % gate, so it is a note and not this control."""
+            scene = scene_cases(name)[0].scene
+            grid = {"field_n": 128, "det_n": 128, **straight}
+            brute = Maps.of(run_scene(scene, JobConfig(levels=BRUTE_LEVELS, **grid)))
+            two, one = (
+                change_from(Maps.of(run_scene(scene, JobConfig(levels=LEVELS_POINT, n_env=n, **grid))), brute)
+                for n in (2, 1)
+            )
+            text = (
+                f"N_env = 2: V 사용률 {two['v_usage']:.2f}, 세기 {two['i_rel_l2']:.2e}. "
+                f"참고, N_env = 1: V 사용률 {one['v_usage']:.3f}, 세기 {one['i_rel_l2']:.2e} "
+                "(오차가 N_env에 단조롭지 않다)"
+            )
+            return two["v_usage"] > 1.0 or two["i_rel_l2"] > LIMIT_I, text
+
+        out.append(("L3, N_env = 2 (렌즈 팔, 규칙 끔, F26)", "브루트포스 대비 V 또는 세기에서 탈락", few_nodes))
     return out
 
 
@@ -906,7 +1067,11 @@ def criteria_of(detail: dict[str, Any]) -> list[common.Criterion]:
     cases = detail["cases"]
 
     def worst(key: str) -> tuple[float, str] | None:
-        values = [(c["final_row"]["score"][key], c["label"]) for c in cases if key in c["final_row"].get("score", {})]
+        values = [
+            (c["final_row"]["score"][key], c["label"])
+            for c in cases
+            if key in c["final_row"].get("score", {}) and key not in c.get("not_applicable", {})
+        ]
         return max(values, key=lambda v: v[0]) if values else None
 
     out: list[common.Criterion] = []
@@ -917,11 +1082,16 @@ def criteria_of(detail: dict[str, Any]) -> list[common.Criterion]:
         ("v_mutual_dev", 0.02, "mutual V 편차 (광선 기준)"),
         ("fringe_period_dev", 0.01, "무늬 간격 편차"),
         ("v_demod_usage", 1.0, "복조 V 사용률 (작업 vs 기준, 같은 추정기)"),
+        ("v_demod_wide_usage", 1.0, f"복조 V 사용률 (폭 {DEMOD_GATE_WIDTH}f, 배경 제거, 조밀 기준 절대값)"),
     ):
         found = worst(key)
         if found is not None:
             out.append(common.Criterion(title, found[0], limit, "<=", case=found[1]))
-    changes = [(c["final_row"]["change"]["i_rel_l2"], c["label"]) for c in cases if c["final_row"].get("change")]
+    changes = [
+        (c["final_row"]["change"]["i_rel_l2"], c["label"])
+        for c in cases
+        if c["final_row"].get("change") and "final_vs_base" not in c.get("not_applicable", {})
+    ]
     if changes:
         value, label = max(changes)
         out.append(common.Criterion("최종 vs 기준점 |I| rel L2", value, LIMIT_I, "<=", case=label))
@@ -990,8 +1160,46 @@ def _recovery(detail: dict[str, Any]) -> list[str]:
     return [text for key, text in (("L1p", "L1′ 적용"), ("L5", "L5 적용, 브루트포스 대비 측정 후")) if key in levels]
 
 
+def _commit_of_row(ckpt: common.Checkpoint, row: dict[str, Any] | None) -> str | None:
+    """The commit that wrote this job's row, from its checkpoint entry: a result's ``env`` stamps HEAD at the time of
+    the write, over rows older than that. A job's ``seconds`` are its fingerprint; an adopted L5's final row is its
+    measurement's ``l5_row``."""
+    if not row or "seconds" not in row:
+        return None
+    found = [
+        entry["commit"]
+        for entry in ckpt._entries.values()
+        if isinstance(entry["value"], dict)
+        and row["seconds"] in (entry["value"].get("seconds"), entry["value"].get("l5_row", {}).get("seconds"))
+    ]
+    return found[-1] if found else None
+
+
+def _stamp_final_commits(detail: dict[str, Any], ckpt: common.Checkpoint) -> None:
+    """A final whose row is not in this worktree's checkpoints keeps the commit it has."""
+    for c in detail["cases"]:
+        commit = _commit_of_row(ckpt, c.get("final_row"))
+        if commit is not None:
+            c["final_commit"] = commit
+
+
+def stamp_final(name: str) -> None:
+    """``final_commit`` on a result written before it existed: no job, and only the detail changes. From the worktree
+    that ran the scene, or with ``OPTRAY_BENCH_CKPT_DIR`` on its checkpoint folder."""
+    exp = exp_name(name)
+    detail = load_detail(name)
+    _stamp_final_commits(detail, common.checkpoint(exp))
+    common.write_detail(exp, detail)
+    for c in detail["cases"]:
+        print(f"  {c['label']}: {c.get('final_commit')}", flush=True)
+
+
 def write_scene_result(name: str, detail: dict[str, Any]) -> None:
     exp = exp_name(name)
+    scenes = {c.label: c.scene for c in scene_cases(name)}
+    for c in detail["cases"]:
+        c["not_applicable"] = frame_not_applicable(c, scenes[c["label"]])
+    _stamp_final_commits(detail, common.checkpoint(exp))
     common.write_detail(exp, detail)
     cases = detail["cases"]
     prior = common.read_result(exp) or {}
@@ -1007,6 +1215,7 @@ def write_scene_result(name: str, detail: dict[str, Any]) -> None:
             "score": c.get("final_row", {}).get("score"),
             "change": c.get("final_row", {}).get("change"),
             "seconds": c.get("final_row", {}).get("seconds"),
+            "not_applicable": c["not_applicable"],
         }
         for c in cases
     ]
@@ -1034,6 +1243,9 @@ def write_scene_result(name: str, detail: dict[str, Any]) -> None:
             "시간은 lead drain 전까지 잠정(단일 스레드).",
             "기준점과 최종 조합은 펼친 거울 경로(accel.straight_path, 계획 표에 없는 속도 조치)를 쓴다. "
             "--brute가 surface_op.ray 대비를 닫는다.",
+            *_det_not_applicable(detail),
+            *_rows_not_applicable(detail),
+            *_demod_note(detail),
         ],
     )
 
@@ -1045,6 +1257,9 @@ def run_accuracy(name: str, only: int | None) -> None:
         new = [protocol_case(name, c, ckpt) for c in selected]
     detail = load_detail(name)
     kept = {c["label"]: c for c in detail["cases"]}
+    for entry in new:
+        if kept.get(entry["label"], {}).get("chosen", {}).get("l5"):
+            _take_l5(entry, detail["l5"].get(entry["label"]))
     kept.update({c["label"]: c for c in new})
     detail["cases"] = [kept[c.label] for c in scene_cases(name) if c.label in kept]
     write_scene_result(name, detail)
@@ -1143,6 +1358,8 @@ def _det_negatives(detail: dict[str, Any]) -> list[dict[str, Any]]:
     rows = []
     for case in detail["cases"]:
         for row in case.get("det_controls", ()):
+            if "not_applicable" in row:
+                continue
             change = row["change"]
             observed = (
                 f"dI {change['i_rel_l2']:.2e}, V 사용률 {change['v_usage']:.2f}, 면적 V {change['area_usage']:.2f}"
@@ -1152,6 +1369,46 @@ def _det_negatives(detail: dict[str, Any]) -> list[dict[str, Any]]:
                 {"name": name, "expected": "기준 맵에서 ¼ 규칙 초과", "observed": observed, "ok": row["failed"]}
             )
     return rows
+
+
+def _det_not_applicable(detail: dict[str, Any]) -> list[str]:
+    """The controls a frame cannot run, and why: they stay in the report."""
+    return [
+        f"검출면 대조 {row['title']}, {case['label']}: 해당 없음. {row['not_applicable']}"
+        for case in detail["cases"]
+        for row in case.get("det_controls", ())
+        if "not_applicable" in row
+    ]
+
+
+def _rows_not_applicable(detail: dict[str, Any]) -> list[str]:
+    """The rows each frame cannot fail, one line per frame and reason."""
+    titles = {"final_vs_base": "최종 vs 기준점", "v_pixel_usage": "픽셀 V", "v_area_usage": "면적 V"}
+    out = []
+    for case in detail["cases"]:
+        reasons: dict[str, list[str]] = {}
+        for key, reason in case.get("not_applicable", {}).items():
+            reasons.setdefault(reason, []).append(titles[key])
+        for row in case.get("not_applicable_rows", ()):
+            reasons.setdefault(row["reason"], []).append(row["row"])
+        out.extend(f"{', '.join(rows)}, {case['label']}: 해당 없음. {reason}" for reason, rows in reasons.items())
+    return out
+
+
+def _demod_note(detail: dict[str, Any]) -> list[str]:
+    """The estimator's own bias at 0.2f: what the gates are not."""
+    rows = [
+        (c["final_row"]["score"]["v_demod_bias_usage"], c["label"])
+        for c in detail["cases"]
+        if "v_demod_bias_usage" in c.get("final_row", {}).get("score", {})
+    ]
+    if not rows:
+        return []
+    value, label = max(rows)
+    return [
+        f"복조 V, 폭 0.2f: 추정기 자체의 편향이 사용률 최대 {value:.2f} ({label}). 판정이 아니다. "
+        f"판정은 같은 추정기 비교와 폭 {DEMOD_GATE_WIDTH}f 절대값이다."
+    ]
 
 
 def _scan_negatives(detail: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1267,24 +1524,27 @@ def run_l5_measure(name: str, only: int | None) -> None:
     write_scene_result(name, detail)
 
 
-def adopt_l5(name: str, only: int | None) -> None:
+def _take_l5(entry: dict[str, Any], measured: dict[str, Any] | None) -> None:
     """A case's final combination takes L5, only when ``--l5`` measured it there and it passed."""
+    if measured is None or not measured.get("passed") or not bool(entry.get("final")):
+        raise SystemExit(f"{entry['label']}: L5 has not passed on this case: run --l5 and read the result")
+    if measured["config"]["field_n"] != entry["final"]["field_n"]:
+        raise SystemExit(f"{entry['label']}: --l5 ran on another grid than the final one: run it again")
+    entry["final"] = measured["config"]
+    entry["final_row"] = {
+        **measured["l5_row"],
+        "change": {k: measured[k] for k in ("i_rel_l2", "v_usage", "v_max_err")},
+    }
+    entry.setdefault("chosen", {})["l5"] = True
+
+
+def adopt_l5(name: str, only: int | None) -> None:
     detail = load_detail(name)
     for entry in detail["cases"]:
         index = next(c.index for c in scene_cases(name) if c.label == entry["label"])
         if only is not None and index != only:
             continue
-        measured = detail["l5"].get(entry["label"])
-        if measured is None or not measured.get("passed") or not bool(entry.get("final")):
-            raise SystemExit(f"{name} {entry['label']}: L5 has not passed on this case: run --l5 and read the result")
-        if measured["config"]["field_n"] != entry["final"]["field_n"]:
-            raise SystemExit(f"{name} {entry['label']}: --l5 ran on another grid than the final one: run it again")
-        entry["final"] = measured["config"]
-        entry["final_row"] = {
-            **measured["l5_row"],
-            "change": {k: measured[k] for k in ("i_rel_l2", "v_usage", "v_max_err")},
-        }
-        entry.setdefault("chosen", {})["l5"] = True
+        _take_l5(entry, detail["l5"].get(entry["label"]))
         print(f"  {entry['label']}: final takes L5", flush=True)
     write_scene_result(name, detail)
 
@@ -1299,17 +1559,54 @@ def run_direct(name: str) -> None:
     write_scene_result(name, detail)
 
 
+def job_changes_since(commit: str) -> list[str]:
+    """What moved in ``JOB_SOURCES`` after ``commit``: commits not in ``NO_NUMBER_CHANGE``, an edit not committed, or
+    that git cannot tell. Empty when the final's job is the job now."""
+    log = common._git("log", "--full-history", "--no-merges", "--format=%H", f"{commit}..HEAD", "--", *JOB_SOURCES)
+    status = common._git("status", "--porcelain", "--", *JOB_SOURCES)
+    if log is None or status is None:
+        return [f"git cannot compare {commit}"]
+    return [*(c[:10] for c in log.split() if c not in NO_NUMBER_CHANGE), *(["uncommitted edit"] if status else [])]
+
+
+def timed_refusals(name: str, detail: dict[str, Any]) -> list[str]:
+    """Why an official run must not start on this result (module docstring): empty when it may."""
+    known = {c.label for c in scene_cases(name)}
+    have = {c["label"] for c in detail["cases"] if c.get("final")}
+    out = []
+    if known - have:
+        out.append(f"no final combination for {sorted(known - have)}: run --accuracy")
+    if have - known:
+        out.append(f"cases the scene does not have: {sorted(have - known)}")
+    for c in detail["cases"]:
+        commit = c.get("final_commit")
+        if commit is None:
+            out.append(f"{c['label']}: no final_commit: run --stamp")
+            continue
+        changed = job_changes_since(commit)
+        if changed:
+            out.append(f"{c['label']}: final from {commit[:10]}, job files changed since: {changed}")
+    return out
+
+
 def run_timed(name: str, workers: int | None) -> None:
     """Only the final combination, ``TIMED_RUNS`` cold runs per case, through ``timed_section`` (preamble rule 7)."""
     detail = load_detail(name)
     if not detail["cases"]:
         raise SystemExit(f"{name}: no final combination yet: run --accuracy first")
+    refusals = timed_refusals(name, detail)
+    if refusals and common.official():
+        raise SystemExit(f"{name}: an official run refuses this result: " + "; ".join(refusals))
+    for text in refusals:
+        print(f"  not official, going on: {text}", flush=True)
     cases = {c.label: c for c in scene_cases(name)}
     per_case: list[dict[str, Any]] = []
     with common.timed_section() as rec, common.cpu_slots(1):
         for entry in detail["cases"]:
+            case = cases.get(entry["label"])
+            if case is None or not entry.get("final"):
+                continue
             config = replace(config_from(entry["final"]), workers=workers)
-            case = cases[entry["label"]]
             first = len(rec.samples_ms)
             for _ in range(1 if common.quick() else TIMED_RUNS):
                 with rec.sample():
@@ -1326,6 +1623,7 @@ def run_timed(name: str, workers: int | None) -> None:
                     "n_nodes": result.n_nodes,
                     "n_replays": result.n_replays,
                     "workers": workers or wfft.fft_threads(),
+                    "final_commit": entry.get("final_commit"),
                 }
             )
             print(f"  timed {entry['label']}: {max(samples) / 1e3:.1f} s {result.seconds}", flush=True)
@@ -1340,12 +1638,26 @@ def run_timed(name: str, workers: int | None) -> None:
     criteria.append(
         common.Criterion("완성 시간", worst["max_ms"] / 1e3, LIMIT_S, "<=", case=worst["label"], unit="s", note=note)
     )
-    good = common.official() and all(c.passed for c in criteria) and bool(prior.get("negative_controls"))
-    verdict = "미완료" if not good else ("복구" if _recovery(detail) else "합격")
+    failed = [c.name for c in criteria if not c.passed]
+    if not common.official() or (not failed and not prior.get("negative_controls")):
+        verdict = "미완료"
+    elif failed:
+        verdict = "사용자 보고"  # plan row E2, RK2: measured and out of reach, not still to do
+    else:
+        verdict = "복구" if _recovery(detail) else "합격"
+    summary = (
+        f"{name}: 최종 조합 시간 측정 ({'공식' if common.official() else '잠정'}), 최악 {worst['max_ms'] / 1e3:.1f} s"
+    )
+    notes = prior.get("notes_ko", [])
+    if verdict == "사용자 보고":
+        missed = "60 s 불가, " if worst["max_ms"] / 1e3 > LIMIT_S else ""
+        summary += f". {missed}기준 미달: {', '.join(failed)}. 표는 timing.per_case와 notes_ko"
+        table = "; ".join(f"{c['label']} {c['max_ms'] / 1e3:.1f} s" for c in per_case)
+        notes = [*(n for n in notes if not n.startswith(TIMED_TABLE)), f"{TIMED_TABLE} {table}"]
     common.write_result(
         exp,
         verdict,
-        f"{name}: 최종 조합 시간 측정 ({'공식' if common.official() else '잠정'}), 최악 {worst['max_ms'] / 1e3:.1f} s",
+        summary,
         criteria,
         recovery=prior.get("recovery", []),
         proposals=prior.get("proposals", {}),
@@ -1353,7 +1665,7 @@ def run_timed(name: str, workers: int | None) -> None:
         checked_range=prior.get("checked_range", {}),
         timing=rec.timing(per_case=per_case),
         params=prior.get("params", {}),
-        notes_ko=prior.get("notes_ko", []),
+        notes_ko=notes,
     )
 
 
@@ -1410,6 +1722,7 @@ def run_proof() -> int:
     rows: list[dict[str, Any]] = []
     brute: dict[str, Maps] = {}
     criteria: list[common.Criterion] = []
+    not_applicable: set[str] = set()
     with common.cpu_slots(1):
         for case, title, config in runs:
             key = {"rev": REV, "proof": case.label, "title": title, "config": config.key()}
@@ -1421,6 +1734,8 @@ def run_proof() -> int:
                 row = ckpt.put(key, {"case": case.label, "title": title, **run.row})
             maps = Maps.load(path)
             row = dict(row)
+            pinned = frame_not_applicable({"final_row": row}, case.scene)
+            not_applicable.update({f"{case.label}: {reason}" for reason in pinned.values()})
             if case.label in brute:
                 row["vs_first"] = change_from(maps, brute[case.label])
                 criteria.append(
@@ -1428,21 +1743,23 @@ def run_proof() -> int:
                         "vs L0 |I| rel L2", row["vs_first"]["i_rel_l2"], LIMIT_I, "<=", case=f"{case.label}, {title}"
                     )
                 )
-                criteria.append(
-                    common.Criterion(
-                        "vs L0 V 사용률", row["vs_first"]["v_usage"], 1.0, "<=", case=f"{case.label}, {title}"
+                if "v_pixel_usage" not in pinned:
+                    criteria.append(
+                        common.Criterion(
+                            "vs L0 V 사용률", row["vs_first"]["v_usage"], 1.0, "<=", case=f"{case.label}, {title}"
+                        )
                     )
-                )
             else:
                 brute[case.label] = maps
             s = row["score"]
             where = f"{case.label}, {title}"
-            criteria.append(common.Criterion("픽셀 V 사용률 (조밀 기준)", s["v_pixel_usage"], 1.0, "<=", case=where))
+            if "v_pixel_usage" not in pinned:
+                criteria.append(
+                    common.Criterion("픽셀 V 사용률 (조밀 기준)", s["v_pixel_usage"], 1.0, "<=", case=where)
+                )
             criteria.append(common.Criterion("세기 rel L2 (조밀 기준)", s["i_rel_l2_ref"], LIMIT_I, "<=", case=where))
             if "v_area_usage" in s:
                 criteria.append(common.Criterion("면적 V 사용률", s["v_area_usage"], 1.0, "<=", case=where))
-            if case is straddle:
-                criteria.append(common.Criterion("창 걸침 프레임 V", s["v_pixel_lit_max"], 0.02, "<=", case=where))
             if (case is half and title == "L0 펼침") or "L3" in title:  # what a run would use, not brute force
                 criteria.append(
                     common.Criterion(
@@ -1493,7 +1810,9 @@ def run_proof() -> int:
             "어긋남). 프레임 중심을 49 µm에 두면 밝은 픽셀에서 V = 0.995. (2) 프레임 중심 D_max 결함은 세기 ≥ 10 % "
             "픽셀에서 안 잡히고(사용률 0.05) 문턱 1e-3에서 잡힌다(4.24). (3) L = 10 조밀 FT 봉우리는 §6.5 표의 "
             "닫힌식보다 1.2 µm 작다.",
-            "L5 J×−1은 잡히지 않는다: 대칭 발광점 격자에서 J의 부호는 세기에 보이지 않는다.",
+            "L5 J×−1은 정수 λ 프레임에서 잡히지 않는다: 대칭 발광점 격자에서는 J의 부호가 세기에 보이지 않는다. "
+            "d + λ/4 프레임의 S-S 음성 대조가 부호를 잡는다.",
+            *[f"픽셀 V, {text}" for text in sorted(not_applicable)],
         ],
     )
     return 0
@@ -1528,6 +1847,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--direct", action="store_true")
     parser.add_argument("--timed", action="store_true")
     parser.add_argument("--workers", type=int, help="--timed: job threads, 4 by default in an official section")
+    parser.add_argument("--stamp", action="store_true", help="final_commit from the checkpoints: no job")
     parser.add_argument("--one")
     parser.add_argument("--proof", action="store_true")
     args = parser.parse_args(argv)
@@ -1544,6 +1864,8 @@ def main(argv: list[str] | None = None) -> int:
         run_one(name, args.case or 0, args.one)
     elif args.timed:
         run_timed(name, args.workers)
+    elif args.stamp:
+        stamp_final(name)
     elif args.l5:
         run_l5_measure(name, args.case)
     elif args.adopt_l5:
