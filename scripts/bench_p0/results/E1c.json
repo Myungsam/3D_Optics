@@ -513,7 +513,7 @@
    5
   ],
   "gaussian_cases": 109,
-  "seconds": 7504.982018299983,
+  "seconds": 5.4857711000368,
   "end_plane_check": [
    {
     "dz_over_focal_depth": 1.0,
@@ -1598,8 +1598,8 @@
   "사용자 결정 필요: (1) v1.1에서 평면파·하드 에지 빔의 초점 앞뒤 평면이 틀리는 것을 결함으로 인정할지, M1에서 route 제한으로 고칠지. (2) 그 전까지 간섭 판정 범위를 가우시안과 r/w 경계 안으로 제한할지. (3) E1c 계획 문구의 ABCD Gouy 기준을 위와 같이 바꿀지."
  ],
  "env": {
-  "git_commit": null,
-  "git_dirty": null,
+  "git_commit": "460347afbf04e788bd05666bc89464a66873c742",
+  "git_dirty": false,
   "python": "3.12.10",
   "numpy": "2.5.4",
   "scipy": "1.18.1",
@@ -1613,53 +1613,55 @@
   "cpu_logical": 8,
   "cpu_physical": 8,
   "ram_total_gb": 31.51043701171875,
-  "ram_available_gb": 14.470661163330078,
+  "ram_available_gb": 15.633087158203125,
   "power": {
    "source": "AC",
    "battery_percent": 77
   },
   "cpu_other": {
-   "others_pct": 81.91959151468171,
+   "others_pct": 83.10884182975866,
    "window_s": 0.5,
-   "n_processes": 873,
-   "n_denied": 1,
+   "n_processes": 785,
+   "n_denied": 0,
    "top": [
     {
-     "pid": 22796,
+     "pid": 16188,
      "name": "python.exe",
-     "pct": 12.268908194831912
+     "pct": 12.129567359821204
     },
     {
-     "pid": 46340,
+     "pid": 26332,
      "name": "python.exe",
-     "pct": 12.262807678622748
-    },
-    {
-     "pid": 30216,
-     "name": "python.exe",
-     "pct": 12.246162414022383
+     "pct": 12.048036514389988
     },
     {
      "pid": 54520,
      "name": "python.exe",
-     "pct": 12.196440823311539
+     "pct": 11.995935356028191
     },
     {
-     "pid": 44404,
+     "pid": 11340,
      "name": "python.exe",
-     "pct": 12.13766693785566
+     "pct": 11.976185743684287
+    },
+    {
+     "pid": 54868,
+     "name": "python.exe",
+     "pct": 11.724623385007368
     }
    ]
   },
   "quick": false,
   "official": false,
-  "time_utc": "2026-11-04T21:41:29+00:00",
+  "time_utc": "2026-11-05T01:24:21+00:00",
   "checkpoints": {
    "E1c.jsonl": {
     "entries": 351,
-    "hits": 0,
-    "puts": 351,
-    "hit_commits": []
+    "hits": 351,
+    "puts": 0,
+    "hit_commits": [
+     "21152ad49ec8e975978182344664611d9e446b28"
+    ]
    }
   }
  }
