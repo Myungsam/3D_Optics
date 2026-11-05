@@ -14,9 +14,9 @@ The job is ``proto/vector_field.py``. Its module docstring holds the physics and
 
 Grids
     ``case_config``: the E2 lane's final combination for that case when ``results/E2.<scene>.json`` holds one, so the
-    drain measures on what E2 settled. Otherwise the driver's rule-chosen grids: the scene's field and detector, M and
-    N_σ from the rules, the straightened mirror path, and for S-TS N_env = 3 with L1′ and L3 (``scan_config``'s
-    choice). Every case records which it got (``grids``).
+    drain measures on what E2 settled, and an official run refuses a case with none. Otherwise the driver's rule-chosen
+    grids: the scene's field and detector, M and N_σ from the rules, the straightened mirror path, and for S-TS
+    N_env = 3 with L1′ and L3 (``scan_config``'s choice). Every case records which it got (``grids``).
 
 The clock (``run_timing``)
     ``timed_section``, cold, round robin with the order turned each round, one warm-up apart. Gated on
@@ -106,7 +106,7 @@ from optray.wave import fft as wfft
 from tests._infra import locks
 from tests.data import bench_scenes as bs
 
-REV = "e7-1"  # goes in every checkpoint key: a change to the numbers must change this
+REV = "e7-2"  # goes in every checkpoint key: a change to the numbers must change this
 EXP = "E7"
 LIMIT_ONE = 1.2
 LIMIT_TWO = 2.2
@@ -187,9 +187,17 @@ def case_config(name: str, case: Case) -> tuple[JobConfig, str]:
     for row in prior.get("params", {}).get("cases", []):
         if row.get("label") == case.label and row.get("final"):
             return config_from(row["final"]), f"E2 최종 조합 (커밋 {prior['env']['git_commit']})"
+    if common.official():
+        raise SystemExit(f"{name} {case.label}: no E2 final combination: an official run measures on nothing else")
     broad = case.scene.source.fwhm_um > 0.0
     config = JobConfig(surface_model="straight", levels=LEVELS_EXTENT, n_env=3 if broad else None)
     return config, "규칙 격자 (E2 미보고)"
+
+
+def accuracy_on_rule_grids(accuracy: dict[str, Any]) -> list[str]:
+    """Accuracy rows that did not measure E2's final combination: an official clock must not stand beside them."""
+    rows = [*accuracy.get("v_cases", ()), *accuracy.get("two_replay", ())]
+    return [f"{row['scene']} {row['label']}" for row in rows if not row["grids"].startswith("E2 최종 조합")]
 
 
 def small_config(name: str) -> JobConfig:
@@ -1194,6 +1202,9 @@ def main(argv: list[str] | None = None) -> int:
     if official or args.timing:
         if not kept:
             raise SystemExit("E7: no accuracy part to keep: run with --accuracy first")
+        stale = accuracy_on_rule_grids(kept)
+        if official and stale:
+            raise SystemExit(f"E7: an official run refuses accuracy measured on rule grids: {stale}")
         accuracy, controls = kept, previous["params"]["controls"]
     else:
         accuracy = run_accuracy(ckpt)

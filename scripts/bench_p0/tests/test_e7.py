@@ -6,6 +6,7 @@ numbers here are bounds on the machinery, not E7's results (``e7_vector.py``). N
 
 from __future__ import annotations
 
+import json
 import math
 import threading
 from dataclasses import replace
@@ -720,6 +721,32 @@ def test_clock_limits_can_fail() -> None:
     controls = e7.timing_controls(timing(1.1, 2.0, 3.0))
     assert len(controls) == 2 and all(row["ok"] for row in controls)
     assert not any(row["ok"] for row in e7.timing_controls(timing(1.0, 1.1, 2.1)))
+
+
+def test_official_run_refuses_a_case_with_no_e2_final(monkeypatch, tmp_path) -> None:
+    """The rule-chosen grids are for a provisional run: the drain must measure on what E2 settled, or not at all."""
+    monkeypatch.setenv("OPTRAY_BENCH_RESULTS_DIR", str(tmp_path))
+    case = e7.scene_cases("S-S")[0]
+    assert e7.case_config("S-S", case)[1] == "규칙 격자 (E2 미보고)"
+    monkeypatch.setenv("OPTRAY_BENCH_OFFICIAL", "1")
+    with pytest.raises(SystemExit, match="no E2 final"):
+        e7.case_config("S-S", case)
+
+
+def test_official_run_refuses_accuracy_kept_from_rule_grids(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("OPTRAY_BENCH_RESULTS_DIR", str(tmp_path))
+    monkeypatch.setenv("OPTRAY_BENCH_CKPT_DIR", str(tmp_path))
+    monkeypatch.setenv("OPTRAY_BENCH_OFFICIAL", "1")
+    good = {"scene": "S-S", "label": "a", "grids": "E2 최종 조합 (커밋 abc)"}
+    bad = {"scene": "S-TS", "label": "b", "grids": "규칙 격자 (E2 미보고)"}
+    assert e7.accuracy_on_rule_grids({"v_cases": [good], "two_replay": [good]}) == []
+    assert e7.accuracy_on_rule_grids({"v_cases": [good], "two_replay": [bad]}) == ["S-TS b"]
+    accuracy = {"v_cases": [good, bad], "two_replay": []}
+    (tmp_path / f"{e7.EXP}.json").write_text(
+        json.dumps({"params": {"accuracy": accuracy, "controls": []}}), encoding="utf-8"
+    )
+    with pytest.raises(SystemExit, match="refuses accuracy measured on rule grids"):
+        e7.main(["--timing"])
 
 
 def test_clock_alone_refuses_to_start_without_accuracy(monkeypatch, tmp_path) -> None:
