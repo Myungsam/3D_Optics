@@ -497,6 +497,133 @@ def lane_importer_on_my_files():
     print("parent has OCP:", "OCP" in sys.modules, flush=True)
 
 
+def child_dist():
+    """True distances, for the sag above: |S(mean UV) - centroid| is tangential as well near a pole, so it overstates.
+    Torus and sphere by their closed forms at the lane's level 5 and level 0, knobs by projection of its worst triangles."""
+    import numpy as np
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
+    from OCP.BRepPrimAPI import BRepPrimAPI_MakeSphere, BRepPrimAPI_MakeTorus
+    from OCP.GeomAPI import GeomAPI_ProjectPointOnSurf
+    from OCP.gp import gp_Pnt
+    from OCP.TopLoc import TopLoc_Location
+
+    def triangles(face):
+        loc = TopLoc_Location()
+        tri = BRep_Tool.Triangulation_s(face, loc)
+        trsf = loc.Transformation()
+        pts = [tri.Node(i + 1).Transformed(trsf) for i in range(tri.NbNodes())]
+        pts = np.array([[q.X(), q.Y(), q.Z()] for q in pts])
+        idx = np.array([[tri.Triangle(i + 1).Value(k + 1) - 1 for k in range(3)] for i in range(tri.NbTriangles())])
+        return tri, pts, idx
+
+    for d, ang in ((0.64, 1.0), (0.02, 0.2)):
+        for label, major, minor in (("torus 30/6", 30.0, 6.0), ("sphere 20", 0.0, 20.0)):
+            shape = BRepPrimAPI_MakeTorus(major, minor).Shape() if major else BRepPrimAPI_MakeSphere(minor).Shape()
+            BRepMesh_IncrementalMesh(shape, d, False, ang, False)
+            worst_c, worst_e, count = 0.0, 0.0, 0
+            for face in _faces(shape):
+                _, pts, idx = triangles(face)
+                cen = pts[idx].mean(axis=1)
+                mids = 0.5 * (pts[idx] + pts[idx[:, [1, 2, 0]]]).reshape(-1, 3)
+
+                def dist(q, major=major, minor=minor):
+                    if major:
+                        return np.abs(np.hypot(np.hypot(q[:, 0], q[:, 1]) - major, q[:, 2]) - minor)
+                    return np.abs(np.linalg.norm(q, axis=1) - minor)
+
+                worst_c, worst_e = max(worst_c, float(dist(cen).max())), max(worst_e, float(dist(mids).max()))
+                count += idx.shape[0]
+            cell = {
+                "d": d,
+                "ang": ang,
+                "triangles": count,
+                "centroid_mm": round(worst_c, 4),
+                "edge_mid_mm": round(worst_e, 4),
+            }
+            print(json.dumps({label: cell}), flush=True)
+    # the lane's dense file at its level 5: the longest edges of its triangles, projected on their own surface
+    shape = _read(LANE_FILES / "dense-2000000.step")
+    BRepMesh_IncrementalMesh(shape, 0.64, False, 1.0, False)
+    rows = []
+    for face in _faces(shape):
+        tri, pts, idx = triangles(face)
+        surf = BRep_Tool.Surface_s(face)
+        edge = np.linalg.norm(pts[idx] - pts[idx[:, [1, 2, 0]]], axis=2).max(axis=1)
+        for k in np.argsort(-edge)[:8]:
+            cen = pts[idx[k]].mean(axis=0)
+            mids = 0.5 * (pts[idx[k]] + pts[idx[k][[1, 2, 0]]])
+            rows.extend((float(edge[k]), q, surf) for q in (cen, *mids))
+    true = [GeomAPI_ProjectPointOnSurf(gp_Pnt(*map(float, r[1])), r[2]).LowerDistance() for r in rows]
+    print(
+        json.dumps(
+            {
+                "dense": {
+                    "points": len(true),
+                    "true_distance_max": round(max(true), 4),
+                    "rms": round(float(np.sqrt(np.mean(np.square(true)))), 4),
+                    "longest_edge_mm": round(max(r[0] for r in rows), 2),
+                }
+            }
+        ),
+        flush=True,
+    )
+    shape = _read(LANE_FILES / "knobs-2000000.step")
+    BRepMesh_IncrementalMesh(shape, 0.02, False, 0.2, False)
+    rows = []
+    for face in _faces(shape):
+        tri, pts, idx = triangles(face)
+        surf = BRep_Tool.Surface_s(face)
+        for k in np.arange(0, idx.shape[0], max(1, idx.shape[0] // 40)):
+            a, b, c = idx[k]
+            ua, ub, uc = tri.UVNode(int(a + 1)), tri.UVNode(int(b + 1)), tri.UVNode(int(c + 1))
+            q = surf.Value((ua.X() + ub.X() + uc.X()) / 3.0, (ua.Y() + ub.Y() + uc.Y()) / 3.0)
+            cen = pts[[a, b, c]].mean(axis=0)
+            rows.append((math.dist((q.X(), q.Y(), q.Z()), cen), cen, surf))
+    rows.sort(key=lambda r: -r[0])
+    true = [GeomAPI_ProjectPointOnSurf(gp_Pnt(*map(float, r[1])), r[2]).LowerDistance() for r in rows[:300]]
+    print(
+        json.dumps(
+            {
+                "knobs": {
+                    "uv_sag_max": round(rows[0][0], 4),
+                    "true_distance_of_those_300_max": round(max(true), 5),
+                    "sampled": len(rows),
+                }
+            }
+        ),
+        flush=True,
+    )
+
+
+def lane_threads_on_breadboard():
+    """holes19 through the lane's importer at 1 and 4 mesh threads, its own report's splits."""
+    import tempfile
+
+    from proto import step_child as sc
+
+    settings = sc.MeshSettings(linear_mm=0.02, angular_rad=0.2, budget=800_000)
+    for threads in (1, 4):
+        with tempfile.TemporaryDirectory(dir=OUT, ignore_cleanup_errors=True) as cache:
+            start = time.perf_counter()
+            mesh = sc.import_step(OUT / "holes19.step", cache, settings, threads=threads, timeout_s=300.0)
+            first = time.perf_counter() - start
+            splits = {k: v for k, v in mesh.report.items() if isinstance(v, float) and k.endswith("_s")}
+            print(
+                json.dumps(
+                    {
+                        "holes19": {
+                            "threads": threads,
+                            "first_s": round(first, 2),
+                            "triangles": int(mesh.triangles.shape[0]),
+                            **splits,
+                        }
+                    }
+                ),
+                flush=True,
+            )
+
+
 def run_child(mode, *args):
     env = dict(os.environ)
     return subprocess.run(
@@ -510,6 +637,8 @@ def main(argv):
             child_gen()
         elif argv[1] == "lane":
             child_lane()
+        elif argv[1] == "dist":
+            child_dist()
         else:
             child_measure(argv[2].split(","), [float(x) for x in argv[3].split(",")])
         return
@@ -530,6 +659,9 @@ def main(argv):
         if what == "lane":  # after reading the lane's result: its files, its importer
             run_child("lane")
             lane_importer_on_my_files()
+        if what == "dist":
+            run_child("dist")
+            lane_threads_on_breadboard()
     print("parent has OCP:", "OCP" in sys.modules)
 
 
