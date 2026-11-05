@@ -42,7 +42,8 @@ Gaussian cannot show whether the wave inverts the image.
 
 Negative controls: see ``negative_controls``. One is a finding, not a defect: LA1131's own aberration is 0.17 rad RMS
 and V_R1 is 1.5 % from 1, so ideal lenses pass both plan limits on S-L (``blind_spot``). The limits cannot tell a lens
-that aberrates from one that does not; only the stress scene and R2's residual can.
+that aberrates from one that does not; only the stress scene and R2's residual can. ``params.power`` and ``proposals``
+say what would give AC-36's row that power (``power_row``). They are proposals for the G0 report: no limit here changes.
 
 Not checked: M² ≠ 1, a mirror behind the lens (E1f), broadband (E2 S-L-B), detectors tilted against the chief by more
 than the M_B and decentre cases give, coatings (Fresnel is off in every scene).
@@ -1014,6 +1015,12 @@ def ideal_lenses(base: Scene) -> Scene:
 
 # ---- what a gating scene gets ----------------------------------------------------------------------------------------
 
+# What ``_power_notes`` proposes for AC-36's row. Proposals only: the gating limits above stay what the plan says.
+POWER_W0_MM = 1.5  # option b, S-L with a stronger aberration; M and BS radius by ``with_beam``
+POWER_PHASE_R1_RAD = 0.05  # option c on S-L, piston removed, against R1
+POWER_V_REL = 0.01  # option c on S-L
+POWER_PHASE_R2_RAD = 0.01  # option d on S-L, piston removed, against R2
+
 DEFOCUS_MM = 0.5  # L2 along its axis, in the wave only: k·δ·σ(r²)/(2f²) is 0.5 rad on S-L and 0.76 rad on S-L-AL
 PLANTED_PISTON_RAD = 0.3  # just above λ/31: a route's global phase error of about the size that matters
 DECENTRE_MM = 0.05  # S-L's lens sideways: 1 mrad behind it, an arm the kernel and the wave must both turn
@@ -1103,6 +1110,52 @@ def blind_spot(base: Scene, field_n: int, det_n: int | None) -> dict[str, Any]:
         "rms_r2_rad": rec["r2"]["rms_rad"],
         "signal_rms_rad": rec["signal_rms_rad"],
         "plan_limits_fire": rec["v_dev_rel_r1"] > V_TOL_REL or rec["r1"]["rms_rad"] > LAMBDA_OVER_31_RAD,
+    }
+
+
+def power_row(base: Scene, field_n: int, det_n: int | None) -> dict[str, Any]:
+    """What a candidate for AC-36's row can catch at the plan's limits: the real wave should pass, and three wrong waves
+    should not. Half of the lens's aberration missing (planted in the map), all of it missing (ideal lenses), the a1
+    oracle ``thin``. ``smallest_error_caught`` is λ/31 over the signal: the fraction of the aberration that can go wrong
+    before the phase limit sees it, above 1 when it cannot even see all of it missing. RMS here has its piston removed:
+    an ideal lens has no glass path, so its piston means nothing."""
+
+    def fires(v_dev: float, rms: float) -> bool:
+        return v_dev > V_TOL_REL or rms > LAMBDA_OVER_31_RAD
+
+    scene = resolved(base)
+    case = measure_pair(scene, field_n=field_n, det_n=det_n, keep=True)
+    _, at_a, at_b, ref, mutual, _, lit, weight = case.pop("_keep")
+    m_r1 = ref.r1_a * np.conj(ref.r1_b)
+    piston = float(np.angle(np.sum(np.where(lit, weight, 0.0) * np.exp(1j * np.angle(m_r1)))))
+    halved = mutual * np.exp(-0.5j * np.angle(np.exp(1j * (np.angle(m_r1) - piston))))
+    half_rms = phase_stats(halved, m_r1, np.abs(halved), lit)["rms_rad"]
+    half_v_dev = abs(mt.v_mutual(halved, at_a.intensity(), at_b.intensity()) - ref.v_r1) / ref.v_r1
+    ideal = blind_spot(base, field_n, det_n)
+    thin = measure_pair(scene, field_n=field_n, det_n=det_n, surface_model="thin")
+    return {
+        "signal_rms_rad": case["signal_rms_rad"],
+        "smallest_error_caught": LAMBDA_OVER_31_RAD / case["signal_rms_rad"],
+        "real": {
+            "v_dev_rel": case["v_dev_rel_r1"],
+            "rms_abs_rad": case["r1"]["rms_abs_rad"],
+            "rms_rad": case["r1"]["rms_rad"],
+            "r2_rms_rad": case["r2"]["rms_rad"],
+            "fires": fires(case["v_dev_rel_r1"], max(case["r1"]["rms_abs_rad"], case["r1"]["rms_rad"])),
+        },
+        "half_missing": {"v_dev_rel": half_v_dev, "rms_rad": half_rms, "fires": fires(half_v_dev, half_rms)},
+        "ideal": {
+            "v_dev_rel": ideal["v_dev_rel_r1"],
+            "rms_rad": ideal["rms_r1_rad"],
+            "r2_rms_rad": ideal["rms_r2_rad"],
+            "fires": ideal["plan_limits_fire"],
+        },
+        "thin": {
+            "v_dev_rel": thin["v_dev_rel_r1"],
+            "rms_rad": thin["r1"]["rms_rad"],
+            "r2_rms_rad": thin["r2"]["rms_rad"],
+            "fires": fires(thin["v_dev_rel_r1"], thin["r1"]["rms_rad"]),
+        },
     }
 
 
@@ -1717,6 +1770,89 @@ def route_summary(table: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return out
 
 
+def _wrong_waves(row: dict[str, Any]) -> str:
+    """The three wrong waves of one ``power_row``, with whether the plan's limits catch each."""
+
+    def caught(entry: dict[str, Any]) -> str:
+        return "걸림" if entry["fires"] else "통과"
+
+    half, ideal, thin = row["half_missing"], row["ideal"], row["thin"]
+    return (
+        f"수차 절반 누락 V 편차 {half['v_dev_rel']:.3f}, RMS {half['rms_rad']:.3f} rad ({caught(half)}); 이상 렌즈 V "
+        f"편차 {ideal['v_dev_rel']:.3f}, RMS {ideal['rms_rad']:.3f} rad ({caught(ideal)}); thin V 편차 "
+        f"{thin['v_dev_rel']:.3f}, RMS {thin['rms_rad']:.3f} rad ({caught(thin)})"
+    )
+
+
+def _real_wave(row: dict[str, Any]) -> str:
+    real = row["real"]
+    return (
+        f"실제 파동 V 편차 {real['v_dev_rel']:.4f}, RMS {real['rms_rad']:.4f} rad, piston 포함 "
+        f"{real['rms_abs_rad']:.4f} rad, 신호 {row['signal_rms_rad']:.3f} rad, 한도가 보는 수차 오차 "
+        f"{100.0 * row['smallest_error_caught']:.0f} %"
+    )
+
+
+def _power_notes(
+    power: dict[str, dict[str, Any]], stress: dict[str, dict[str, Any]], table: list[dict[str, Any]]
+) -> list[str]:
+    """AC-36's row as written, and what would give it power. Proposals only, for the G0 report."""
+    s_l_row, al_row, convex, beam = (
+        power["S-L"],
+        power["S-L-AL"],
+        power["S-L-AL 볼록"],
+        power[f"S-L w0 {POWER_W0_MM:g}"],
+    )
+    scene_grid, fine_grid = (stress[name]["case"] for name in stress)
+    same = [
+        row
+        for row in table
+        if row["case"].startswith(("S-L 필드", "S-L 검출", "S-L n_rays", "S-L hybrid", "S-L D2")) and "error" not in row
+    ]
+    worst_rms = max(row["r1_rms_rad"] for row in same)
+    worst_v = max(row["v_dev_rel_r1"] for row in same)
+    worst_r2 = max(row["r2_rms_rad"] for row in same)
+    rim = math.exp(-18.0)
+    option_a = "방안 a (추천)" if _power_proposals(power)["ac36.power_recommended"] == "a" else "방안 a"
+    return [
+        "AC-36 행의 힘 (G0 보고용 제안, 한도는 바꾸지 않음). 지금 행으로는 렌즈의 수차를 시험하지 못한다. S-L: "
+        f"{_real_wave(s_l_row)}. {_wrong_waves(s_l_row)}. S-L-AL: 신호 {al_row['signal_rms_rad']:.5f} rad라 누락할 "
+        f"수차가 없어 어떤 한도로도 누락은 못 본다. 더해진 오차만 본다: {_wrong_waves(al_row)}.",
+        f"{option_a}: 볼록면 마주봄을 게이트 장면으로 더한다. 장면도 한도도 그대로 쓴다. {_real_wave(convex)}. "
+        f"{_wrong_waves(convex)}. 계획이 뺀 이유인 3 w의 {scene_grid['px_per_fringe_detector_at_r']['r=3w']:.1f} "
+        f"px/무늬는 세기 {rim:.1e}인 테두리 값이다. 양쪽 팔이 켜진 곳에서는 검출면 "
+        f"{scene_grid['px_per_fringe_detector_lit']:.1f} px/무늬이고, 512²/256²와 1024²/1024²의 V 차는 "
+        f"{abs(scene_grid['v'] - fine_grid['v']):.1e}이다.",
+        f"방안 b: 더 센 수차. S-L을 w0 {POWER_W0_MM:g} mm로 (M, BS 반경 {8.0 * POWER_W0_MM:g} mm), 한도 그대로. "
+        f"{_real_wave(beam)}. {_wrong_waves(beam)}. 계획의 장면을 바꾸고 route가 바뀌어 R2 잔차가 "
+        f"{beam['real']['r2_rms_rad']:.5f} rad로 커진다 (S-L {s_l_row['real']['r2_rms_rad']:.5f} rad).",
+        f"방안 c: S-L의 한도를 조인다. R1 기준 RMS {POWER_PHASE_R1_RAD} rad, V {100.0 * POWER_V_REL:g} %로: S-L 격자 "
+        f"범위 실제 최악 {worst_rms:.4f} rad, {worst_v:.4f}; thin {s_l_row['thin']['rms_rad']:.4f} rad; 이상 렌즈 "
+        f"{s_l_row['ideal']['rms_rad']:.4f} rad, {s_l_row['ideal']['v_dev_rel']:.4f}. 방안 d: R2 기준 RMS "
+        f"{POWER_PHASE_R2_RAD} rad로: 실제 최악 {worst_r2:.5f}, thin {s_l_row['thin']['r2_rms_rad']:.4f}, 이상 렌즈 "
+        f"{s_l_row['ideal']['r2_rms_rad']:.4f} rad. 둘 다 물리 허용치를 조이는 것이고 S-L-AL의 누락은 여전히 못 "
+        "본다. d는 기준도 바꾼다.",
+    ]
+
+
+def _power_proposals(power: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """The options of ``_power_notes`` as constants for the G0 report. ``a`` is recommended only if the measured row
+    says it holds: the real wave passes and both missing-aberration waves are caught."""
+    if not power:
+        return {}
+    convex = power["S-L-AL 볼록"]
+    holds = not convex["real"]["fires"] and convex["half_missing"]["fires"] and convex["ideal"]["fires"]
+    return {
+        "ac36.power_recommended": "a" if holds else "측정이 a를 지지하지 않음",
+        "ac36.power_a_gating_scene": "S-L-AL convex_facing=True, 필드 512², 검출 256², 한도 그대로",
+        "ac36.power_b_s_l_w0_mm": POWER_W0_MM,
+        "ac36.power_b_s_l_radius_m_bs_mm": 8.0 * POWER_W0_MM,
+        "ac36.power_c_s_l_phase_rms_rad": POWER_PHASE_R1_RAD,
+        "ac36.power_c_s_l_v_rel": POWER_V_REL,
+        "ac36.power_d_s_l_phase_rms_rad_vs_r2": POWER_PHASE_R2_RAD,
+    }
+
+
 def _notes(
     gating: dict[str, dict[str, Any]],
     stress: dict[str, dict[str, Any]],
@@ -1725,6 +1861,7 @@ def _notes(
     walks: dict[str, list[dict[str, Any]]],
     fresnel: list[dict[str, Any]],
     coarse: dict[str, dict[str, Any]],
+    power: dict[str, dict[str, Any]],
 ) -> list[str]:
     sl, al = gating["S-L"], gating["S-L-AL"]
     ideal = blind["S-L"]
@@ -1739,6 +1876,8 @@ def _notes(
         f"{al['case']['signal_rms_rad']:.5f} rad라 더 그렇다 (null 시험). 렌즈 수차 전달을 실제로 시험하는 것은 "
         "비게이트인 볼록면 마주봄과 R2 잔차다.",
     ]
+    if power:
+        notes += _power_notes(power, stress, table)
     if stress:
         name = next(iter(stress))
         b = stress[name]["case"]
@@ -1866,6 +2005,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         ranges: dict[str, dict[str, Any]] = {}
         walks: dict[str, list[dict[str, Any]]] = {}
         coarse: dict[str, dict[str, Any]] = {}
+        power: dict[str, dict[str, Any]] = {}
         convex = s_l_al(convex_facing=True)
         if not quick:
             stress = {
@@ -1901,6 +2041,16 @@ def main(argv: Sequence[str] | None = None) -> None:
                     ("S-L 필드 2048²", s_l(), 2048),
                 )
             }
+            power = {
+                name: _cached(ckpt, _key(kind="power", name=name), lambda b=base: power_row(b, GRID_SCENE, None))
+                for name, base in (
+                    ("S-L", s_l()),
+                    ("S-L-AL", s_l_al()),
+                    ("S-L-AL 볼록", convex),
+                    (f"S-L w0 {POWER_W0_MM:g}", with_beam(s_l(), POWER_W0_MM)),
+                    ("S-L-AL 볼록 w0 4", with_beam(convex, 4.0)),
+                )
+            }
         fresnel = _cached(ckpt, _key(kind="fresnel"), fresnel_rows)
     kernel_table = interp_kernel_table()
     criteria = [c for name, b in gating.items() for c in scene_criteria(name, b)] + sign_criteria(sign)
@@ -1923,6 +2073,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         summary,
         criteria,
         negative_controls=controls,
+        proposals=_power_proposals(power),
         checked_range={
             "gating_grid": {"field_n": GRID_SCENE, "detector_n": DET_SCENE},
             "field_n": [256, 512, 1024, 1536, 2048],
@@ -1969,8 +2120,9 @@ def main(argv: Sequence[str] | None = None) -> None:
             "route_summary": route_summary(table),
             "plane_walk": walks,
             "fresnel_model": fresnel["rows"],
+            "power": power,
         },
-        notes_ko=_notes(gating, stress, blind, table, walks, fresnel["rows"], coarse),
+        notes_ko=_notes(gating, stress, blind, table, walks, fresnel["rows"], coarse, power),
     )
     common.write_detail(
         EXP,

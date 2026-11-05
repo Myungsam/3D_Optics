@@ -487,6 +487,39 @@ def test_plane_walk_reads_each_plane(small_bundle) -> None:
     assert rows[0]["r2_rms_rad"] <= rows[-1]["r2_rms_rad"]  # before anything can go wrong
 
 
+def test_power_row_says_the_plan_limits_are_blind_on_s_l() -> None:
+    row = e1e.power_row(s_l(), 128, 64)
+    assert row["real"]["fires"] is False
+    assert row["smallest_error_caught"] > 1.0  # λ/31 is above the whole aberration
+    assert row["half_missing"]["fires"] is False
+    assert row["ideal"]["fires"] is False
+    # what was planted, on top of the wave's own distance from R1 (its diffraction): the triangle inequality
+    spread = row["real"]["rms_rad"]
+    assert (
+        0.5 * row["signal_rms_rad"] - spread <= row["half_missing"]["rms_rad"] <= 0.5 * row["signal_rms_rad"] + spread
+    )
+    assert row["ideal"]["r2_rms_rad"] > 10.0 * row["real"]["r2_rms_rad"]  # R2's residual can still tell them apart
+
+
+def test_power_row_says_the_convex_scene_has_power() -> None:
+    row = e1e.power_row(s_l_al(convex_facing=True), 128, 64)
+    assert row["real"]["fires"] is False
+    assert row["smallest_error_caught"] < 0.5
+    assert row["half_missing"]["fires"] is True
+    assert row["ideal"]["fires"] is True
+
+
+def test_power_proposals_recommend_only_what_the_row_supports() -> None:
+    entry = {"fires": True}
+    good = {"real": {"fires": False}, "half_missing": entry, "ideal": entry}
+    assert e1e._power_proposals({}) == {}
+    assert e1e._power_proposals({"S-L-AL 볼록": good})["ac36.power_recommended"] == "a"
+    bad = {"real": {"fires": True}, "half_missing": entry, "ideal": entry}
+    assert e1e._power_proposals({"S-L-AL 볼록": bad})["ac36.power_recommended"] != "a"
+    blind = {"real": {"fires": False}, "half_missing": {"fires": False}, "ideal": entry}
+    assert e1e._power_proposals({"S-L-AL 볼록": blind})["ac36.power_recommended"] != "a"
+
+
 def test_route_summary_takes_the_first_leg_past_the_asm_and_leaves_the_oracle_out() -> None:
     def row(case: str, routes: list[str], rms: float, abs_rms: float) -> dict:
         return {"case": case, "routes_a": routes, "r2_rms_rad": rms, "r2_abs_rms_rad": abs_rms}

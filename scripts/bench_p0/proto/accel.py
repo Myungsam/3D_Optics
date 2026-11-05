@@ -80,6 +80,7 @@ IRIS_CLEAR_W = 4.0  # an iris this many w off the beam changes nothing that coun
 SEPARABLE_TOL = 1e-6  # a weight this far from the product form: not a product
 EMITTER_T2_MAX = 0.05  # (r/r0)² up to which the four terms of arctan(√t)² hold to float32
 TAU_FIT_RCOND = 1e-6  # relative singular value below which the fit of τ leaves a term out
+L5_J_TOL = 1e-3  # |J − J_rays|, each entry: at most 1.03e-5 over S-S, S-TS, S-EV′, S-W′, S-LI; J × 1.1 reads 1.3e-2
 
 
 class LevelNotAvailable(NotImplementedError):
@@ -490,7 +491,8 @@ def l5_arm(
 ) -> L5Arm:
     """``built`` is the arm's on-axis build (``ArmField`` or ``StraightArm``), ``make_input(xy)`` an emitter's input
     field. ``LevelNotAvailable`` for a field that is not ``plane`` at the detector: the on-axis reference would not stay
-    with the shifted beam."""
+    with the shifted beam; and for a J the beam rays contradict by more than ``L5_J_TOL``, say a beam the window clips
+    on one side. ``j_scale`` plants a wrong J after that check."""
     if built.field.representation != "plane":
         raise LevelNotAvailable(f"L5: the field is {built.field.representation} at the detector, not plane")
     c0 = centroid(built.field)
@@ -506,6 +508,8 @@ def l5_arm(
             j[:, axis] = ((c1[0] - c0[0]) / delta, (c1[1] - c0[1]) / delta)
         hits = rays.beam(np.array([[-xy[0], -xy[1]], [xy[0], xy[1]]]))[0]
         j_rays[:, axis] = (hits[1] - hits[0]) / (2.0 * delta)
+    if float(np.max(np.abs(j - j_rays))) > L5_J_TOL:
+        raise LevelNotAvailable(f"L5: J from the centroids {j.tolist()} against the beam rays {j_rays.tolist()}")
     hit, slopes, opl = rays.beam(emitters)
     n = built.field.n
     t0 = 1e3 * (opl - rays.opl_mm - n * np.sum(slopes * hit, axis=1))
