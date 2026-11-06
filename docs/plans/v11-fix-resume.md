@@ -5,7 +5,7 @@ Read this first in a fresh context. Report to the user in Korean, structured, en
 The original is `.omc/handoffs/v11-fix-resume.md` (git-ignored); `docs/plans/v11-fix-resume.md` on `int/bench` is its committed copy.
 
 ## 1. Where it stands
-- **P0 is done.** Tag `bench-g0` = `int/bench` db14567; report `docs/plans/bench-p0-report.md`. The user decided G0's 15 items: `docs/plans/bench-g0-decisions.md`, applied to the plan and the lock. `int/bench` = b256c9e plus one docs-only commit holding the fix plan's copies and evidence zip, clean, worktree `C:/Users/watqd/AppData/Local/optray/worktrees/int-bench`. **`int/bench` is not pushed: it exists only on this PC.**
+- **P0 is done.** Tag `bench-g0` = `int/bench` db14567; report `docs/plans/bench-p0-report.md`. The user decided G0's 15 items: `docs/plans/bench-g0-decisions.md`, applied to the plan and the lock. `int/bench` = b256c9e plus docs-only commits holding the fix plan's copies and evidence zip, clean, worktree `C:/Users/watqd/AppData/Local/optray/worktrees/int-bench`. **`int/bench` is on the private `origin` (pushed 2026-11-06 at the user's request; the branch only, not the tag `bench-g0`).**
 - **`main` = `origin/main` = ed2aeab.** The user chose not to merge yet. Push only when they ask. **M1 is not started and needs separate approval.**
 - **v1.1 fix stage (M1 comes after it):** plan `.omc/plans/v11-fix-plan.md`, 497 lines, sha256 starts 7eb2962e4ae88304, `Status: pending approval`, Iteration 8 plus the lead's record of the last answers. Identical to `.omc/drafts/v11-fix-plan.iter8-hold.md`; `iter8.md` is from just before that record.
 - **The user's answers:** `.omc/handoffs/v11-fix-decisions.md`: U1-U9, U3 reconfirmed (나 유지), U10 (FG3에서 결정), execution (보류).
@@ -27,7 +27,7 @@ Their word is needed; this file isn't approval. If they ask to change the plan i
 - `.omc/research/v11fix/verify/round3/abbe/results` is 3.6 GB of the verifier's images, kept for now. The official S4 doesn't need them; the plan's table of wrong fixes and the verifier's scripts read them, no test does. Offer a `!` command when S4 has run, or now if they ask.
 - Disk cleanup done by the user, 2026-11-06 (`bench_p0/e8/p0-step`, `bench_p0/step_try`). Side effect: `scripts/bench_p0/verify/p0-v-preview_e8.py:351` `LANE_FILES` read that folder, so its re-runs that use lane files need the path changed to `e8/int-bench/files` (same names, same generator `e8_step.py`; bytes not compared, the old ones are gone). No test or recorded number depends on it.
 - Merging `int/bench` into `main` and pushing: their call, asked once and answered "아직 병합하지 않음".
-- Pushing `int/bench` to the private `origin`: never asked. It's the only copy of everything since `main` ed2aeab. Push only if they ask.
+- Later pushes of `int/bench`, the tag `bench-g0` and lane branches: only when they ask. `.omc/` and the 3.6 GB of image arrays stay on this PC only; the zip restores the rest.
 
 ## 4. Rules that bind
 - Physics AC tolerances change only by a user decision, bound in `tests/data/physics_lock_bench.json`'s `decisions` with the decided text's hash. v1.1 golden and AC-1 to AC-23 stay green except as U3 says. Bit-identical where a defect doesn't apply; red test first; no `skip`, no `xfail`; contracts by the lead with a snapshot.
